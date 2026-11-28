@@ -7,6 +7,7 @@ from app.domain.enums import ConnectorType, ConnectorHealthStatus
 
 class ConnectorCredentials(BaseModel):
     provider: ConnectorType
+    credential_mode: str = "auto"  # "env" | "byok" | "oauth2" | "auto"
     api_url: Optional[str] = None
     api_key: Optional[str] = None
     access_token: Optional[str] = None
@@ -26,6 +27,7 @@ class ConnectorHealth(BaseModel):
     status: ConnectorHealthStatus
     latency_ms: float = 0.0
     authenticated: bool
+    credential_source: Optional[str] = None  # "env" | "byok" | "oauth2"
     version: Optional[str] = None
     permissions_granted: List[str] = Field(default_factory=list)
     permissions_missing: List[str] = Field(default_factory=list)

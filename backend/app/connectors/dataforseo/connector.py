@@ -26,18 +26,38 @@ from app.domain.models import RemediationPatch
 class DataForSeoConnector(BaseConnector):
     """
     Connects to DataForSEO live keyword and backlink APIs.
+    Honors explicit credential_mode ('env' vs 'byok' vs 'auto').
     """
 
+    def _resolve_login_password(self) -> tuple[Optional[str], Optional[str], str]:
+        mode = str(getattr(self.credentials, "credential_mode", "auto") or "auto").lower().strip()
+        user_login = (getattr(self.credentials, "username", None) or "").strip() or None
+        user_pwd = (getattr(self.credentials, "app_password", None) or getattr(self.credentials, "api_key", None) or "").strip() or None
+        env_login = (getattr(settings, "DATAFORSEO_LOGIN", None) or os.getenv("DATAFORSEO_LOGIN") or "").strip() or None
+        env_pwd = (getattr(settings, "DATAFORSEO_PASSWORD", None) or os.getenv("DATAFORSEO_PASSWORD") or "").strip() or None
+
+        if mode == "byok":
+            return user_login, user_pwd, "byok"
+        if mode == "env":
+            return env_login, env_pwd, "env"
+        if user_login and user_pwd:
+            return user_login, user_pwd, "byok"
+        if user_login or user_pwd:
+            # Partial BYOK provided — do not silently mix one half from user and one half from env
+            return user_login, user_pwd, "byok"
+        return env_login, env_pwd, "env"
+
     async def test_connection(self) -> ConnectorHealth:
-        login = self.credentials.username or settings.DATAFORSEO_LOGIN or os.getenv("DATAFORSEO_LOGIN")
-        password = self.credentials.app_password or self.credentials.api_key or settings.DATAFORSEO_PASSWORD or os.getenv("DATAFORSEO_PASSWORD")
+        login, password, source = self._resolve_login_password()
 
         if not login or not password:
+            mode_label = "custom BYOK" if source == "byok" else "server .env (DATAFORSEO_LOGIN / DATAFORSEO_PASSWORD)"
             return ConnectorHealth(
                 provider=ConnectorType.DATAFORSEO,
                 status=ConnectorHealthStatus.UNAUTHORIZED,
                 authenticated=False,
-                message="Missing DataForSEO API Login / Password",
+                credential_source=source,
+                message=f"Missing DataForSEO API Login / Password for {mode_label}.",
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
             )
 
@@ -53,11 +73,13 @@ class DataForSeoConnector(BaseConnector):
                 if res.status_code == 200:
                     data = res.json()
                     balance = data.get("tasks", [{}])[0].get("result", [{}])[0].get("money", 0.0) if data.get("tasks") else 0.0
+                    source_tag = "Server .env" if source == "env" else "Custom BYOK"
                     return ConnectorHealth(
                         provider=ConnectorType.DATAFORSEO,
                         status=ConnectorHealthStatus.CONNECTED,
                         authenticated=True,
-                        message=f"DataForSEO connected. Active balance: ${balance:.2f}",
+                        credential_source=source,
+                        message=f"DataForSEO connected ({source_tag}). Active balance: ${balance:.2f}",
                         last_checked_at=datetime.now(timezone.utc).isoformat(),
                         permissions_granted=["serp_api", "backlinks_api", "keywords_data"],
                     )
@@ -66,7 +88,8 @@ class DataForSeoConnector(BaseConnector):
                 provider=ConnectorType.DATAFORSEO,
                 status=ConnectorHealthStatus.DISCONNECTED,
                 authenticated=False,
-                message=f"DataForSEO credentials configured but endpoint unreachable: {str(e)}",
+                credential_source=source,
+                message=f"DataForSEO credentials configured ({source}) but endpoint unreachable: {str(e)}",
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
             )
 
@@ -74,7 +97,8 @@ class DataForSeoConnector(BaseConnector):
             provider=ConnectorType.DATAFORSEO,
             status=ConnectorHealthStatus.DISCONNECTED,
             authenticated=False,
-            message="DataForSEO authentication rejected invalid login credentials.",
+            credential_source=source,
+            message=f"DataForSEO authentication rejected invalid login credentials ({source}).",
             last_checked_at=datetime.now(timezone.utc).isoformat(),
         )
 

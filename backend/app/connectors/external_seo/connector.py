@@ -36,17 +36,34 @@ class ExternalSeoConnector(BaseConnector, ExternalTelemetryConnector):
     Fail-closed: unauthenticated setups return clean NOT_CONNECTED results.
     """
 
+    def _resolve_credentials(self) -> tuple[Optional[str], Optional[str], Optional[str], str]:
+        mode = str(getattr(self.credentials, "credential_mode", "auto") or "auto").lower().strip()
+        user_login = (getattr(self.credentials, "username", None) or "").strip() or None
+        user_pwd = (getattr(self.credentials, "app_password", None) or getattr(self.credentials, "api_key", None) or "").strip() or None
+        user_ahrefs = (getattr(self.credentials, "api_key", None) or "").strip() or None
+
+        env_login = (getattr(settings, "DATAFORSEO_LOGIN", None) or os.getenv("DATAFORSEO_LOGIN") or "").strip() or None
+        env_pwd = (getattr(settings, "DATAFORSEO_PASSWORD", None) or os.getenv("DATAFORSEO_PASSWORD") or "").strip() or None
+        env_ahrefs = (getattr(settings, "AHREFS_API_KEY", None) or os.getenv("AHREFS_API_KEY") or "").strip() or None
+
+        if mode == "byok":
+            return user_login, user_pwd, user_ahrefs if not user_login else None, "byok"
+        if mode == "env":
+            return env_login, env_pwd, env_ahrefs, "env"
+        if (user_login and user_pwd) or user_ahrefs:
+            return user_login, user_pwd, user_ahrefs if not user_login else None, "byok"
+        return env_login, env_pwd, env_ahrefs, "env"
+
     async def test_connection(self) -> ConnectorHealth:
-        login = self.credentials.username or getattr(settings, "DATAFORSEO_LOGIN", None) or os.getenv("DATAFORSEO_LOGIN")
-        password = self.credentials.app_password or self.credentials.api_key or getattr(settings, "DATAFORSEO_PASSWORD", None) or os.getenv("DATAFORSEO_PASSWORD")
-        ahrefs_key = self.credentials.api_key or os.getenv("AHREFS_API_KEY")
+        login, password, ahrefs_key, source = self._resolve_credentials()
 
         if not (login and password) and not ahrefs_key:
             return ConnectorHealth(
                 provider=ConnectorType.DATAFORSEO,
                 status=ConnectorHealthStatus.DISCONNECTED,
                 authenticated=False,
-                message="External SEO credentials (DataForSEO login or Ahrefs API key) not configured.",
+                credential_source=source,
+                message=f"External SEO credentials (DataForSEO login or Ahrefs API key) not configured for {source.upper()}.",
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
             )
 
@@ -54,7 +71,8 @@ class ExternalSeoConnector(BaseConnector, ExternalTelemetryConnector):
             provider=ConnectorType.DATAFORSEO,
             status=ConnectorHealthStatus.CONNECTED,
             authenticated=True,
-            message="External SEO credentials verified.",
+            credential_source=source,
+            message=f"External SEO credentials verified ({'Server .env' if source == 'env' else 'Custom BYOK'}).",
             last_checked_at=datetime.now(timezone.utc).isoformat(),
             permissions_granted=["backlinks_api", "serp_api", "keyword_volume"],
         )

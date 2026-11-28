@@ -205,3 +205,34 @@ def test_geo_routing_provider_env_selection(monkeypatch):
     ad_auto_direct = get_adapter("chatgpt")
     assert ad_auto_direct.__class__.__name__ == "OpenAISearchAdapter"
 
+
+@pytest.mark.asyncio
+async def test_dataforseo_connector_env_vs_byok_mode_selection(monkeypatch):
+    from app.connectors.base.models import ConnectorCredentials
+    from app.domain.enums import ConnectorType
+
+    monkeypatch.setenv("DATAFORSEO_LOGIN", "env_user@company.com")
+    monkeypatch.setenv("DATAFORSEO_PASSWORD", "env_secret_pass")
+
+    # 1. Explicit BYOK mode with empty user credentials must NOT silently fall back to .env
+    byok_empty = DataForSeoConnector(
+        ConnectorCredentials(provider=ConnectorType.DATAFORSEO, credential_mode="byok")
+    )
+    health_byok_empty = await byok_empty.test_connection()
+    assert not health_byok_empty.authenticated
+    assert health_byok_empty.credential_source == "byok"
+
+    # 2. Explicit ENV mode uses server .env credentials even when no username/password are on credentials object
+    env_conn = DataForSeoConnector(
+        ConnectorCredentials(provider=ConnectorType.DATAFORSEO, credential_mode="env")
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"tasks": [{"result": [{"money": 99.00}]}]}
+    with patch("httpx.AsyncClient.get", return_value=mock_resp):
+        health_env = await env_conn.test_connection()
+        assert health_env.authenticated
+        assert health_env.credential_source == "env"
+        assert "Server .env" in health_env.message
+
+

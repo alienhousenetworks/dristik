@@ -396,6 +396,12 @@ class ConnectorStore:
         if not integ:
             return None
         creds = self._credentials.get(integration_id, ConnectorCredentials(provider=integ.provider, api_url=integ.target_url))
+        # Synchronize credential_mode from integration settings when present
+        integ_mode = (integ.settings or {}).get("credential_mode")
+        if not integ_mode and (integ.settings or {}).get("auth_mode") == "oauth2":
+            integ_mode = "oauth2"
+        if integ_mode and getattr(creds, "credential_mode", "auto") in ("auto", "", None):
+            creds = creds.model_copy(update={"credential_mode": str(integ_mode)})
         
         if integ.provider == ConnectorType.WORDPRESS:
             return WordPressConnector(creds)
@@ -456,6 +462,9 @@ class ConnectorStore:
             if integ.org_id != org_id:
                 continue
             creds = self._credentials.get(integ_id, ConnectorCredentials(provider=integ.provider))
+            integ_mode = (integ.settings or {}).get("credential_mode")
+            if integ_mode and getattr(creds, "credential_mode", "auto") in ("auto", "", None):
+                creds = creds.model_copy(update={"credential_mode": str(integ_mode)})
             if integ.provider == ConnectorType.GOOGLE_SEARCH_CONSOLE and not gsc:
                 gsc = GoogleSearchConsoleConnector(creds)
             elif integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS) and not ga4:

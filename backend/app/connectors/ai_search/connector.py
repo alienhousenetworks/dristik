@@ -23,35 +23,68 @@ from app.domain.models import RemediationPatch
 class LiveAiSearchConnector(BaseConnector):
     """
     Connects to OpenAI, Perplexity, Claude, and Gemini live search endpoints.
+    Respects explicit 'env' vs 'byok' credential mode.
     """
 
     async def test_connection(self) -> ConnectorHealth:
-        token = self.credentials.api_key or self.credentials.app_password or settings.PERPLEXITY_API_KEY or settings.OPENAI_API_KEY
-        if not token:
-            return ConnectorHealth(
-                provider=ConnectorType.LIVE_AI_SEARCH,
-                status=ConnectorHealthStatus.UNAUTHORIZED,
-                authenticated=False,
-                message="Missing Live AI Search API Key (Perplexity / OpenAI / Anthropic / Gemini)",
-                last_checked_at=datetime.now(timezone.utc).isoformat(),
-            )
+        mode = str(getattr(self.credentials, "credential_mode", "auto") or "auto").lower().strip()
+        user_token = (self.credentials.api_key or self.credentials.app_password or "").strip() or None
+        env_tokens = {
+            "Perplexity Sonar": (settings.PERPLEXITY_API_KEY or os.getenv("PERPLEXITY_API_KEY") or "").strip() or None,
+            "ChatGPT Search": (settings.OPENAI_API_KEY or os.getenv("OPENAI_API_KEY") or "").strip() or None,
+            "Claude": (settings.ANTHROPIC_API_KEY or settings.CLAUDE_API_KEY or os.getenv("ANTHROPIC_API_KEY") or "").strip() or None,
+            "Google Gemini": (settings.GEMINI_API_KEY or settings.GOOGLE_API_KEY or os.getenv("GEMINI_API_KEY") or "").strip() or None,
+        }
+        active_env_engines = [name for name, val in env_tokens.items() if val]
 
-        # Real verification of engine credentials
-        engines_configured = []
-        if self.credentials.api_key or settings.PERPLEXITY_API_KEY:
-            engines_configured.append("Perplexity Sonar")
-        if settings.OPENAI_API_KEY:
-            engines_configured.append("ChatGPT Search")
-        if settings.ANTHROPIC_API_KEY or settings.CLAUDE_API_KEY:
-            engines_configured.append("Claude 3.5")
-        if settings.GEMINI_API_KEY:
-            engines_configured.append("Google Gemini")
+        if mode == "byok":
+            source = "byok"
+            if not user_token:
+                return ConnectorHealth(
+                    provider=ConnectorType.LIVE_AI_SEARCH,
+                    status=ConnectorHealthStatus.UNAUTHORIZED,
+                    authenticated=False,
+                    credential_source="byok",
+                    message="Missing custom BYOK API Key for Live AI Search.",
+                    last_checked_at=datetime.now(timezone.utc).isoformat(),
+                )
+            engines_configured = ["Custom BYOK Answer Engine"]
+        elif mode == "env":
+            source = "env"
+            if not active_env_engines:
+                return ConnectorHealth(
+                    provider=ConnectorType.LIVE_AI_SEARCH,
+                    status=ConnectorHealthStatus.UNAUTHORIZED,
+                    authenticated=False,
+                    credential_source="env",
+                    message="No Live AI Search API keys found in server .env (PERPLEXITY_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY / GEMINI_API_KEY).",
+                    last_checked_at=datetime.now(timezone.utc).isoformat(),
+                )
+            engines_configured = active_env_engines
+        else:
+            if user_token:
+                source = "byok"
+                engines_configured = ["Custom BYOK Engine", *active_env_engines]
+            elif active_env_engines:
+                source = "env"
+                engines_configured = active_env_engines
+            else:
+                return ConnectorHealth(
+                    provider=ConnectorType.LIVE_AI_SEARCH,
+                    status=ConnectorHealthStatus.UNAUTHORIZED,
+                    authenticated=False,
+                    credential_source="env",
+                    message="Missing Live AI Search API Key (Perplexity / OpenAI / Anthropic / Gemini)",
+                    last_checked_at=datetime.now(timezone.utc).isoformat(),
+                )
 
+        source_label = "Server .env" if source == "env" else "Custom BYOK"
         return ConnectorHealth(
             provider=ConnectorType.LIVE_AI_SEARCH,
             status=ConnectorHealthStatus.CONNECTED,
             authenticated=True,
-            message=f"Live AI Search ready across: {', '.join(engines_configured) or 'Active LLM Engine'}",
+            credential_source=source,
+            message=f"Live AI Search ready ({source_label}) across: {', '.join(engines_configured)}",
             last_checked_at=datetime.now(timezone.utc).isoformat(),
             permissions_granted=["query_perplexity", "query_chatgpt", "extract_citations"],
         )

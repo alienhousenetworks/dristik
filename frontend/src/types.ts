@@ -2873,7 +2873,13 @@ export interface Integration {
   created_at: string;
   last_synced_at?: string;
   error_message?: string;
-  settings?: Record<string, any>;
+  settings?: {
+    credential_mode?: 'env' | 'byok' | 'oauth2' | 'none';
+    auth_mode?: string;
+    property_id?: string;
+    account_id?: string;
+    [key: string]: any;
+  };
 }
 
 export interface RoiInput {

@@ -171,7 +171,19 @@ class ExternalAuthorityService:
             raise ValueError(f"{provider.display_name} is disabled.")
         if provider.current_auth_mode() == "oauth" and provider.provider_id not in {"ahrefs", "semrush"}:
             raise ValueError(f"{provider.display_name} uses OAuth. Use the Connect button.")
-        stored = provider.authenticate(secret, self.transport)
+        requested_mode = str(secret.get("credential_mode") or "byok").lower().strip()
+        if requested_mode == "env":
+            app_creds = provider.application_credentials()
+            if not app_creds:
+                raise ValueError(f"Server .env credentials are not configured for {provider.display_name}. Switch to BYOK or configure .env.")
+            stored = provider.authenticate(app_creds, self.transport)
+            cred_source = "application"
+            saved_secret = None
+        else:
+            clean_secret = {k: v for k, v in secret.items() if k != "credential_mode"}
+            stored = provider.authenticate(clean_secret, self.transport)
+            cred_source = "account"
+            saved_secret = stored
         self.store.upsert_connection({
             "project_id": project_id,
             "provider": provider.provider_id,
@@ -179,14 +191,14 @@ class ExternalAuthorityService:
             "auth_mode": provider.current_auth_mode() if provider.provider_id not in {"ahrefs", "semrush"} else "api_key",
             "domain": _domain(domain) if domain else None,
             "scopes": [],
-            "token_status": "valid",
+            "token_status": "application" if cred_source == "application" else "valid",
             "capabilities": provider.capabilities.model_dump(),
             "collection_tier": provider.collection_tier,
-            "credential_source": "account",
+            "credential_source": cred_source,
             "last_error": None,
-        }, secret=stored)
-        logger.info("api credential stored provider=%s", provider.provider_id)
-        return {"provider": provider.provider_id, "status": "CONNECTED"}
+        }, secret=saved_secret)
+        logger.info("api credential stored provider=%s source=%s", provider.provider_id, cred_source)
+        return {"provider": provider.provider_id, "status": "CONNECTED", "credential_source": cred_source}
 
     def disconnect(self, project_id: str, provider_id: str) -> Dict[str, str]:
         provider = get_provider(provider_id)
