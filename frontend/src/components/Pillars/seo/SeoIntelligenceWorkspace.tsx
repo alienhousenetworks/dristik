@@ -2,32 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Badge, Button } from '../../ui';
 import { ExecutiveReport } from '../../../types';
 import { ArrowRight, Check, Copy, Plug } from 'lucide-react';
+import { classifyIntent, resolveDemandKeywords } from './demandKeywords';
 
 interface SeoIntelligenceWorkspaceProps {
   report: ExecutiveReport;
   scorecard?: any;
   onOpenConnectors?: (tabId?: string) => void;
   onNavigateTab?: (tabId: string) => void;
-}
-
-interface KeywordRecord {
-  keyword: string;
-  volume: string;
-  difficulty: string;
-  intent: 'Informational' | 'Commercial' | 'Transactional' | 'Navigational' | 'Local';
-  cpc: string;
-  currentRank: string;
-  rankingUrl: string;
-  source: string;
-}
-
-function classifyIntent(text: string, url: string): KeywordRecord['intent'] {
-  const blob = `${text} ${url}`.toLowerCase();
-  if (/(pricing|buy|shop|checkout|cart|product|order|subscribe)/.test(blob)) return 'Transactional';
-  if (/(compare|vs|best|review|alternative|solution|service|enterprise)/.test(blob)) return 'Commercial';
-  if (/(how|what|why|guide|blog|docs|faq|tutorial|learn)/.test(blob)) return 'Informational';
-  if (/(contact|location|store|near me|address)/.test(blob)) return 'Local';
-  return 'Navigational';
 }
 
 export function SeoIntelligenceWorkspace({
@@ -49,65 +30,10 @@ export function SeoIntelligenceWorkspace({
     [report]
   );
 
-  // Extract real connected GSC / keyword provider queries ONLY — never fabricate volumes/KD/CPC/ranks
-  const { keywords, hasConnectedDemandProvider } = useMemo(() => {
-    const gsc = (report as any).google_performance?.search_console;
-    const gscRows: any[] = Array.isArray(gsc?.top_queries) ? gsc.top_queries : [];
-    const demandRows: any[] = Array.isArray((report as any).search_demand?.keywords)
-      ? (report as any).search_demand.keywords
-      : [];
-
-    if (demandRows.length > 0) {
-      return {
-        hasConnectedDemandProvider: true,
-        keywords: demandRows.map((row: any): KeywordRecord => ({
-          keyword: String(row.keyword || row.query || ''),
-          volume: row.search_volume != null ? Number(row.search_volume).toLocaleString() : 'Unmeasured',
-          difficulty: row.difficulty != null ? `${row.difficulty}/100` : 'Unmeasured',
-          intent: classifyIntent(String(row.keyword || ''), String(row.url || '')),
-          cpc: row.cpc != null ? `$${Number(row.cpc).toFixed(2)}` : 'Unmeasured',
-          currentRank: row.position != null ? `Pos ${Number(row.position).toFixed(1)}` : 'Unmeasured',
-          rankingUrl: String(row.url || report.website_url || ''),
-          source: String(row.provider || 'Keyword Provider'),
-        })),
-      };
-    }
-
-    if (gscRows.length > 0) {
-      return {
-        hasConnectedDemandProvider: true,
-        keywords: gscRows.map((row: any): KeywordRecord => ({
-          keyword: String(row.query || row.keys?.[0] || ''),
-          volume: row.impressions != null ? `${Number(row.impressions).toLocaleString()} impr.` : 'Unmeasured',
-          difficulty: 'Unconnected',
-          intent: classifyIntent(String(row.query || ''), String(row.page || '')),
-          cpc: 'Unconnected',
-          currentRank: row.position != null ? `Avg ${Number(row.position).toFixed(1)}` : 'Unmeasured',
-          rankingUrl: String(row.page || report.website_url || ''),
-          source: 'Google Search Console',
-        })),
-      };
-    }
-
-    // Unconnected fallback: derive strictly from actual crawled page titles & H1s, disclosing Unconnected metrics honestly
-    const extracted: KeywordRecord[] = [];
-    for (const p of pages) {
-      const h1 = Array.isArray(p.h1) ? p.h1[0] : p.h1;
-      const topic = String(h1 || p.title || '').trim();
-      if (!topic) continue;
-      extracted.push({
-        keyword: topic,
-        volume: 'Unconnected',
-        difficulty: 'Unconnected',
-        intent: classifyIntent(topic, String(p.url || '')),
-        cpc: 'Unconnected',
-        currentRank: 'Unconnected',
-        rankingUrl: String(p.url || ''),
-        source: 'Crawled DOM Topic',
-      });
-    }
-    return { hasConnectedDemandProvider: false, keywords: extracted };
-  }, [report, pages]);
+  const { keywords, hasConnectedDemandProvider, measuredEmpty } = useMemo(
+    () => resolveDemandKeywords(report, pages),
+    [report, pages]
+  );
 
   const [selectedKeywordForBrief, setSelectedKeywordForBrief] = useState<string>(
     () => keywords[0]?.keyword || report.domain || 'target topic'
@@ -161,7 +87,7 @@ Target URL: ${targetUrl}
 
 ## 1. Search Intent & Grounding Disclosure
 - Classified Search Intent: ${intent}
-- Search Volume & Difficulty: ${hasConnectedDemandProvider ? 'Sourced from connected provider' : 'Not measured (connect GSC or Keyword/SERP provider for verified search demand)'}
+- Search Volume & Difficulty: ${hasConnectedDemandProvider ? 'Sourced from the connected provider. Metrics that provider did not return stay unmeasured.' : 'Not measured (connect GSC or Keyword/SERP provider for verified search demand)'}
 
 ## 2. Recommended Metadata
 - Proposed Title: "${selectedKeywordForBrief} | ${report.domain}"
@@ -252,6 +178,12 @@ ${extractedH2s.length > 0 ? extractedH2s.map((h) => `  - H2 (Observed): ${h}`).j
         </div>
       )}
 
+      {hasConnectedDemandProvider && measuredEmpty && (
+        <div className="p-3.5 rounded-xl border border-line bg-paper-subtle text-xs text-ink-700">
+          <strong>Search demand is connected</strong> and this run stored no query rows. Search volume, keyword difficulty, CPC, and rank stay unmeasured.
+        </div>
+      )}
+
       {activeTab === 'keywords' && (
         <div className="rounded-xl border border-line bg-paper overflow-x-auto shadow-xs">
           <table className="w-full text-left text-xs border-collapse">
@@ -272,7 +204,9 @@ ${extractedH2s.length > 0 ? extractedH2s.map((h) => `  - H2 (Observed): ${h}`).j
               {keywords.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-ink-500">
-                    No keywords or crawled page topics available yet.
+                    {measuredEmpty
+                      ? 'The connected provider returned no query rows. No volume, difficulty, CPC, or rank was estimated.'
+                      : 'No keywords or crawled page topics available yet.'}
                   </td>
                 </tr>
               ) : (

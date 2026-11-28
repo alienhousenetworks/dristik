@@ -2082,7 +2082,14 @@ def _build_chapter_empirical_table(
             "rows": rows,
         }
 
-    # 2. Content Quality, Headings & Topical Clusters
+    # 2. Measured keyword demand. Crawl headings stay the fallback when no provider is connected.
+    if ch_id == "sec-keyword-intent":
+        from app.seo.search_demand import keyword_demand_table
+        demand_table = keyword_demand_table(report)
+        if demand_table is not None:
+            return demand_table
+
+    # 2b. Content Quality, Headings & Topical Clusters
     if ch_id in ("sec-content-quality", "sec-topical-authority", "sec-keyword-intent", "sec-seo-strategy"):
         rows = []
         for p in pages:
@@ -2271,10 +2278,13 @@ def _build_chapter_empirical_table(
         perf = _get_val(report, "google_performance") or {}
         gsc = _get_val(perf, "search_console") or {}
         ga4 = _get_val(perf, "analytics") or {}
-        gsc_conn = str(_get_val(gsc, "state") or "").upper() in ("MEASURED", "CONNECTED", "AVAILABLE")
+        gsc_conn = str(_get_val(gsc, "state") or "").upper() in ("MEASURED", "NO_DATA", "CONNECTED", "AVAILABLE")
         ga4_conn = str(_get_val(ga4, "state") or "").upper() in ("MEASURED", "CONNECTED", "AVAILABLE")
         has_auth_conn, auth_detail = _has_connected_external_authority(report)
         has_comp = bool(_get_val(report, "competitor_bakeoff") or _get_val(report, "competitor_seo_parity"))
+        from app.seo.search_demand import demand_from_report
+        demand = demand_from_report(report)
+        keyword_provider_connected = "dataforseo" in (demand.get("sources") or [])
         return {
             "title": "External Telemetry & Connector Verification Status",
             "note": "Dristik enforces strict evidence governance: unconnected third-party sources are marked UNAVAILABLE and never simulated.",
@@ -2303,6 +2313,12 @@ def _build_chapter_empirical_table(
                     "CONNECTED (Peer URLs Evaluated)" if has_comp else "UNAVAILABLE (No Peer URLs Crawled)",
                     "Head-to-head SERP & schema parity",
                     "Evaluated against peer set" if has_comp else "No synthetic competitors generated",
+                ],
+                [
+                    "Keyword volume provider (DataForSEO)",
+                    "CONNECTED (Measured)" if keyword_provider_connected else "UNAVAILABLE (Not Connected)",
+                    "Search volume, CPC, and difficulty only when the endpoint returns them",
+                    "Shown on measured query rows" if keyword_provider_connected else "Volume, difficulty, and CPC stay unmeasured",
                 ],
             ],
         }

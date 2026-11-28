@@ -535,10 +535,34 @@ def _gsc_line(book: _Book, subject: str) -> Tuple[str, str]:
         )
     clicks = book.search.get("clicks")
     impressions = book.search.get("impressions")
+    queries = book.search.get("queries") or []
+    query_count = len(queries) if isinstance(queries, list) else 0
+    query_note = (
+        f" {query_count} Search Console query row(s) are stored."
+        if query_count
+        else " No Search Console query rows were stored."
+    )
+    demand = _get(book.report, "search_demand") or {}
+    volume_note = ""
+    difficulty_note = " This is not a keyword-difficulty study and it is not a rank forecast."
+    if isinstance(demand, dict) and str(demand.get("status") or "") in {"MEASURED", "NO_DATA"}:
+        keywords = [row for row in (demand.get("keywords") or []) if isinstance(row, dict)]
+        volumes = [row for row in keywords if row.get("search_volume") is not None]
+        difficulties = [
+            row for row in keywords
+            if row.get("difficulty") is not None or row.get("keyword_difficulty") is not None
+        ]
+        if volumes:
+            volume_note = f" {len(volumes)} row(s) include a provider search volume."
+        elif keywords:
+            volume_note = " Search volume was not returned for these rows."
+        if difficulties:
+            difficulty_note = (
+                f" Keyword difficulty is stored on {len(difficulties)} row(s). This is not a rank forecast."
+            )
     return (
         "MEASURED",
-        f"{subject} Search Console is connected. Clicks={clicks}. Impressions={impressions}. "
-        "This is not a keyword-difficulty study and it is not a rank forecast.",
+        f"{subject} Search Console is connected. Clicks={clicks}. Impressions={impressions}.{query_note}{volume_note}{difficulty_note}",
     )
 
 

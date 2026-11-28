@@ -2534,7 +2534,28 @@ class SeoPrintReportRenderer:
             </tr>
             """)
 
+        from app.seo.search_demand import keyword_demand_table
+        demand_table = keyword_demand_table(report)
+        demand_html = ""
+        if demand_table:
+            head = "".join(f"<th>{html.escape(str(col))}</th>" for col in demand_table["columns"])
+            body = "".join(
+                "<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in row) + "</tr>"
+                for row in demand_table["rows"]
+            )
+            demand_html = f"""
+            <div class="status-summary-card">
+                <h4>{html.escape(str(demand_table["title"]))}</h4>
+                <p>{html.escape(str(demand_table["note"]))}</p>
+                <table class="data-table">
+                    <tr>{head}</tr>
+                    {body}
+                </table>
+            </div>
+            """
+
         return f"""
+        {demand_html}
         <div class="status-summary-card">
             <h4>Buyer Journey Intent Mapping</h4>
             <table class="data-table">

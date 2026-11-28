@@ -3402,6 +3402,7 @@ class ExecutiveReport(BaseModel):
     wcag_audit: Optional[WcagAuditSummary] = None
     external_authority: Optional[Dict[str, Any]] = None
     google_performance: Optional[Dict[str, Any]] = None
+    search_demand: Optional[Dict[str, Any]] = None
     causal_diagnostic_chains: List[CausalDiagnosticChain] = Field(default_factory=list)
     scoring_explanation: Optional[str] = None
     observatory_records: List[Dict[str, Any]] = Field(default_factory=list)

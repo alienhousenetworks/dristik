@@ -3141,6 +3141,18 @@ class AnalysisOrchestrator:
             except Exception as aeo_intel_err:
                 logger.warning("AEO intelligence suite failed for %s: %s", analysis_id, type(aeo_intel_err).__name__)
 
+            search_demand_payload = None
+            try:
+                from app.seo.search_demand import seal_search_demand
+                search_demand_payload = seal_search_demand(
+                    blackboard,
+                    google_performance,
+                    tier_locked=not bool(getattr(tier_features, "enable_ga4_gsc", False)),
+                )
+            except Exception:
+                logger.info("search demand seal skipped")
+                search_demand_payload = None
+
             report = ExecutiveReport(
                 chapter_narratives=chapter_narratives_map,
                 report_id=report_uuid,
@@ -3243,6 +3255,7 @@ class AnalysisOrchestrator:
                 wcag_audit=wcag_audit_rep,
                 external_authority=external_authority_payload,
                 google_performance=google_performance,
+                search_demand=search_demand_payload,
                 causal_diagnostic_chains=causal_diagnostic_chains,
                 observatory_records=(ai_visibility_scorecard.observatory_records if ai_visibility_scorecard else []),
                 competitive_evidence_graph=comp_graph_res.model_dump(),

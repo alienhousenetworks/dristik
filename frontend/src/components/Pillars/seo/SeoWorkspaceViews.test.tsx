@@ -175,10 +175,83 @@ describe('SeoIntelligenceWorkspace', () => {
 
     expect(screen.getByText('SEO Intelligence & Content Workspace')).toBeDefined();
     expect(screen.getByText('Keyword Query')).toBeDefined();
+    expect(screen.getByText(/Demand Provider Unconnected/)).toBeDefined();
 
     // Switch to brief
     const briefTab = screen.getByText('Content Briefs');
     fireEvent.click(briefTab);
     expect(screen.getByText(/Content Optimization & Editorial Brief/i)).toBeDefined();
+  });
+
+  it('shows stored Search Console queries and leaves unmeasured metrics blank', () => {
+    cleanup();
+    render(
+      <SeoIntelligenceWorkspace
+        report={{
+          ...mockReport,
+          google_performance: {
+            search_console: {
+              state: 'MEASURED',
+              queries: [{ query: 'widget repair', page: '/repair', clicks: 4, impressions: 20, position: 6 }],
+            },
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText('widget repair')).toBeDefined();
+    expect(screen.getByText('20 impr.')).toBeDefined();
+    expect(screen.getByText('Pos 6.0')).toBeDefined();
+    expect(screen.getByText('Google Search Console')).toBeDefined();
+    expect(screen.getAllByText('Unmeasured').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Demand Provider Unconnected/)).toBeNull();
+    expect(screen.queryByText('Connect GSC / Keyword Provider')).toBeNull();
+  });
+
+  it('shows keyword provider volume without asking to connect again', () => {
+    cleanup();
+    render(
+      <SeoIntelligenceWorkspace
+        report={{
+          ...mockReport,
+          search_demand: {
+            status: 'MEASURED',
+            sources: ['dataforseo'],
+            keywords: [{
+              keyword: 'sonic toothbrush',
+              search_volume: 2400,
+              difficulty: 33,
+              cpc: 1.25,
+              position: 4.2,
+              url: '/products/toothbrush',
+              source: 'dataforseo',
+            }],
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText('sonic toothbrush')).toBeDefined();
+    expect(screen.getByText((text) => text.replace(/,/g, '') === '2400')).toBeDefined();
+    expect(screen.getByText('33/100')).toBeDefined();
+    expect(screen.getByText('$1.25')).toBeDefined();
+    expect(screen.getByText('DataForSEO')).toBeDefined();
+    expect(screen.queryByText(/Demand Provider Unconnected/)).toBeNull();
+  });
+
+  it('keeps a connected provider with no rows out of the unconnected banner', () => {
+    cleanup();
+    render(
+      <SeoIntelligenceWorkspace
+        report={{
+          ...mockReport,
+          google_performance: { search_console: { state: 'NO_DATA', queries: [] } },
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Search demand is connected/)).toBeDefined();
+    expect(screen.queryByText(/Demand Provider Unconnected/)).toBeNull();
+    expect(screen.queryByText('Welcome to Example')).toBeNull();
   });
 });

@@ -62,6 +62,7 @@ LEGACY_REPORT_SECTION_KEYS = (
     "serp_appearance",
     "external_authority",
     "google_performance",
+    "search_demand",
     "competitor_seo_parity",
     "competitor_bakeoff",
     "geo_readiness",

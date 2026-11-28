@@ -1433,6 +1433,31 @@ export interface ExecutiveReport {
     search_console?: GoogleChannelPayload;
     analytics?: GoogleChannelPayload;
   } | null;
+  search_demand?: {
+    status?: 'MEASURED' | 'NO_DATA' | 'NOT_CONNECTED' | 'LOCKED_BY_TIER' | string;
+    sources?: string[];
+    note?: string;
+    queries?: GoogleChannelPayload['queries'];
+    keywords?: Array<{
+      keyword?: string;
+      query?: string;
+      url?: string;
+      page?: string;
+      search_volume?: number | null;
+      difficulty?: number | null;
+      keyword_difficulty?: number | null;
+      cpc?: number | null;
+      cpc_usd?: number | null;
+      position?: number | null;
+      impressions?: number | null;
+      clicks?: number | null;
+      ctr?: number | null;
+      provider?: string;
+      source?: string;
+    }>;
+    keyword_metrics?: Array<Record<string, unknown>>;
+    serp_rows?: Array<Record<string, unknown>>;
+  } | null;
   geo_readiness?: {
     visibility_status: string;
     visibility_message: string;

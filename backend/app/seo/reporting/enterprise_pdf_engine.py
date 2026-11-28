@@ -379,7 +379,59 @@ class EnterprisePdfEngine:
         crawled = cov["urls_crawled"]
         discovered = cov["urls_discovered"]
 
-        if req_conn and not conn_connected:
+        demand_for_chapter = None
+        if ch.number == 50:
+            from app.seo.search_demand import demand_from_report
+            legacy = ctx.get("legacy") or {}
+            demand_for_chapter = demand_from_report({
+                "search_demand": legacy.get("search_demand"),
+                "google_performance": legacy.get("google_performance"),
+            })
+
+        demand_status = str((demand_for_chapter or {}).get("status") or "")
+        demand_connected = ch.number == 50 and demand_status in {"MEASURED", "NO_DATA"}
+        if demand_connected:
+            demand_rows = [
+                row for row in ((demand_for_chapter or {}).get("keywords") or [])
+                if isinstance(row, dict) and (row.get("keyword") or row.get("query"))
+            ]
+            sources = ", ".join(
+                str(name) for name in ((demand_for_chapter or {}).get("sources") or []) if name
+            ) or "connected provider"
+            if demand_rows:
+                preview = ", ".join(str(row.get("keyword") or row.get("query")) for row in demand_rows[:8])
+                observed = (
+                    f"{len(demand_rows)} measured query row(s) from {sources}: {preview}. "
+                    "Search volume, keyword difficulty, and CPC are shown only when that provider returned them."
+                )
+                tested = f"Read {len(demand_rows)} measured keyword row(s) already stored for {ctx['domain']} from {sources}."
+                health_status = "MEASURED"
+            else:
+                observed = (
+                    f"{sources} is connected and returned no query rows for {ctx['domain']}. "
+                    "No search volume, keyword difficulty, CPC, or rank was estimated."
+                )
+                tested = f"Checked {sources}. The provider returned no query rows, so none were invented."
+                health_status = "NO_DATA"
+            health = {
+                "status": health_status,
+                "score": None,
+                "coverage_pct": 100.0 if demand_rows else 0.0,
+                "confidence": "Provider measured" if demand_rows else "Connected, no rows",
+                "connector_status": sources,
+            }
+            root_cause = "Measured provider rows are attached. Metrics that provider did not return stay unmeasured."
+            implications = (
+                "Query-level advice can cite these rows. Missing volume, difficulty, or CPC is an unmeasured field, not a zero."
+            )
+            rec_impl = "Use the stored query rows. Do not fill search volume, difficulty, CPC, or rank when the provider left them blank."
+            owner_effort = "Owner: SEO Lead · Effort: Review the measured query rows"
+            validation = "Confirm each printed query matches a Search Console or keyword-provider row on the sealed report."
+            limitations = (
+                "Search Console does not supply search volume, keyword difficulty, or CPC. "
+                "Those cells stay unmeasured unless the keyword provider returned them."
+            )
+        elif req_conn and not conn_connected:
             health = {
                 "status": "DATA_UNAVAILABLE",
                 "score": None,
@@ -582,6 +634,27 @@ class EnterprisePdfEngine:
         </div>
         """
 
+    def _demand_rows_html(self, legacy: Any) -> str:
+        from app.seo.search_demand import keyword_demand_table
+
+        payload = legacy if isinstance(legacy, dict) else {}
+        table = keyword_demand_table({
+            "search_demand": payload.get("search_demand"),
+            "google_performance": payload.get("google_performance"),
+        })
+        if not table:
+            return ""
+        head = "".join(f"<th>{_esc(col)}</th>" for col in table["columns"])
+        body = "".join(
+            "<tr>" + "".join(f"<td>{_esc(cell)}</td>" for cell in row) + "</tr>"
+            for row in table["rows"]
+        )
+        return (
+            f"<h4>{_esc(table['title'])}</h4>"
+            f"<p>{_esc(table['note'])}</p>"
+            f'<table class="data-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+        )
+
     def _render_chapter_telemetry_html(self, ch: ChapterDefinition, ctx: Dict[str, Any]) -> str:
         """
         Renders rich legacy ExecutiveReport sections, SVG charts, internal link graph metrics,
@@ -772,6 +845,15 @@ class EnterprisePdfEngine:
             sub_key = "search_console" if ch.number == 48 else "analytics"
             if isinstance(gp, dict) and gp.get(sub_key):
                 blocks.append(_kv_table(f"Google {sub_key.replace('_', ' ').title()} Telemetry", gp[sub_key]))
+            if ch.number == 48:
+                demand_html = self._demand_rows_html(leg)
+                if demand_html:
+                    blocks.append(demand_html)
+
+        elif ch.number == 50:
+            demand_html = self._demand_rows_html(leg)
+            if demand_html:
+                blocks.append(demand_html)
 
         elif ch.number == 51:
             serp = leg.get("serp_appearance")

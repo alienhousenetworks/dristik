@@ -102,11 +102,138 @@ def extract_crawl_topic_seeds(
     }
 
 
+def _optional_number(value: Any) -> Any:
+    if value is None or isinstance(value, bool) or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return value
+    try:
+        number = float(str(value).strip().replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+    if number.is_integer():
+        return int(number)
+    return number
+
+
+def _keyword_text(row: Dict[str, Any]) -> str:
+    return str(row.get("keyword") or row.get("query") or "").strip()
+
+
+def merge_measured_keywords(
+    queries: Optional[List[Dict[str, Any]]] = None,
+    serp_rows: Optional[List[Dict[str, Any]]] = None,
+    keyword_metrics: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """One row per query. Fields a provider did not measure stay None."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+
+    def slot(text: str) -> Optional[Dict[str, Any]]:
+        key = re.sub(r"\s+", " ", (text or "").strip().lower())
+        if not key:
+            return None
+        if key not in merged:
+            merged[key] = {
+                "keyword": text.strip(),
+                "query": text.strip(),
+                "url": "",
+                "page": "",
+                "impressions": None,
+                "clicks": None,
+                "ctr": None,
+                "position": None,
+                "search_volume": None,
+                "difficulty": None,
+                "keyword_difficulty": None,
+                "cpc": None,
+                "cpc_usd": None,
+                "provider": None,
+                "source": None,
+                "sources": [],
+            }
+            order.append(key)
+        return merged[key]
+
+    def add_source(item: Dict[str, Any], name: str) -> None:
+        label = str(name or "").strip()
+        if label and label not in item["sources"]:
+            item["sources"].append(label)
+
+    def fill_page(item: Dict[str, Any], row: Dict[str, Any]) -> None:
+        page = str(row.get("page") or row.get("url") or row.get("target_url") or "").strip()
+        if page and not item["url"]:
+            item["url"] = page
+            item["page"] = page
+
+    for row in queries or []:
+        if not isinstance(row, dict):
+            continue
+        item = slot(_keyword_text(row))
+        if item is None:
+            continue
+        fill_page(item, row)
+        for field in ("impressions", "clicks", "ctr", "position"):
+            number = _optional_number(row.get(field))
+            if number is not None and item[field] is None:
+                item[field] = number
+        add_source(item, row.get("source") or "google_search_console")
+
+    for row in keyword_metrics or []:
+        if not isinstance(row, dict):
+            continue
+        item = slot(_keyword_text(row))
+        if item is None:
+            continue
+        fill_page(item, row)
+        volume = _optional_number(row.get("search_volume"))
+        if volume is not None and item["search_volume"] is None:
+            item["search_volume"] = volume
+        difficulty = _optional_number(row.get("keyword_difficulty"))
+        if difficulty is None:
+            difficulty = _optional_number(row.get("difficulty"))
+        if difficulty is not None and item["difficulty"] is None:
+            item["difficulty"] = difficulty
+            item["keyword_difficulty"] = difficulty
+        cpc = _optional_number(row.get("cpc_usd"))
+        if cpc is None:
+            cpc = _optional_number(row.get("cpc"))
+        if cpc is not None and item["cpc"] is None:
+            item["cpc"] = cpc
+            item["cpc_usd"] = cpc
+        position = _optional_number(row.get("position"))
+        if position is not None and item["position"] is None:
+            item["position"] = position
+        add_source(item, row.get("source") or row.get("provider") or "dataforseo")
+
+    for row in serp_rows or []:
+        if not isinstance(row, dict):
+            continue
+        item = slot(_keyword_text(row))
+        if item is None:
+            continue
+        fill_page(item, row)
+        position = _optional_number(row.get("position") if row.get("position") is not None else row.get("current_position"))
+        if position is not None:
+            item["position"] = position
+        add_source(item, row.get("source") or "serp_tracker")
+
+    rows: List[Dict[str, Any]] = []
+    for key in order[:40]:
+        item = merged[key]
+        names = item.pop("sources")
+        item["provider"] = names[0] if names else None
+        item["source"] = " + ".join(names) if names else None
+        rows.append(item)
+    return rows
+
+
 def build_search_demand(
     search_console: Optional[Dict[str, Any]] = None,
     serp_rows: Optional[List[Dict[str, Any]]] = None,
     dataforseo_keywords: Optional[List[Dict[str, Any]]] = None,
     crawl_topics: Optional[Dict[str, Any]] = None,
+    connected_without_rows: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Assemble the blackboard payload from already-mapped provider rows and on-page topic clusters."""
     channel = search_console or {}
@@ -147,15 +274,30 @@ def build_search_demand(
         sources.append("serp_tracker")
     if measured_keywords:
         sources.append("dataforseo")
+    for name in connected_without_rows or []:
+        label = str(name or "").strip()
+        if label and label not in sources:
+            sources.append(label)
+    if str(channel.get("state") or "") == "NO_DATA" and "google_search_console" not in sources:
+        sources.append("google_search_console")
 
-    status = "MEASURED" if sources else "NOT_CONNECTED"
-    if status == "MEASURED":
+    has_rows = bool(queries or measured_serp or measured_keywords)
+    if has_rows:
+        status = "MEASURED"
         note = (
             "Query and rank rows from "
             + " and ".join(sources)
-            + " are attached. Query-level advice may cite only these rows."
+            + " are attached. Query-level advice may cite only these rows. "
+            "Search volume, keyword difficulty, and CPC stay unmeasured when that source did not return them."
+        )
+    elif sources:
+        status = "NO_DATA"
+        note = (
+            "A search provider is connected and returned no query rows for this audit. "
+            "Search volume, keyword difficulty, CPC, and rank were not estimated."
         )
     else:
+        status = "NOT_CONNECTED"
         note = (
             "Search Console and DataForSEO keyword volume providers are NOT_CONNECTED for this audit; "
             "query-level search volume advice is skipped. "
@@ -163,12 +305,14 @@ def build_search_demand(
         )
 
     topics_payload = crawl_topics or {"seed_keywords": [], "on_page_topic_clusters": []}
+    keywords = merge_measured_keywords(queries, measured_serp, measured_keywords)
     return {
         "status": status,
         "sources": sources,
         "queries": queries,
         "serp_rows": measured_serp,
         "keyword_metrics": measured_keywords,
+        "keywords": keywords,
         "seed_keywords": topics_payload.get("seed_keywords", []),
         "on_page_topic_clusters": topics_payload.get("on_page_topic_clusters", []),
         "note": note,
@@ -192,6 +336,7 @@ def load_search_demand(
 
     serp_rows: List[Dict[str, Any]] = []
     dataforseo_rows: List[Dict[str, Any]] = []
+    connected_without_rows: List[str] = []
     host = _domain(domain)
     if host:
         try:
@@ -212,6 +357,8 @@ def load_search_demand(
                         k.model_dump() if hasattr(k, "model_dump") else dict(k)
                         for k in dfs_res.keywords
                     ]
+                if not dataforseo_rows:
+                    connected_without_rows.append("dataforseo")
         except Exception as exc:
             logger.info("DataForSEO keyword fetch skipped: %s", exc)
             dataforseo_rows = []
@@ -221,6 +368,7 @@ def load_search_demand(
         serp_rows=serp_rows,
         dataforseo_keywords=dataforseo_rows,
         crawl_topics=crawl_topics,
+        connected_without_rows=connected_without_rows,
     )
 
 
@@ -233,3 +381,176 @@ def attach_search_demand(blackboard: Any, domain: str) -> Dict[str, Any]:
     if isinstance(state, dict):
         state["search_demand"] = demand
     return demand
+
+
+def _report_value(report: Any, key: str) -> Any:
+    if isinstance(report, dict):
+        return report.get(key)
+    return getattr(report, key, None)
+
+
+def demand_from_report(report: Any) -> Dict[str, Any]:
+    """Read sealed search demand, or rebuild it from rows already stored on the report.
+
+    This does not call Search Console or DataForSEO. A finished audit keeps the
+    measurements it already saved.
+    """
+    sealed = _report_value(report, "search_demand")
+    sealed = sealed if isinstance(sealed, dict) else {}
+    if "keywords" in sealed and sealed.get("status") in {"MEASURED", "NO_DATA", "NOT_CONNECTED", "LOCKED_BY_TIER"}:
+        return sealed
+
+    performance = _report_value(report, "google_performance")
+    performance = performance if isinstance(performance, dict) else {}
+    channel = performance.get("search_console") if isinstance(performance.get("search_console"), dict) else {}
+    if str(channel.get("state") or "") != "MEASURED" and sealed.get("queries"):
+        channel = {"state": "MEASURED", "queries": list(sealed.get("queries") or [])}
+    return build_search_demand(
+        search_console=channel,
+        serp_rows=list(sealed.get("serp_rows") or []),
+        dataforseo_keywords=list(sealed.get("keyword_metrics") or []),
+        crawl_topics={
+            "seed_keywords": list(sealed.get("seed_keywords") or []),
+            "on_page_topic_clusters": list(sealed.get("on_page_topic_clusters") or []),
+        },
+    )
+
+
+def seal_search_demand(
+    blackboard: Any,
+    google_performance: Optional[Dict[str, Any]] = None,
+    *,
+    tier_locked: bool = False,
+) -> Dict[str, Any]:
+    """Fold the late Search Console channel into the blackboard demand and return the report field."""
+    if tier_locked:
+        demand = {
+            "status": "LOCKED_BY_TIER",
+            "sources": [],
+            "queries": [],
+            "serp_rows": [],
+            "keyword_metrics": [],
+            "keywords": [],
+            "seed_keywords": [],
+            "on_page_topic_clusters": [],
+            "note": (
+                "GA4/GSC connector enrichment is locked by this audit tier. "
+                "No search volume, difficulty, CPC, or rank was estimated."
+            ),
+        }
+    else:
+        prior: Dict[str, Any] = {}
+        state = getattr(blackboard, "blackboard_state", None) if blackboard is not None else None
+        if isinstance(state, dict) and isinstance(state.get("search_demand"), dict):
+            prior = state["search_demand"]
+        performance = google_performance if isinstance(google_performance, dict) else {}
+        channel = performance.get("search_console") if isinstance(performance.get("search_console"), dict) else {}
+        if str(channel.get("state") or "") != "MEASURED" and prior.get("queries"):
+            channel = {"state": "MEASURED", "queries": list(prior.get("queries") or [])}
+        demand = build_search_demand(
+            search_console=channel,
+            serp_rows=list(prior.get("serp_rows") or []),
+            dataforseo_keywords=list(prior.get("keyword_metrics") or []),
+            crawl_topics={
+                "seed_keywords": list(prior.get("seed_keywords") or []),
+                "on_page_topic_clusters": list(prior.get("on_page_topic_clusters") or []),
+            },
+        )
+    state = getattr(blackboard, "blackboard_state", None) if blackboard is not None else None
+    if isinstance(state, dict):
+        state["search_demand"] = demand
+    return demand
+
+
+DEMAND_TABLE_COLUMNS = [
+    "Keyword",
+    "Search Volume",
+    "Difficulty",
+    "CPC",
+    "Position",
+    "Impressions",
+    "Clicks",
+    "Source",
+]
+
+
+def _fmt_count(value: Any) -> str:
+    number = _optional_number(value)
+    if number is None:
+        return "Unmeasured"
+    if isinstance(number, float) and not float(number).is_integer():
+        return f"{float(number):,.1f}"
+    return f"{int(number):,}"
+
+
+def _fmt_money(value: Any) -> str:
+    number = _optional_number(value)
+    if number is None:
+        return "Unmeasured"
+    return f"${float(number):,.2f}"
+
+
+def _fmt_position(value: Any) -> str:
+    number = _optional_number(value)
+    if number is None:
+        return "Unmeasured"
+    return f"{float(number):.1f}"
+
+
+def _fmt_difficulty(value: Any) -> str:
+    number = _optional_number(value)
+    if number is None:
+        return "Unmeasured"
+    return f"{int(round(float(number)))}/100"
+
+
+def keyword_demand_table(report: Any) -> Optional[Dict[str, Any]]:
+    """PDF table for a connected provider. None when nothing was connected."""
+    demand = demand_from_report(report)
+    status = str(demand.get("status") or "")
+    if status not in {"MEASURED", "NO_DATA"}:
+        return None
+    sources = ", ".join(str(name) for name in (demand.get("sources") or []) if name) or "connected provider"
+    keywords = [row for row in (demand.get("keywords") or []) if isinstance(row, dict) and _keyword_text(row)]
+    if not keywords:
+        return {
+            "title": "Measured Search Demand",
+            "note": (
+                f"{sources} is connected and returned no query rows. "
+                "Search volume, keyword difficulty, CPC, and rank were not estimated."
+            ),
+            "columns": list(DEMAND_TABLE_COLUMNS),
+            "rows": [[
+                "No query rows",
+                "Unmeasured",
+                "Unmeasured",
+                "Unmeasured",
+                "Unmeasured",
+                "Unmeasured",
+                "Unmeasured",
+                sources,
+            ]],
+        }
+    rows = []
+    for row in keywords:
+        difficulty = row.get("difficulty") if row.get("difficulty") is not None else row.get("keyword_difficulty")
+        cpc = row.get("cpc") if row.get("cpc") is not None else row.get("cpc_usd")
+        rows.append([
+            _keyword_text(row),
+            _fmt_count(row.get("search_volume")),
+            _fmt_difficulty(difficulty),
+            _fmt_money(cpc),
+            _fmt_position(row.get("position")),
+            _fmt_count(row.get("impressions")),
+            _fmt_count(row.get("clicks")),
+            str(row.get("source") or row.get("provider") or sources),
+        ])
+    return {
+        "title": "Measured Search Demand",
+        "note": (
+            f"Rows from {sources}. Search volume, difficulty, and CPC stay Unmeasured when that provider did not return them. "
+            "Impressions and clicks are Search Console measurements when that row includes them."
+        ),
+        "columns": list(DEMAND_TABLE_COLUMNS),
+        "rows": rows,
+    }
