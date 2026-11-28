@@ -51,6 +51,7 @@ from app.routers.geo_router import router as geo_enterprise_router
 from app.routers.seo_connectors_router import router as seo_connectors_router
 from app.routers.seo_unified_api_router import router as seo_unified_api_router
 from app.api.routes.intelligence.enterprise_platform import router as enterprise_platform_router
+from app.analytics.ingestion_router import router as analytics_ingestion_router
 
 # Mounted at both /api/v1 and /api.
 # The in-memory SCIM and SAML configure routes stay unmounted until they
@@ -100,6 +101,7 @@ _PREFIXED_ROUTERS = (
     cro_enterprise_router,
     geo_enterprise_router,
     enterprise_platform_router,
+    analytics_ingestion_router,
 )
 
 

@@ -1,6 +1,6 @@
 """
 Dristik Adaptive Audit Book Generator (2026 Master Standard).
-Transforms audit evidence into publication-grade, professionally typeset, book-style reports.
+Transforms audit evidence into restrained, editorially typeset A4 audit books with a consistent evidence-led design system.
 
 Supports 8 core report families:
 1. COMPLETE — Complete Website Intelligence Audit
@@ -38,6 +38,214 @@ from app.reports.publishing_engine import (
     PdfValidationReport,
     _esc,
 )
+
+
+# ==============================================================================
+# DRISTIK EDITORIAL PUBLICATION SYSTEM
+# Replaces dashboard/card styling with a restrained, book-like report language.
+# This stylesheet is injected into the publication document so the
+# same design applies to browser HTML and the PDF publishing pipeline.
+# ==============================================================================
+_EDITORIAL_BOOK_CSS = r"""
+<style id="dristik-editorial-book-system">
+:root {
+  --book-paper: #fbfaf7;
+  --book-ink: #202923;
+  --book-muted: #66716a;
+  --book-rule: #d9ded8;
+  --book-accent: #345746;
+  --book-soft: #f1f3ef;
+  --book-white: #ffffff;
+}
+@page {
+  size: A4;
+  margin: 17mm 17mm 19mm 18mm;
+}
+html, body {
+  background: var(--book-paper) !important;
+  color: var(--book-ink) !important;
+  font-family: "Aptos", "Segoe UI", Arial, sans-serif !important;
+  font-size: 9.2pt !important;
+  line-height: 1.58 !important;
+  letter-spacing: 0 !important;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+body, body * {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+h1, h2, h3, h4, .serif, .chapter-title, .publication-title {
+  color: var(--book-ink) !important;
+  font-family: Georgia, "Times New Roman", serif !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.025em !important;
+  line-height: 1.16 !important;
+}
+h1 { font-size: 28pt !important; }
+h2 { font-size: 19pt !important; margin: 17pt 0 8pt !important; }
+h3 { font-size: 13pt !important; margin: 13pt 0 6pt !important; }
+h4 { font-size: 10pt !important; margin: 10pt 0 4pt !important; }
+p, li, td, th, blockquote {
+  font-family: "Aptos", "Segoe UI", Arial, sans-serif !important;
+  font-size: 9pt !important;
+  line-height: 1.58 !important;
+  color: #303a33 !important;
+}
+p { margin: 0 0 8pt !important; }
+strong, b { color: #202923 !important; font-weight: 650 !important; }
+a { color: var(--book-accent) !important; text-decoration: underline !important; }
+code, pre, .mono, .evidence-id {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace !important;
+  font-size: 7.4pt !important;
+  color: #47544b !important;
+}
+.card, .finding-card, .finding-reference, .callout, .business-callout,
+.narrative-card, .score-card, .metric-card, .ev-card, .chapter-card {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 8pt 0 !important;
+  margin: 0 0 9pt !important;
+  border-bottom: 1px solid var(--book-rule) !important;
+  break-inside: avoid;
+}
+.card::before, .card::after { display: none !important; }
+.card-kicker, .section-kicker, .chapter-kicker, .eyebrow, .running-brand {
+  color: var(--book-accent) !important;
+  font-family: "SFMono-Regular", Consolas, monospace !important;
+  font-size: 7pt !important;
+  font-weight: 600 !important;
+  letter-spacing: .09em !important;
+  text-transform: uppercase !important;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  margin: 0 0 5pt !important;
+}
+.card-title {
+  color: var(--book-ink) !important;
+  font-family: Georgia, "Times New Roman", serif !important;
+  font-size: 13pt !important;
+  font-weight: 500 !important;
+}
+.grid-2, .grid-3, .grid-4, [class*="grid-"] {
+  display: block !important;
+  margin: 8pt 0 !important;
+}
+.grid-2 > *, .grid-3 > *, .grid-4 > *, [class*="grid-"] > * {
+  display: block !important;
+  width: auto !important;
+  max-width: none !important;
+  margin: 0 0 8pt !important;
+}
+[style*="display: grid"], [style*="display:grid"] {
+  display: block !important;
+}
+[style*="background:"], [style*="background-color:"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+[style*="border-left:"], [style*="border-right:"],
+[style*="border-top:"], [style*="border-bottom:"] {
+  border-color: var(--book-rule) !important;
+}
+[style*="border-radius:"] { border-radius: 0 !important; }
+[style*="box-shadow:"] { box-shadow: none !important; }
+[style*="color:"] { color: var(--book-ink) !important; }
+table, .print-table, .data-table, .evidence-table {
+  width: 100% !important;
+  border-collapse: collapse !important;
+  border-spacing: 0 !important;
+  background: transparent !important;
+  margin: 8pt 0 13pt !important;
+  font-size: 8pt !important;
+}
+thead, thead tr, th {
+  background: #edf0eb !important;
+  color: #26362c !important;
+}
+th {
+  font-size: 7pt !important;
+  font-weight: 650 !important;
+  letter-spacing: .045em !important;
+  text-transform: uppercase !important;
+  text-align: left !important;
+}
+th, td {
+  padding: 5pt 6pt !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--book-rule) !important;
+  vertical-align: top !important;
+}
+tr { break-inside: avoid; }
+.badge, .ev-badge, [class*="badge"], [class*="pill"], [class*="chip"] {
+  background: transparent !important;
+  color: #435348 !important;
+  border: 1px solid #cbd4cc !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 1pt 4pt !important;
+  font-family: "SFMono-Regular", Consolas, monospace !important;
+  font-size: 6.8pt !important;
+  font-weight: 600 !important;
+}
+svg { max-width: 100% !important; }
+hr, .decorative-separator {
+  border: 0 !important;
+  border-top: 1px solid var(--book-rule) !important;
+  height: 0 !important;
+  background: transparent !important;
+  margin: 14pt 0 !important;
+}
+blockquote {
+  border-left: 2px solid var(--book-accent) !important;
+  padding: 2pt 0 2pt 10pt !important;
+  margin: 10pt 0 !important;
+  color: #46534a !important;
+}
+.running-header, .running-footer {
+  color: var(--book-muted) !important;
+  border-color: var(--book-rule) !important;
+  font-family: "SFMono-Regular", Consolas, monospace !important;
+  font-size: 6.5pt !important;
+  letter-spacing: .04em !important;
+}
+.chapter-start {
+  background: var(--book-paper) !important;
+  border-color: var(--book-rule) !important;
+}
+.cover, .cover-page, .publication-cover {
+  background: var(--book-paper) !important;
+  color: var(--book-ink) !important;
+}
+.cover h1, .cover .serif, .cover-title {
+  font-family: Georgia, "Times New Roman", serif !important;
+  font-size: 34pt !important;
+  font-weight: 500 !important;
+}
+.small, .text-muted, .muted, .chart-explanation-note {
+  color: var(--book-muted) !important;
+}
+.page-break, .chapter-start { break-before: page; }
+.keep-together, .finding-card, .finding-reference, figure, table { break-inside: avoid; }
+@media screen {
+  body { max-width: 210mm; margin: 24px auto !important; padding: 18mm !important; }
+}
+@media print {
+  html, body { background: #fff !important; }
+  .chapter-start { break-before: page !important; }
+  a { color: inherit !important; text-decoration: none !important; }
+}
+</style>
+"""
+
+
+def _apply_editorial_book_system(markup: str) -> str:
+    """Inject the shared editorial stylesheet once into publication HTML."""
+    if not markup or "dristik-editorial-book-system" in markup:
+        return markup
+    return _EDITORIAL_BOOK_CSS + "\n" + markup
 
 
 def detect_report_family(report: Any, requested_type: Optional[str] = None) -> str:
@@ -3376,7 +3584,8 @@ def render_adaptive_audit_book_html(
         subtitle_override=subtitle_override,
         classification=classification,
     )
-    return PublicationHtmlRenderer.render(doc, resolved_pages=page_numbers)
+    raw_html = PublicationHtmlRenderer.render(doc, resolved_pages=page_numbers)
+    return _apply_editorial_book_system(raw_html)
 
 
 async def render_adaptive_audit_book_pdf(
@@ -3397,4 +3606,10 @@ async def render_adaptive_audit_book_pdf(
         subtitle_override=subtitle_override,
         classification=classification,
     )
+    # Ensure editorial styling is also applied to PDF render pipeline if browser render is used
+    if render_fn is not None:
+        original_render_fn = render_fn
+        async def _styled_render_fn(html_content: str):
+            return await original_render_fn(_apply_editorial_book_system(html_content))
+        return await PdfPublishingPipeline.render_publication_pdf(doc, render_fn=_styled_render_fn)
     return await PdfPublishingPipeline.render_publication_pdf(doc, render_fn=render_fn)

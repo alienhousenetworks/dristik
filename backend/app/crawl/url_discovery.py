@@ -25,7 +25,11 @@ class DiscoveredUrl(BaseModel):
     canonical_target: Optional[str] = None
     is_faceted: bool = False
     is_pagination: bool = False
+    pagination_page_number: Optional[int] = None
     priority_tier: int = 2  # 0: Home, 1: Commercial/Product, 2: Content, 3: Utility
+    depth: int = 0
+    parent_url: Optional[str] = None
+    is_facet_trap: bool = False
 
 
 class UrlNormalizer:
@@ -109,11 +113,139 @@ class UrlNormalizer:
 
         return normalized_url, url_hash, is_faceted, is_pagination
 
+    @classmethod
+    def is_facet_trap(cls, url: str, max_facets: int = 3, max_pagination_depth: int = 25) -> Tuple[bool, str]:
+        """
+        Detects combinatorial facet traps and infinite pagination loops.
+        Returns: (is_trap, reason)
+        """
+        parsed = urllib.parse.urlsplit(url)
+        query_dict = urllib.parse.parse_qs(parsed.query, keep_blank_values=False)
+
+        # Count recognized facet keys
+        facet_keys = [k for k in query_dict.keys() if any(f in k.lower() for f in cls.FACETED_PARAM_PATTERNS)]
+        if len(facet_keys) > max_facets:
+            return True, f"Excessive facet filters ({len(facet_keys)} > {max_facets})"
+
+        # Check pagination page number
+        page_num = None
+        for p_param in cls.PAGINATION_PARAM_PATTERNS:
+            if p_param in query_dict:
+                try:
+                    page_num = int(query_dict[p_param][0])
+                    break
+                except (ValueError, IndexError):
+                    pass
+        if page_num is None:
+            m = re.search(r"/(?:page|p)/(\d+)", parsed.path, re.IGNORECASE)
+            if m:
+                try:
+                    page_num = int(m.group(1))
+                except ValueError:
+                    pass
+
+        if page_num is not None and page_num > max_pagination_depth:
+            return True, f"Pagination depth exceeds safe threshold ({page_num} > {max_pagination_depth})"
+
+        return False, ""
+
 
 class UrlDiscoveryEngine:
     """
     13-Adapter comprehensive discovery pipeline.
     """
+
+    @classmethod
+    def extract_pagination_links(
+        cls,
+        html_content: str,
+        current_page_url: str,
+        base_domain: str,
+        depth: int = 0
+    ) -> List[DiscoveredUrl]:
+        """Adapter: Dedicated pagination sequence discovery."""
+        discovered: List[DiscoveredUrl] = []
+        if not html_content:
+            return discovered
+
+        # 1. <link rel="next" href="..."> or <link rel="prev" href="...">
+        link_rel_matches = re.findall(
+            r'<link\s+[^>]*?rel=["\'](?:next|prev)["\'][^>]*?href=["\']([^"\']+)["\']',
+            html_content,
+            re.IGNORECASE,
+        )
+        # Also reversed attribute order: href then rel
+        link_rel_matches += re.findall(
+            r'<link\s+[^>]*?href=["\']([^"\']+)["\'][^>]*?rel=["\'](?:next|prev)["\']',
+            html_content,
+            re.IGNORECASE,
+        )
+
+        # 2. <a href="..." rel="next"> or <a rel="next" href="...">
+        a_rel_matches = re.findall(
+            r'<a\s+[^>]*?rel=["\'](?:next|prev)["\'][^>]*?href=["\']([^"\']+)["\']',
+            html_content,
+            re.IGNORECASE,
+        )
+        a_rel_matches += re.findall(
+            r'<a\s+[^>]*?href=["\']([^"\']+)["\'][^>]*?rel=["\'](?:next|prev)["\']',
+            html_content,
+            re.IGNORECASE,
+        )
+
+        # 3. Pagination number patterns in anchors: href="?page=2" or "/page/3"
+        pag_href_matches = re.findall(
+            r'<a\s+(?:[^>]*?\s+)?href=["\']([^"\']*(?:[?&](?:page|p|pg)=\d+|/(?:page|p)/\d+)[^"\']*)["\']',
+            html_content,
+            re.IGNORECASE,
+        )
+
+        candidate_hrefs = list(dict.fromkeys(link_rel_matches + a_rel_matches + pag_href_matches))
+        for href in candidate_hrefs:
+            href = href.strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                continue
+            abs_url = urllib.parse.urljoin(current_page_url, href)
+            norm_url, url_hash, is_fac, is_pag = UrlNormalizer.normalize(abs_url, base_domain)
+            if norm_url:
+                is_internal = cls._is_same_domain(norm_url, base_domain)
+                is_trap, _ = UrlNormalizer.is_facet_trap(norm_url)
+
+                # Determine pagination number
+                parsed = urllib.parse.urlsplit(norm_url)
+                q_dict = urllib.parse.parse_qs(parsed.query)
+                p_num = None
+                for p_key in UrlNormalizer.PAGINATION_PARAM_PATTERNS:
+                    if p_key in q_dict:
+                        try:
+                            p_num = int(q_dict[p_key][0])
+                            break
+                        except (ValueError, IndexError):
+                            pass
+                if p_num is None:
+                    m = re.search(r"/(?:page|p)/(\d+)", parsed.path, re.IGNORECASE)
+                    if m:
+                        try:
+                            p_num = int(m.group(1))
+                        except ValueError:
+                            pass
+
+                discovered.append(DiscoveredUrl(
+                    raw_url=abs_url,
+                    normalized_url=norm_url,
+                    url_hash=url_hash,
+                    discovery_source="PAGINATION",
+                    is_internal=is_internal,
+                    is_faceted=is_fac,
+                    is_pagination=True,
+                    pagination_page_number=p_num,
+                    priority_tier=cls._determine_priority_tier(norm_url),
+                    depth=depth + 1,
+                    parent_url=current_page_url,
+                    is_facet_trap=is_trap,
+                ))
+
+        return discovered
 
     @classmethod
     def parse_xml_sitemap(cls, xml_content: str, base_domain: str) -> List[DiscoveredUrl]:
@@ -193,7 +325,13 @@ class UrlDiscoveryEngine:
         return list(dict.fromkeys(sitemaps)), disallows
 
     @classmethod
-    def extract_internal_links(cls, html_content: str, current_page_url: str, base_domain: str) -> List[DiscoveredUrl]:
+    def extract_internal_links(
+        cls,
+        html_content: str,
+        current_page_url: str,
+        base_domain: str,
+        depth: int = 0
+    ) -> List[DiscoveredUrl]:
         """Adapter 4: Internal-link discovery from HTML <a> tags."""
         discovered: List[DiscoveredUrl] = []
         if not html_content:
@@ -208,6 +346,7 @@ class UrlDiscoveryEngine:
             norm_url, url_hash, is_fac, is_pag = UrlNormalizer.normalize(abs_url, base_domain)
             if norm_url:
                 is_internal = cls._is_same_domain(norm_url, base_domain)
+                is_trap, _ = UrlNormalizer.is_facet_trap(norm_url)
                 discovered.append(DiscoveredUrl(
                     raw_url=abs_url,
                     normalized_url=norm_url,
@@ -217,6 +356,9 @@ class UrlDiscoveryEngine:
                     is_faceted=is_fac,
                     is_pagination=is_pag,
                     priority_tier=cls._determine_priority_tier(norm_url),
+                    depth=depth + 1,
+                    parent_url=current_page_url,
+                    is_facet_trap=is_trap,
                 ))
         return discovered
 

@@ -25,6 +25,7 @@ class UrlCrawlState(str, Enum):
     RENDER_FAILED = "RENDER_FAILED"
     PARSE_FAILED = "PARSE_FAILED"
     DUPLICATE = "DUPLICATE"
+    EXCLUDED = "EXCLUDED"
 
 
 def classify_page_type(path: str) -> str:
@@ -187,16 +188,32 @@ class UrlFrontier:
         self.discovered_urls: Set[str] = set()
         self.crawled_urls: Set[str] = set()
         self.failed_urls: Dict[str, str] = {}
+        self.excluded_urls: Set[str] = set()
+        self.exclusion_reasons: Dict[str, str] = {}
+        self.url_depths: Dict[str, int] = {}
+        self.in_links_counts: Dict[str, int] = {}
 
     def normalize(self, raw_url: str) -> Optional[str]:
         return normalize_url(raw_url, self.base_domain, self.base_origin)
 
-    def admit(self, raw_url: str) -> Optional[str]:
+    def record_in_link(self, target_url: str) -> None:
+        norm = self.normalize(target_url) or target_url
+        self.in_links_counts[norm] = self.in_links_counts.get(norm, 0) + 1
+
+    def record_exclusion(self, url: str, reason: str) -> None:
+        norm = self.normalize(url) or url
+        self.excluded_urls.add(norm)
+        self.exclusion_reasons[norm] = reason
+        self.url_states[norm] = UrlCrawlState.EXCLUDED
+
+    def admit(self, raw_url: str, depth: int = 0) -> Optional[str]:
         """Return the normalized URL the first time it is admitted."""
         normalized = self.normalize(raw_url)
         if not normalized:
             return None
         self.discovered_urls.add(normalized)
+        if normalized not in self.url_depths or depth < self.url_depths[normalized]:
+            self.url_depths[normalized] = depth
         if normalized in self._seen:
             self.url_states[normalized] = UrlCrawlState.DUPLICATE
             return None
@@ -232,3 +249,71 @@ class UrlFrontier:
 
     def order(self, urls: List[str], crawled_pages: List[Any]) -> List[str]:
         return order_for_roles(urls, crawled_pages)
+
+    def export_technical_inventory_csv(self, crawled_pages: List[Any]) -> str:
+        """Stream an enterprise technical inventory CSV containing all crawled and discovered URLs."""
+        import csv
+        import io
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow([
+            "URL",
+            "Crawl State",
+            "Page Role",
+            "HTTP Status",
+            "Title",
+            "Title Length",
+            "Meta Description",
+            "H1 Count",
+            "First H1",
+            "Canonical",
+            "Indexable",
+            "Discovered At",
+        ])
+
+        page_by_url = {getattr(p, "url", ""): p for p in crawled_pages if getattr(p, "url", None)}
+
+        # Process crawled pages first, then queued/uninspected discovered URLs
+        all_urls = list(dict.fromkeys(list(page_by_url.keys()) + list(self.discovered_urls)))
+
+        for u in all_urls:
+            p = page_by_url.get(u)
+            state = self.url_states.get(u, UrlCrawlState.DISCOVERED).value
+            role = url_role(u)
+            if p:
+                status = getattr(p, "status_code", 200) or 200
+                title = getattr(p, "title", "") or ""
+                desc = getattr(p, "meta_description", "") or ""
+                h1s = getattr(p, "h1_tags", []) or []
+                h1_count = len(h1s)
+                first_h1 = h1s[0] if h1s else ""
+                canonical = getattr(p, "canonical_url", "") or ""
+                indexable = getattr(p, "is_indexable", True)
+                discovered = getattr(p, "discovered_at", "") or ""
+            else:
+                status = 0
+                title = ""
+                desc = ""
+                h1_count = 0
+                first_h1 = ""
+                canonical = ""
+                indexable = True
+                discovered = ""
+
+            writer.writerow([
+                u,
+                state,
+                role,
+                status,
+                title,
+                len(title),
+                desc,
+                h1_count,
+                first_h1,
+                canonical,
+                indexable,
+                discovered,
+            ])
+
+        return output.getvalue()

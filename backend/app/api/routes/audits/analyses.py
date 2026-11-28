@@ -282,13 +282,18 @@ async def start_analysis(
 
     tier_id = normalize_tier_id(request.audit_tier, default="basic")
     tier_spec = get_tier_spec(tier_id)
-    requested_pages = max(1, int(request.max_crawl_pages or 1))
-    if requested_pages > tier_spec.features.max_pages:
+    is_full_site = str(request.crawl_profile or "").lower() in ("full", "full_site", "all")
+    max_allowed = settings.FULL_SITE_MAX_PAGES if (is_full_site and tier_id == "enterprise") else tier_spec.features.max_pages
+    if is_full_site and not request.max_crawl_pages:
+        requested_pages = min(max_allowed, settings.FULL_SITE_MAX_PAGES)
+    else:
+        requested_pages = max(1, int(request.max_crawl_pages or 1))
+    if requested_pages > max_allowed:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"TIER_PAGE_LIMIT_EXCEEDED: Tier '{tier_spec.name}' supports up to "
-                f"{tier_spec.features.max_pages} pages, but {requested_pages} were requested. "
+                f"{max_allowed} pages, but {requested_pages} were requested. "
                 "Select a higher tier or lower the page count."
             ),
         )
@@ -401,6 +406,11 @@ async def start_analysis(
         "model_provider_id": model_provider_id,
         "audit_tier": tier_id,
         "credits_charged": credits_charged,
+        "crawl_profile": request.crawl_profile or "standard",
+        "js_render_mode": request.js_render_mode or "auto",
+        "excluded_paths": request.excluded_paths or [],
+        "max_pagination_depth": request.max_pagination_depth or 25,
+        "crawl_depth": request.crawl_depth or 5,
     }
     task_queue.enqueue_job(
         "audit.execute",

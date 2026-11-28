@@ -187,9 +187,11 @@ def _select_property(properties: List[ExternalProperty], selected: Optional[str]
             return selected
     if len(properties) == 1:
         return properties[0].external_property_id
-    host = domain.lower()
+    host = domain.lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
     for item in properties:
-        if host and host in (item.label or "").lower():
+        label = (item.label or "").lower()
+        item_dom = (item.domain or "").lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
+        if host and (host == item_dom or host in label or label in host):
             return item.external_property_id
     return None
 

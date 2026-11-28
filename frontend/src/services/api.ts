@@ -25,7 +25,12 @@ export async function startAnalysis(
   siteType?: string,
   declaredNotes?: string,
   targetPillars?: string[],
-  auditTier: string = 'basic'
+  auditTier: string = 'basic',
+  crawlProfile?: string,
+  jsRenderMode?: string,
+  excludedPaths?: string[],
+  maxPaginationDepth?: number,
+  crawlDepth?: number,
 ): Promise<AnalysisRun> {
   return api<AnalysisRun>(
     '/api/v1/analyses',
@@ -39,6 +44,11 @@ export async function startAnalysis(
         industry: siteType || undefined,
         declared_site_type_notes: declaredNotes || undefined,
         target_pillars: targetPillars && targetPillars.length > 0 ? targetPillars : undefined,
+        crawl_profile: crawlProfile || undefined,
+        js_render_mode: jsRenderMode || undefined,
+        excluded_paths: excludedPaths && excludedPaths.length > 0 ? excludedPaths : undefined,
+        max_pagination_depth: maxPaginationDepth,
+        crawl_depth: crawlDepth,
       }),
     },
     'Could not start the audit',

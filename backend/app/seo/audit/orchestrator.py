@@ -696,11 +696,18 @@ class SEOAuditOrchestrator:
                     for proj_id in candidate_projects:
                         conn_rows = {r.get("provider"): r for r in svc.store.public_connections(proj_id)}
                         for pid in provider_ids:
-                            snap = svc.store.latest_snapshot(proj_id, pid, self.domain, 28)
+                            clean_dom = self.domain.lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
+                            snap = svc.store.latest_snapshot(proj_id, pid, self.domain, 28) or svc.store.latest_snapshot(proj_id, pid, clean_dom, 28)
                             crow = conn_rows.get(pid)
                             if (crow and crow.get("status") == "CONNECTED") or snap is not None:
                                 ea_connected = True
                                 matched_provider = pid
+                                if not snap and crow and crow.get("status") == "CONNECTED":
+                                    try:
+                                        svc.collect_provider(proj_id, pid, clean_dom, 28)
+                                        snap = svc.store.latest_snapshot(proj_id, pid, clean_dom, 28) or svc.store.latest_snapshot(proj_id, pid, self.domain, 28)
+                                    except Exception as exc:
+                                        logger.debug("On-demand collection for %s failed: %s", pid, exc)
                                 if snap:
                                     ea_data_state = str(snap.get("data_state") or "MEASURED")
                                     summary = snap.get("summary") or {}
@@ -781,6 +788,24 @@ class SEOAuditOrchestrator:
                 if connector_id == "pagespeed_crux" and status.status == "CONNECTED":
                     creds = self.connectors.get_decrypted_credentials(connector_id, workspace_id=self.config.workspace_id) or {}
                     crux_lcp = creds.get("lcp_subparts") or creds.get("crux_metrics")
+                    if not crux_lcp:
+                        try:
+                            from app.connectors.crux.connector import CruxConnector, resolve_crux_api_key
+                            from app.connectors.models import ConnectorCredentials, ConnectorType
+                            key = resolve_crux_api_key(creds)
+                            crux_conn = CruxConnector(ConnectorCredentials(provider=ConnectorType.CRUX, api_key=key))
+                            crux_res = await crux_conn.fetch_telemetry(self.domain)
+                            if crux_res.is_connected and crux_res.metrics:
+                                ea_metrics.update(crux_res.metrics)
+                                if crux_res.metrics.get("p75_lcp_ms"):
+                                    crux_lcp = {
+                                        "lcp_ms": crux_res.metrics.get("p75_lcp_ms"),
+                                        "ttfb_ms": crux_res.metrics.get("p75_ttfb_ms"),
+                                        "inp_ms": crux_res.metrics.get("p75_inp_ms"),
+                                        "cls": crux_res.metrics.get("p75_cls"),
+                                    }
+                        except Exception as exc:
+                            logger.debug("Live CrUX telemetry query skipped: %s", exc)
                     if isinstance(crux_lcp, dict) and crux_lcp.get("lcp_ms"):
                         from app.seo.analyzers.lcp_subparts import analyze_lcp_subparts
                         lcp_diag = analyze_lcp_subparts(

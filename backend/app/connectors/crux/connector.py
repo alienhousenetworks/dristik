@@ -130,10 +130,11 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
             )
 
         # Real Google CrUX API Query
+        clean_domain = domain.replace("https://", "").replace("http://", "").strip("/")
         endpoint = f"https://chromeuxreport.googleapis.com/v1/records:queryRecord?key={key}"
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
-                res = await client.post(endpoint, json={"origin": f"https://{domain}"})
+                res = await client.post(endpoint, json={"origin": f"https://{clean_domain}"})
                 if res.status_code == 200:
                     data = res.json()
                     raw_metrics = data.get("record", {}).get("metrics", {})
@@ -157,7 +158,7 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
                         return dist
 
                     metrics = {
-                        "origin": f"https://{domain}",
+                        "origin": f"https://{clean_domain}",
                         "p75_lcp_ms": _extract_metric("largest_contentful_paint"),
                         "p75_inp_ms": _extract_metric("interaction_to_next_paint"),
                         "p75_cls": _extract_metric("cumulative_layout_shift"),

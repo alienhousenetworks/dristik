@@ -41,6 +41,21 @@ class TemplateArchetype(BaseModel):
     common_dom_elements: List[str] = Field(default_factory=list)
 
 
+class TemplateDiagnosticSummary(BaseModel):
+    template_id: str
+    archetype_name: str
+    dominant_page_type: str
+    associated_urls_count: int
+    sampled_urls_count: int
+    missing_h1_pct: float = 0.0
+    missing_meta_desc_pct: float = 0.0
+    missing_schema_pct: float = 0.0
+    avg_ttfb_ms: float = 0.0
+    is_systemic_defect: bool = False
+    systemic_defects: List[str] = Field(default_factory=list)
+    isolated_defects: List[str] = Field(default_factory=list)
+
+
 class PageClassifier:
     """
     Classifies a page into one of 14 standard enterprise categories.
@@ -349,6 +364,51 @@ def build_page_template_intelligence(
         if prefix and prefix in defective_prefixes and url not in verified_defect_urls:
             expansion.append(url)
 
+    # Calculate dual-level TemplateDiagnosticSummary
+    template_diagnostic_summaries: List[Dict[str, Any]] = []
+    for archetype in archetypes:
+        members = [by_url[url] for url in archetype.member_urls if url in by_url]
+        m_count = len(members)
+        if not m_count:
+            continue
+        m_h1 = sum(1 for m in members if m.get("h1_count", 0) == 0)
+        m_title = sum(1 for m in members if not m.get("title"))
+        m_canon = sum(1 for m in members if not m.get("canonical"))
+        h1_pct = round((m_h1 / m_count) * 100.0, 1)
+        title_pct = round((m_title / m_count) * 100.0, 1)
+        canon_pct = round((m_canon / m_count) * 100.0, 1)
+
+        systemic = []
+        isolated = []
+        if h1_pct >= 80.0:
+            systemic.append("systemic_missing_h1")
+        elif h1_pct > 0:
+            isolated.append("isolated_missing_h1")
+        if title_pct >= 80.0:
+            systemic.append("systemic_missing_title")
+        elif title_pct > 0:
+            isolated.append("isolated_missing_title")
+        if canon_pct >= 80.0:
+            systemic.append("systemic_missing_canonical")
+        elif canon_pct > 0:
+            isolated.append("isolated_missing_canonical")
+
+        summary = TemplateDiagnosticSummary(
+            template_id=archetype.template_id,
+            archetype_name=archetype.archetype_name,
+            dominant_page_type=archetype.dominant_page_type.value if hasattr(archetype.dominant_page_type, "value") else str(archetype.dominant_page_type),
+            associated_urls_count=len(archetype.member_urls),
+            sampled_urls_count=m_count,
+            missing_h1_pct=h1_pct,
+            missing_meta_desc_pct=title_pct,
+            missing_schema_pct=0.0,
+            avg_ttfb_ms=0.0,
+            is_systemic_defect=bool(systemic),
+            systemic_defects=systemic,
+            isolated_defects=isolated,
+        )
+        template_diagnostic_summaries.append(summary.model_dump())
+
     rendered = sum(1 for row in validations if row["rendered"])
     crawled = len(validations)
     discovered_count = len(dict.fromkeys(discovered + [row["url"] for row in validations]))
@@ -380,6 +440,7 @@ def build_page_template_intelligence(
         "statement": statement,
         "templates": [item.model_dump() for item in archetypes],
         "template_defects": defects,
+        "template_diagnostics": template_diagnostic_summaries,
         "expansion_urls": expansion,
         "not_fetched_urls": not_fetched[:200],
         "page_validations": validations,

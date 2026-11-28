@@ -236,9 +236,10 @@ def _resolve_section_scores(report: Any) -> Dict[str, Optional[float]]:
             tw = _get(bakeoff, "target_wins") or 0
             cw = _get(bakeoff, "competitor_wins") or 0
             ties = _get(bakeoff, "ties") or 0
-            tot = tw + cw + ties
-            if tot > 0:
-                comp = validate_score(round((tw / tot) * 100.0, 1))
+            if isinstance(tw, (int, float)) and isinstance(cw, (int, float)) and isinstance(ties, (int, float)):
+                tot = tw + cw + ties
+                if tot > 0:
+                    comp = validate_score(round((tw / tot) * 100.0, 1))
 
     return {
         "crawl": crawl,

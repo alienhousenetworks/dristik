@@ -240,11 +240,25 @@ def _property_from_site(item: Dict[str, Any]) -> ExternalProperty:
 def _select_site(properties: List[ExternalProperty], domain: str, selected: Optional[str]) -> Optional[str]:
     if selected and any(item.external_property_id == selected for item in properties):
         return selected
-    host = domain.lower().removeprefix("www.").strip("/")
+    host = domain.lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
     for item in properties:
         site = item.external_property_id
-        site_host = (item.domain or "").lower().removeprefix("www.")
-        if site == selected or site_host == host or site in {f"sc-domain:{host}", f"https://{host}/", f"http://{host}/"}:
+        site_host = (item.domain or "").lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
+        if (
+            site == selected
+            or site_host == host
+            or site in {
+                f"sc-domain:{host}",
+                f"https://{host}/",
+                f"http://{host}/",
+                f"https://www.{host}/",
+                f"http://www.{host}/",
+                f"https://{host}",
+                f"http://{host}",
+                f"https://www.{host}",
+                f"http://www.{host}",
+            }
+        ):
             return site
     return None
 

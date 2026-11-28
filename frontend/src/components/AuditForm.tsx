@@ -249,6 +249,12 @@ interface AuditFormProps {
   declaredNotes?: string;
   targetPillars?: string[];
   onTargetPillarsChange?: (pillars: string[]) => void;
+  crawlProfile?: string;
+  onCrawlProfileChange?: (profile: string) => void;
+  jsRenderMode?: string;
+  onJsRenderModeChange?: (mode: string) => void;
+  excludedPaths?: string;
+  onExcludedPathsChange?: (paths: string) => void;
   isLoading: boolean;
   error: string | null;
   onUrlChange: (value: string) => void;
@@ -272,6 +278,12 @@ export function AuditForm({
   declaredNotes = '',
   targetPillars = ['seo', 'geo', 'aeo', 'cro'],
   onTargetPillarsChange,
+  crawlProfile = 'standard',
+  onCrawlProfileChange,
+  jsRenderMode = 'auto',
+  onJsRenderModeChange,
+  excludedPaths = '',
+  onExcludedPathsChange,
   isLoading,
   error,
   onUrlChange,
@@ -280,14 +292,17 @@ export function AuditForm({
   onDeclaredNotesChange,
   onSubmit,
 }: AuditFormProps) {
+  const [showAdvancedCrawl, setShowAdvancedCrawl] = React.useState(false);
   const allPillarsKeys = ['seo', 'geo', 'aeo', 'cro'];
   const isAllSelected = targetPillars.length === allPillarsKeys.length;
   const activeTier = tiers.find((t) => t.id === auditTier) || tiers[0] || DEFAULT_AUDIT_TIERS[0];
-  const requiredCredits = activeTier.base_credits + maxPages * activeTier.credits_per_page;
+  const isFullSite = crawlProfile === 'full_site';
+  const effectivePages = isFullSite ? Math.min(500, activeTier.features.max_pages) : maxPages;
+  const requiredCredits = activeTier.base_credits + effectivePages * activeTier.credits_per_page;
   const estimatedInr = requiredCredits * 10;
   const insufficientCredits =
     enforceCredits && !adminBypass && creditBalance !== null && creditBalance < requiredCredits;
-  const pageOptions = [3, 5, 10, 25, 50, 100].filter((n) => n <= activeTier.features.max_pages);
+  const pageOptions = [3, 5, 10, 25, 50, 100, 200, 500].filter((n) => n <= activeTier.features.max_pages);
 
   const handleTogglePillar = (key: string) => {
     if (!onTargetPillarsChange) return;
@@ -342,19 +357,48 @@ export function AuditForm({
           </select>
         </label>
 
-        <label className="lg:w-28">
-          <span className="label block mb-1.5">Pages to inspect</span>
+        <label className="lg:w-36">
+          <span className="label block mb-1.5">Crawl Scope</span>
           <select
-            value={maxPages}
-            onChange={(e) => onMaxPagesChange(Number(e.target.value))}
+            value={crawlProfile}
+            onChange={(e) => onCrawlProfileChange?.(e.target.value)}
             disabled={isLoading}
             className="field"
           >
-            {pageOptions.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
+            <option value="standard">Sample Crawl</option>
+            <option value="full_site">Full Site (All URLs)</option>
+          </select>
+        </label>
+
+        {!isFullSite && (
+          <label className="lg:w-28">
+            <span className="label block mb-1.5">Pages to inspect</span>
+            <select
+              value={maxPages}
+              onChange={(e) => onMaxPagesChange(Number(e.target.value))}
+              disabled={isLoading}
+              className="field"
+            >
+              {pageOptions.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className="lg:w-32">
+          <span className="label block mb-1.5">JS Render</span>
+          <select
+            value={jsRenderMode}
+            onChange={(e) => onJsRenderModeChange?.(e.target.value)}
+            disabled={isLoading}
+            className="field"
+          >
+            <option value="auto">Auto (Chromium)</option>
+            <option value="always">Always Render</option>
+            <option value="off">HTTP Fast (No JS)</option>
           </select>
         </label>
 
@@ -366,6 +410,41 @@ export function AuditForm({
           {isLoading ? 'Running…' : `Run (${requiredCredits} cr)`}
         </button>
       </div>
+
+      {/* Advanced Crawl Options Drawer */}
+      <div className="flex items-center justify-between text-xs pt-1">
+        <button
+          type="button"
+          onClick={() => setShowAdvancedCrawl(!showAdvancedCrawl)}
+          className="text-ink-500 hover:text-ink text-[11px] font-medium flex items-center gap-1 cursor-pointer"
+        >
+          <span>{showAdvancedCrawl ? '▾' : '▸'} Advanced Crawl Controls &amp; Exclusions</span>
+        </button>
+        {isFullSite && (
+          <span className="text-[11px] font-mono text-pine font-semibold">
+            Full-Site Mode: Discovery via sitemaps, pagination sequences &amp; link graph
+          </span>
+        )}
+      </div>
+
+      {showAdvancedCrawl && (
+        <div className="p-3 bg-paper-100/70 border border-line rounded-xl space-y-2 text-xs">
+          <label className="block">
+            <span className="label block mb-1 text-[11px]">Excluded Path Patterns (comma-separated substrings or regexes)</span>
+            <input
+              type="text"
+              value={excludedPaths}
+              onChange={(e) => onExcludedPathsChange?.(e.target.value)}
+              placeholder="/cart, /checkout, /login, /account, \?sort="
+              disabled={isLoading}
+              className="field w-full text-xs"
+            />
+            <span className="text-[10px] text-ink-400 mt-1 block">
+              Pages matching these patterns will be accounted for in crawl exclusion reports without consuming crawl budget.
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* 5-Tier Audit Depth & Credit Cost Selector */}
       <div className="pt-2 border-t border-line/50 space-y-2.5">

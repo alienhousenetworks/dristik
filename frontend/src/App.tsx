@@ -71,6 +71,9 @@ export function App() {
   const [siteType, setSiteType] = useState<string>('');
   const [declaredNotes, setDeclaredNotes] = useState<string>('');
   const [targetPillars, setTargetPillars] = useState<string[]>(['seo', 'geo', 'aeo', 'cro']);
+  const [crawlProfile, setCrawlProfile] = useState<string>('standard');
+  const [jsRenderMode, setJsRenderMode] = useState<string>('auto');
+  const [excludedPaths, setExcludedPaths] = useState<string>('');
   const [run, setRun] = useState<AnalysisRun | null>(null);
   const [finding, setFinding] = useState<Finding | null>(null);
   const [tab, setTab] = useState<TabId>('overview');
@@ -340,7 +343,21 @@ export function App() {
     setTab('overview');
 
     try {
-      const created = await startAnalysis(target, maxPages, siteType, declaredNotes, targetPillars, auditTier);
+      const excludedList = excludedPaths
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const created = await startAnalysis(
+        target,
+        maxPages,
+        siteType,
+        declaredNotes,
+        targetPillars,
+        auditTier,
+        crawlProfile,
+        jsRenderMode,
+        excludedList
+      );
       setRun(created);
       syncActiveAnalysisId(created.analysis_id);
       // Refresh org credit balance after successful debit
@@ -421,6 +438,12 @@ export function App() {
       declaredNotes={declaredNotes}
       targetPillars={targetPillars}
       onTargetPillarsChange={setTargetPillars}
+      crawlProfile={crawlProfile}
+      onCrawlProfileChange={setCrawlProfile}
+      jsRenderMode={jsRenderMode}
+      onJsRenderModeChange={setJsRenderMode}
+      excludedPaths={excludedPaths}
+      onExcludedPathsChange={setExcludedPaths}
       isLoading={loading}
       error={error}
       onUrlChange={(value) => {

@@ -393,6 +393,11 @@ class AnalysisOrchestrator:
         target_pillars: Optional[List[str]] = None,
         audit_tier: Optional[str] = None,
         credits_charged: int = 0,
+        crawl_profile: Optional[str] = None,
+        js_render_mode: Optional[str] = None,
+        excluded_paths: Optional[List[str]] = None,
+        max_pagination_depth: Optional[int] = None,
+        crawl_depth: Optional[int] = None,
     ):
         """
         Cognitive OS mission execution across all 4 cognitive levels.
@@ -423,6 +428,11 @@ class AnalysisOrchestrator:
                 target_pillars=target_pillars,
                 audit_tier=resolved_tier,
                 credits_charged=resolved_credits,
+                crawl_profile=crawl_profile,
+                js_render_mode=js_render_mode,
+                excluded_paths=excluded_paths,
+                max_pagination_depth=max_pagination_depth,
+                crawl_depth=crawl_depth,
             )
 
     async def _enrich_findings_with_ai(
@@ -1054,6 +1064,11 @@ class AnalysisOrchestrator:
         target_pillars: Optional[List[str]] = None,
         audit_tier: str = "premium",
         credits_charged: int = 0,
+        crawl_profile: Optional[str] = None,
+        js_render_mode: Optional[str] = None,
+        excluded_paths: Optional[List[str]] = None,
+        max_pagination_depth: Optional[int] = None,
+        crawl_depth: Optional[int] = None,
     ):
         from app.domain.commercial.tiers import get_tier_spec, normalize_tier_id
         tier_id = normalize_tier_id(audit_tier, default="premium")
@@ -1150,7 +1165,13 @@ class AnalysisOrchestrator:
                     target_url=website_url,
                     evidence_store=blackboard.evidence_store,
                     max_pages=crawl_limit,
-                    progress_callback=on_crawl_progress
+                    progress_callback=on_crawl_progress,
+                    profile=crawl_profile,
+                    js_render_mode=js_render_mode,
+                    crawl_depth=crawl_depth,
+                    max_pagination_depth=max_pagination_depth,
+                    excluded_path_regexes=excluded_paths,
+                    run_id=analysis_id,
                 )
                 blackboard.pages = manifest.pages
                 blackboard.crawl_manifest = manifest

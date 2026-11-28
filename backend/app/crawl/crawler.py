@@ -47,6 +47,12 @@ from app.crawl.analyzers.dynamic_content import extract_embedded_cms_content, ne
 from app.crawl.analyzers.visible import extract_visible_page
 from app.crawl.browser import BrowserRenderService
 from app.crawl.response_limits import ResponseTooLargeError, read_response_limited
+from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue
+from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
+from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
+from app.crawl.coverage_reporter import CrawlCoverageReporter
+from app.crawl.url_frontier import UrlFrontier, UrlCrawlState
+from app.crawl.template_discovery import build_page_template_intelligence, expansion_cap
 
 
 def compute_ttfb_stats(pages: List[Any]) -> TtfbStats:
@@ -571,14 +577,27 @@ class CrawlerService:
         target_url: str,
         evidence_store: EvidenceStore,
         max_pages: Any = 10,
-        progress_callback: Optional[Callable[[str, int], Any]] = None
+        progress_callback: Optional[Callable[[str, int], Any]] = None,
+        profile: Optional[CrawlProfile] = None,
+        js_render_mode: str = "auto",
+        crawl_depth: int = 5,
+        max_pagination_depth: int = 25,
+        excluded_path_regexes: Optional[List[str]] = None,
+        requests_per_second: float = 5.0,
+        resume: bool = True,
+        run_id: Optional[str] = None,
     ) -> CrawlManifest:
         """
         Executes recursive multi-page crawl across the website.
-        Supports page limit options: 10, 25, 50, 200, 500, or named tiers ('quick', 'standard', 'deep', 'enterprise').
-        Discovers robots.txt, sitemaps, internal links, ranks URLs, and extracts multi-page SEO evidence.
+        Supports page limit options: 10, 25, 50, 200, 500, or named tiers ('quick', 'standard', 'deep', 'enterprise', 'full_site').
+        Discovers robots.txt, sitemaps, internal links, pagination, ranks URLs, and extracts multi-page SEO evidence.
         """
-        target_max_pages = settings.get_max_crawl_pages(max_pages)
+        effective_profile = profile or (CrawlProfile.FULL_SITE if str(max_pages).lower() in ("full", "full_site", "all", "0") else CrawlProfile.STANDARD)
+        if effective_profile == CrawlProfile.FULL_SITE:
+            target_max_pages = settings.get_max_crawl_pages("full_site")
+        else:
+            target_max_pages = settings.get_max_crawl_pages(max_pages)
+
         raw_url = target_url.strip()
         if not raw_url.startswith(("http://", "https://")):
             raw_url = f"https://{raw_url}"
@@ -587,6 +606,18 @@ class CrawlerService:
         base_domain = parsed_target.netloc
         base_origin = f"{parsed_target.scheme}://{parsed_target.netloc}"
         normalized_root = self._normalize_url(raw_url, base_domain, base_origin) or raw_url
+
+        effective_run_id = run_id or getattr(evidence_store, "run_id", None) or f"run_{int(time.time())}"
+        budget_cfg = CrawlBudgetConfig.from_profile(
+            effective_profile,
+            max_pages=target_max_pages,
+            requests_per_second=requests_per_second,
+            excluded_path_regexes=excluded_path_regexes or [],
+        )
+        scheduler = CrawlScheduler(run_id=effective_run_id, config=budget_cfg)
+        frontier = UrlFrontier(base_domain=base_domain, base_origin=base_origin)
+        if resume:
+            scheduler.restore_from_checkpoint()
 
         # 1. SSRF Verification. Bound DNS validation so a slow resolver cannot
         # stall the entire audit worker indefinitely; timeout fails closed.
@@ -604,6 +635,9 @@ class CrawlerService:
         crawled_pages: List[PageEvidence] = []
         crawled_page_urls: Set[str] = set()
         discovered_urls_pool: Set[str] = {normalized_root}
+        discovered_via_sitemap_list: List[str] = []
+        discovered_via_links_list: List[str] = []
+        discovered_via_pagination_list: List[str] = []
         visited_urls: Set[str] = set()
         broken_links: List[Dict[str, str]] = []
         last_fetch_error: Optional[str] = None
@@ -627,6 +661,8 @@ class CrawlerService:
                 norm_s = self._normalize_url(u, base_domain, base_origin)
                 if norm_s:
                     discovered_urls_pool.add(norm_s)
+                    discovered_via_sitemap_list.append(norm_s)
+                    frontier.admit(norm_s, depth=1)
 
             if progress_callback:
                 progress_callback(
@@ -635,16 +671,25 @@ class CrawlerService:
                 )
 
             # Step B: Priority Queue Crawl Loop
-            semaphore = asyncio.Semaphore(settings.CRAWL_CONCURRENCY)
+            concurrency_val = settings.FULL_SITE_CONCURRENCY if effective_profile == CrawlProfile.FULL_SITE else settings.CRAWL_CONCURRENCY
+            semaphore = asyncio.Semaphore(concurrency_val)
 
             async def fetch_and_analyze_single_page(page_url: str) -> Optional[PageEvidence]:
                 nonlocal last_fetch_error
+                await scheduler.throttle()
                 async with semaphore:
-                    html_content, status_code, ttfb_ms, resp_headers, content_bytes, err, markdown, redirect_chain, final_url, timing_data = await self._fetch_page_with_fallbacks(page_url, client)
+                    effective_force_js = (js_render_mode == "always")
+                    html_content, status_code, ttfb_ms, resp_headers, content_bytes, err, markdown, redirect_chain, final_url, timing_data = await self._fetch_page_with_fallbacks(page_url, client, force_js=effective_force_js)
                     
+                    if status_code in (429, 503):
+                        scheduler.apply_backoff(status_code)
+                    elif 200 <= status_code < 300:
+                        scheduler.recover_rate()
+
                     if not html_content:
                         last_fetch_error = err or "Connection failed"
                         broken_links.append({"url": page_url, "error": last_fetch_error})
+                        scheduler.failed_urls[page_url] = last_fetch_error
                         return None
 
                     soup = BeautifulSoup(html_content, "lxml")
@@ -682,7 +727,8 @@ class CrawlerService:
                     )
 
                     if (
-                        settings.JS_RENDER_THIN_PAGES
+                        js_render_mode != "off"
+                        and settings.JS_RENDER_THIN_PAGES
                         and render_mode == "static"
                         and is_thin_shell
                         and embedded.get("word_count", 0) < 80
@@ -890,7 +936,33 @@ class CrawlerService:
                     for link in internal_links:
                         norm = self._normalize_url(link, base_domain, base_origin)
                         if norm:
-                            discovered_urls_pool.add(norm)
+                            is_trap, trap_reason = UrlNormalizer.is_facet_trap(norm, max_pagination_depth=max_pagination_depth)
+                            if is_trap:
+                                frontier.record_exclusion(norm, trap_reason)
+                                scheduler.excluded_urls.add(norm)
+                            elif scheduler.is_path_excluded(norm):
+                                frontier.record_exclusion(norm, "USER_REGEX_EXCLUDED")
+                                scheduler.excluded_urls.add(norm)
+                            else:
+                                frontier.record_in_link(norm)
+                                discovered_via_links_list.append(norm)
+                                discovered_urls_pool.add(norm)
+
+                    # Extract dedicated pagination sequences
+                    pag_discovered = UrlDiscoveryEngine.extract_pagination_links(html_content, page_url, base_domain)
+                    for p_url in pag_discovered:
+                        norm_p = p_url.normalized_url
+                        if norm_p:
+                            if p_url.is_facet_trap:
+                                frontier.record_exclusion(norm_p, "FACET_TRAP_PRUNED")
+                                scheduler.excluded_urls.add(norm_p)
+                            elif scheduler.is_path_excluded(norm_p):
+                                frontier.record_exclusion(norm_p, "USER_REGEX_EXCLUDED")
+                                scheduler.excluded_urls.add(norm_p)
+                            else:
+                                frontier.record_in_link(norm_p)
+                                discovered_via_pagination_list.append(norm_p)
+                                discovered_urls_pool.add(norm_p)
 
                     # Compute Industry-Standard SEO Metrics
                     sc_class = "2xx" if 200 <= status_code < 300 else ("3xx" if 300 <= status_code < 400 else ("4xx" if 400 <= status_code < 500 else "5xx"))
@@ -983,22 +1055,41 @@ class CrawlerService:
                     )
 
             # Iteratively fetch top priority pages until target_max_pages reached or queue empty
-            while len(crawled_pages) < target_max_pages:
+            processed_since_checkpoint = 0
+            while len(crawled_pages) < target_max_pages and not scheduler.is_cancelled:
                 remaining_candidates = [
                     u for u in discovered_urls_pool 
                     if (self._normalize_url(u, base_domain, base_origin) or u) not in visited_urls
+                    and (self._normalize_url(u, base_domain, base_origin) or u) not in scheduler.excluded_urls
                 ]
                 if not remaining_candidates:
                     break
                 
                 sorted_candidates = self._order_for_roles(remaining_candidates, crawled_pages)
-                batch = sorted_candidates[: (target_max_pages - len(crawled_pages))]
+                concurrency_cap = settings.FULL_SITE_CONCURRENCY * 2 if effective_profile == CrawlProfile.FULL_SITE else settings.CRAWL_CONCURRENCY * 2
+                batch_limit = min(concurrency_cap, target_max_pages - len(crawled_pages))
+                batch = sorted_candidates[: max(1, batch_limit)]
                 
+                admitted_batch = []
                 for u in batch:
                     norm_b = self._normalize_url(u, base_domain, base_origin) or u
                     visited_urls.add(norm_b)
+                    is_trap, trap_reason = UrlNormalizer.is_facet_trap(norm_b, max_pagination_depth=max_pagination_depth)
+                    if is_trap:
+                        frontier.record_exclusion(norm_b, trap_reason)
+                        scheduler.excluded_urls.add(norm_b)
+                        continue
+                    if scheduler.is_path_excluded(norm_b):
+                        frontier.record_exclusion(norm_b, "USER_REGEX_EXCLUDED")
+                        scheduler.excluded_urls.add(norm_b)
+                        continue
+                    frontier.admit(norm_b)
+                    admitted_batch.append(u)
+
+                if not admitted_batch:
+                    continue
                     
-                tasks = [fetch_and_analyze_single_page(u) for u in batch]
+                tasks = [fetch_and_analyze_single_page(u) for u in admitted_batch]
                 results = await asyncio.gather(*tasks)
                 
                 for res in results:
@@ -1007,17 +1098,22 @@ class CrawlerService:
                         if norm_res not in crawled_page_urls:
                             crawled_page_urls.add(norm_res)
                             crawled_pages.append(res)
+                            scheduler.crawled_urls.add(norm_res)
                             if progress_callback:
                                 progress_callback(
                                     f"Audited ({len(crawled_pages)}/{target_max_pages}) pages: {res.page_type.upper()} [{res.url}]",
                                     22 + int((len(crawled_pages) / max(target_max_pages, 1)) * 12)
                                 )
 
+                processed_since_checkpoint += len(admitted_batch)
+                if processed_since_checkpoint >= settings.CRAWL_CHECKPOINT_INTERVAL:
+                    scheduler.checkpoint_state(discovered_urls=list(discovered_urls_pool))
+                    processed_since_checkpoint = 0
+
             # Fetch remaining URLs that share a path with a defect seen on at least two fetched pages.
             # shortcut: stops at DRISTIK_TEMPLATE_EXPANSION_CAP, raise it to verify every sibling.
-            if crawled_pages:
+            if crawled_pages and not scheduler.is_cancelled:
                 try:
-                    from app.crawl.template_discovery import build_page_template_intelligence, expansion_cap
                     preview = build_page_template_intelligence(
                         [page.model_dump() for page in crawled_pages],
                         list(discovered_urls_pool),
@@ -1025,7 +1121,7 @@ class CrawlerService:
                     pending = []
                     for candidate in preview.get("expansion_urls") or []:
                         norm_c = self._normalize_url(candidate, base_domain, base_origin) or candidate
-                        if norm_c not in visited_urls and norm_c not in crawled_page_urls:
+                        if norm_c not in visited_urls and norm_c not in crawled_page_urls and norm_c not in scheduler.excluded_urls:
                             pending.append(candidate)
                     batch = pending[:expansion_cap()]
                     if batch:
@@ -1039,6 +1135,7 @@ class CrawlerService:
                             if norm_res not in crawled_page_urls:
                                 crawled_page_urls.add(norm_res)
                                 crawled_pages.append(res)
+                                scheduler.crawled_urls.add(norm_res)
                 except Exception as exc:
                     logger.warning("[Crawler] Template expansion skipped: %s", exc)
 
@@ -1057,6 +1154,38 @@ class CrawlerService:
             raise RuntimeError(diag_msg)
 
         # Step C: Compute Site-Wide SEO Crawl Metrics
+        # 1. State Checkpoint
+        scheduler.checkpoint_state(discovered_urls=list(discovered_urls_pool))
+
+        # 2. Duplicate and Canonical Detection across entire crawled corpus
+        dup_canon_res = DuplicateCanonicalAuditor.audit_pages(crawled_pages, base_domain=base_domain)
+
+        # 3. Template-Level Intelligence
+        template_intel = build_page_template_intelligence(
+            [page.model_dump() for page in crawled_pages],
+            list(discovered_urls_pool),
+            excluded_urls=list(scheduler.excluded_urls),
+            failed_urls=[item.get("url", "") for item in broken_links if item.get("url")],
+        )
+
+        # 4. Crawl Coverage and Exclusion Reporting
+        coverage_report_obj, _ = CrawlCoverageReporter.generate_coverage_report(
+            audit_run_id=effective_run_id,
+            domain=base_domain,
+            profile_used=effective_profile,
+            discovered_urls=list(discovered_urls_pool),
+            crawled_urls=[p.model_dump() for p in crawled_pages],
+            failed_urls=[item.get("url", "") for item in broken_links if item.get("url")],
+            excluded_urls=list(scheduler.excluded_urls),
+            redirected_urls=[p.url for p in crawled_pages if p.is_redirected],
+            discovered_via_sitemap=discovered_via_sitemap_list,
+            discovered_via_links=discovered_via_links_list,
+            discovered_via_pagination=discovered_via_pagination_list,
+            exclusion_reasons=frontier.exclusion_reasons,
+            duplicate_clusters=dup_canon_res.exact_duplicate_clusters + dup_canon_res.near_duplicate_clusters,
+            canonical_conflicts=dup_canon_res.canonical_conflicts,
+        )
+
         manifest = self._build_crawl_manifest(
             base_domain=base_domain,
             base_url=normalized_root,
@@ -1071,6 +1200,15 @@ class CrawlerService:
             target_max_pages=target_max_pages,
             discovery_truncated=discovery_truncated,
             discovered_urls=list(discovered_urls_pool),
+            discovered_via_pagination=discovered_via_pagination_list,
+            discovered_via_links=discovered_via_links_list,
+            duplicate_clusters=dup_canon_res.exact_duplicate_clusters + dup_canon_res.near_duplicate_clusters,
+            canonical_conflicts=dup_canon_res.canonical_conflicts,
+            template_diagnostics=template_intel.get("template_diagnostics", []),
+            exclusion_breakdown=coverage_report_obj.exclusion_breakdown,
+            coverage_report=coverage_report_obj.model_dump(),
+            crawl_profile_used=effective_profile.value,
+            js_render_mode_used=js_render_mode,
         )
 
         # Step D: Index section-aware page chunks into VectorStore without blocking the async event loop
@@ -1182,6 +1320,15 @@ class CrawlerService:
         target_max_pages: int = 10,
         discovery_truncated: bool = False,
         discovered_urls: Optional[List[str]] = None,
+        discovered_via_pagination: Optional[List[str]] = None,
+        discovered_via_links: Optional[List[str]] = None,
+        duplicate_clusters: Optional[List[Any]] = None,
+        canonical_conflicts: Optional[List[Any]] = None,
+        template_diagnostics: Optional[List[Any]] = None,
+        exclusion_breakdown: Optional[Dict[str, int]] = None,
+        coverage_report: Optional[Dict[str, Any]] = None,
+        crawl_profile_used: str = "STANDARD",
+        js_render_mode_used: str = "auto",
     ) -> CrawlManifest:
         title_map: Dict[str, List[str]] = {}
         desc_map: Dict[str, List[str]] = {}
@@ -1435,5 +1582,14 @@ class CrawlerService:
             sampling_status=samp_status,
             discovered_urls=all_discovered,
             discovered_via_sitemap=s_urls,
+            discovered_via_links=discovered_via_links or [],
+            discovered_via_pagination=discovered_via_pagination or [],
             untested_discovered_urls=untested_urls[:100],
+            duplicate_clusters=[c.model_dump() if hasattr(c, "model_dump") else c for c in (duplicate_clusters or [])],
+            canonical_conflicts=[c.model_dump() if hasattr(c, "model_dump") else c for c in (canonical_conflicts or [])],
+            template_diagnostics=template_diagnostics or [],
+            exclusion_breakdown=exclusion_breakdown or {},
+            coverage_report=coverage_report,
+            crawl_profile_used=crawl_profile_used,
+            js_render_mode_used=js_render_mode_used,
         )

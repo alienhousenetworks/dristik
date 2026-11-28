@@ -2370,7 +2370,15 @@ class CrawlManifest(BaseModel):
     discovered_urls: List[str] = Field(default_factory=list)
     discovered_via_links: List[str] = Field(default_factory=list)
     discovered_via_sitemap: List[str] = Field(default_factory=list)
+    discovered_via_pagination: List[str] = Field(default_factory=list)
     untested_discovered_urls: List[str] = Field(default_factory=list)
+    duplicate_clusters: List[Dict[str, Any]] = Field(default_factory=list)
+    canonical_conflicts: List[Dict[str, Any]] = Field(default_factory=list)
+    template_diagnostics: List[Dict[str, Any]] = Field(default_factory=list)
+    exclusion_breakdown: Dict[str, int] = Field(default_factory=dict)
+    coverage_report: Optional[Dict[str, Any]] = None
+    crawl_profile_used: str = "STANDARD"
+    js_render_mode_used: str = "auto"
 
 class UntrustedObservation(BaseModel):
     id: str
@@ -3443,6 +3451,11 @@ class AnalysisRequest(BaseModel):
     voucher_code: Optional[str] = None
     data_residency: DataResidency = DataResidency.GLOBAL
     target_pillars: Optional[List[str]] = Field(default=None, description="Selected pillars to audit: 'seo', 'geo', 'aeo', 'cro'. If omitted, audits all pillars.")
+    crawl_profile: Optional[str] = Field(default="standard", description="Crawl profile: standard | deep | full_site")
+    js_render_mode: Optional[str] = Field(default="auto", description="JavaScript rendering: auto | always | off")
+    excluded_paths: Optional[List[str]] = Field(default_factory=list, description="List of URL path regexes or substrings to exclude")
+    max_pagination_depth: Optional[int] = Field(default=25, description="Max depth for pagination sequences")
+    crawl_depth: Optional[int] = Field(default=5, description="Max crawl depth from seed URL")
 
     @field_validator("org_id")
     @classmethod

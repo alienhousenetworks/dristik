@@ -10,6 +10,7 @@ frontend/dist/
 .DS_Store
 *.log
 data/runs/
+data/cas/
 scratch/
 backend/reports/
 *.db

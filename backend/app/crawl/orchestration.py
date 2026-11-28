@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.crawl.url_discovery import DiscoveredUrl
+from app.core.config import settings
 
 
 class CrawlProfile(str, Enum):
@@ -24,6 +25,7 @@ class CrawlProfile(str, Enum):
     STANDARD = "STANDARD"       # 100–500 pages (standard commercial audit)
     DEEP = "DEEP"               # 500–2,500 pages (deep enterprise scan)
     ENTERPRISE = "ENTERPRISE"   # 2,500–10,000+ pages (full catalog audit)
+    FULL_SITE = "FULL_SITE"     # Complete domain boundary scan up to FULL_SITE_MAX_PAGES
 
 
 class RobotsPolicy(str, Enum):
@@ -48,16 +50,19 @@ class CrawlBudgetConfig:
 
     @classmethod
     def from_profile(cls, profile: CrawlProfile, **overrides: Any) -> "CrawlBudgetConfig":
+        full_site_cap = int(getattr(settings, "FULL_SITE_MAX_PAGES", 10000) or 10000)
         profile_budgets = {
             CrawlProfile.QUICK: 25,
             CrawlProfile.STANDARD: 250,
             CrawlProfile.DEEP: 1500,
             CrawlProfile.ENTERPRISE: 5000,
+            CrawlProfile.FULL_SITE: full_site_cap,
         }
+        concurrency = 3 if profile == CrawlProfile.QUICK else (8 if profile in (CrawlProfile.ENTERPRISE, CrawlProfile.FULL_SITE) else 5)
         cfg = cls(
             profile=profile,
             max_pages=profile_budgets.get(profile, 250),
-            max_concurrency=3 if profile == CrawlProfile.QUICK else (8 if profile == CrawlProfile.ENTERPRISE else 5),
+            max_concurrency=concurrency,
             requests_per_second=2.0 if profile == CrawlProfile.QUICK else 5.0,
         )
         for k, v in overrides.items():
@@ -139,15 +144,38 @@ class CrawlScheduler:
             await asyncio.sleep(min_interval - elapsed)
         self.last_request_time = time.time()
 
-    def checkpoint_state(self) -> Dict[str, Any]:
+    def apply_backoff(self, status_code: int):
+        """Backs off concurrency and increases delay when rate-limited (HTTP 429 / 503)."""
+        if status_code in (429, 503):
+            self.config.crawl_delay_seconds = min(10.0, max(0.5, self.config.crawl_delay_seconds * 2.0))
+            self.config.requests_per_second = max(0.5, self.config.requests_per_second * 0.5)
+
+    def recover_rate(self):
+        """Gradually relaxes crawl delay back toward nominal values after successful batches."""
+        if self.config.crawl_delay_seconds > 0.2:
+            self.config.crawl_delay_seconds = max(0.2, self.config.crawl_delay_seconds * 0.9)
+        if self.config.requests_per_second < 5.0:
+            self.config.requests_per_second = min(5.0, self.config.requests_per_second * 1.1)
+
+    def checkpoint_state(self, discovered_urls: Optional[List[str]] = None) -> Dict[str, Any]:
         """Saves current scheduler state for inspection or resumption."""
+        queued_urls = []
+        for tier in (0, 1, 2, 3):
+            for u in self.queue._queues.get(tier, []):
+                queued_urls.append(u.model_dump() if hasattr(u, "model_dump") else str(u))
+
         state = {
             "run_id": self.run_id,
             "profile": self.config.profile.value,
             "crawled_count": len(self.crawled_urls),
+            "crawled_urls": list(self.crawled_urls),
             "queued_count": len(self.queue),
+            "queued_urls": queued_urls,
             "failed_count": len(self.failed_urls),
+            "failed_urls": self.failed_urls,
             "excluded_count": len(self.excluded_urls),
+            "excluded_urls": list(self.excluded_urls),
+            "discovered_urls": discovered_urls or [],
             "timestamp": time.time(),
         }
         try:
@@ -157,6 +185,24 @@ class CrawlScheduler:
         except Exception:
             pass
         return state
+
+    def restore_from_checkpoint(self, checkpoint_path: Optional[Path] = None) -> bool:
+        """Restores queue and crawled state from a saved checkpoint file."""
+        target_path = checkpoint_path or (self.checkpoint_dir / "crawl_checkpoint.json")
+        if not target_path.exists():
+            return False
+        try:
+            raw = json.loads(target_path.read_text(encoding="utf-8"))
+            self.crawled_urls = set(raw.get("crawled_urls", []))
+            self.failed_urls = dict(raw.get("failed_urls", {}))
+            self.excluded_urls = set(raw.get("excluded_urls", []))
+            for item in raw.get("queued_urls", []):
+                if isinstance(item, dict):
+                    u = DiscoveredUrl.model_validate(item)
+                    self.queue.push(u)
+            return True
+        except Exception:
+            return False
 
     def cancel(self):
         self.is_cancelled = True

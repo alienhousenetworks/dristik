@@ -14,6 +14,7 @@ from app.geo.adapters.base import BaseGeoEngineAdapter
 from app.geo.adapters.brightdata import BrightDataConsumerAdapter, PROVIDER_DEFAULTS as BRIGHTDATA_PROVIDERS
 from app.geo.adapters.claude import ClaudeAdapter
 from app.geo.adapters.copilot import CopilotAdapter
+from app.geo.adapters.dataforseo import DataForSeoAiAdapter, ENGINE_MAPPINGS as DATAFORSEO_AI_ENGINES
 from app.geo.adapters.deepseek import DeepSeekAdapter
 from app.geo.adapters.gemini import GeminiAdapter
 from app.geo.adapters.grok import GrokAdapter
@@ -90,7 +91,52 @@ def build_adapter_with_secret(
         return CopilotAdapter(api_key=api_key, model=model or "copilot-enterprise", endpoint_url=endpoint_url)
     if eid in ("groq", "llama"):
         return GroqAdapter(api_key=api_key, model=model or "llama-3.3-70b-versatile")
+    if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
+        target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", model or "chatgpt")
+        return DataForSeoAiAdapter(login=api_key, password=endpoint_url, model=target, engine_id=eid)
     return None
+
+
+def _should_route_via_dataforseo(eid: str) -> bool:
+    mode = (
+        os.environ.get("GEO_AI_ROUTING_PROVIDER")
+        or getattr(settings, "GEO_AI_ROUTING_PROVIDER", "auto")
+        or "auto"
+    ).lower().strip()
+    dfs_login = os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or ""
+    dfs_pwd = os.environ.get("DATAFORSEO_PASSWORD") or getattr(settings, "DATAFORSEO_PASSWORD", "") or ""
+    if not (dfs_login and dfs_pwd):
+        return False
+    if mode == "dataforseo":
+        return eid in ("chatgpt", "openai", "perplexity", "sonar", "gemini", "google", "claude", "anthropic")
+    if mode == "auto":
+        if eid in ("perplexity", "sonar"):
+            return not bool(
+                os.environ.get("AI_CITATION_PERPLEXITY_API_KEY")
+                or os.environ.get("PERPLEXITY_API_KEY")
+                or getattr(settings, "PERPLEXITY_API_KEY", "")
+            )
+        if eid in ("chatgpt", "openai"):
+            return not bool(
+                os.environ.get("AI_CITATION_CHATGPT_API_KEY")
+                or os.environ.get("OPENAI_API_KEY")
+                or getattr(settings, "OPENAI_API_KEY", "")
+            )
+        if eid in ("gemini", "google"):
+            return not bool(
+                os.environ.get("AI_CITATION_GEMINI_API_KEY")
+                or os.environ.get("GEMINI_API_KEY")
+                or getattr(settings, "GEMINI_API_KEY", "")
+                or getattr(settings, "GOOGLE_API_KEY", "")
+            )
+        if eid in ("claude", "anthropic"):
+            return not bool(
+                os.environ.get("AI_CITATION_CLAUDE_API_KEY")
+                or os.environ.get("ANTHROPIC_API_KEY")
+                or os.environ.get("CLAUDE_API_KEY")
+                or getattr(settings, "ANTHROPIC_API_KEY", "")
+            )
+    return False
 
 
 def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
@@ -99,6 +145,20 @@ def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
     for adapter in _configured_live_adapters():
         if adapter.engine_id == eid:
             return adapter
+
+    if _should_route_via_dataforseo(eid):
+        target = (
+            "chatgpt"
+            if eid in ("chatgpt", "openai")
+            else "perplexity"
+            if eid in ("perplexity", "sonar")
+            else "gemini"
+            if eid in ("gemini", "google")
+            else "claude"
+        )
+        login = os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or ""
+        pwd = os.environ.get("DATAFORSEO_PASSWORD") or getattr(settings, "DATAFORSEO_PASSWORD", "") or ""
+        return DataForSeoAiAdapter(login=login, password=pwd, model=target, engine_id=eid)
 
     if eid in ["perplexity", "sonar"]:
         key = (
@@ -182,6 +242,12 @@ def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
         key = os.environ.get("BRIGHT_DATA_KEY") or getattr(settings, "BRIGHT_DATA_KEY", "") or ""
         return BrightDataConsumerAdapter(provider_id=eid, api_key=key)
 
+    if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
+        target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", "chatgpt")
+        login = os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or ""
+        pwd = os.environ.get("DATAFORSEO_PASSWORD") or getattr(settings, "DATAFORSEO_PASSWORD", "") or ""
+        return DataForSeoAiAdapter(login=login, password=pwd, model=target, engine_id=eid)
+
     return None
 
 
@@ -205,6 +271,10 @@ def get_available_adapters() -> List[BaseGeoEngineAdapter]:
     if os.environ.get("BRIGHT_DATA_KEY") or getattr(settings, "BRIGHT_DATA_KEY", None):
         for bd_id in BRIGHTDATA_PROVIDERS:
             all_adapters.append(get_adapter(bd_id))
+    if (os.environ.get("DATAFORSEO_LOGIN") and os.environ.get("DATAFORSEO_PASSWORD")) or (
+        getattr(settings, "DATAFORSEO_LOGIN", None) and getattr(settings, "DATAFORSEO_PASSWORD", None)
+    ):
+        all_adapters.append(get_adapter("dataforseo_ai"))
     return [a for a in all_adapters if a and a.is_configured()]
 
 
@@ -221,6 +291,7 @@ def get_all_adapters() -> List[BaseGeoEngineAdapter]:
             get_adapter("copilot"),
             get_adapter("deepseek"),
             get_adapter("groq"),
+            get_adapter("dataforseo_ai"),
         ]
         if a
     ]

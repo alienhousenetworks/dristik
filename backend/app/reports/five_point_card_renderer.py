@@ -182,6 +182,30 @@ def render_five_point_finding_card(
     prompt_words = strip_leaked_tokens(str(raw_prompt)).split()
     fix_prompt = _esc(" ".join(prompt_words[:60]))
 
+    root_cause = finding_value(finding, "root_cause", None)
+    acceptance_criteria = finding_value(finding, "acceptance_criteria", None)
+    scope_classification = finding_value(finding, "scope_classification", None)
+    code_example = finding_value(finding, "relevant_code_or_configuration_example", None)
+
+    scope_badge_html = f"<span style='background:#f1f5f9;color:#334155;padding:1px 6px;border-radius:3px;margin-left:4px;'>{_esc(str(scope_classification))}</span>" if scope_classification else ""
+
+    diag_sections = []
+    if root_cause:
+        diag_sections.append(
+            f"<div style='margin-top:4px;font-size:7.8pt;color:#78350f;background:#fffbeb;padding:3px 6px;border-radius:3px;border-left:2px solid #d97706;'>"
+            f"<strong>ROOT CAUSE:</strong> {_esc(str(root_cause))}</div>"
+        )
+    if acceptance_criteria:
+        diag_sections.append(
+            f"<div style='margin-top:4px;font-size:7.8pt;color:#1e3a8a;background:#eff6ff;padding:3px 6px;border-radius:3px;border-left:2px solid #2563eb;'>"
+            f"<strong>ACCEPTANCE CRITERIA:</strong> {_esc(str(acceptance_criteria))}</div>"
+        )
+    if code_example:
+        diag_sections.append(
+            f"<pre style='margin-top:4px;font-size:7.2pt;color:#0f172a;background:#f8fafc;padding:4px 6px;border-radius:3px;border:1px solid #e2e8f0;white-space:pre-wrap;font-family:ui-monospace,monospace;'>{_esc(str(code_example))}</pre>"
+        )
+    diag_html = "".join(diag_sections)
+
     verdict = resolve_connector_verdict(finding, active_connectors=list(active_connectors) if active_connectors else None)
     v_status = str(verdict.get("resolves_issue", "PARTIAL")).upper()
     v_fg, v_bg = _VERDICT_STYLE.get(v_status, _VERDICT_STYLE["PARTIAL"])
@@ -197,6 +221,7 @@ def render_five_point_finding_card(
           <div style="white-space:nowrap;font-size:7.2pt;font-family:ui-monospace,monospace;">
             <span style="background:{badge_bg};color:{badge_fg};padding:1px 6px;border-radius:3px;font-weight:700;">{sev}</span>
             <span style="background:#f1f5f9;color:#334155;padding:1px 6px;border-radius:3px;margin-left:4px;">Effort: {_esc(effort)}</span>
+            {scope_badge_html}
           </div>
         </div>
         <div style="font-size:7.8pt;color:#475569;margin-top:2px;">
@@ -232,6 +257,7 @@ def render_five_point_finding_card(
         <div style="font-size:8.1pt;line-height:1.38;color:#0f172a;">
           <strong>5. Fix Plan (Prompt):</strong> <em>&ldquo;{fix_prompt}&rdquo;</em>
         </div>
+        {diag_html}
         <div class="fp-connector-verdict" style="margin-top:4px;padding-top:4px;border-top:1px dashed #cbd5e1;font-size:7.6pt;color:#334155;">
           <strong>Fix resolves issue:</strong>
           <span style="background:{v_bg};color:{v_fg};padding:1px 5px;border-radius:3px;font-weight:700;font-family:ui-monospace,monospace;">{_esc(v_status)}</span>{needs_html} &middot; <strong>Why:</strong> {v_why}

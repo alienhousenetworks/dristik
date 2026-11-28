@@ -182,11 +182,11 @@ async def fetch_pagespeed(url: str, strategy: str = "mobile", categories: list[s
     params: dict[str, Any] = {"url": target, "strategy": strategy.upper()}
     for category in categories or ["PERFORMANCE", "ACCESSIBILITY", "BEST_PRACTICES", "SEO"]:
         params.setdefault("category", [])
-        params["category"].append(category.lower())
+        params["category"].append(category.upper())
     if api_key:
         params["key"] = api_key
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=8), follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=8), follow_redirects=True) as client:
             response = await client.get("https://www.googleapis.com/pagespeedonline/v5/runPagespeed", params=params)
         if response.status_code == 429:
             return _error(provider, "Google PageSpeed API quota or rate limit was reached.", http_status=429)

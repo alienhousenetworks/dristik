@@ -961,6 +961,15 @@ export interface PageEvidence {
   final_url?: string;
   click_depth?: number;
   security_headers?: Record<string, string>;
+  content_hash?: string;
+  simhash?: string;
+  crawl_depth?: number;
+  in_degree?: number;
+  out_degree?: number;
+  pagination_sequence?: number | null;
+  template_id?: string;
+  is_faceted_variation?: boolean;
+  is_duplicate?: boolean;
 }
 
 export interface CopyIssue {
@@ -1146,6 +1155,58 @@ export interface CrawlInventory {
   urls_with_verified_findings?: number;
 }
 
+export interface DuplicateClusterSummary {
+  cluster_id: string;
+  cluster_type: string;
+  canonical_target?: string | null;
+  similarity_pct?: number;
+  similarity_score?: number;
+  leader_url: string;
+  member_urls: string[];
+  has_canonical_pointer?: boolean;
+}
+
+export interface CanonicalConflictSummary {
+  url?: string;
+  source_url?: string;
+  declared_canonical?: string;
+  canonical_target?: string;
+  conflict_type?: string;
+  issue_type?: string;
+  severity?: string;
+  chain_path?: string[];
+  recommendation: string;
+}
+
+export interface TemplateDiagnosticSummary {
+  template_id: string;
+  pages_count: number;
+  sample_urls: string[];
+  h1_missing_rate: number;
+  title_missing_rate: number;
+  canonical_missing_rate: number;
+  systemic_defects: string[];
+  isolated_defects: string[];
+}
+
+export interface CrawlCoverageReport {
+  total_discovered: number;
+  total_eligible: number;
+  total_crawled: number;
+  total_excluded: number;
+  discovered_via_sitemap: number;
+  discovered_via_links: number;
+  discovered_via_pagination: number;
+  discovered_via_canonical: number;
+  crawl_depth_distribution: Record<string, number>;
+  status_code_distribution: Record<string, number>;
+  content_type_distribution: Record<string, number>;
+  exclusion_breakdown: Record<string, number>;
+  duplicate_clusters_count: number;
+  canonical_conflicts_count: number;
+  duration_seconds: number;
+}
+
 export interface CrawlManifest {
   domain: string;
   base_url: string;
@@ -1158,6 +1219,14 @@ export interface CrawlManifest {
   crawl_health: Record<string, unknown>;
   indexation_rollup?: IndexationAuditRollup;
   crawl_inventory?: CrawlInventory;
+  discovered_via_pagination?: number;
+  duplicate_clusters?: DuplicateClusterSummary[];
+  canonical_conflicts?: CanonicalConflictSummary[];
+  template_diagnostics?: TemplateDiagnosticSummary[];
+  exclusion_breakdown?: Record<string, number>;
+  coverage_report?: CrawlCoverageReport;
+  crawl_profile_used?: string;
+  js_render_mode_used?: string;
 }
 
 export interface ContradictionReport {

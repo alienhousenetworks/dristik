@@ -167,9 +167,10 @@ def _host(url: str) -> str:
 
 
 def _match(properties: List[ExternalProperty], domain: str) -> Optional[str]:
-    host = domain.lower().removeprefix("www.")
+    host = domain.lower().replace("https://", "").replace("http://", "").removeprefix("www.").strip("/")
     for item in properties:
-        if _host(item.domain or "").removeprefix("www.") == host:
+        item_host = _host(item.domain or item.external_property_id or "").removeprefix("www.")
+        if item_host == host or item.external_property_id == domain or item.external_property_id.strip("/") == domain.strip("/"):
             return item.external_property_id
     return None
 

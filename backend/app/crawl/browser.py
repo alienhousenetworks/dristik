@@ -33,6 +33,27 @@ class BrowserRenderService:
     _locks_by_loop: Dict[int, asyncio.Lock] = {}
     _render_semaphores_by_loop: Dict[int, asyncio.Semaphore] = {}
     _pdf_locks_by_loop: Dict[int, asyncio.Lock] = {}
+    _rendered_pages_count: int = 0
+
+    @classmethod
+    async def recycle_browser_if_needed(cls) -> None:
+        """Recycles the headless browser after 100 pages to prevent memory leaks during large crawls."""
+        if cls._rendered_pages_count >= 100:
+            async with cls._get_lock():
+                if cls._browser is not None:
+                    try:
+                        await cls._browser.close()
+                    except Exception:
+                        pass
+                if cls._playwright is not None:
+                    try:
+                        await cls._playwright.stop()
+                    except Exception:
+                        pass
+                cls._browser = None
+                cls._playwright = None
+                cls._browser_loop = None
+                cls._rendered_pages_count = 0
 
     @classmethod
     def _current_loop_id(cls) -> int:
@@ -386,6 +407,12 @@ class BrowserRenderService:
                 if context:
                     try:
                         await context.close()
+                    except Exception:
+                        pass
+                cls._rendered_pages_count += 1
+                if cls._rendered_pages_count >= 100:
+                    try:
+                        await cls.recycle_browser_if_needed()
                     except Exception:
                         pass
 

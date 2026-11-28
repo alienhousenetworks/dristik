@@ -34,13 +34,19 @@ class CrawlCoverageReport(BaseModel):
     domain: str
     profile_used: CrawlProfile = CrawlProfile.STANDARD
     discovered_urls: int = 0
+    discovered_via_sitemap: int = 0
+    discovered_via_links: int = 0
+    discovered_via_pagination: int = 0
+    discovered_via_canonical: int = 0
     eligible_urls: int = 0
     crawled_urls: int = 0
     successfully_rendered_urls: int = 0
     failed_urls: int = 0
     excluded_urls: int = 0
+    exclusion_breakdown: Dict[str, int] = Field(default_factory=dict)
     redirected_urls: int = 0
     canonicalized_urls: int = 0
+    canonical_conflicts_count: int = 0
     unreachable_urls: int = 0
     duplicate_content_groups: int = 0
     overall_coverage_pct: float = 0.0
@@ -68,12 +74,36 @@ class CrawlCoverageReporter:
         excluded_urls: Optional[List[str]] = None,
         redirected_urls: Optional[List[str]] = None,
         templates: Optional[List[TemplateArchetype]] = None,
+        discovered_via_sitemap: Optional[List[str]] = None,
+        discovered_via_links: Optional[List[str]] = None,
+        discovered_via_pagination: Optional[List[str]] = None,
+        discovered_via_canonical: Optional[List[str]] = None,
+        exclusion_reasons: Optional[Dict[str, str]] = None,
+        duplicate_clusters: Optional[List[Any]] = None,
+        canonical_conflicts: Optional[List[Any]] = None,
     ) -> Tuple[CrawlCoverageReport, CrawlInventory]:
         discovered_count = len(discovered_urls)
         inspected_count = len(crawled_urls)
         failed_count = len(failed_urls or [])
         excluded_count = len(excluded_urls or [])
         redirected_count = len(redirected_urls or [])
+
+        # Categorize exclusions
+        exclusion_breakdown: Dict[str, int] = {}
+        for u in (excluded_urls or []):
+            reason = (exclusion_reasons or {}).get(u, "UNKNOWN")
+            cat = "OTHER"
+            if "robots" in reason.lower():
+                cat = "ROBOTS_TXT_DISALLOWED"
+            elif "regex" in reason.lower() or "pattern" in reason.lower():
+                cat = "USER_REGEX_EXCLUDED"
+            elif "facet" in reason.lower() or "filter" in reason.lower():
+                cat = "FACET_TRAP_PRUNED"
+            elif "mime" in reason.lower() or "non-html" in reason.lower() or any(u.lower().endswith(ext) for ext in (".pdf", ".png", ".jpg", ".css", ".js")):
+                cat = "NON_HTML_MIME"
+            elif "domain" in reason.lower():
+                cat = "OUT_OF_DOMAIN"
+            exclusion_breakdown[cat] = exclusion_breakdown.get(cat, 0) + 1
 
         eligible_count = max(0, discovered_count - excluded_count)
         overall_pct = round((inspected_count / eligible_count) * 100.0, 1) if eligible_count > 0 else 0.0
@@ -144,15 +174,21 @@ class CrawlCoverageReporter:
             domain=domain,
             profile_used=profile_used,
             discovered_urls=discovered_count,
+            discovered_via_sitemap=len(discovered_via_sitemap or []),
+            discovered_via_links=len(discovered_via_links or []),
+            discovered_via_pagination=len(discovered_via_pagination or []),
+            discovered_via_canonical=len(discovered_via_canonical or []),
             eligible_urls=eligible_count,
             crawled_urls=inspected_count,
             successfully_rendered_urls=rendered_count,
             failed_urls=failed_count,
             excluded_urls=excluded_count,
+            exclusion_breakdown=exclusion_breakdown,
             redirected_urls=redirected_count,
             canonicalized_urls=sum(1 for c in crawled_urls if c.get("canonical_target") and c.get("canonical_target") != c.get("url")),
+            canonical_conflicts_count=len(canonical_conflicts or []),
             unreachable_urls=failed_count,
-            duplicate_content_groups=0,
+            duplicate_content_groups=len(duplicate_clusters or []),
             overall_coverage_pct=overall_pct,
             page_type_coverage=page_type_summaries,
             template_coverage=template_summaries,

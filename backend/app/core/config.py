@@ -246,9 +246,13 @@ class Settings(BaseSettings):
 
     # Crawling & Ingestion
     FIRECRAWL_API_KEY: Optional[str] = None
-    MAX_CRAWL_PAGES: Any = Field(default=5, description="Page limit or tier: quick (5) | standard (20) | expanded (50) | deep (500)")
+    MAX_CRAWL_PAGES: Any = Field(default=5, description="Page limit or tier: quick (5) | standard (20) | expanded (50) | deep (500) | full_site (10000)")
     # Analyzed-URL budgets. These are plan caps, not a promise of an unlimited crawl.
     CRAWL_PAGE_CAP: int = 500
+    FULL_SITE_MAX_PAGES: int = Field(default=10000, ge=100, le=50000)
+    FULL_SITE_CONCURRENCY: int = Field(default=8, ge=1, le=20)
+    CRAWL_CHECKPOINT_INTERVAL: int = Field(default=50, ge=5, le=500)
+    DEFAULT_JS_RENDER_MODE: str = Field(default="auto", description="auto | always | off")
     CRAWL_TIERS: Dict[str, int] = Field(
         default_factory=lambda: {
             "quick": 5,
@@ -258,7 +262,10 @@ class Settings(BaseSettings):
             "expanded": 50,
             "professional": 50,
             "deep": 500,
-            "enterprise": 500,
+            "enterprise": 2500,
+            "full": 10000,
+            "full_site": 10000,
+            "max": 10000,
         }
     )
     CRAWL_TIMEOUT_SECONDS: int = Field(default=15, ge=1, le=120)
@@ -273,31 +280,31 @@ class Settings(BaseSettings):
     def get_max_crawl_pages(self, override: Optional[Any] = None) -> int:
         """
         Resolves the analyzed-URL budget.
-        quick=5, standard=20, expanded=50, deep=500.
-        'all', 'full', and '-1' stay on the deep cap (500). A positive integer
-        is accepted up to CRAWL_PAGE_CAP (500). An unknown tier uses quick (5).
+        quick=5, standard=20, expanded=50, deep=500, full_site=10000.
+        'all', 'full', 'full_site', and '-1' use FULL_SITE_MAX_PAGES.
         """
         raw = override if override is not None else self.MAX_CRAWL_PAGES
-        cap = int(self.CRAWL_PAGE_CAP or 500)
+        full_cap = int(getattr(self, "FULL_SITE_MAX_PAGES", 10000) or 10000)
+        cap = max(int(self.CRAWL_PAGE_CAP or 500), full_cap)
         if isinstance(raw, str):
             s = raw.strip().lower()
+            if s in ("all", "-1", "full", "full_site", "max"):
+                return full_cap
             if s in self.CRAWL_TIERS:
                 return min(self.CRAWL_TIERS[s], cap)
-            if s in ("all", "-1", "full", "max"):
-                return min(self.CRAWL_TIERS.get("deep", 500), cap)
             try:
                 requested = int(s)
             except ValueError:
                 return self.CRAWL_TIERS.get("quick", 5)
             if requested <= 0:
-                return min(self.CRAWL_TIERS.get("deep", 500), cap)
+                return full_cap
             return min(requested, cap)
         try:
             val = int(raw)
         except (ValueError, TypeError):
             return self.CRAWL_TIERS.get("quick", 5)
         if val <= 0:
-            return min(self.CRAWL_TIERS.get("deep", 500), cap)
+            return full_cap
         return min(val, cap)
     
     # Security
@@ -543,6 +550,8 @@ class Settings(BaseSettings):
 
     SEO_DATA_PROVIDER: Optional[str] = None
     DATAFORSEO_ENABLED: bool = False
+    DATAFORSEO_AI_ENABLED: bool = True
+    GEO_AI_ROUTING_PROVIDER: str = "auto"  # "direct" | "dataforseo" | "auto"
     SERPAPI_ENABLED: bool = False
     SERPAPI_KEY: Optional[str] = None
 
@@ -584,19 +593,18 @@ class Settings(BaseSettings):
         return cid, sec
 
     def external_oauth_redirect_uri(self) -> str:
-        explicit = self.EXTERNAL_OAUTH_REDIRECT_URI or self.GOOGLE_OAUTH_REDIRECT_URI
-        if explicit and "external-authority" in explicit:
+        explicit = (self.EXTERNAL_OAUTH_REDIRECT_URI or self.GOOGLE_OAUTH_REDIRECT_URI or "").strip()
+        if explicit:
             return explicit
         return "http://localhost:8000/api/v1/external-authority/oauth/callback"
 
     def registered_google_redirect_uri(self) -> Optional[str]:
         """Callback registered on the Google OAuth client, when one is configured.
 
-        This deployment's client allows the external-authority callback only.
-        Sign-in and the Google connectors must send that exact URI.
+        When configured, Google sign-in and Google connectors send this URI.
         """
-        explicit = (self.EXTERNAL_OAUTH_REDIRECT_URI or self.GOOGLE_OAUTH_REDIRECT_URI or "").strip()
-        if explicit and "external-authority" in explicit:
+        explicit = (self.GOOGLE_OAUTH_REDIRECT_URI or self.EXTERNAL_OAUTH_REDIRECT_URI or "").strip()
+        if explicit:
             return explicit
         return None
 
