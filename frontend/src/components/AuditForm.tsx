@@ -297,7 +297,7 @@ export function AuditForm({
   const isAllSelected = targetPillars.length === allPillarsKeys.length;
   const activeTier = tiers.find((t) => t.id === auditTier) || tiers[0] || DEFAULT_AUDIT_TIERS[0];
   const isFullSite = crawlProfile === 'full_site';
-  const effectivePages = isFullSite ? Math.min(500, activeTier.features.max_pages) : maxPages;
+  const effectivePages = maxPages;
   const requiredCredits = activeTier.base_credits + effectivePages * activeTier.credits_per_page;
   const estimatedInr = requiredCredits * 10;
   const insufficientCredits =
@@ -370,23 +370,21 @@ export function AuditForm({
           </select>
         </label>
 
-        {!isFullSite && (
-          <label className="lg:w-28">
-            <span className="label block mb-1.5">Pages to inspect</span>
-            <select
-              value={maxPages}
-              onChange={(e) => onMaxPagesChange(Number(e.target.value))}
-              disabled={isLoading}
-              className="field"
-            >
-              {pageOptions.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <label className="lg:w-32">
+          <span className="label block mb-1.5">{isFullSite ? 'Safety Ceiling' : 'Pages to inspect'}</span>
+          <select
+            value={maxPages}
+            onChange={(e) => onMaxPagesChange(Number(e.target.value))}
+            disabled={isLoading}
+            className="field"
+          >
+            {pageOptions.map((n) => (
+              <option key={n} value={n}>
+                {isFullSite ? `Up to ${n}` : `${n} pages`}
+              </option>
+            ))}
+          </select>
+        </label>
 
         <label className="lg:w-32">
           <span className="label block mb-1.5">JS Render</span>
@@ -422,7 +420,7 @@ export function AuditForm({
         </button>
         {isFullSite && (
           <span className="text-[11px] font-mono text-pine font-semibold">
-            Full-Site Mode: Discovery via sitemaps, pagination sequences &amp; link graph
+            Full-Site: Crawls all eligible URLs on the domain (stops once all pages are crawled; ceiling is {maxPages})
           </span>
         )}
       </div>
@@ -454,7 +452,7 @@ export function AuditForm({
               Audit Tier &amp; Depth
             </span>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-paper-200 text-ink-700 border border-line">
-              {maxPages} pages · {requiredCredits} credits (~₹{estimatedInr.toLocaleString('en-IN')})
+              {isFullSite ? `Full Site (all URLs, max ${maxPages})` : `${maxPages} pages`} · {requiredCredits} credits (~₹{estimatedInr.toLocaleString('en-IN')})
             </span>
           </div>
           <div className="flex items-center gap-2">
