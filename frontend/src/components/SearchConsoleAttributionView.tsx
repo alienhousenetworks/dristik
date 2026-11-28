@@ -99,6 +99,7 @@ interface SearchConsoleAttributionReport {
   causal_chains: CausalChainItem[];
   estimated_traffic_leakage_inr: number;
   connection_status_message?: string;
+  reason?: string;
   ai_overviews?: GscAiOverviewsReport;
   indexing?: GscIndexingReport;
   sitemaps?: GscSitemapsReport;
@@ -110,10 +111,43 @@ interface SearchConsoleAttributionReport {
 
 import { ConnectorType } from '../types';
 
+interface StoredSearchConsoleReport {
+  search_demand?: { status?: string | null; note?: string | null } | null;
+  google_performance?: {
+    search_console?: { state?: string | null; notice?: string | null } | null;
+  } | null;
+}
+
 interface SearchConsoleAttributionViewProps {
   domain: string;
   analysisId?: string;
+  report?: StoredSearchConsoleReport;
   onOpenConnectors?: (initialTab?: ConnectorType) => void;
+}
+
+function storedMismatchNote(report?: StoredSearchConsoleReport): string {
+  return String(report?.search_demand?.note || report?.google_performance?.search_console?.notice || '').trim();
+}
+
+function reportPropertyMismatch(report?: StoredSearchConsoleReport): boolean {
+  const status = String(report?.search_demand?.status || '').toUpperCase();
+  const state = String(report?.google_performance?.search_console?.state || '').toUpperCase();
+  return status === 'PROPERTY_MISMATCH' || state === 'PROPERTY_MISMATCH';
+}
+
+function withStoredPropertyMismatch(
+  payload: SearchConsoleAttributionReport,
+  report?: StoredSearchConsoleReport,
+): SearchConsoleAttributionReport {
+  if (!reportPropertyMismatch(report) || payload.is_connected || payload.reason === 'property_mismatch') {
+    return payload;
+  }
+  const note = storedMismatchNote(report);
+  return {
+    ...payload,
+    reason: 'property_mismatch',
+    connection_status_message: note || payload.connection_status_message,
+  };
 }
 
 const GoogleIcon = () => (
@@ -139,7 +173,7 @@ const GoogleIcon = () => (
 
 type PillarSubTab = 'overview' | 'queries' | 'indexing' | 'sitemaps' | 'cwv' | 'security';
 
-export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnectors }: SearchConsoleAttributionViewProps) {
+export function SearchConsoleAttributionView({ domain, analysisId, report, onOpenConnectors }: SearchConsoleAttributionViewProps) {
   const [data, setData] = useState<SearchConsoleAttributionReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [pillarTab, setPillarTab] = useState<PillarSubTab>('overview');
@@ -157,10 +191,13 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
       const params = new URLSearchParams({ domain });
       if (analysisId) params.append('analysis_id', analysisId);
 
-      const res = await fetch(`/api/v1/intelligence/search-console?${params.toString()}`);
+      const res = await fetch(`/api/v1/intelligence/search-console?${params.toString()}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
       if (res.ok) {
         const json = await res.json();
-        setData(json);
+        setData(withStoredPropertyMismatch(json, report));
       }
     } catch (e) {
       console.error('Failed to load GSC attribution:', e);
@@ -171,7 +208,14 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
 
   useEffect(() => {
     fetchGsc();
-  }, [domain, analysisId]);
+  }, [
+    domain,
+    analysisId,
+    report?.search_demand?.status,
+    report?.search_demand?.note,
+    report?.google_performance?.search_console?.state,
+    report?.google_performance?.search_console?.notice,
+  ]);
 
   // Listen for Google OAuth callback from popup window / broadcast
   useEffect(() => {
@@ -276,6 +320,8 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
 
   if (!data) return null;
 
+  const propertyMismatch = data.reason === 'property_mismatch';
+
   const formatINR = (val: number) => {
     return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
   };
@@ -288,10 +334,12 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-warn font-semibold text-xs uppercase tracking-[0.04em]">
               <span className="w-2 h-2 rounded-full bg-warn animate-pulse" />
-              <span>Google Search Console Not Connected</span>
+              <span>{propertyMismatch ? 'Search Console property not on this account' : 'Google Search Console Not Connected'}</span>
             </div>
             <p className="text-xs text-ink-700 max-w-xl leading-relaxed">
-              Google protects organic search impressions and clicks. To inspect actual keyword rankings and CTR for <strong className="text-ink">{domain}</strong>, connect your property with 1-click Google OAuth.
+              {propertyMismatch
+                ? data.connection_status_message
+                : <>Google protects organic search impressions and clicks. To inspect actual keyword rankings and CTR for <strong className="text-ink">{domain}</strong>, connect your property with 1-click Google OAuth.</>}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -342,13 +390,13 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
           <div className="bg-paper-50 p-2.5 rounded-md border border-line">
             <span className="label block text-[10px]">Monthly Clicks</span>
             <span className="text-base font-bold font-mono text-ink mt-0.5 block">
-              {data.is_connected ? data.total_monthly_clicks.toLocaleString('en-IN') : 'Not Connected'}
+              {data.is_connected ? data.total_monthly_clicks.toLocaleString('en-IN') : propertyMismatch ? 'No property' : 'Not Connected'}
             </span>
           </div>
           <div className="bg-paper-50 p-2.5 rounded-md border border-line">
             <span className="label block text-[10px]">Monthly Impressions</span>
             <span className="text-base font-bold font-mono text-ink mt-0.5 block">
-              {data.is_connected ? data.total_monthly_impressions.toLocaleString('en-IN') : 'Not Connected'}
+              {data.is_connected ? data.total_monthly_impressions.toLocaleString('en-IN') : propertyMismatch ? 'No property' : 'Not Connected'}
             </span>
           </div>
           <div className="bg-paper-50 p-2.5 rounded-md border border-line">
@@ -577,7 +625,9 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
                   {data.top_ranking_keywords.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-ink-500 font-sans">
-                        {data.is_connected
+                        {propertyMismatch
+                          ? data.connection_status_message
+                          : data.is_connected
                           ? 'No search query clicks recorded by Google in this 28-day window.'
                           : 'Authorize Google Search Console to inspect actual keyword rankings and CTR.'}
                       </td>
@@ -639,7 +689,9 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
                   {data.competitor_keyword_gaps.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="p-8 text-center text-ink-500 font-sans">
-                        {data.is_connected
+                        {propertyMismatch
+                          ? 'Competitor gaps stay empty until this Google account can read the audited property.'
+                          : data.is_connected
                           ? 'No competitor keyword gaps identified.'
                           : 'Authorize Google Search Console to inspect competitor keyword gaps.'}
                       </td>
@@ -862,7 +914,9 @@ export function SearchConsoleAttributionView({ domain, analysisId, onOpenConnect
               {data.competitor_keyword_gaps.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-ink-500 font-sans">
-                    {data.is_connected
+                    {propertyMismatch
+                      ? 'Competitor gaps stay empty until this Google account can read the audited property.'
+                      : data.is_connected
                       ? 'No competitor keyword gaps identified.'
                       : 'Authorize Google Search Console to inspect competitor keyword gaps.'}
                   </td>

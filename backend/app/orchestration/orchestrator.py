@@ -1687,7 +1687,7 @@ class AnalysisOrchestrator:
             if tier_features.enable_ga4_gsc:
                 try:
                     from app.seo.search_demand import attach_search_demand
-                    demand = attach_search_demand(blackboard, domain)
+                    demand = attach_search_demand(blackboard, domain, org_id=run.org_id)
                     controller.log_activity(
                         "node_specialist_wave_1",
                         "info",
@@ -2877,7 +2877,7 @@ class AnalysisOrchestrator:
 
             try:
                 from app.connectors.google.google_report import collect_google_performance
-                google_performance = collect_google_performance(domain)
+                google_performance = collect_google_performance(domain, org_id=run.org_id)
             except Exception:
                 logger.info("google performance seal skipped")
                 google_performance = {

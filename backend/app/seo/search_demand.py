@@ -281,6 +281,23 @@ def build_search_demand(
     if str(channel.get("state") or "") == "NO_DATA" and "google_search_console" not in sources:
         sources.append("google_search_console")
 
+    if str(channel.get("state") or "") == "PROPERTY_MISMATCH" and not (measured_serp or measured_keywords):
+        topics_payload = crawl_topics or {"seed_keywords": [], "on_page_topic_clusters": []}
+        return {
+            "status": "PROPERTY_MISMATCH",
+            "sources": [],
+            "queries": [],
+            "serp_rows": [],
+            "keyword_metrics": [],
+            "keywords": [],
+            "seed_keywords": topics_payload.get("seed_keywords", []),
+            "on_page_topic_clusters": topics_payload.get("on_page_topic_clusters", []),
+            "note": str(channel.get("notice") or (
+                "Google Search Console is connected, but this Google account has no property for the audited domain. "
+                "No query rows were copied from another site."
+            )),
+        }
+
     has_rows = bool(queries or measured_serp or measured_keywords)
     if has_rows:
         status = "MEASURED"
@@ -323,13 +340,14 @@ def load_search_demand(
     domain: str,
     pages: Optional[List[Any]] = None,
     business_profile: Optional[Any] = None,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Read connected providers and extract on-page topic clusters."""
     crawl_topics = extract_crawl_topic_seeds(pages=pages, business_profile=business_profile)
     channel: Dict[str, Any] = {"state": "NOT_CONNECTED"}
     try:
         from app.integrations.google_report import load_search_console, map_search_console
-        channel = map_search_console(load_search_console(domain))
+        channel = map_search_console(load_search_console(domain, org_id=org_id))
     except Exception as exc:
         logger.info("Search Console demand was not loaded: %s", exc)
         channel = {"state": "NOT_CONNECTED"}
@@ -372,11 +390,11 @@ def load_search_demand(
     )
 
 
-def attach_search_demand(blackboard: Any, domain: str) -> Dict[str, Any]:
+def attach_search_demand(blackboard: Any, domain: str, org_id: Optional[str] = None) -> Dict[str, Any]:
     """Put provider rows and on-page topic clusters on the blackboard before the specialist waves."""
     pages = getattr(blackboard, "pages", None)
     business_profile = getattr(blackboard, "business_profile", None)
-    demand = load_search_demand(domain, pages=pages, business_profile=business_profile)
+    demand = load_search_demand(domain, pages=pages, business_profile=business_profile, org_id=org_id)
     state = getattr(blackboard, "blackboard_state", None)
     if isinstance(state, dict):
         state["search_demand"] = demand

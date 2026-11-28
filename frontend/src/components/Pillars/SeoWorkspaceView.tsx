@@ -299,6 +299,7 @@ export function SeoWorkspaceView({
         <SearchConsoleAttributionView
           domain={report.domain}
           analysisId={effectiveAuditId}
+          report={report}
           onOpenConnectors={() => onOpenConnectors?.('google_search_console')}
         />
       )}

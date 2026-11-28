@@ -20,6 +20,7 @@ _NOTICES = {
         "NOT_CONNECTED": "Google Search Console was not connected for this audit. Clicks, impressions, CTR, average position, queries, pages, and indexing coverage were not retrieved.",
         "NOT_AUTHORIZED": "Google Search Console authorization expired or was refused. Search performance was not retrieved.",
         "NO_DATA": "Google Search Console is connected, and the property returned no rows for this period.",
+        "PROPERTY_MISMATCH": "Google Search Console is connected, but this Google account has no property for the audited domain. No clicks or impressions are shown.",
         "FETCH_FAILED": "The Search Console request failed. No clicks or impressions are shown.",
         "MEASURED": "Retrieved from Google Search Console for this audit.",
     },
@@ -98,6 +99,8 @@ def map_search_console(report: Any) -> Dict[str, Any]:
         provenance = {}
     connected = bool(_get(report, "is_connected"))
     unauthorized = "401" in reason or "401" in message or "expired" in message.lower() or "unauthorized" in message.lower()
+    if reason == "property_mismatch" or message.startswith("This Google account has no Search Console property"):
+        return _channel(SEARCH_CONSOLE, "PROPERTY_MISMATCH", notice=message or None)
 
     if status == "authenticated" and connected and not unauthorized:
         keywords = list(_get(report, "top_ranking_keywords") or [])
@@ -261,9 +264,9 @@ def map_analytics(summary: Any) -> Dict[str, Any]:
     return _channel(ANALYTICS, "NOT_CONNECTED")
 
 
-def load_search_console(domain: str) -> Any:
+def load_search_console(domain: str, org_id: Optional[str] = None) -> Any:
     from app.intelligence.business.search_console import search_console_engine
-    return search_console_engine.generate_search_attribution(domain)
+    return search_console_engine.generate_search_attribution(domain, org_id=org_id)
 
 
 def load_analytics(domain: str) -> Any:
@@ -337,9 +340,13 @@ def collect_google_performance(
     domain: str,
     search_console_loader: Optional[Callable[[str], Any]] = None,
     analytics_loader: Optional[Callable[[str], Any]] = None,
+    org_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return search_console and analytics channels. Never raises and never invents metrics."""
+    def _load_console(host: str) -> Any:
+        return load_search_console(host, org_id=org_id)
+
     return {
-        "search_console": _guard(search_console_loader or load_search_console, domain, map_search_console, SEARCH_CONSOLE),
+        "search_console": _guard(search_console_loader or _load_console, domain, map_search_console, SEARCH_CONSOLE),
         "analytics": _guard(analytics_loader or load_analytics, domain, map_analytics, ANALYTICS),
     }

@@ -304,6 +304,60 @@ class AuditRepository:
                         conn.executemany(finding_sql, finding_rows)
                 conn.commit()
 
+    def patch_report_sections(self, analysis_id: str, sections: Dict[str, Any]) -> bool:
+        """Replace named keys inside raw_report_json. Every other report field stays."""
+        if not analysis_id or not isinstance(sections, dict) or not sections:
+            return False
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import text
+                with get_unified_engine(self.database_url).begin() as pg_conn:
+                    row = pg_conn.execute(
+                        text("SELECT raw_report_json FROM audits WHERE analysis_id = :aid"),
+                        {"aid": analysis_id},
+                    ).mappings().first()
+                    if not row or not row.get("raw_report_json"):
+                        return False
+                    try:
+                        data = json.loads(row["raw_report_json"])
+                    except (TypeError, ValueError):
+                        return False
+                    if not isinstance(data, dict):
+                        return False
+                    data.update(sections)
+                    pg_conn.execute(
+                        text(
+                            """UPDATE audits
+                               SET raw_report_json = :payload, updated_at = :updated
+                               WHERE analysis_id = :aid"""
+                        ),
+                        {"payload": json.dumps(data), "updated": now_iso, "aid": analysis_id},
+                    )
+                return True
+            with self._get_conn() as conn:
+                row = conn.execute(
+                    "SELECT raw_report_json FROM audits WHERE analysis_id = ?",
+                    (analysis_id,),
+                ).fetchone()
+                if not row or not row["raw_report_json"]:
+                    return False
+                try:
+                    data = json.loads(row["raw_report_json"])
+                except (TypeError, ValueError):
+                    return False
+                if not isinstance(data, dict):
+                    return False
+                data.update(sections)
+                conn.execute(
+                    """UPDATE audits
+                       SET raw_report_json = ?, updated_at = ?
+                       WHERE analysis_id = ?""",
+                    (json.dumps(data), now_iso, analysis_id),
+                )
+                conn.commit()
+                return True
+
     def update_run_progress(self, analysis_id: str, status: str, progress: int, stage: str) -> None:
         """Update live progress without rewriting raw_report_json."""
         now_iso = datetime.now(timezone.utc).isoformat()

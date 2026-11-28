@@ -423,6 +423,14 @@ async def start_analysis(
     return run
 
 
+def _attach_live_search_console(run: Any) -> None:
+    try:
+        from app.seo.business.search_console import ensure_connected_search_console
+        ensure_connected_search_console(run)
+    except Exception:
+        return
+
+
 def _ensure_canonical_scorecard(report: Any) -> None:
     if report is None or getattr(report, "canonical_scorecard", None) is not None:
         return
@@ -438,6 +446,7 @@ async def get_analysis_status(analysis_id: str, user: UserIdentity = Depends(get
     run = _get_org_run(analysis_id, user)
     if run.report is not None:
         _ensure_canonical_scorecard(run.report)
+        await asyncio.to_thread(_attach_live_search_console, run)
     return run
 
 @router.get("/{analysis_id}/report", response_model=ExecutiveReport)
@@ -446,6 +455,7 @@ async def get_analysis_report(analysis_id: str, user: UserIdentity = Depends(get
     if not run.report:
         raise HTTPException(status_code=400, detail="Report is not ready yet or analysis is still in progress.")
     _ensure_canonical_scorecard(run.report)
+    await asyncio.to_thread(_attach_live_search_console, run)
     return run.report
 
 

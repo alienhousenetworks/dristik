@@ -30,7 +30,7 @@ export function SeoIntelligenceWorkspace({
     [report]
   );
 
-  const { keywords, hasConnectedDemandProvider, measuredEmpty } = useMemo(
+  const { keywords, hasConnectedDemandProvider, measuredEmpty, propertyMismatch, mismatchNote } = useMemo(
     () => resolveDemandKeywords(report, pages),
     [report, pages]
   );
@@ -165,7 +165,20 @@ ${extractedH2s.length > 0 ? extractedH2s.map((h) => `  - H2 (Observed): ${h}`).j
         </div>
       )}
 
-      {!hasConnectedDemandProvider && (
+      {propertyMismatch && (
+        <div className="p-3.5 rounded-xl border border-amber-300/60 bg-amber-50/40 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-3 text-xs text-ink-700 dark:text-ink-300">
+          <span>
+            <strong>Google Search Console account connected.</strong> {mismatchNote} Query rows from another site are not shown. Sign in with the Google account that owns {report.domain}.
+          </span>
+          {onOpenConnectors && (
+            <Button size="sm" variant="secondary" onClick={() => onOpenConnectors('google_search_console')} className="text-xs h-7">
+              <Plug className="w-3.5 h-3.5 mr-1" /> Use the property owner account
+            </Button>
+          )}
+        </div>
+      )}
+
+      {!hasConnectedDemandProvider && !propertyMismatch && (
         <div className="p-3.5 rounded-xl border border-amber-300/60 bg-amber-50/40 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-3 text-xs">
           <span className="text-ink-700 dark:text-ink-300">
             <strong>Demand Provider Unconnected:</strong> Showing topics extracted from crawled pages. Search volume, keyword difficulty, CPC, and live rank stay <code>Unconnected</code> rather than fabricated estimates.

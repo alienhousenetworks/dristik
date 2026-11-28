@@ -1,6 +1,7 @@
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { SearchConsoleAttributionView } from '../../SearchConsoleAttributionView';
 import { SeoExecutiveDashboard } from './SeoExecutiveDashboard';
 import { CrawlExplorerView } from './CrawlExplorerView';
 import { UrlInspectionDrawer } from './UrlInspectionDrawer';
@@ -253,5 +254,74 @@ describe('SeoIntelligenceWorkspace', () => {
     expect(screen.getByText(/Search demand is connected/)).toBeDefined();
     expect(screen.queryByText(/Demand Provider Unconnected/)).toBeNull();
     expect(screen.queryByText('Welcome to Example')).toBeNull();
+  });
+
+  it('explains a connected Google account that cannot read this domain', () => {
+    cleanup();
+    render(
+      <SeoIntelligenceWorkspace
+        report={{
+          ...mockReport,
+          domain: 'perforacare.com',
+          search_demand: {
+            status: 'PROPERTY_MISMATCH',
+            note: 'This Google account has no Search Console property for perforacare.com. It can read: sc-domain:alienhousenetworks.com.',
+            keywords: [],
+          },
+        }}
+      />
+    );
+
+    expect(screen.getByText(/no Search Console property for perforacare.com/)).toBeDefined();
+    expect(screen.getByText(/sc-domain:alienhousenetworks.com/)).toBeDefined();
+    expect(screen.queryByText(/Demand Provider Unconnected/)).toBeNull();
+    expect(screen.queryByText('Welcome to Example')).toBeNull();
+  });
+});
+
+describe('SearchConsoleAttributionView property mismatch', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it('keeps a stored property mismatch when the live payload still says not connected', async () => {
+    cleanup();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        domain: 'perforacare.com',
+        is_connected: false,
+        reason: 'not_connected',
+        connection_status_message: 'Google Search Console is not connected for this domain. Google requires OAuth or Service Account authorization to access private search impressions and keyword telemetry.',
+        total_monthly_clicks: 0,
+        total_monthly_impressions: 0,
+        average_ctr: 0,
+        average_position: 0,
+        top_ranking_keywords: [],
+        competitor_keyword_gaps: [],
+        causal_chains: [],
+        estimated_traffic_leakage_inr: 0,
+      }),
+    }));
+
+    render(
+      <SearchConsoleAttributionView
+        domain="perforacare.com"
+        analysisId="run_a6dfe5d074"
+        report={{
+          search_demand: {
+            status: 'PROPERTY_MISMATCH',
+            note: 'This Google account has no Search Console property for perforacare.com. It can read: sc-domain:alienhousenetworks.com.',
+          },
+        }}
+      />
+    );
+
+    expect(await screen.findByText('Search Console property not on this account')).toBeDefined();
+    expect(screen.getAllByText(/no Search Console property for perforacare.com/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('No property').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Google Search Console Not Connected')).toBeNull();
+    expect(screen.queryByText('Not Connected')).toBeNull();
   });
 });

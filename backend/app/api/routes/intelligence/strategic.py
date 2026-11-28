@@ -3,8 +3,9 @@ Dristik AI Strategic Intelligence API Routes
 Exposes Competitor Discovery, Search Console Attribution, Real AI Citation Tracking,
 Commercial Lead-Gen Opportunities, and Agency Multi-Client Workspaces.
 """
+import asyncio
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from app.identity.access import require_analysis
@@ -239,6 +240,7 @@ async def get_competitor_suggestions(
 
 @router.get("/search-console", response_model=SearchConsoleAttributionReport)
 async def get_search_console_attribution(
+    response: Response,
     domain: Optional[str] = None,
     analysis_id: Optional[str] = None,
     user: Optional[UserIdentity] = Depends(get_current_user_optional),
@@ -247,11 +249,20 @@ async def get_search_console_attribution(
     Google Search Console & Analytics Attribution Report.
     Connects: Technical problem -> Search visibility -> Traffic -> Conversion opportunity.
     """
+    response.headers["Cache-Control"] = "no-store"
     if not domain and not analysis_id:
         raise HTTPException(status_code=400, detail="Either domain or analysis_id must be provided.")
+    org_id = getattr(user, "org_id", None) if user is not None else None
     if analysis_id:
-        _owned_analysis(analysis_id, user)
-    return search_console_engine.generate_search_attribution(domain=domain or "", analysis_id=analysis_id)
+        owned = _owned_analysis(analysis_id, user)
+        if owned is not None:
+            org_id = getattr(owned, "org_id", None) or org_id
+    return await asyncio.to_thread(
+        search_console_engine.generate_search_attribution,
+        domain or "",
+        analysis_id,
+        org_id,
+    )
 
 @router.get("/ai-citations", response_model=AiCitationTrackingDashboard)
 async def get_real_ai_citations(

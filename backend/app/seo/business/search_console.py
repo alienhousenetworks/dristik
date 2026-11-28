@@ -5,13 +5,23 @@ Provides actual keyword rankings, impressions, clicks, CTR, and competitor keywo
 """
 import os
 import json
+import logging
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 
 from app.connectors.store import connector_store
-from app.domain.enums import ConnectorType
+from app.domain.enums import ConnectorHealthStatus, ConnectorType
 from app.orchestration.orchestrator import orchestrator
+
+logger = logging.getLogger("dristik.search_console")
+_USABLE_GSC_STATUSES = {
+    ConnectorHealthStatus.CONNECTED.value,
+    ConnectorHealthStatus.DEGRADED.value,
+}
+_REPORT_CACHE_SECONDS = 90.0
 
 class KeywordRankingItem(BaseModel):
     query: str
@@ -121,41 +131,126 @@ class SearchConsoleAttributionReport(BaseModel):
     evidence_ids: List[str] = Field(default_factory=list)
     limitations: List[str] = Field(default_factory=list)
 
+def clean_org(org_id: Optional[str]) -> str:
+    text = str(org_id or "").strip()
+    if text in ("org_default", "default"):
+        return ""
+    return text
+
+
+def _property_host(value: Any) -> str:
+    """Hostname of a domain, URL-prefix property, or sc-domain property."""
+    text = str(value or "").strip().lower()
+    if text.startswith("sc-domain:"):
+        text = text.split(":", 1)[1]
+    text = text.replace("https://", "").replace("http://", "")
+    text = text.split("/")[0].split(":")[0]
+    if text.startswith("www."):
+        text = text[4:]
+    return text
+
+
+def _status_text(status: Any) -> str:
+    raw = getattr(status, "value", status)
+    return str(raw or "").strip().lower()
+
+
 class SearchConsoleEngine:
     """
     Connects technical SEO and GEO deficiencies with real search impressions and revenue impact.
     Retrieves real data if Google Search Console credentials are authenticated.
     """
 
-    def _get_gsc_credentials(self, domain: str) -> Optional[Dict[str, Any]]:
-        """Check for Google Search Console integration in connector store or environment."""
-        # 1. Check connector store for registered GSC integration
-        integrations = connector_store.list_integrations()
-        for integ in integrations:
-            if integ.provider == ConnectorType.GOOGLE_SEARCH_CONSOLE:
-                connector = connector_store.get_connector(integ.integration_id)
-                if connector and connector.credentials:
-                    raw = connector.credentials.api_key or connector.credentials.app_password
-                    if raw:
-                        try:
-                            parsed = json.loads(raw)
-                            if isinstance(parsed, dict):
-                                return parsed
-                            return {"token": str(parsed)}
-                        except Exception:
-                            return {"token": raw}
+    def __init__(self) -> None:
+        self._report_cache: Dict[tuple, tuple] = {}
+        self._cache_lock = threading.Lock()
 
-        # 2. Check environment variable for service account key or OAuth credentials
+    def _parsed_credentials(self, integration: Any) -> Optional[Dict[str, Any]]:
+        connector = connector_store.get_connector(integration.integration_id)
+        if not connector or not getattr(connector, "credentials", None):
+            return None
+        raw = connector.credentials.api_key or connector.credentials.app_password
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            return {"token": str(raw)}
+        if isinstance(parsed, dict):
+            return parsed
+        return {"token": str(parsed)}
+
+    def _org_gsc_credentials(self, org_id: str, domain: str) -> Optional[Dict[str, Any]]:
+        """Return the OAuth or key payload for this tenant's property. Another property is not a match."""
+        host = _property_host(domain)
+        if not host:
+            return None
+        matches: List[tuple] = []
+        for integ in connector_store.list_integrations(org_id):
+            if getattr(integ, "provider", None) != ConnectorType.GOOGLE_SEARCH_CONSOLE:
+                continue
+            if _status_text(getattr(integ, "status", "")) not in _USABLE_GSC_STATUSES:
+                continue
+            parsed = self._parsed_credentials(integ)
+            if not parsed:
+                continue
+            names = {
+                _property_host(getattr(integ, "target_url", "")),
+                _property_host((getattr(integ, "settings", None) or {}).get("property_id")),
+                _property_host(parsed.get("property_id")),
+            }
+            names.discard("")
+            if host not in names:
+                continue
+            matches.append((str(getattr(integ, "created_at", "") or ""), parsed))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return matches[0][1]
+
+    def _env_service_account(self) -> Optional[Dict[str, Any]]:
         gsc_env = os.environ.get("GSC_SERVICE_ACCOUNT_KEY") or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-        if gsc_env:
-            try:
-                if os.path.exists(gsc_env):
-                    with open(gsc_env, "r") as f:
-                        return json.load(f)
-                return json.loads(gsc_env)
-            except Exception:
-                pass
-        return None
+        if not gsc_env:
+            return None
+        try:
+            if os.path.exists(gsc_env):
+                with open(gsc_env, "r") as handle:
+                    return json.load(handle)
+            return json.loads(gsc_env)
+        except Exception:
+            return None
+
+    def _get_gsc_credentials(self, domain: str, org_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Read this organization's Search Console property. An unscoped call does not scan other tenants."""
+        clean_org = str(org_id or "").strip()
+        if clean_org and clean_org not in ("org_default", "default"):
+            return self._org_gsc_credentials(clean_org, domain)
+        return self._env_service_account()
+
+    def _cached_report(self, org_id: Optional[str], domain: str) -> Optional[SearchConsoleAttributionReport]:
+        host = _property_host(domain)
+        if not host:
+            return None
+        key = (clean_org(org_id), host)
+        now = time.monotonic()
+        with self._cache_lock:
+            item = self._report_cache.get(key)
+            if not item:
+                return None
+            stored_at, report = item
+            if now - stored_at > _REPORT_CACHE_SECONDS:
+                self._report_cache.pop(key, None)
+                return None
+            return report
+
+    def _remember_report(self, org_id: Optional[str], domain: str, report: "SearchConsoleAttributionReport") -> None:
+        if not report.is_connected:
+            return
+        host = _property_host(domain)
+        if not host:
+            return
+        with self._cache_lock:
+            self._report_cache[(clean_org(org_id), host)] = (time.monotonic(), report)
 
     def _oauth_access_token(self, creds: Dict[str, Any]) -> str:
         from app.integrations.google_api import refresh_google_access_token
@@ -189,7 +284,29 @@ class SearchConsoleEngine:
                 else:
                     raise
         except Exception as exc:
-            expired = "401" in str(exc)
+            text = str(exc)
+            if text.startswith("property_mismatch:"):
+                detail = text.split(":", 1)[1].strip()
+                now_iso = datetime.now(timezone.utc).isoformat()
+                return SearchConsoleAttributionReport(
+                    domain=target_domain,
+                    is_connected=False,
+                    status="unavailable",
+                    reason="property_mismatch",
+                    causal_chains=chains,
+                    estimated_traffic_leakage_inr=0.0,
+                    connection_status_message=detail,
+                    provenance={"source": "google_search_console", "status": "property_mismatch"},
+                    property=None,
+                    date_range=None,
+                    retrieved_at=now_iso,
+                    row_count=0,
+                    metrics={"clicks": None, "impressions": None, "ctr": None, "average_position": None},
+                    rows=[],
+                    evidence_ids=[],
+                    limitations=[detail],
+                )
+            expired = "401" in text
             now_iso = datetime.now(timezone.utc).isoformat()
             return SearchConsoleAttributionReport(
                 domain=target_domain,
@@ -294,19 +411,22 @@ class SearchConsoleEngine:
     def generate_search_attribution(
         self,
         domain: str = "example.com",
-        analysis_id: Optional[str] = None
+        analysis_id: Optional[str] = None,
+        org_id: Optional[str] = None,
     ) -> SearchConsoleAttributionReport:
-        # Check if Google Search Console is actually authenticated
-        creds = self._get_gsc_credentials(domain)
-        
-        # Pull real audit context if analysis_id is provided
         findings = []
         target_domain = domain
+        resolved_org = clean_org(org_id) or None
+        run = None
         if analysis_id:
             run = orchestrator.get_run(analysis_id)
             if run and run.report:
                 target_domain = run.report.domain or domain
                 findings = run.report.findings or []
+            elif run is not None and getattr(run, "domain", None):
+                target_domain = run.domain or domain
+            if resolved_org is None and run is not None:
+                resolved_org = clean_org(getattr(run, "org_id", None)) or None
 
         # Construct causal chains connecting Technical Problem -> Search Visibility -> Traffic -> Conversion
         chains = []
@@ -319,9 +439,17 @@ class SearchConsoleEngine:
                     "conversion_opportunity": "Remediating this unlocks qualified search visits and conversion pipeline"
                 })
 
+        cached = self._cached_report(resolved_org, target_domain)
+        if cached is not None:
+            return cached.model_copy(update={"domain": target_domain, "causal_chains": chains})
+
+        creds = self._get_gsc_credentials(target_domain, resolved_org)
+
         # User OAuth tokens are not service-account JSON. Query them directly.
         if isinstance(creds, dict) and creds.get("type") == "oauth2":
-            return self._report_from_oauth(creds, target_domain, findings, chains)
+            report = self._report_from_oauth(creds, target_domain, findings, chains)
+            self._remember_report(resolved_org, target_domain, report)
+            return report
 
         # IF REAL GOOGLE CREDENTIALS EXIST:
         if creds:
@@ -538,3 +666,91 @@ class SearchConsoleEngine:
         )
 
 search_console_engine = SearchConsoleEngine()
+
+_attach_locks: Dict[str, threading.Lock] = {}
+_attach_locks_guard = threading.Lock()
+_attach_skip_until: Dict[str, float] = {}
+
+
+def _demand_needs_gsc(report: Any) -> bool:
+    demand = getattr(report, "search_demand", None) or {}
+    if isinstance(demand, dict) and str(demand.get("status") or "").upper() in {"MEASURED", "NO_DATA", "LOCKED_BY_TIER"}:
+        return False
+    performance = getattr(report, "google_performance", None) or {}
+    channel = performance.get("search_console") if isinstance(performance, dict) else None
+    state = str((channel or {}).get("state") or "").upper() if isinstance(channel, dict) else ""
+    return state not in {"MEASURED", "NO_DATA"}
+
+
+def ensure_connected_search_console(run: Any) -> None:
+    """Attach measured Search Console rows to a finished report that was sealed before the token was visible.
+
+    Volume, difficulty, and CPC stay empty unless a keyword provider already stored them.
+    A disconnected property is left unchanged.
+    """
+    report = getattr(run, "report", None)
+    if report is None:
+        return
+    if _status_text(getattr(run, "status", "")) != "completed":
+        return
+    if not _demand_needs_gsc(report):
+        return
+    analysis_id = str(getattr(run, "analysis_id", "") or "").strip()
+    org_id = clean_org(getattr(run, "org_id", None))
+    if not analysis_id or not org_id:
+        return
+    now = time.monotonic()
+    if _attach_skip_until.get(analysis_id, 0) > now:
+        return
+    with _attach_locks_guard:
+        lock = _attach_locks.setdefault(analysis_id, threading.Lock())
+    with lock:
+        if not _demand_needs_gsc(report) or _attach_skip_until.get(analysis_id, 0) > time.monotonic():
+            return
+        domain = getattr(report, "domain", None) or getattr(run, "domain", None) or ""
+        try:
+            attribution = search_console_engine.generate_search_attribution(
+                domain,
+                analysis_id=analysis_id,
+                org_id=org_id,
+            )
+            from app.connectors.google.google_report import map_search_console
+            channel = map_search_console(attribution)
+        except Exception:
+            logger.info("live search console attach skipped for %s", analysis_id)
+            _attach_skip_until[analysis_id] = time.monotonic() + 120
+            return
+        if channel.get("state") not in {"MEASURED", "NO_DATA", "PROPERTY_MISMATCH"}:
+            _attach_skip_until[analysis_id] = time.monotonic() + 120
+            return
+        from app.seo.search_demand import build_search_demand
+
+        prior = getattr(report, "search_demand", None) or {}
+        if not isinstance(prior, dict):
+            prior = {}
+        demand = build_search_demand(
+            search_console=channel,
+            serp_rows=list(prior.get("serp_rows") or []),
+            dataforseo_keywords=list(prior.get("keyword_metrics") or []),
+            crawl_topics={
+                "seed_keywords": list(prior.get("seed_keywords") or []),
+                "on_page_topic_clusters": list(prior.get("on_page_topic_clusters") or []),
+            },
+        )
+        performance = dict(getattr(report, "google_performance", None) or {})
+        performance["search_console"] = channel
+        report.google_performance = performance
+        report.search_demand = demand
+        try:
+            orchestrator.repository.patch_report_sections(
+                analysis_id,
+                {"google_performance": performance, "search_demand": demand},
+            )
+        except Exception:
+            logger.info("search console report patch was not stored for %s", analysis_id)
+        logger.info(
+            "search console attached for %s state=%s queries=%s",
+            analysis_id,
+            channel.get("state"),
+            len(channel.get("queries") or []),
+        )

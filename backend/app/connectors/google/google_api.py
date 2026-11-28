@@ -134,6 +134,46 @@ def _domain_host(domain: str) -> str:
     return domain.replace("https://", "").replace("http://", "").split("/")[0].strip()
 
 
+def search_console_site_host(site: str) -> str:
+    """Hostname of a domain property, URL-prefix property, or bare host."""
+    text = str(site or "").strip().lower()
+    if text.startswith("sc-domain:"):
+        text = text.split(":", 1)[1]
+    text = text.replace("https://", "").replace("http://", "")
+    text = text.split("/")[0].split(":")[0]
+    if text.startswith("www."):
+        text = text[4:]
+    return text
+
+
+def matching_search_console_sites(sites: List[str], domain: str) -> List[str]:
+    """Properties whose host is the audited domain. Another site's property is not a match."""
+    host = search_console_site_host(domain)
+    if not host:
+        return []
+    return [site for site in sites if site and search_console_site_host(site) == host]
+
+
+def list_search_console_sites(access_token: str, timeout: float = 20.0) -> List[str]:
+    """List Search Console properties for this token. Raises on HTTP 401 so the caller can refresh."""
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(
+            "https://searchconsole.googleapis.com/webmasters/v3/sites",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    if response.status_code == 401:
+        raise RuntimeError(f"401 {response.text[:200]}")
+    if response.status_code != 200:
+        raise RuntimeError(f"sites.list HTTP {response.status_code}: {response.text[:200]}")
+    payload = response.json()
+    entries = payload.get("siteEntry") if isinstance(payload, dict) else None
+    sites = []
+    for entry in entries or []:
+        if isinstance(entry, dict) and entry.get("siteUrl"):
+            sites.append(str(entry["siteUrl"]))
+    return sites
+
+
 def query_search_analytics_token(
     access_token: str,
     domain: str,
@@ -151,12 +191,28 @@ def query_search_analytics_token(
         "dimensions": dimensions or ["query", "page"],
         "rowLimit": 25,
     }
-    sites = [f"sc-domain:{host}", f"https://{host}/", f"https://{host}", f"http://{host}/"]
-    if host.startswith("www."):
-        bare = host[4:]
-        sites.extend([f"sc-domain:{bare}", f"https://{bare}/"])
+    listed: List[str] | None = None
+    try:
+        listed = list_search_console_sites(access_token, timeout)
+    except RuntimeError as exc:
+        if "401" in str(exc):
+            raise
+        listed = None
+    if listed is not None:
+        sites = matching_search_console_sites(listed, host)
+        if not sites:
+            readable = ", ".join(listed[:8]) if listed else "no properties"
+            raise RuntimeError(
+                "property_mismatch: This Google account has no Search Console property for "
+                f"{host}. It can read: {readable}."
+            )
     else:
-        sites.append(f"https://www.{host}/")
+        sites = [f"sc-domain:{host}", f"https://{host}/", f"https://{host}", f"http://{host}/"]
+        if host.startswith("www."):
+            bare = host[4:]
+            sites.extend([f"sc-domain:{bare}", f"https://{bare}/"])
+        else:
+            sites.append(f"https://www.{host}/")
     last_error = "No Search Console property matched this domain."
     with httpx.Client(timeout=timeout) as client:
         for site in sites:

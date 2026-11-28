@@ -2,8 +2,9 @@
 Headless PDF & Executive Board Deck Report Generator.
 Generates multi-page vector-styled presentation decks for C-level executives.
 """
-from typing import Dict, Any, Optional
+import asyncio
 import logging
+from typing import Dict, Any, Optional
 
 from app.evidence_integrity import validate_score
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -14,6 +15,14 @@ from app.identity.deps import get_current_user
 
 logger = logging.getLogger("dristik.reports")
 router = APIRouter(prefix="/reports", tags=["Executive Reports"])
+
+
+def _attach_live_search_console(run: Any) -> None:
+    try:
+        from app.seo.business.search_console import ensure_connected_search_console
+        ensure_connected_search_console(run)
+    except Exception:
+        return
 
 
 class ExecutiveDeckGenerator:
@@ -551,6 +560,7 @@ async def get_complete_seo_report(
     format='json': returns structured JSON payload.
     """
     run = require_analysis(analysis_id, user)
+    await asyncio.to_thread(_attach_live_search_console, run)
     report = getattr(run, "report", None)
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")

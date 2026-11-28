@@ -12,6 +12,8 @@ export interface KeywordRecord {
 export interface DemandKeywordView {
   hasConnectedDemandProvider: boolean;
   measuredEmpty: boolean;
+  propertyMismatch: boolean;
+  mismatchNote: string;
   keywords: KeywordRecord[];
 }
 
@@ -167,6 +169,16 @@ export function resolveDemandKeywords(report: any, pages: Array<Record<string, a
   const gsc = report?.google_performance?.search_console || {};
   const status = String(demand.status || '').toUpperCase();
   const gscState = String(gsc.state || '').toUpperCase();
+  const mismatchNote = String(demand.note || gsc.notice || '').trim();
+  if (status === 'PROPERTY_MISMATCH' || gscState === 'PROPERTY_MISMATCH') {
+    return {
+      hasConnectedDemandProvider: false,
+      measuredEmpty: false,
+      propertyMismatch: true,
+      mismatchNote: mismatchNote || 'This Google account has no Search Console property for this domain.',
+      keywords: [],
+    };
+  }
   const measuredRows = mergeProviderRows(report).map((row) => toRecord(row, String(report?.website_url || ''))).filter(Boolean) as KeywordRecord[];
   const connected = CONNECTED.has(status) || CONNECTED.has(gscState) || measuredRows.length > 0;
 
@@ -187,12 +199,12 @@ export function resolveDemandKeywords(report: any, pages: Array<Record<string, a
         source: 'Crawled DOM Topic',
       });
     }
-    return { hasConnectedDemandProvider: false, measuredEmpty: false, keywords: extracted };
+    return { hasConnectedDemandProvider: false, measuredEmpty: false, propertyMismatch: false, mismatchNote: '', keywords: extracted };
   }
 
   if (!measuredRows.length) {
-    return { hasConnectedDemandProvider: true, measuredEmpty: true, keywords: [] };
+    return { hasConnectedDemandProvider: true, measuredEmpty: true, propertyMismatch: false, mismatchNote: '', keywords: [] };
   }
 
-  return { hasConnectedDemandProvider: true, measuredEmpty: false, keywords: measuredRows };
+  return { hasConnectedDemandProvider: true, measuredEmpty: false, propertyMismatch: false, mismatchNote: '', keywords: measuredRows };
 }
