@@ -67,22 +67,48 @@ class DataForSeoConnector(BaseConnector):
             encoded_auth = base64.b64encode(auth_str.encode()).decode()
             async with httpx.AsyncClient(timeout=10.0) as client:
                 res = await client.get(
-                    "https://api.dataforseo.com/v3/appendix/user",
+                    "https://api.dataforseo.com/v3/appendix/user_data",
                     headers={"Authorization": f"Basic {encoded_auth}"},
                 )
                 if res.status_code == 200:
                     data = res.json()
-                    balance = data.get("tasks", [{}])[0].get("result", [{}])[0].get("money", 0.0) if data.get("tasks") else 0.0
-                    source_tag = "Server .env" if source == "env" else "Custom BYOK"
-                    return ConnectorHealth(
-                        provider=ConnectorType.DATAFORSEO,
-                        status=ConnectorHealthStatus.CONNECTED,
-                        authenticated=True,
-                        credential_source=source,
-                        message=f"DataForSEO connected ({source_tag}). Active balance: ${balance:.2f}",
-                        last_checked_at=datetime.now(timezone.utc).isoformat(),
-                        permissions_granted=["serp_api", "backlinks_api", "keywords_data"],
-                    )
+                    api_status = data.get("status_code")
+                    tasks = data.get("tasks") or []
+                    first_task = tasks[0] if tasks else {}
+                    task_status = first_task.get("status_code")
+
+                    # DataForSEO API status_code 20000 indicates success
+                    if api_status in (None, 200, 20000) and task_status in (None, 200, 20000):
+                        results = first_task.get("result") or []
+                        user_info = results[0] if results else {}
+                        raw_balance = user_info.get("money_balance")
+                        if raw_balance is None:
+                            raw_balance = user_info.get("money", 0.0)
+                        try:
+                            balance = float(raw_balance or 0.0)
+                        except (ValueError, TypeError):
+                            balance = 0.0
+
+                        source_tag = "Server .env" if source == "env" else "Custom BYOK"
+                        return ConnectorHealth(
+                            provider=ConnectorType.DATAFORSEO,
+                            status=ConnectorHealthStatus.CONNECTED,
+                            authenticated=True,
+                            credential_source=source,
+                            message=f"DataForSEO connected ({source_tag}). Active balance: ${balance:.2f}",
+                            last_checked_at=datetime.now(timezone.utc).isoformat(),
+                            permissions_granted=["serp_api", "backlinks_api", "keywords_data"],
+                        )
+                    else:
+                        error_msg = data.get("status_message") or first_task.get("status_message") or "Authentication failed"
+                        return ConnectorHealth(
+                            provider=ConnectorType.DATAFORSEO,
+                            status=ConnectorHealthStatus.DISCONNECTED,
+                            authenticated=False,
+                            credential_source=source,
+                            message=f"DataForSEO API error ({source}): {error_msg}",
+                            last_checked_at=datetime.now(timezone.utc).isoformat(),
+                        )
         except Exception as e:
             return ConnectorHealth(
                 provider=ConnectorType.DATAFORSEO,

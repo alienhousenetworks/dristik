@@ -18,6 +18,9 @@ services:
       AUTH_DATABASE_PATH: /app/data/dristik.db
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_FFMPEG_INSTALL: "1"
+      DATAFORSEO_ENABLED: ${DATAFORSEO_ENABLED:-true}
+      DATAFORSEO_LOGIN: ${DATAFORSEO_LOGIN:-}
+      DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
     volumes:
       - ./backend:/app
       - dristik-data:/app/data
