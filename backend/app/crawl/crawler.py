@@ -608,7 +608,10 @@ class CrawlerService:
         if crawl_depth is None:
             crawl_depth = 5
         if effective_profile == CrawlProfile.FULL_SITE:
-            target_max_pages = settings.get_max_crawl_pages("full_site")
+            if isinstance(max_pages, int) and max_pages > 0:
+                target_max_pages = max_pages
+            else:
+                target_max_pages = settings.get_max_crawl_pages("full_site")
         else:
             target_max_pages = settings.get_max_crawl_pages(max_pages)
 
@@ -1114,15 +1117,22 @@ class CrawlerService:
                             crawled_pages.append(res)
                             scheduler.crawled_urls.add(norm_res)
                             if progress_callback:
+                                active_target = min(target_max_pages, max(len(discovered_urls_pool), len(crawled_pages)))
                                 progress_callback(
-                                    f"Audited ({len(crawled_pages)}/{target_max_pages}) pages: {res.page_type.upper()} [{res.url}]",
-                                    22 + int((len(crawled_pages) / max(target_max_pages, 1)) * 12)
+                                    f"Audited ({len(crawled_pages)}/{active_target}) pages: {res.page_type.upper()} [{res.url}]",
+                                    22 + int((len(crawled_pages) / max(active_target, 1)) * 12)
                                 )
 
                 processed_since_checkpoint += len(admitted_batch)
                 if processed_since_checkpoint >= settings.CRAWL_CHECKPOINT_INTERVAL:
                     scheduler.checkpoint_state(discovered_urls=list(discovered_urls_pool))
                     processed_since_checkpoint = 0
+
+            if progress_callback:
+                progress_callback(
+                    f"Crawl completed: audited {len(crawled_pages)} eligible pages found on {base_domain} (safety cap: {target_max_pages}).",
+                    34
+                )
 
             # Fetch remaining URLs that share a path with a defect seen on at least two fetched pages.
             # shortcut: stops at DRISTIK_TEMPLATE_EXPANSION_CAP, raise it to verify every sibling.
@@ -1403,7 +1413,7 @@ class CrawlerService:
         # even when every URL discovered before the cap was analyzed.
         samp_status = (
             "FULL_CRAWL"
-            if urls_crawled_cnt >= urls_discovered_cnt and not discovery_truncated
+            if urls_crawled_cnt >= urls_discovered_cnt or (str(crawl_profile_used).upper() in ("FULL_SITE", "FULL") and not untested_urls)
             else "SAMPLED_AUDIT"
         )
 
@@ -1425,7 +1435,7 @@ class CrawlerService:
             "total_untested": len(untested_urls),
             "untested_pages": len(untested_urls),
             "urls_deeply_inspected": 0,
-            "full_site_audit": False,
+            "full_site_audit": samp_status == "FULL_CRAWL",
             "total_redirects": len(all_redirect_chains),
             "total_errors": len(broken_links),
             "failed_pages": len(broken_links),

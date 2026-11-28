@@ -21,10 +21,10 @@ import {
   PlusCircle,
   Coins,
   Compass,
-  ListOrdered,
   Wrench,
-  BadgeCheck,
   Database,
+  Plug,
+  MessageSquareCode,
 } from 'lucide-react';
 
 interface PillarNavBarProps {
@@ -34,8 +34,18 @@ interface PillarNavBarProps {
   findingsCount?: number;
   pagesCount?: number;
   onNewAudit?: () => void;
+  onOpenConnectors?: () => void;
   embedded?: boolean;
   collapsed?: boolean;
+}
+
+interface NavItem {
+  id: TabId | '__connectors';
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  score?: number | null;
+  badge?: string | number;
+  onClick?: () => void;
 }
 
 export function PillarNavBar({
@@ -45,163 +55,182 @@ export function PillarNavBar({
   findingsCount = 0,
   pagesCount = 0,
   onNewAudit,
+  onOpenConnectors,
   embedded = false,
   collapsed = false,
 }: PillarNavBarProps) {
   const rollup = synthesizePillars(report);
   const displayedOverall = report ? buildDisplayedScore(report).composite : null;
   const patchesCount = (report?.code_patches?.length || 0) + (report?.remediation_patches?.length || 0);
+  const totalPages = pagesCount || report?.crawl_manifest?.pages?.length || undefined;
+  const totalFindings = findingsCount || report?.findings?.length || undefined;
 
-  const workflowItems = [
-    { id: 'discover' as TabId, label: 'Discover', icon: Compass },
-    { id: 'decide' as TabId, label: 'Decide', icon: ListOrdered },
-    { id: 'execute' as TabId, label: 'Execute', icon: Wrench },
-    { id: 'prove' as TabId, label: 'Prove', icon: BadgeCheck },
-  ];
-
-  // Group 1: Executive
-  const executiveItems = [
+  // 1. WORKSPACE
+  const workspaceItems: NavItem[] = [
     {
-      id: 'overview' as TabId,
-      label: 'Executive Overview',
+      id: 'overview',
+      label: 'Overview',
       icon: LayoutDashboard,
       score: displayedOverall != null ? Math.round(displayedOverall) : undefined,
     },
     {
-      id: 'report' as TabId,
-      label: 'Presentation Report',
+      id: 'discover',
+      label: 'Discover',
+      icon: Compass,
+    },
+    {
+      id: 'execute',
+      label: 'Execution',
+      icon: Wrench,
+      badge: patchesCount || undefined,
+    },
+    {
+      id: 'report',
+      label: 'Reports',
       icon: FileText,
     },
   ];
 
-  // Group 2: Core Disciplines (Separated & Industry Standard)
-  const disciplineItems = [
+  // 2. INTELLIGENCE
+  const intelligenceItems: NavItem[] = [
     {
-      id: 'seo' as TabId,
-      label: 'SEO (Technical & On-Page)',
+      id: 'seo',
+      label: 'Search Intelligence',
       icon: Search,
       score: report ? rollup.seo.score : undefined,
       badge: rollup.seo.findingsCount || undefined,
     },
     {
-      id: 'geo' as TabId,
-      label: 'GEO (Generative Engines)',
+      id: 'geo',
+      label: 'AI Search & Citations',
       icon: Sparkles,
       score: report ? rollup.geo.score : undefined,
       badge: rollup.geo.findingsCount || undefined,
     },
     {
-      id: 'aeo' as TabId,
-      label: 'AEO (Answer Engine & Agents)',
+      id: 'aeo',
+      label: 'Answer & Entity',
       icon: Bot,
       score: report ? rollup.aeo.score : undefined,
       badge: rollup.aeo.findingsCount || undefined,
     },
     {
-      id: 'cro' as TabId,
-      label: 'CRO & UX Optimization',
+      id: 'cro',
+      label: 'Conversion Intelligence',
       icon: Zap,
       score: report ? rollup.cro.score : undefined,
       badge: rollup.cro.findingsCount || undefined,
     },
     {
-      id: 'competitors' as TabId,
+      id: 'competitors',
       label: 'Competitor Intelligence',
       icon: Swords,
       score: report ? rollup.competitors.score : undefined,
       badge: rollup.competitors.findingsCount || undefined,
     },
     {
-      id: 'external_authority' as TabId,
-      label: 'External Authority',
+      id: 'external_authority',
+      label: 'Local & Authority',
       icon: Landmark,
-      score: undefined,
-      badge: undefined,
     },
   ];
 
-  // Group 3: Diagnostics
-  const diagnosticItems = [
+  // 3. DIAGNOSTICS & OPERATIONS
+  const operationsItems: NavItem[] = [
     {
-      id: 'data_room' as TabId,
-      label: 'Data Room & Hypotheses',
+      id: 'data_room',
+      label: 'Technical Diagnostics',
       icon: Database,
-      badge: pagesCount || report?.crawl_manifest?.pages?.length || undefined,
+      badge: totalPages,
     },
     {
-      id: 'pages' as TabId,
+      id: 'pages',
       label: 'Page Inspector',
       icon: FileSpreadsheet,
-      badge: pagesCount || report?.crawl_manifest?.pages?.length || undefined,
+      badge: totalPages,
     },
     {
-      id: 'findings' as TabId,
-      label: 'Evidence Ledger',
+      id: 'findings',
+      label: 'Findings & Remediation',
       icon: FileCheck2,
-      badge: findingsCount || report?.findings?.length || undefined,
+      badge: totalFindings,
     },
     {
-      id: 'costing' as TabId,
-      label: 'Unit Economics & Cost Ledger',
-      icon: Coins,
-      badge: report?.telemetry?.estimated_cost_usd ? `$${report.telemetry.estimated_cost_usd.toFixed(2)}` : undefined,
-    },
-  ];
-
-  // Group 4: Engineering & Remediation
-  const engineeringItems = [
-    {
-      id: 'patches' as TabId,
+      id: 'patches',
       label: 'Dev Patch Pack',
       icon: FileCode2,
       badge: patchesCount || undefined,
     },
     {
-      id: 'roadmap' as TabId,
+      id: 'roadmap',
       label: 'Action Roadmap',
       icon: CalendarClock,
     },
     {
-      id: 'verification' as TabId,
-      label: 'Verification & Regression',
+      id: 'verification',
+      label: 'History & Regression',
       icon: ShieldCheck,
-    },
-    {
-      id: 'copilot' as TabId,
-      label: 'Audit Copilot',
-      icon: Compass,
     },
   ];
 
-  // Helper to determine if a tab is active (supporting aliases)
-  const isTabActive = (id: TabId) => tabMatches(tab, id);
+  // 4. SYSTEM
+  const systemItems: NavItem[] = [
+    ...(onOpenConnectors
+      ? [
+          {
+            id: '__connectors' as const,
+            label: 'Settings & Integrations',
+            icon: Plug,
+            onClick: onOpenConnectors,
+          },
+        ]
+      : []),
+    {
+      id: 'copilot',
+      label: 'Audit Copilot',
+      icon: MessageSquareCode,
+    },
+    {
+      id: 'costing',
+      label: 'Cost Ledger',
+      icon: Coins,
+      badge: report?.telemetry?.estimated_cost_usd
+        ? `$${report.telemetry.estimated_cost_usd.toFixed(2)}`
+        : undefined,
+    },
+  ];
 
-  const renderItem = (item: {
-    id: TabId;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    score?: number | null;
-    badge?: string | number;
-  }) => {
+  const isTabActive = (id: NavItem['id']) => {
+    if (id === '__connectors') return false;
+    if (id === 'execute' && (tab === 'decide' || tab === 'prove')) return true;
+    return tabMatches(tab, id);
+  };
+
+  const renderItem = (item: NavItem) => {
     const Icon = item.icon;
     const active = isTabActive(item.id);
     return (
       <button
         key={item.id}
         type="button"
-        onClick={() => onSelectTab(item.id)}
+        onClick={() => {
+          if (item.onClick) item.onClick();
+          else if (item.id !== '__connectors') onSelectTab(item.id);
+        }}
         aria-current={active ? 'page' : undefined}
         title={item.label}
-        className={cn('workspace-link text-xs font-medium', active && 'is-active')}
+        className={cn('workspace-link', active && 'is-active')}
       >
-        <div className="flex items-center gap-2.5 truncate">
-          <Icon className={cn('w-4 h-4 shrink-0', active ? 'text-white' : 'text-ink-500')} />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Icon className={cn('w-4 h-4 shrink-0', active ? 'text-pine' : 'text-ink-400')} />
           {!collapsed && <span className="truncate">{item.label}</span>}
         </div>
         {!collapsed && (
           <div className="flex items-center gap-1.5 shrink-0">
             {item.badge != null && (
-              <span className={cn('text-[10px] font-mono px-2 py-0.5 rounded-full', active ? 'bg-white/20 text-white font-medium' : 'bg-ink/5 text-ink-600')}>{item.badge}</span>
+              <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-paper-200 text-ink-600 tabular-nums">
+                {item.badge}
+              </span>
             )}
             {item.score != null && <ScorePill score={item.score} />}
           </div>
@@ -211,36 +240,51 @@ export function PillarNavBar({
   };
 
   const groupLabel = (label: string) =>
-    !collapsed && <p className="text-[10px] font-sans font-semibold uppercase tracking-[0.09em] text-ink-400 px-2.5 mb-1.5">{label}</p>;
+    !collapsed ? (
+      <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-400 px-2.5 pb-1 pt-0.5">
+        {label}
+      </p>
+    ) : (
+      <div className="mx-2 my-1.5 border-t border-line/70" aria-hidden />
+    );
 
   const nav = (
-    <nav className={cn('flex flex-col gap-4', !embedded && 'px-3 py-3 lg:px-4 lg:py-5')} aria-label="Audit sections">
-      <div className="space-y-1">
-        {groupLabel('Workflow')}
-        {workflowItems.map(renderItem)}
+    <nav className={cn('flex flex-col gap-4', !embedded && 'px-2.5 py-4')} aria-label="Audit sections">
+      <div className="space-y-0.5">
+        {!collapsed && (
+          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-400 px-2.5 pb-1">
+            Workspace
+          </p>
+        )}
+        {workspaceItems.map(renderItem)}
       </div>
-      <div className="space-y-1">
-        {groupLabel('Executive')}
-        {executiveItems.map(renderItem)}
+
+      <div className="space-y-0.5">
+        {groupLabel('Intelligence')}
+        {intelligenceItems.map(renderItem)}
       </div>
-      <div className="space-y-1">
-        {groupLabel('Disciplines')}
-        {disciplineItems.map(renderItem)}
+
+      <div className="space-y-0.5">
+        {groupLabel('Diagnostics & Operations')}
+        {operationsItems.map(renderItem)}
       </div>
-      <div className="space-y-1">
-        {groupLabel('Diagnostics')}
-        {diagnosticItems.map(renderItem)}
+
+      <div className="space-y-0.5">
+        {groupLabel('System')}
+        {systemItems.map(renderItem)}
       </div>
-      <div className="space-y-1">
-        {groupLabel('Engineering')}
-        {engineeringItems.map(renderItem)}
-      </div>
+
       {onNewAudit && (
         <div className="pt-3 border-t border-line">
-          <button type="button" onClick={onNewAudit} className="workspace-link text-xs font-semibold" title="New audit">
-            <span className="flex items-center gap-2">
-              <PlusCircle className="w-4 h-4 text-ink-500" />
-              {!collapsed && <span>New audit</span>}
+          <button
+            type="button"
+            onClick={onNewAudit}
+            className="workspace-link font-medium text-ink-700"
+            title="Start new audit"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <PlusCircle className="w-4 h-4 text-pine shrink-0" />
+              {!collapsed && <span className="truncate">New audit</span>}
             </span>
           </button>
         </div>
@@ -251,7 +295,7 @@ export function PillarNavBar({
   if (embedded) return nav;
 
   return (
-    <aside className="no-print lg:w-64 xl:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-line bg-paper-50">
+    <aside className="no-print lg:w-60 shrink-0 border-b lg:border-b-0 lg:border-r border-line bg-paper-50">
       {nav}
     </aside>
   );

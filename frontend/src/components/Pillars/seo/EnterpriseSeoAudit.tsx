@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Badge } from '../../ui';
+import { Badge, EmptyState, ErrorState, LoadingBlock } from '../../ui';
 import { api } from '../../../services/http';
 import { ExecutiveReport } from '../../../types';
 
@@ -373,6 +373,7 @@ export function EnterpriseSeoAudit({
 }) {
   const [assessment, setAssessment] = useState<EnterpriseSeoAssessment | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!analysisId) return undefined;
@@ -393,16 +394,27 @@ export function EnterpriseSeoAudit({
     return () => {
       cancelled = true;
     };
-  }, [analysisId]);
+  }, [analysisId, attempt]);
 
   if (!analysisId) {
-    return <p className="text-sm text-ink-500">Open a saved analysis to build the enterprise SEO assessment.</p>;
+    return (
+      <EmptyState
+        title="Enterprise assessment unavailable"
+        description="Open a completed website audit to compile the executive assessment, technical risk ledger, operational readiness, and evidence completeness report."
+      />
+    );
   }
   if (error) {
-    return <p className="text-sm text-bad">{error}</p>;
+    return (
+      <ErrorState
+        title="Enterprise assessment could not be loaded"
+        description={error}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    );
   }
   if (!assessment) {
-    return <p className="text-sm text-ink-500">Building the enterprise assessment from the sealed report.</p>;
+    return <LoadingBlock label="Building enterprise assessment from the sealed report" />;
   }
   return <EnterpriseSeoPanel assessment={assessment} report={report} />;
 }

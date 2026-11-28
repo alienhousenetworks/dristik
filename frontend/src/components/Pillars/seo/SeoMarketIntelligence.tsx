@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ExecutiveReport } from '../../../types';
-import { Card } from '../../ui';
+import { Card, MetricGroup } from '../../ui';
 import {
   MapPin,
   Globe,
@@ -62,83 +62,40 @@ export function SeoMarketIntelligence({ report }: SeoMarketIntelligenceProps) {
       {activeMarketSection === 'local' && (
         <div className="space-y-6">
           {/* Top Vitals */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <Card className="p-4 space-y-1.5 bg-paper-50 border-line">
-              <span className="text-[10px] font-mono uppercase tracking-[0.04em] text-ink-500 font-semibold block">
-                NAP Consistency
-              </span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-2xl font-bold font-mono text-ink">
-                  {localSeo?.nap_consistency_score != null ? `${localSeo.nap_consistency_score}%` : '—'}
-                </span>
-                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+          <MetricGroup
+            columns={4}
+            items={[
+              {
+                label: 'NAP consistency',
+                value: localSeo?.nap_consistency_score != null ? `${localSeo.nap_consistency_score}%` : '—',
+                tone:
                   localSeo?.nap_consistency_score == null
-                    ? 'bg-paper-200 text-ink-500'
+                    ? 'default'
                     : localSeo.nap_consistency_score >= 80
-                      ? 'bg-good/10 text-good'
-                      : 'bg-bad/10 text-bad'
-                }`}>
-                  {localSeo?.nap_consistency_score == null
-                    ? 'Not Measured'
-                    : localSeo.nap_consistency_score >= 80
-                      ? 'Consistent'
-                      : 'Conflicts'}
-                </span>
-              </div>
-              <span className="text-[11px] text-ink-500 block">Name, Address, Phone alignment</span>
-            </Card>
-
-            <Card className="p-4 space-y-1.5 bg-paper-50 border-line">
-              <span className="text-[10px] font-mono uppercase tracking-[0.04em] text-ink-500 font-semibold block">
-                Google Business Profile
-              </span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-lg font-bold font-sans text-ink">
-                  {localSeo?.has_google_business_profile ? 'Linked' : 'Not Linked'}
-                </span>
-                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                  localSeo?.has_google_business_profile ? 'bg-good/10 text-good' : 'bg-warn/10 text-warn'
-                }`}>
-                  {localSeo?.has_google_business_profile ? 'Verified' : 'Missing Link'}
-                </span>
-              </div>
-              <span className="text-[11px] text-ink-500 block">Google Maps co-reference</span>
-            </Card>
-
-            <Card className="p-4 space-y-1.5 bg-paper-50 border-line">
-              <span className="text-[10px] font-mono uppercase tracking-[0.04em] text-ink-500 font-semibold block">
-                Google Maps Embed
-              </span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-lg font-bold font-sans text-ink">
-                  {localSeo?.has_google_maps_embed ? 'Embedded' : 'Missing'}
-                </span>
-                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                  localSeo?.has_google_maps_embed ? 'bg-good/10 text-good' : 'bg-ink-500/10 text-ink-500'
-                }`}>
-                  {localSeo?.has_google_maps_embed ? 'Interactive' : 'No iframe'}
-                </span>
-              </div>
-              <span className="text-[11px] text-ink-500 block">Contact landing verification</span>
-            </Card>
-
-            <Card className="p-4 space-y-1.5 bg-paper-50 border-line">
-              <span className="text-[10px] font-mono uppercase tracking-[0.04em] text-ink-500 font-semibold block">
-                LocalBusiness Schema
-              </span>
-              <div className="flex items-baseline justify-between">
-                <span className="text-lg font-bold font-mono text-ink">
-                  {localSeo?.local_business_schema_found ? `${localSeo.local_schema_completeness_pct}%` : 'Absent'}
-                </span>
-                <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
-                  localSeo?.local_business_schema_found ? 'bg-good/10 text-good' : 'bg-bad/10 text-bad'
-                }`}>
-                  {localSeo?.local_business_schema_found ? 'JSON-LD Valid' : 'Missing'}
-                </span>
-              </div>
-              <span className="text-[11px] text-ink-500 block">Structured local entities</span>
-            </Card>
-          </div>
+                      ? 'good'
+                      : 'bad',
+                hint: 'Name, Address, Phone alignment',
+              },
+              {
+                label: 'Google Business Profile',
+                value: localSeo?.has_google_business_profile ? 'Linked' : 'Not Linked',
+                tone: localSeo?.has_google_business_profile ? 'good' : 'warn',
+                hint: 'Google Maps co-reference',
+              },
+              {
+                label: 'Google Maps embed',
+                value: localSeo?.has_google_maps_embed ? 'Embedded' : 'Missing',
+                tone: localSeo?.has_google_maps_embed ? 'good' : 'default',
+                hint: 'Contact landing verification',
+              },
+              {
+                label: 'LocalBusiness schema',
+                value: localSeo?.local_business_schema_found ? `${localSeo.local_schema_completeness_pct}%` : 'Absent',
+                tone: localSeo?.local_business_schema_found ? 'good' : 'bad',
+                hint: 'Structured local entities',
+              },
+            ]}
+          />
 
           {/* Diagnostic Details Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

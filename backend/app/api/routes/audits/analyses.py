@@ -284,8 +284,11 @@ async def start_analysis(
     tier_spec = get_tier_spec(tier_id)
     is_full_site = str(request.crawl_profile or "").lower() in ("full", "full_site", "all")
     max_allowed = settings.FULL_SITE_MAX_PAGES if (is_full_site and tier_id == "enterprise") else tier_spec.features.max_pages
-    if is_full_site and not request.max_crawl_pages:
-        requested_pages = min(max_allowed, settings.FULL_SITE_MAX_PAGES)
+    if is_full_site:
+        if request.max_crawl_pages:
+            requested_pages = max(1, int(request.max_crawl_pages))
+        else:
+            requested_pages = tier_spec.features.max_pages
     else:
         requested_pages = max(1, int(request.max_crawl_pages or 1))
     if requested_pages > max_allowed:

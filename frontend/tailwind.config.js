@@ -39,16 +39,17 @@ export default {
         bad: channel('bad'),
       },
       fontFamily: {
-        serif: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', 'Inter', 'system-ui', 'sans-serif'],
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"SF Pro Display"', 'Inter', 'system-ui', 'sans-serif'],
-        mono: ['"SF Mono"', 'SFMono-Regular', 'ui-monospace', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+        serif: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
       },
       fontSize: {
-        display: ['2.5rem', { lineHeight: '1.1', letterSpacing: '-0.03em' }],
+        display: ['2.125rem', { lineHeight: '1.15', letterSpacing: '-0.025em' }],
         heading: ['1.5rem', { lineHeight: '1.25', letterSpacing: '-0.02em' }],
-        body: ['0.9375rem', { lineHeight: '1.55' }],
-        caption: ['0.75rem', { lineHeight: '1.4' }],
-        label: ['0.6875rem', { lineHeight: '1.2', letterSpacing: '0.12em' }],
+        section: ['1.0625rem', { lineHeight: '1.35', letterSpacing: '-0.015em' }],
+        body: ['0.875rem', { lineHeight: '1.55' }],
+        caption: ['0.75rem', { lineHeight: '1.45' }],
+        label: ['0.75rem', { lineHeight: '1.3', letterSpacing: '0.01em' }],
       },
       boxShadow: {
         '2xs': '0 1px 1px rgb(var(--shadow-color) / 0.04)',
@@ -93,7 +94,7 @@ export default {
         slideIn: 'slideIn 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards',
       },
       maxWidth: {
-        page: '1360px',
+        page: '1520px',
       },
     },
   },

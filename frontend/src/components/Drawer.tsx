@@ -60,8 +60,8 @@ function statusBadgeClass(status: string): string {
 // ─── Section label ─────────────────────────────────────────────────────────────
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="border-t border-line/60 pt-4 space-y-1.5">
-      <span className="block text-[9px] font-mono font-semibold uppercase tracking-[0.04em] text-ink-400">
+    <div className="border-t border-line pt-4 space-y-2">
+      <span className="block text-xs font-semibold text-ink-500">
         {label}
       </span>
       {children}
@@ -104,19 +104,18 @@ export function Drawer({ finding, patches, websiteUrl, analysisId, onClose, onOp
   const effortWord = effortLabel(finding.effort);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end scrim" onClick={onClose}>
+    <div className="fixed inset-0 z-modal flex justify-end scrim" onClick={onClose}>
       <aside
-        className="sheet w-full max-w-2xl h-full overflow-y-auto"
+        className="w-full max-w-[520px] h-full overflow-y-auto bg-paper-50 border-l border-line"
         onClick={(e) => e.stopPropagation()}
-        style={{ background: 'var(--color-paper-50, #fafaf8)' }}
       >
         {/* ── Top bar ─────────────────────────────────────────── */}
-        <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-3 border-b border-line bg-paper-50/90 backdrop-blur-sm">
+        <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-3.5 border-b border-line bg-paper-50/95 backdrop-blur-sm">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-[0.04em] border ${cl.badgeClass}`}>
+            <span className={`px-2 py-0.5 rounded text-xs font-medium border ${cl.badgeClass}`}>
               {cl.badgeLabel}
             </span>
-            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wide border ${severityTone(finding.severity)}`}>
+            <span className={`px-2 py-0.5 rounded text-xs font-semibold border ${severityTone(finding.severity)}`}>
               {finding.severity}
             </span>
             <span className="text-[10px] font-mono text-ink-500 uppercase">

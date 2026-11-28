@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ExecutiveReport } from '../types';
-import { categoryLabel, display, formatPercent, humanize, scoreTone } from '../lib/format';
+import { categoryLabel, display, humanize } from '../lib/format';
 import { alignDisplayedStory, buildDisplayedScore } from '../lib/displayedAuditScore';
 import { ReQueryDiffView } from './ReQueryDiffView';
 import { OutcomeTrackingView } from './OutcomeTrackingView';
@@ -12,6 +12,8 @@ import { GstInvoiceModal } from './GstInvoiceModal';
 import { ScoringRubricModal } from './ScoringRubricModal';
 import { CalibrationLeaders } from './CalibrationAxes';
 import { SectionExportButtons } from './ui/SectionExportButtons';
+import { Badge, Button, MetricGroup, ScoreDisplay, Section, StatusIndicator } from './ui';
+import { BookOpen, Download, Presentation, Code2, ShieldCheck, AlertTriangle } from 'lucide-react';
 
 interface ReportProps {
   report: ExecutiveReport;
@@ -24,24 +26,21 @@ export function Report({
   report,
   printable = false,
   onPreviewDeck,
-  onExportPdf,
 }: ReportProps) {
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isGstModalOpen, setIsGstModalOpen] = useState(false);
   const [showRubricModal, setShowRubricModal] = useState(false);
   const profile = report.business_profile;
-  const scores = report.scores;
-  const categories = Object.entries(scores.category_scores || {});
   const honest = report.honest_scores;
   const commEvals = report.commercial_evaluations || [];
   const targetAnalysisId = report.analysis_id || report.report_id;
 
-  // Honest score values if present, or category scores if present, else null
   const humanScore = honest?.human_score ?? null;
   const googleScore = honest?.google_score ?? null;
-  const aiScore = honest?.ai_visibility_status === 'MEASURED'
-    ? (honest?.ai_visibility_score ?? honest?.ai_citation_score ?? null)
-    : null;
+  const aiScore =
+    honest?.ai_visibility_status === 'MEASURED'
+      ? (honest?.ai_visibility_score ?? honest?.ai_citation_score ?? null)
+      : null;
   const scoreBand = honest?.score_band ?? 'Pending Verification';
   const evidenceRefs = honest?.evidence_refs || report.findings.slice(0, 6).flatMap((f) => f.evidence_refs || []);
   const uniqueEvRefs = Array.from(new Set(evidenceRefs)).slice(0, 8);
@@ -64,280 +63,255 @@ export function Report({
       : 'Integrity certification pending';
 
   return (
-    <article className={printable ? 'space-y-10' : 'space-y-10'}>
-      {!printable && (
-        <section
-          aria-label="Audit evidence and coverage status"
-          className={`rounded-xl border p-4 md:p-5 ${isCertified ? 'border-emerald-200 bg-emerald-50/70' : 'border-amber-200 bg-amber-50/70'}`}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-ink-500">Audit integrity</p>
-              <h3 className="mt-1 text-base font-semibold text-ink">{integrityLabel}</h3>
-              <p className="mt-1 max-w-3xl text-sm text-ink-600">
-                {isCertified
-                  ? 'The final report passed deterministic identity, score and evidence-link checks.'
-                  : integrityGate?.warnings?.length
-                    ? integrityGate.warnings.join(' ')
-                    : 'Evidence status disclosed. All published findings are anchored to sampled DOM AST nodes or external telemetry.'}
-              </p>
-            </div>
-            <span className="rounded-full border border-line bg-white/80 px-2.5 py-1 text-xs font-semibold text-ink-700">
-              {report.certification_status || 'NOT_ASSESSED'}
-            </span>
+    <article className="space-y-8">
+      {/* 1. REPORT COVER & DELIVERABLE ACTIONS */}
+      <header className="rounded-lg border border-line bg-paper-50 p-6 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-5">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-medium text-pine">Consulting Deliverable</span>
+            <StatusIndicator
+              tone={isCertified ? 'verified' : 'warning'}
+              label={report.certification_status || 'NOT_ASSESSED'}
+            />
           </div>
-          <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <div className="rounded-lg border border-line/70 bg-white/80 p-3">
-              <p className="text-xs text-ink-500">Pages inspected</p>
-              <p className="mt-1 text-xl font-semibold text-ink">{crawledPages || '—'}</p>
-            </div>
-            <div className="rounded-lg border border-line/70 bg-white/80 p-3">
-              <p className="text-xs text-ink-500">Pages discovered</p>
-              <p className="mt-1 text-xl font-semibold text-ink">{discoveredPages || '—'}</p>
-            </div>
-            <div className="rounded-lg border border-line/70 bg-white/80 p-3">
-              <p className="text-xs text-ink-500">Evidence records</p>
-              <p className="mt-1 text-xl font-semibold text-ink">{evidenceRecordCount || integrityGate?.evidence_id_count || '—'}</p>
-            </div>
-            <div className="rounded-lg border border-line/70 bg-white/80 p-3">
-              <p className="text-xs text-ink-500">Findings checked</p>
-              <p className="mt-1 text-xl font-semibold text-ink">{integrityGate?.finding_count ?? '—'}</p>
-            </div>
-          </div>
-          {integrityGate?.unsupported_finding_ids?.length ? (
-            <p className="mt-3 text-sm font-medium text-amber-900">
-              {integrityGate.unsupported_finding_ids.length} finding(s) lack linked evidence and must not be treated as verified.
-            </p>
-          ) : null}
-          {discoveredPages > crawledPages && crawledPages > 0 ? (
-            <p className="mt-3 text-sm text-ink-600">
-              Sampled coverage: inspected {crawledPages} of {discoveredPages} discovered pages. Site-wide conclusions must be labeled as inferred unless the full relevant scope was verified.
-            </p>
-          ) : null}
-          {integrityGate?.warnings?.length ? (
-            <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-600">
-              {integrityGate.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
-            </ul>
-          ) : null}
-        </section>
-      )}
-      {/* Header with Title and Global Action Buttons */}
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-6">
-        <div className="space-y-1">
-          <p className="label">Report</p>
-          <h2 className="font-sans text-3xl md:text-4xl text-ink tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-semibold text-ink tracking-tight">
             {display(report.domain)}
-          </h2>
-          <p className="text-sm text-ink-500">
+          </h1>
+          <p className="text-xs text-ink-500 font-mono truncate">
             {display(report.generated_at)} · {display(report.website_url)}
           </p>
         </div>
 
         {!printable && (
-          <div className="no-print flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setIsPatchModalOpen(true)}
-              className="btn-primary px-3.5 py-2 text-sm"
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                const id = report.analysis_id || report.report_id;
+                if (id) window.open(`/api/v1/reports/${id}/audit-book?format=pdf`, '_blank');
+              }}
+              title="Download Complete Master Audit Book PDF"
             >
+              <BookOpen className="w-3.5 h-3.5" />
+              Full Audit PDF
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const id = report.analysis_id || report.report_id;
+                if (id) window.open(`/api/v1/reports/${id}/deck.pptx`, '_blank');
+              }}
+              title="Download 70+ Slide PowerPoint Presentation Deck (.pptx)"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PPT Deck (70+ Slides)
+            </Button>
+            {onPreviewDeck && (
+              <Button variant="secondary" size="sm" onClick={onPreviewDeck}>
+                <Presentation className="w-3.5 h-3.5" />
+                Preview deck
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => setIsPatchModalOpen(true)}>
+              <Code2 className="w-3.5 h-3.5" />
               Developer fixes
-            </button>
+            </Button>
             <WhatsAppShareButton
               analysisId={targetAnalysisId}
               domain={report.domain}
               summaryText={report.whatsapp_summary}
             />
-            <button
-              type="button"
-              onClick={() => setShowRubricModal(true)}
-              className="btn-secondary px-3 py-2 text-sm"
-            >
+            <Button variant="ghost" size="sm" onClick={() => setShowRubricModal(true)}>
               Scoring method
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsGstModalOpen(true)}
-              className="btn-secondary px-3 py-2 text-sm"
-            >
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setIsGstModalOpen(true)}>
               Billing receipt
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const id = report.analysis_id || report.report_id;
-                if (id) window.open(`/api/v1/reports/${id}/audit-book?format=pdf`, '_blank');
-              }}
-              className="btn-primary px-3 py-2 text-sm flex items-center gap-1.5 font-bold shadow-sm"
-              title="Download Complete Master Audit Book PDF (All Disciplines: SEO, GEO, AEO, CRO, Competitors, Roadmap)"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-              </svg>
-              Download full audit PDF
-            </button>
-            {onPreviewDeck && (
-              <button
-                type="button"
-                onClick={onPreviewDeck}
-                className="btn-secondary px-3 py-2 text-sm"
-              >
-                Deck
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                const id = report.analysis_id || report.report_id;
-                if (id) window.open(`/api/v1/reports/${id}/deck.pptx`, '_blank');
-              }}
-              className="btn-primary px-3.5 py-2 text-sm flex items-center gap-1.5"
-              title="Download 70+ Slide PowerPoint Presentation Deck (.pptx)"
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              PPT Deck (70+ Slides)
-            </button>
+            </Button>
           </div>
         )}
       </header>
 
-      {/* ========================================================================= */}
-      {/* FEATURE 7 (PINNED PAGE-1): WHAT TO IGNORE THIS MONTH                      */}
-      {/* ========================================================================= */}
-      <section className="card p-5 border-l-2 border-warn rounded-l-none">
-        <h3 className="label text-warn mb-2">Ignore for now</h3>
-        <p className="text-sm text-ink leading-relaxed">
+      {/* 2. EVIDENCE INTEGRITY & COVERAGE */}
+      {!printable && (
+        <section
+          aria-label="Audit evidence and coverage status"
+          className="rounded-lg border border-line bg-paper-50 overflow-hidden"
+        >
+          <div
+            className={`px-5 py-4 border-b border-line flex flex-wrap items-start justify-between gap-3 ${
+              isCertified ? 'bg-good/10' : 'bg-warn/10'
+            }`}
+          >
+            <div className="space-y-1 max-w-3xl">
+              <div className="flex items-center gap-2">
+                {isCertified ? (
+                  <ShieldCheck className="w-4 h-4 text-good shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-warn shrink-0" />
+                )}
+                <h2 className="text-sm font-semibold text-ink">{integrityLabel}</h2>
+              </div>
+              <p className="text-xs text-ink-600 leading-relaxed">
+                {isCertified
+                  ? 'The final report passed deterministic identity, score, and evidence-link checks.'
+                  : integrityGate?.warnings?.length
+                    ? integrityGate.warnings.join(' ')
+                    : 'Evidence status disclosed. All published findings are anchored to sampled DOM AST nodes or external telemetry.'}
+              </p>
+            </div>
+            <Badge tone={isCertified ? 'good' : 'warn'}>
+              {report.certification_status || 'NOT_ASSESSED'}
+            </Badge>
+          </div>
+
+          <MetricGroup
+            className="border-0 rounded-none"
+            columns={4}
+            items={[
+              { label: 'Pages inspected', value: crawledPages || '—' },
+              { label: 'Pages discovered', value: discoveredPages || '—' },
+              { label: 'Evidence records', value: evidenceRecordCount || integrityGate?.evidence_id_count || '—' },
+              { label: 'Findings checked', value: integrityGate?.finding_count ?? report.findings.length ?? '—' },
+            ]}
+          />
+
+          {(integrityGate?.unsupported_finding_ids?.length ||
+            (discoveredPages > crawledPages && crawledPages > 0) ||
+            integrityGate?.warnings?.length) && (
+            <div className="px-5 py-3.5 border-t border-line bg-paper-100/40 space-y-2 text-xs text-ink-600">
+              {integrityGate?.unsupported_finding_ids?.length ? (
+                <p className="font-medium text-warn">
+                  {integrityGate.unsupported_finding_ids.length} finding(s) lack linked evidence and must not be treated as verified.
+                </p>
+              ) : null}
+              {discoveredPages > crawledPages && crawledPages > 0 ? (
+                <p>
+                  Sampled coverage: inspected {crawledPages} of {discoveredPages} discovered pages. Site-wide conclusions must be labeled as inferred unless the full relevant scope was verified.
+                </p>
+              ) : null}
+              {integrityGate?.warnings?.length ? (
+                <ul className="list-disc space-y-1 pl-5">
+                  {integrityGate.warnings.map((warning, index) => (
+                    <li key={index}>{warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 3. PINNED ADVISORY: WHAT TO IGNORE THIS MONTH */}
+      <section className="rounded-lg border border-line border-l-2 border-l-warn bg-paper-50 px-5 py-4 space-y-1.5">
+        <p className="text-xs font-semibold text-warn">Ignore for now (low ROI)</p>
+        <p className="text-[13.5px] text-ink leading-relaxed">
           {display(report.consultant_advice_what_to_ignore)}
         </p>
       </section>
 
-      {/* ========================================================================= */}
-      {/* FEATURE 6: HONEST 3-SCORES (HUMAN, GOOGLE, AI CITATION)                    */}
-      {/* ========================================================================= */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between border-b border-line pb-2">
-          <div>
-            <h3 className="section-title">Honest scores</h3>
-            <p className="text-sm text-ink-500 mt-1">Human, search, and AI citation. No invented revenue loss.</p>
-          </div>
-          <span className="score-pill">{scoreBand}</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Score 1: Human */}
-          <div className="p-4 sheet border border-line rounded-lg shadow-2xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="label text-ink-700">
-                1. Human Score
-              </span>
-              <span className="text-xs font-semibold text-ink-400">5-Sec Clarity + CTA</span>
+      {/* 4. HONEST 3-SCORES (HUMAN, GOOGLE, AI CITATION) */}
+      <Section
+        title="Honest Scores"
+        description="Human clarity, search technical readiness, and measured AI citation. No invented revenue loss."
+        actions={<Badge tone="neutral">{scoreBand}</Badge>}
+      >
+        <div className="rounded-lg border border-line bg-paper-50 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-line overflow-hidden">
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink">1. Human Score</span>
+              <span className="text-xs text-ink-400">5-sec clarity + CTA</span>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-4xl font-sans font-bold text-ink">{humanScore != null ? Math.round(humanScore) : '—'}</span>
-              <span className="text-xs text-ink-400">/ 100</span>
-            </div>
-            <p className="text-xs text-ink-700 leading-relaxed">
+            <ScoreDisplay score={humanScore} label="" size="lg" />
+            <p className="text-xs text-ink-600 leading-relaxed">
               {honest?.human_summary || 'No human-score summary was stored.'}
             </p>
           </div>
 
-          {/* Score 2: Google */}
-          <div className="p-4 sheet border border-line rounded-lg shadow-2xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="label text-ink-700">
-                2. Google Score
-              </span>
-              <span className="text-xs font-semibold text-ink-400">Technical & Schema</span>
+          <div className="p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink">2. Google Score</span>
+              <span className="text-xs text-ink-400">Technical &amp; schema</span>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-4xl font-sans font-bold text-ink">{googleScore != null ? Math.round(googleScore) : '—'}</span>
-              <span className="text-xs text-ink-400">/ 100</span>
-            </div>
-            <p className="text-xs text-ink-700 leading-relaxed">
+            <ScoreDisplay score={googleScore} label="" size="lg" />
+            <p className="text-xs text-ink-600 leading-relaxed">
               {honest?.google_summary || 'No search-score summary was stored.'}
             </p>
           </div>
 
-          {/* Score 3: AI Citation */}
-          <div className="p-4 bg-good/10 border border-good/30 rounded-lg shadow-2xs space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="label text-good">
-                3. AI Citation Score
-              </span>
-              <span className="text-xs font-semibold text-good">ChatGPT & Perplexity</span>
+          <div className="p-5 space-y-3 bg-paper-100/40">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-ink">3. AI Citation Score</span>
+              <span className="text-xs text-ink-400">ChatGPT &amp; Perplexity</span>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-4xl font-sans font-bold text-good">{aiScore != null ? Math.round(aiScore) : '—'}</span>
-              <span className="text-xs text-good/70">/ 100</span>
-            </div>
-            <p className="text-xs text-ink-700 leading-relaxed">
+            <ScoreDisplay score={aiScore} label="" size="lg" />
+            <p className="text-xs text-ink-600 leading-relaxed">
               {honest?.ai_citation_summary || 'No AI-score summary was stored.'}
             </p>
           </div>
         </div>
 
-        {/* Evidence Verification Footnote */}
         {uniqueEvRefs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-ink-500">
-            <span className="font-semibold">Verified DOM Evidence IDs:</span>
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-ink-500">
+            <span className="font-medium">Verified DOM evidence IDs:</span>
             {uniqueEvRefs.map((ref) => (
-              <span key={ref} className="font-mono bg-paper-50 text-ink px-1.5 py-0.5 rounded border border-line">
+              <span key={ref} className="font-mono text-[11px] bg-paper-100 text-ink-700 px-2 py-0.5 rounded border border-line">
                 {ref}
               </span>
             ))}
           </div>
         )}
-      </section>
+      </Section>
 
-      {/* ========================================================================= */}
-      {/* SECTION EXPORT DOSSIERS (PDF & PPTX PER DISCIPLINE)                      */}
-      {/* ========================================================================= */}
+      {/* 5. SPECIALIST DISCIPLINE DOSSIERS */}
       {!printable && targetAnalysisId && (
-        <section className="sheet border border-line rounded-lg p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-line pb-3">
-            <div>
-              <h3 className="section-title">Specialist Discipline Dossiers</h3>
-              <p className="text-xs text-ink-500 mt-0.5">
-                Download standalone, executive-ready PDF audit briefs and 12-slide presentation decks for specific department leads.
-              </p>
+        <Section
+          title="Specialist Discipline Dossiers"
+          description="Standalone executive PDF audit briefs and 12-slide presentation decks per department."
+          actions={<Badge tone="neutral">6 modules</Badge>}
+        >
+          <div className="rounded-lg border border-line bg-paper-50 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="w-[24%]">Module</th>
+                    <th className="w-[52%]">Coverage</th>
+                    <th className="w-[24%] text-right">Exports</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    { key: 'seo', label: 'Technical SEO', desc: 'Architecture, schema markup & Google indexability' },
+                    { key: 'geo', label: 'GEO Readiness', desc: 'Generative engine extractability & content density' },
+                    { key: 'aeo', label: 'AEO Citations', desc: 'Answer engine presence & LLM query matrix' },
+                    { key: 'cro', label: 'Conversion & UX', desc: 'Conversion ergonomics, form friction & trust elements' },
+                    { key: 'competitors', label: 'Competitor Intel', desc: 'Commercial query head-to-head bake-off & parity' },
+                    { key: 'crawl', label: 'Website Crawl', desc: 'Coverage topology, status codes, canonicals & latency' },
+                  ].map((section) => (
+                    <tr key={section.key}>
+                      <td className="font-semibold text-ink">{section.label}</td>
+                      <td className="text-xs text-ink-500">{section.desc}</td>
+                      <td className="text-right">
+                        <div className="inline-flex justify-end">
+                          <SectionExportButtons
+                            analysisId={targetAnalysisId}
+                            sectionKey={section.key}
+                            sectionLabel={section.label}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <span className="font-mono text-[11px] text-ink-500 bg-paper-100 px-2.5 py-1 rounded border border-line w-fit">
-              6 Modules Available
-            </span>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {[
-              { key: 'seo', label: 'Technical SEO', desc: 'Architecture, schema markup & Google indexability' },
-              { key: 'geo', label: 'GEO Readiness', desc: 'Generative engine extractability & content density' },
-              { key: 'aeo', label: 'AEO Citations', desc: 'Answer engine presence & LLM query matrix' },
-              { key: 'cro', label: 'Conversion & UX', desc: 'Conversion ergonomics, form friction & trust elements' },
-              { key: 'competitors', label: 'Competitor Intel', desc: 'Commercial query head-to-head bake-off & parity' },
-              { key: 'crawl', label: 'Website Crawl', desc: 'Coverage topology, status codes, canonicals & latency' },
-            ].map((section) => (
-              <div key={section.key} className="p-3.5 bg-paper-50 rounded-lg border border-line flex flex-col justify-between gap-3">
-                <div>
-                  <h4 className="text-xs font-bold text-ink">{section.label}</h4>
-                  <p className="text-[11px] text-ink-500 mt-0.5 leading-snug">{section.desc}</p>
-                </div>
-                <div className="pt-2 border-t border-line/60 flex items-center justify-between">
-                  <span className="font-mono text-[10px] text-ink-400 uppercase tracking-wider">{section.key}</span>
-                  <SectionExportButtons
-                    analysisId={targetAnalysisId}
-                    sectionKey={section.key}
-                    sectionLabel={section.label}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+        </Section>
       )}
 
-      {/* ========================================================================= */}
-      {/* FEATURE 1: RE-QUERY AFTER PATCH (BEFORE -> AFTER CITATION READINESS)      */}
-      {/* ========================================================================= */}
+      {/* 6. BEFORE/AFTER RE-QUERY, OUTCOME TRACKING, BAKE-OFF, SPECIALIST COPY */}
       <section>
         <ReQueryDiffView
           analysisId={targetAnalysisId}
@@ -350,9 +324,6 @@ export function Report({
         <OutcomeTrackingView analysisId={targetAnalysisId} />
       </section>
 
-      {/* ========================================================================= */}
-      {/* FEATURE 2: 1-COMPETITOR BAKE-OFF ON THE 6 COMMERCIAL QUESTIONS            */}
-      {/* ========================================================================= */}
       <section>
         <CommercialBakeoffView
           analysisId={targetAnalysisId}
@@ -361,55 +332,48 @@ export function Report({
         />
       </section>
 
-      {/* ========================================================================= */}
-      {/* FEATURE 4: CHARACTER-SAFE COPY WITH LIVE COUNTS                           */}
-      {/* ========================================================================= */}
       <section>
         <CharacterSafeCopyWidget initialCopy={report.character_safe_copy} />
       </section>
 
-      {/* Strategic Story & Business Profile Grid */}
-      <section className="sheet border border-line rounded-lg p-6 space-y-4">
-        <div>
-          <span className="label text-ink-500">Executive Narrative</span>
-          <p className="text-base leading-relaxed text-ink font-sans mt-1">
-            {display(alignDisplayedStory(report.story_summary, report.scores?.overall_score, buildDisplayedScore(report)))}
-          </p>
-          <div className="mt-4">
+      {/* 7. EXECUTIVE NARRATIVE & BUSINESS PROFILE */}
+      <Section title="Executive Narrative & Context">
+        <div className="rounded-lg border border-line bg-paper-50 p-5 space-y-5">
+          <div className="space-y-3">
+            <p className="text-[14px] leading-relaxed text-ink">
+              {display(alignDisplayedStory(report.story_summary, report.scores?.overall_score, buildDisplayedScore(report)))}
+            </p>
             <CalibrationLeaders findings={report.findings || []} />
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs border-t border-line pt-4">
-          <div>
-            <span className="label text-[10px] block">Business Name</span>
-            <p className="font-medium text-ink mt-0.5">{display(profile.business_name)}</p>
-          </div>
-          <div>
-            <span className="label text-[10px] block">Commercial Intent</span>
-            <p className="font-medium text-ink capitalize mt-0.5">{humanize(profile.primary_intent)}</p>
-          </div>
-          <div>
-            <span className="label text-[10px] block">Niche & Industry</span>
-            <p className="font-medium text-ink mt-0.5">{display(profile.industry)}</p>
-          </div>
-          <div>
-            <span className="label text-[10px] block">Target Audience</span>
-            <p className="font-medium text-ink mt-0.5">{display(profile.target_audience)}</p>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 border-t border-line pt-4">
+            <div>
+              <p className="text-xs text-ink-500">Business name</p>
+              <p className="text-sm font-medium text-ink mt-0.5">{display(profile.business_name)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-500">Commercial intent</p>
+              <p className="text-sm font-medium text-ink capitalize mt-0.5">{humanize(profile.primary_intent)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-500">Niche &amp; industry</p>
+              <p className="text-sm font-medium text-ink mt-0.5">{display(profile.industry)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-ink-500">Target audience</p>
+              <p className="text-sm font-medium text-ink mt-0.5">{display(profile.target_audience)}</p>
+            </div>
           </div>
         </div>
-      </section>
+      </Section>
 
-      {/* Strengths vs Bottlenecks */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="border border-good/30 bg-good/10 p-5 rounded-lg space-y-2">
-          <span className="label text-good flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-good"></span>
-            What The Site Gets Right
-          </span>
-          <ul className="space-y-1.5 text-xs text-ink-700">
+      {/* 8. STRENGTHS VS BLOCKERS */}
+      <div className="rounded-lg border border-line bg-paper-50 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-line overflow-hidden">
+        <div className="p-5 space-y-3">
+          <StatusIndicator tone="healthy" label="What the site gets right" />
+          <ul className="space-y-2 text-[13px] text-ink-700">
             {report.what_site_gets_right?.map((item, i) => (
-              <li key={i} className="flex items-start gap-1.5">
+              <li key={i} className="flex items-start gap-2">
                 <span className="text-good font-bold">✓</span>
                 <span>{item}</span>
               </li>
@@ -417,96 +381,102 @@ export function Report({
           </ul>
         </div>
 
-        <div className="border border-bad/30 bg-bad/10 p-5 rounded-lg space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="label text-bad flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-bad"></span>
-              What Is Holding It Back
-            </span>
-            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-good/10 text-good border border-good/30">
-               Verified DOM Evidence
-            </span>
+        <div className="p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <StatusIndicator tone="critical" label="What is holding it back" />
+            <Badge tone="good">Verified DOM evidence</Badge>
           </div>
-          <ul className="space-y-1.5 text-xs text-ink-700">
+          <ul className="space-y-2 text-[13px] text-ink-700">
             {report.what_is_holding_it_back?.map((item, i) => (
-              <li key={i} className="flex items-start gap-1.5">
+              <li key={i} className="flex items-start gap-2">
                 <span className="text-bad font-bold">×</span>
                 <span>{item}</span>
               </li>
             ))}
           </ul>
         </div>
-      </section>
+      </div>
 
-      {/* Exploratory Hypotheses (Segregated unverified inferences) */}
+      {/* 9. EXPLORATORY HYPOTHESES */}
       {report.exploratory_hypotheses && report.exploratory_hypotheses.length > 0 && (
-        <section className="border border-line bg-paper-100 p-5 rounded-lg space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="label text-ink-700 flex items-center gap-1.5 font-bold">
-              <span></span>
+        <section className="rounded-lg border border-line bg-paper-50 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-ink">
               Exploratory Hypotheses (Single-Source Cognitive Deductions)
-            </span>
-            <span className="font-mono text-[9px] px-2 py-0.5 rounded bg-paper-100 text-ink-700 border border-line">
-              Gated From Executive Blockers · Max Medium Severity
-            </span>
+            </h3>
+            <Badge tone="neutral">Gated from executive blockers · Max Medium severity</Badge>
           </div>
-          <p className="text-xs text-ink-700">
-            These deductions are advisory hypotheses based on copy positioning and buyer psychology. They require empirical user research or first-party analytics (GA4) before being elevated to verified engineering constraints.
+          <p className="text-xs text-ink-500 leading-relaxed">
+            Advisory hypotheses based on copy positioning and buyer psychology. Validate with user research or first-party analytics (GA4) before elevating to engineering blockers.
           </p>
-          <ul className="space-y-1.5 text-xs text-ink-700">
+          <ul className="space-y-1.5 text-[13px] text-ink-700">
             {report.exploratory_hypotheses.slice(0, 4).map((h, i) => (
-              <li key={i} className="flex items-start gap-1.5">
-                <span className="text-ink-700 font-bold">~</span>
-                <span className="font-medium">{h.title}</span>
+              <li key={i} className="flex items-start gap-2">
+                <span className="text-ink-400 font-mono">~</span>
+                <span className="font-medium text-ink">{h.title}</span>
               </li>
             ))}
           </ul>
         </section>
       )}
 
-      {/* Verified Findings Log */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between border-b border-line pb-2">
-          <span className="label text-ink">
-            Verified Findings ({report.findings.length})
-          </span>
-          <span className="text-xs text-ink-500">Strict DOM-anchored evidence</span>
+      {/* 10. VERIFIED FINDINGS SUMMARY TABLE */}
+      <Section
+        title={`Verified Findings (${report.findings.length})`}
+        description="Strict DOM-anchored evidence summary (top 10 shown in deliverable)."
+      >
+        <div className="rounded-lg border border-line bg-paper-50 overflow-hidden">
+          <div className="overflow-x-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th className="w-[12%]">Severity</th>
+                  <th className="w-[16%]">Category</th>
+                  <th className="w-[36%]">Finding</th>
+                  <th className="w-[36%]">Recommendation</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.findings.slice(0, 10).map((f) => (
+                  <tr key={f.finding_id}>
+                    <td>
+                      <Badge
+                        tone={
+                          f.severity === 'CRITICAL'
+                            ? 'bad'
+                            : f.severity === 'HIGH' || f.severity === 'MEDIUM'
+                              ? 'warn'
+                              : 'neutral'
+                        }
+                      >
+                        {f.severity}
+                      </Badge>
+                    </td>
+                    <td className="text-xs text-ink-500">{categoryLabel(f.category)}</td>
+                    <td>
+                      <p className="font-semibold text-ink text-[13px]">{f.title}</p>
+                      <p className="text-xs text-ink-500 mt-0.5 leading-relaxed">{f.description}</p>
+                    </td>
+                    <td className="text-xs text-good leading-relaxed">{f.recommendation}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
+      </Section>
 
-        <div className="space-y-3">
-          {report.findings.slice(0, 10).map((f) => (
-            <div key={f.finding_id} className="border border-line rounded-md p-4 space-y-1 sheet">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-ink">{f.title}</span>
-                <span className="text-[10px] px-2 py-0.5 rounded font-mono font-semibold bg-paper-50 text-ink border border-line">
-                  {f.severity} · {categoryLabel(f.category)}
-                </span>
-              </div>
-              <p className="text-xs text-ink-700 leading-relaxed">{f.description}</p>
-              <p className="text-xs text-good font-medium pt-1">
-                Recommendation: {f.recommendation}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Developer Patch Pack Modal */}
       <DeveloperPatchPackModal
         analysisId={targetAnalysisId}
         domain={report.domain}
         isOpen={isPatchModalOpen}
         onClose={() => setIsPatchModalOpen(false)}
       />
-
-      {/* India Commercial Receipt & UPI Modal */}
       <GstInvoiceModal
         isOpen={isGstModalOpen}
         onClose={() => setIsGstModalOpen(false)}
         domain={report.domain}
       />
-
-      {/* Scoring Rubric Modal */}
       <ScoringRubricModal
         isOpen={showRubricModal}
         onClose={() => setShowRubricModal(false)}
