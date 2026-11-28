@@ -21,26 +21,53 @@ from app.domain.enums import ConnectorHealthStatus, ConnectorType
 from app.domain.models import RemediationPatch
 
 
+def _env_token_for_provider(provider: ConnectorType) -> str | None:
+    import os
+    from app.core.config import settings
+
+    env_lookup: dict[ConnectorType, tuple[str, ...]] = {
+        ConnectorType.OPENAI_SEARCH: ("OPENAI_API_KEY", "AI_CITATION_CHATGPT_API_KEY"),
+        ConnectorType.PERPLEXITY: ("PERPLEXITY_API_KEY", "AI_CITATION_PERPLEXITY_API_KEY"),
+        ConnectorType.CLAUDE: ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "AI_CITATION_CLAUDE_API_KEY"),
+        ConnectorType.GEMINI: ("GEMINI_API_KEY", "GOOGLE_API_KEY", "AI_CITATION_GEMINI_API_KEY"),
+        ConnectorType.HUBSPOT: ("HUBSPOT_API_KEY",),
+        ConnectorType.STRIPE: ("STRIPE_API_KEY",),
+        ConnectorType.LINKEDIN: ("LINKEDIN_API_KEY",),
+    }
+    for key in env_lookup.get(provider, ()):
+        val = getattr(settings, key, None) or os.getenv(key)
+        if val and str(val).strip():
+            return str(val).strip()
+    return None
+
+
 def _token(credentials: ConnectorCredentials) -> str | None:
+    mode = str(getattr(credentials, "credential_mode", "auto") or "auto").lower().strip()
+    if mode == "env":
+        return _env_token_for_provider(credentials.provider)
+
     direct = (
         getattr(credentials, "access_token", None)
         or credentials.github_token
         or credentials.app_password
     )
-    if direct:
-        return direct
+    if direct and str(direct).strip():
+        return str(direct).strip()
     raw = credentials.api_key
-    if not raw:
+    if raw and str(raw).strip():
+        try:
+            stored = json.loads(raw)
+            if isinstance(stored, dict):
+                token = stored.get("access_token") or stored.get("token")
+                if token:
+                    return str(token)
+        except (TypeError, ValueError):
+            pass
+        return str(raw).strip()
+
+    if mode == "byok":
         return None
-    try:
-        stored = json.loads(raw)
-        if isinstance(stored, dict):
-            token = stored.get("access_token") or stored.get("token")
-            if token:
-                return str(token)
-    except (TypeError, ValueError):
-        pass
-    return raw
+    return _env_token_for_provider(credentials.provider)
 
 
 def _origin(value: str | None, fallback: str) -> str:

@@ -1,6 +1,6 @@
 """
 Unit and integration tests for DataForSEO integrations:
-- Connector health checks (appendix/user)
+- Connector health checks (appendix/user_data)
 - Keywords Data provider (search volume & CPC)
 - Backlinks profile summary
 - Competitor keyword gap / domain intersection
@@ -44,6 +44,59 @@ async def test_connector_health_valid_mock():
         assert health.status == ConnectorHealthStatus.CONNECTED
         assert health.authenticated
         assert "45.50" in health.message
+
+
+@pytest.mark.asyncio
+async def test_connector_health_user_data_money_balance():
+    connector = DataForSeoConnector(credentials=MagicMock(username="test_login", app_password="test_password", api_key=None))
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "version": "0.1.2026",
+        "status_code": 20000,
+        "status_message": "Ok.",
+        "tasks": [
+            {
+                "id": "dfs_task_123",
+                "status_code": 20000,
+                "result": [
+                    {
+                        "login": "test_user@example.com",
+                        "money_balance": 120.75,
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch("httpx.AsyncClient.get") as mock_get:
+        mock_get.return_value = mock_resp
+        health = await connector.test_connection()
+        assert health.status == ConnectorHealthStatus.CONNECTED
+        assert health.authenticated
+        assert "120.75" in health.message
+        # Verify it called the correct endpoint
+        called_url = mock_get.call_args[0][0]
+        assert called_url == "https://api.dataforseo.com/v3/appendix/user_data"
+
+
+@pytest.mark.asyncio
+async def test_connector_health_api_error_response():
+    connector = DataForSeoConnector(credentials=MagicMock(username="test_login", app_password="wrong_password", api_key=None))
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "version": "0.1.2026",
+        "status_code": 40100,
+        "status_message": "Invalid API credentials.",
+        "tasks": [],
+    }
+
+    with patch("httpx.AsyncClient.get", return_value=mock_resp):
+        health = await connector.test_connection()
+        assert health.status == ConnectorHealthStatus.DISCONNECTED
+        assert not health.authenticated
+        assert "Invalid API credentials" in health.message
 
 
 def test_keyword_provider_unconfigured_safeguard():
@@ -204,4 +257,35 @@ def test_geo_routing_provider_env_selection(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-proj-test-direct-key")
     ad_auto_direct = get_adapter("chatgpt")
     assert ad_auto_direct.__class__.__name__ == "OpenAISearchAdapter"
+
+
+@pytest.mark.asyncio
+async def test_dataforseo_connector_env_vs_byok_mode_selection(monkeypatch):
+    from app.connectors.base.models import ConnectorCredentials
+    from app.domain.enums import ConnectorType
+
+    monkeypatch.setenv("DATAFORSEO_LOGIN", "env_user@company.com")
+    monkeypatch.setenv("DATAFORSEO_PASSWORD", "env_secret_pass")
+
+    # 1. Explicit BYOK mode with empty user credentials must NOT silently fall back to .env
+    byok_empty = DataForSeoConnector(
+        ConnectorCredentials(provider=ConnectorType.DATAFORSEO, credential_mode="byok")
+    )
+    health_byok_empty = await byok_empty.test_connection()
+    assert not health_byok_empty.authenticated
+    assert health_byok_empty.credential_source == "byok"
+
+    # 2. Explicit ENV mode uses server .env credentials even when no username/password are on credentials object
+    env_conn = DataForSeoConnector(
+        ConnectorCredentials(provider=ConnectorType.DATAFORSEO, credential_mode="env")
+    )
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"tasks": [{"result": [{"money": 99.00}]}]}
+    with patch("httpx.AsyncClient.get", return_value=mock_resp):
+        health_env = await env_conn.test_connection()
+        assert health_env.authenticated
+        assert health_env.credential_source == "env"
+        assert "Server .env" in health_env.message
+
 

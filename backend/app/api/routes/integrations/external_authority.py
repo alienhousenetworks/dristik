@@ -29,6 +29,7 @@ class ApiKeyConnectRequest(BaseModel):
     provider: str
     domain: Optional[str] = None
     project_id: Optional[str] = None
+    credential_mode: Optional[str] = None  # "env" | "byok"
     api_key: Optional[str] = None
     login: Optional[str] = None
     password: Optional[str] = None
@@ -201,6 +202,7 @@ def connect_api_key(
     user: Optional[UserIdentity] = Depends(get_current_user_optional),
 ) -> Dict[str, Any]:
     secret = {key: value for key, value in {
+        "credential_mode": body.credential_mode,
         "api_key": body.api_key,
         "login": body.login,
         "password": body.password,

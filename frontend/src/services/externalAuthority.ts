@@ -26,8 +26,12 @@ export function startExternalOAuth(provider: string, domain: string) {
   });
 }
 
-export function connectExternalApiKey(provider: string, domain: string, secret: { api_key?: string; login?: string; password?: string }) {
-  return send<{ status: string }>('/api/v1/external-authority/connect', {
+export function connectExternalApiKey(
+  provider: string,
+  domain: string,
+  secret: { api_key?: string; login?: string; password?: string; credential_mode?: 'env' | 'byok' },
+) {
+  return send<{ status: string; credential_source?: string }>('/api/v1/external-authority/connect', {
     method: 'POST',
     body: JSON.stringify({ provider, domain, ...secret }),
   });

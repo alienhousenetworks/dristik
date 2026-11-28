@@ -45,21 +45,110 @@ class BacklinkProfileSummary(BaseModel):
     source: str = "dataforseo_majestic_link_graph"
 
 
+def resolve_dataforseo_credentials(
+    org_id: Optional[str] = None,
+    explicit_login: Optional[str] = None,
+    explicit_password: Optional[str] = None,
+    credential_mode: Optional[str] = None,
+) -> tuple[Optional[str], Optional[str], str]:
+    """
+    Resolves DataForSEO login and password respecting the user's chosen option ('env' vs 'byok'):
+    1. If explicit_login and explicit_password are provided, use them ('byok').
+    2. If credential_mode == 'env', use server .env / settings ('env').
+    3. Check active DataForSEO integration in connector_store (for the current/given org):
+       - If integration chose 'env', use server .env.
+       - If integration chose 'byok', use the stored BYOK credentials without falling back to .env.
+    4. Otherwise, fall back to server .env credentials if present.
+    """
+    from app.core.config import settings
+
+    if explicit_login is not None or explicit_password is not None:
+        l_val = (explicit_login or "").strip() or None
+        p_val = (explicit_password or "").strip() or None
+        return l_val, p_val, "byok"
+
+    env_login = (getattr(settings, "DATAFORSEO_LOGIN", None) or os.getenv("DATAFORSEO_LOGIN") or "").strip() or None
+    env_pwd = (getattr(settings, "DATAFORSEO_PASSWORD", None) or os.getenv("DATAFORSEO_PASSWORD") or "").strip() or None
+
+    mode = (credential_mode or "").lower().strip()
+    if mode == "env":
+        return env_login, env_pwd, "env"
+
+    # Inspect connector_store for user's active DataForSEO configuration
+    try:
+        from app.connectors.store import connector_store
+        from app.domain.enums import ConnectorType, ConnectorHealthStatus
+
+        resolved_org = org_id
+        if not resolved_org:
+            try:
+                from app.identity.tenancy.tenant_context import current_org_id
+                resolved_org = current_org_id.get()
+            except Exception:
+                resolved_org = None
+
+        candidates = (
+            connector_store.list_integrations(org_id=resolved_org)
+            if resolved_org
+            else list(connector_store._integrations.values())
+        )
+        for integ in candidates:
+            if integ.provider == ConnectorType.DATAFORSEO and integ.status == ConnectorHealthStatus.CONNECTED:
+                integ_mode = str((integ.settings or {}).get("credential_mode") or "auto").lower().strip()
+                creds = connector_store.get_credentials(integ.integration_id)
+                if integ_mode == "env":
+                    return env_login, env_pwd, "env"
+                if creds:
+                    c_mode = str(getattr(creds, "credential_mode", "") or integ_mode).lower().strip()
+                    if c_mode == "env":
+                        return env_login, env_pwd, "env"
+                    c_login = (creds.username or "").strip() or None
+                    c_pwd = (creds.app_password or creds.api_key or "").strip() or None
+                    if c_mode == "byok" or (c_login and c_pwd):
+                        return c_login, c_pwd, "byok"
+    except Exception:
+        pass
+
+    return env_login, env_pwd, "env"
+
+
 class KeywordAndBacklinkProvider:
     """Manages live external search index and backlink crawler API requests."""
 
-    def __init__(self, login: Optional[str] = None, password: Optional[str] = None):
-        from app.core.config import settings
-        if login is None:
-            login = settings.DATAFORSEO_LOGIN or os.getenv("DATAFORSEO_LOGIN")
-        if password is None:
-            password = settings.DATAFORSEO_PASSWORD or os.getenv("DATAFORSEO_PASSWORD")
-        self.login = login or None
-        self.password = password or None
+    def __init__(
+        self,
+        login: Optional[str] = "__UNSET__",
+        password: Optional[str] = "__UNSET__",
+        credential_mode: Optional[str] = None,
+        org_id: Optional[str] = None,
+    ):
+        self._explicit_mode = login != "__UNSET__" or password != "__UNSET__"
+        self._credential_mode = credential_mode
+        self._org_id = org_id
+        if self._explicit_mode:
+            l_arg = None if login == "__UNSET__" else login
+            p_arg = None if password == "__UNSET__" else password
+            self.login = (l_arg or "").strip() or None
+            self.password = (p_arg or "").strip() or None
+            self.credential_source = "byok" if (self.login or self.password) else "none"
+        else:
+            self.login, self.password, self.credential_source = resolve_dataforseo_credentials(
+                org_id=org_id,
+                credential_mode=credential_mode,
+            )
         self._connected = bool(self.login and self.password)
+
+    def _refresh_credentials_if_dynamic(self) -> None:
+        if not self._explicit_mode:
+            self.login, self.password, self.credential_source = resolve_dataforseo_credentials(
+                org_id=self._org_id,
+                credential_mode=self._credential_mode,
+            )
+            self._connected = bool(self.login and self.password)
 
     @property
     def is_connected(self) -> bool:
+        self._refresh_credentials_if_dynamic()
         return self._connected
 
     def _seeds(self, clean_domain: str, seed_keywords: Optional[List[str]]) -> List[str]:

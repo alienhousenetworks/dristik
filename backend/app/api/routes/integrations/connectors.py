@@ -20,7 +20,7 @@ from app.connectors.base.models import ConnectorCredentials, ConnectorHealth
 from app.core.config import settings
 from app.connectors.store import connector_store
 from app.connectors.oauth_providers import router as oauth_router
-from app.connectors.platform_registry import registry_payload
+from app.connectors.platform_registry import registry_payload, check_provider_env_readiness
 from app.connectors.webhook_security import body_sha256, verify_meta_signature, verify_shared_secret, verify_slack_signature, webhook_event_key
 
 router = APIRouter(prefix="/connectors", tags=["Platform Connectors"])
@@ -193,6 +193,10 @@ async def connector_registry(user: UserIdentity = Depends(get_current_user)):
             item["integration_id"] = integration.integration_id
             item["last_synced_at"] = integration.last_synced_at
             item["target_url"] = integration.target_url
+            settings_dict = integration.settings or {}
+            item["credential_mode"] = settings_dict.get("credential_mode") or (
+                "oauth2" if settings_dict.get("auth_mode") == "oauth2" else "byok"
+            )
     return {"providers": items, "total": len(items)}
 
 
@@ -206,6 +210,7 @@ class ConnectorActionRequest(BaseModel):
 class ConnectorCredentialUpdateRequest(BaseModel):
     name: Optional[str] = None
     target_url: Optional[str] = None
+    credential_mode: Optional[str] = None
     api_url: Optional[str] = None
     username: Optional[str] = None
     app_password: Optional[str] = None
@@ -225,6 +230,7 @@ class ConnectPlatformRequest(BaseModel):
     provider: ConnectorType
     name: str = Field(..., description="Friendly name for integration")
     target_url: str = Field(..., description="Target website or store URL")
+    credential_mode: Optional[str] = Field(default=None, description="'env' | 'byok' | 'oauth2' | 'auto'")
     api_url: Optional[str] = None
     username: Optional[str] = None
     app_password: Optional[str] = None
@@ -279,15 +285,49 @@ async def connect_platform(
     # Workspace identifiers supplied by clients are not trusted for authorization.
     req.workspace_id = str(getattr(user, "workspace_id", None) or f"ws_default_{req.org_id}")
     api_key = req.api_key
-    if req.provider == ConnectorType.CRUX and not (api_key and str(api_key).strip()):
-        api_key = (
+    requested_mode = (req.credential_mode or "").lower().strip()
+    has_user_secret = any(
+        bool(val and str(val).strip())
+        for val in (req.api_key, req.app_password, req.access_token, req.github_token)
+    )
+    if requested_mode not in ("env", "byok", "oauth2"):
+        if req.provider == ConnectorType.GENERIC:
+            requested_mode = "none"
+        elif has_user_secret:
+            requested_mode = "byok"
+        else:
+            env_ready = check_provider_env_readiness(req.provider.value)
+            requested_mode = "env" if env_ready.get("env_configured") else "byok"
+
+    if requested_mode == "env":
+        env_ready = check_provider_env_readiness(req.provider.value)
+        if not env_ready.get("env_configured"):
+            needed = ", ".join(env_ready.get("env_vars") or []) or f"{req.provider.value.upper()}_API_KEY"
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Server environment credentials for {req.provider.value} are not configured. "
+                    f"Set {needed} in backend/.env, or switch option to Bring Your Own Key (BYOK)."
+                ),
+            )
+
+    if req.provider == ConnectorType.CRUX and requested_mode == "byok" and not (api_key and str(api_key).strip()):
+        env_key = (
             settings.CRUX_API_KEY
             or os.getenv("CRUX_API_KEY")
             or os.getenv("PAGESPEED_API_KEY")
             or settings.GOOGLE_API_KEY
             or os.getenv("GOOGLE_API_KEY")
         )
-        if not (api_key and str(api_key).strip()):
+        if req.credential_mode and req.credential_mode.lower().strip() == "byok":
+            raise HTTPException(
+                status_code=400,
+                detail="Bring Your Own Key (BYOK) selected for Google CrUX, but no API key was provided. Paste a CrUX API key or switch to Server .env mode.",
+            )
+        api_key = env_key
+        if api_key and str(api_key).strip():
+            requested_mode = "env"
+        else:
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -297,16 +337,17 @@ async def connect_platform(
             )
     creds = ConnectorCredentials(
         provider=req.provider,
+        credential_mode=requested_mode,
         api_url=req.api_url or req.target_url,
-        username=req.username,
-        app_password=req.app_password,
-        api_key=api_key,
-        access_token=req.access_token,
-        refresh_token=req.refresh_token,
+        username=None if requested_mode == "env" else req.username,
+        app_password=None if requested_mode == "env" else req.app_password,
+        api_key=None if requested_mode == "env" else api_key,
+        access_token=None if requested_mode == "env" else req.access_token,
+        refresh_token=None if requested_mode == "env" else req.refresh_token,
         webhook_secret=req.webhook_secret,
         account_id=req.account_id,
         project_id=req.project_id,
-        github_token=req.github_token,
+        github_token=None if requested_mode == "env" else req.github_token,
         repository=req.repository,
         branch=req.branch or "main",
         scopes=[]  # Client-declared scopes are not evidence of provider-granted permissions.
@@ -320,7 +361,8 @@ async def connect_platform(
         repository=req.repository,
         branch=req.branch,
         org_id=req.org_id,
-        workspace_id=req.workspace_id
+        workspace_id=req.workspace_id,
+        settings={"credential_mode": requested_mode},
     )
 
     connector = connector_store.get_connector(integration.integration_id)
@@ -373,16 +415,36 @@ async def update_integration_credentials(
         raise HTTPException(status_code=400, detail="Provide at least one field to update.")
     previous_name = integration.name
     previous_target_url = integration.target_url
+    previous_settings = dict(integration.settings or {})
     if "name" in updates:
         integration.name = updates.pop("name")
     if "target_url" in updates:
         integration.target_url = updates.pop("target_url")
+    requested_mode = updates.pop("credential_mode", None)
+    if requested_mode:
+        clean_mode = str(requested_mode).lower().strip()
+        if clean_mode == "env":
+            env_ready = check_provider_env_readiness(integration.provider.value)
+            if not env_ready.get("env_configured"):
+                needed = ", ".join(env_ready.get("env_vars") or []) or f"{integration.provider.value.upper()}_API_KEY"
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Server environment credentials for {integration.provider.value} are not configured ({needed}).",
+                )
+        integration.settings = {**(integration.settings or {}), "credential_mode": clean_mode}
     credential_fields = {
         "api_url", "username", "app_password", "api_key", "access_token",
         "refresh_token", "webhook_secret", "account_id", "project_id", "github_token",
         "repository", "branch", "scopes",
     }
     credential_updates = {key: value for key, value in updates.items() if key in credential_fields}
+    if requested_mode:
+        clean_mode = str(requested_mode).lower().strip()
+        credential_updates["credential_mode"] = clean_mode
+        if clean_mode == "env":
+            # Clear BYOK secrets when user explicitly switches this integration to Server .env mode
+            for secret_field in ("username", "app_password", "api_key", "access_token", "refresh_token", "github_token"):
+                credential_updates[secret_field] = None
     credentials = existing.model_copy(update=credential_updates)
     try:
         connector_store.update_credentials(integration_id, credentials)
@@ -390,6 +452,7 @@ async def update_integration_credentials(
     except Exception as exc:
         integration.name = previous_name
         integration.target_url = previous_target_url
+        integration.settings = previous_settings
         connector_store.persist(integration)
         raise HTTPException(status_code=500, detail="Credential update could not be persisted; previous credentials were retained.") from exc
     connector = connector_store.get_connector_for_org(integration_id, user.org_id)

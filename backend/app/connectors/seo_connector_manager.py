@@ -52,6 +52,8 @@ class ConnectorStatus(BaseModel):
     label: str
     category: str
     status: str  # 'CONNECTED' | 'NOT_CONFIGURED' | 'ERROR' | 'QUOTA_EXCEEDED'
+    credential_source: str = "none"  # 'env' | 'byok' | 'oauth' | 'none'
+    env_available: bool = False
     scopes_granted: List[str] = Field(default_factory=list)
     scopes_required: List[str] = Field(default_factory=list)
     daily_quota_limit: int = 10000
@@ -146,6 +148,31 @@ class ConnectorManager:
         except Exception:
             return None
 
+    @staticmethod
+    def _env_credentials_for(provider_id: str) -> Optional[Dict[str, Any]]:
+        try:
+            from app.core.config import settings
+        except Exception:
+            settings = None
+
+        def _val(*names: str) -> Optional[str]:
+            for n in names:
+                v = (getattr(settings, n, None) if settings else None) or os.getenv(n)
+                if v and str(v).strip():
+                    return str(v).strip()
+            return None
+
+        if provider_id in ("backlink_provider", "keyword_serp_provider"):
+            login = _val("DATAFORSEO_LOGIN")
+            pwd = _val("DATAFORSEO_PASSWORD")
+            if login and pwd:
+                return {"login": login, "password": pwd, "credential_mode": "env"}
+        elif provider_id == "pagespeed_crux":
+            key = _val("CRUX_API_KEY", "GOOGLE_CRUX_API_KEY", "PAGESPEED_API_KEY", "GOOGLE_PAGESPEED_API_KEY", "GOOGLE_API_KEY")
+            if key:
+                return {"api_key": key, "credential_mode": "env"}
+        return None
+
     def get_connector_status(
         self,
         provider_id: str,
@@ -162,6 +189,9 @@ class ConnectorManager:
                 health_message="Provider ID not recognized.",
                 workspace_id=workspace_id,
             )
+
+        env_creds = self._env_credentials_for(provider_id)
+        env_available = env_creds is not None
 
         with self._connect() as conn:
             if org_id:
@@ -181,6 +211,13 @@ class ConnectorManager:
                 scopes = json.loads(row["scopes_json"] or "[]")
             except Exception:
                 scopes = meta["scopes_required"]
+            cred_source = "byok"
+            try:
+                dec = decrypt_json(row["encrypted_credentials"], key_material=_resolve_encryption_key())
+                if isinstance(dec, dict) and dec.get("credential_mode") in ("env", "byok", "oauth"):
+                    cred_source = str(dec["credential_mode"])
+            except Exception:
+                pass
             quota_used = int(row["daily_quota_used"] or 0)
             quota_limit = int(row["daily_quota_limit"] or meta["daily_quota_limit"])
             status_val = "QUOTA_EXCEEDED" if quota_used >= quota_limit else "CONNECTED"
@@ -189,6 +226,8 @@ class ConnectorManager:
                 label=meta["label"],
                 category=meta["category"],
                 status=status_val,
+                credential_source=cred_source,
+                env_available=env_available,
                 scopes_granted=scopes or meta["scopes_required"],
                 scopes_required=meta["scopes_required"],
                 daily_quota_limit=quota_limit,
@@ -204,13 +243,15 @@ class ConnectorManager:
             label=meta["label"],
             category=meta["category"],
             status="NOT_CONFIGURED",
+            credential_source="none",
+            env_available=env_available,
             scopes_granted=[],
             scopes_required=meta["scopes_required"],
             daily_quota_limit=meta["daily_quota_limit"],
             daily_quota_used=0,
             last_sync_timestamp=None,
             data_freshness_hours=None,
-            health_message="Not configured. Connect OAuth or API credentials to stream live data.",
+            health_message="Server .env credentials available for 1-click connection." if env_available else "Not configured. Connect OAuth or API credentials to stream live data.",
             workspace_id=workspace_id,
         )
 
@@ -229,15 +270,29 @@ class ConnectorManager:
         workspace_id: str = "ws_default",
         org_id: str = "",
     ) -> ConnectorStatus:
-        """Encrypts and persists credentials in seo_connectors after validating non-empty credentials."""
+        """Encrypts and persists credentials in seo_connectors after validating non-empty credentials or env mode."""
         if provider_id not in self.PROVIDERS:
             raise ValueError(f"Unknown provider: {provider_id}")
-        if not isinstance(credentials, dict) or not any(str(v).strip() for v in credentials.values() if v is not None):
-            raise ValueError("Non-empty OAuth token or API key credentials are required.")
+        if not isinstance(credentials, dict):
+            raise ValueError("Credentials payload must be a dictionary.")
+
+        mode = str(credentials.get("credential_mode") or "byok").lower().strip()
+        if mode == "env":
+            env_creds = self._env_credentials_for(provider_id)
+            if not env_creds:
+                raise ValueError(f"Server .env credentials are not configured for {provider_id}.")
+            to_store = {"credential_mode": "env", "provider_id": provider_id}
+            health_msg = "Connected using server .env credentials."
+        else:
+            non_mode_vals = [str(v).strip() for k, v in credentials.items() if k != "credential_mode" and v is not None]
+            if not any(non_mode_vals):
+                raise ValueError("Non-empty OAuth token or API key credentials are required for BYOK mode.")
+            to_store = {**credentials, "credential_mode": "byok"}
+            health_msg = "Encrypted BYOK credentials stored and validated."
 
         meta = self.PROVIDERS[provider_id]
         key = _resolve_encryption_key()
-        encrypted = encrypt_json(credentials, key_material=key)
+        encrypted = encrypt_json(to_store, key_material=key)
         now_iso = datetime.now(timezone.utc).isoformat()
         scopes = credentials.get("scopes") if isinstance(credentials.get("scopes"), list) else meta["scopes_required"]
 
@@ -272,7 +327,7 @@ class ConnectorManager:
                     encrypted,
                     json.dumps(scopes),
                     meta["daily_quota_limit"],
-                    "Encrypted credentials stored and validated.",
+                    health_msg,
                     now_iso,
                     now_iso,
                 ),
@@ -299,7 +354,10 @@ class ConnectorManager:
                 ).fetchone()
         if not row or not row["encrypted_credentials"]:
             return None
-        return decrypt_json(row["encrypted_credentials"], key_material=_resolve_encryption_key())
+        decrypted = decrypt_json(row["encrypted_credentials"], key_material=_resolve_encryption_key())
+        if isinstance(decrypted, dict) and decrypted.get("credential_mode") == "env":
+            return self._env_credentials_for(provider_id)
+        return decrypted
 
     def record_quota_use(self, provider_id: str, calls: int = 1, workspace_id: str = "ws_default") -> None:
         now_iso = datetime.now(timezone.utc).isoformat()

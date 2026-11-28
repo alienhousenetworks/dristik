@@ -2,7 +2,7 @@
 DataForSEO Unified Verification & Diagnostics CLI Tool.
 
 Tests live API credentials, account balance, and core endpoint connectivity across:
-1. User Account & Balance (/v3/appendix/user)
+1. User Account & Balance (/v3/appendix/user_data)
 2. Keywords Data Search Volume (/v3/keywords_data/google_ads/search_volume/live)
 3. Live Google SERP Tracking (/v3/serp/google/organic/live/advanced)
 4. Backlinks Profile Summary (/v3/backlinks/summary/live)
@@ -40,7 +40,7 @@ def get_auth_headers(login: str, password: str) -> Dict[str, str]:
 
 
 def verify_account(login: str, password: str) -> Dict[str, Any]:
-    url = "https://api.dataforseo.com/v3/appendix/user"
+    url = "https://api.dataforseo.com/v3/appendix/user_data"
     headers = get_auth_headers(login, password)
     try:
         t0 = time.perf_counter()
@@ -52,8 +52,14 @@ def verify_account(login: str, password: str) -> Dict[str, Any]:
             first_task = tasks[0] if tasks else {}
             results = first_task.get("result") or []
             user_info = results[0] if results else {}
-            balance = user_info.get("money", 0.0)
-            email = user_info.get("email", "unknown")
+            raw_balance = user_info.get("money_balance")
+            if raw_balance is None:
+                raw_balance = user_info.get("money", 0.0)
+            try:
+                balance = float(raw_balance or 0.0)
+            except (ValueError, TypeError):
+                balance = 0.0
+            email = user_info.get("login") or user_info.get("email", "unknown")
             return {
                 "ok": True,
                 "status_code": 200,
@@ -212,7 +218,7 @@ def main():
         sys.exit(0)
 
     print(f"[*] Credentials found: {login[:3]}*** : ******")
-    print("[*] Probing /v3/appendix/user account balance...")
+    print("[*] Probing /v3/appendix/user_data account balance...")
     acct = verify_account(login, password)
     if not acct["ok"]:
         print(f"[-] FAILED: {acct['message']}")

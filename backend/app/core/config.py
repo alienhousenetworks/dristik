@@ -549,7 +549,7 @@ class Settings(BaseSettings):
     INDEXNOW_KEY_LOCATION: Optional[str] = None
 
     SEO_DATA_PROVIDER: Optional[str] = None
-    DATAFORSEO_ENABLED: bool = False
+    DATAFORSEO_ENABLED: bool = True
     DATAFORSEO_AI_ENABLED: bool = True
     GEO_AI_ROUTING_PROVIDER: str = "auto"  # "direct" | "dataforseo" | "auto"
     SERPAPI_ENABLED: bool = False

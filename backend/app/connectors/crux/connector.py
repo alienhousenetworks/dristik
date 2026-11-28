@@ -24,10 +24,14 @@ from app.domain.models import RemediationPatch
 from app.evidence.models import EvidenceRef
 
 
-def resolve_crux_api_key(explicit: Optional[str] = None) -> Optional[str]:
-    """Chrome UX Report uses an API key. A Google OAuth client id is not a CrUX credential."""
-    if explicit and str(explicit).strip():
-        return str(explicit).strip()
+def resolve_crux_api_key(explicit: Optional[str] = None, credential_mode: str = "auto") -> Optional[str]:
+    """Chrome UX Report uses an API key. Respects explicit 'env' vs 'byok' selection."""
+    mode = (credential_mode or "auto").lower().strip()
+    clean_explicit = str(explicit).strip() if (explicit and str(explicit).strip()) else None
+    if mode == "byok":
+        return clean_explicit
+    if mode != "env" and clean_explicit:
+        return clean_explicit
     for value in (
         getattr(settings, "CRUX_API_KEY", None),
         os.getenv("CRUX_API_KEY"),
@@ -51,18 +55,29 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
     Enforces honest fail-closed lab fallbacks when API key or origin traffic is missing.
     """
 
+    def _credential_source(self) -> str:
+        mode = str(getattr(self.credentials, "credential_mode", "auto") or "auto").lower().strip()
+        if mode in ("env", "byok"):
+            return mode
+        if self.credentials.api_key and str(self.credentials.api_key).strip():
+            return "byok"
+        return "env"
+
     def _api_key(self) -> Optional[str]:
-        return resolve_crux_api_key(self.credentials.api_key)
+        mode = str(getattr(self.credentials, "credential_mode", "auto") or "auto").lower().strip()
+        return resolve_crux_api_key(self.credentials.api_key, credential_mode=mode)
 
     async def test_connection(self) -> ConnectorHealth:
         key = self._api_key()
+        source = self._credential_source()
         if not key:
             return ConnectorHealth(
                 provider=ConnectorType.CRUX,
                 status=ConnectorHealthStatus.UNAUTHORIZED,
                 authenticated=False,
+                credential_source=source,
                 message=(
-                    "Chrome UX Report API key is not configured. Set CRUX_API_KEY or paste a key. "
+                    f"Chrome UX Report API key is not configured ({source.upper()}). Set CRUX_API_KEY or paste a BYOK key. "
                     "Google OAuth client credentials do not authorize CrUX."
                 ),
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
@@ -72,7 +87,8 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
             provider=ConnectorType.CRUX,
             status=ConnectorHealthStatus.CONNECTED,
             authenticated=True,
-            message="Google CrUX authenticated with dedicated API key.",
+            credential_source=source,
+            message=f"Google CrUX authenticated with {'Server .env' if source == 'env' else 'Custom BYOK'} API key.",
             last_checked_at=datetime.now(timezone.utc).isoformat(),
             permissions_granted=["crux_field_metrics", "core_web_vitals"],
         )
