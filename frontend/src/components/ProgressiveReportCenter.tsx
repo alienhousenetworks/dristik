@@ -41,10 +41,8 @@ export const ProgressiveReportCenter: React.FC<ProgressiveReportCenterProps> = (
 
   useEffect(() => {
     fetchCatalog();
-    if (isLive) {
-      const interval = setInterval(fetchCatalog, 4000);
-      return () => clearInterval(interval);
-    }
+    const interval = setInterval(fetchCatalog, 4000);
+    return () => clearInterval(interval);
   }, [analysisId, isLive]);
 
   const viewJson = async (phaseId: string, subphaseId: string) => {

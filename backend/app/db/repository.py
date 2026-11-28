@@ -304,6 +304,37 @@ class AuditRepository:
                         conn.executemany(finding_sql, finding_rows)
                 conn.commit()
 
+    def update_run_progress(self, analysis_id: str, status: str, progress: int, stage: str) -> None:
+        """Update live progress without rewriting raw_report_json."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import text
+                with get_unified_engine(self.database_url).begin() as pg_conn:
+                    pg_conn.execute(
+                        text(
+                            """UPDATE audits
+                               SET status = :status, progress = :progress, stage = :stage, updated_at = :updated_at
+                               WHERE analysis_id = :analysis_id"""
+                        ),
+                        {
+                            "status": status,
+                            "progress": int(progress or 0),
+                            "stage": stage,
+                            "updated_at": now_iso,
+                            "analysis_id": analysis_id,
+                        },
+                    )
+                return
+            with self._get_conn() as conn:
+                conn.execute(
+                    """UPDATE audits
+                       SET status = ?, progress = ?, stage = ?, updated_at = ?
+                       WHERE analysis_id = ?""",
+                    (status, int(progress or 0), stage, now_iso, analysis_id),
+                )
+                conn.commit()
+
     def get_run(self, analysis_id: str, org_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Fetches an audit record by analysis_id, optionally verifying org_id ownership."""
         with self._lock:

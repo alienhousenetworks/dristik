@@ -10,10 +10,13 @@ import {
   startAnalysis,
 } from './services/api';
 import type { AuditTierId, AuditTierSpec } from './types';
-import { can, fetchMe, logout } from './services/auth';
+import { can, fetchMe, logout, restoreSession } from './services/auth';
+import { refreshSessionState } from './services/http';
+import { applyStreamEvent, isTerminalRunStatus, mergePolledRun } from './services/liveRun';
 import { AuditForm } from './components/AuditForm';
 import { DeltaAnalyticsDashboard } from './components/DeltaAnalyticsDashboard';
 import { Pipeline } from './components/Pipeline';
+import { ReadyPdfStrip } from './components/LiveExecutionConsole';
 import { Telemetry } from './components/Telemetry';
 import { Drawer } from './components/Drawer';
 import { PricingModal } from './components/PricingModal';
@@ -91,6 +94,7 @@ export function App() {
   const [planId, setPlanId] = useState('professional');
   const [voucher, setVoucher] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [view, setView] = useState<AppView>(initial.view);
   const [resetToken, setResetToken] = useState<string | undefined>(initial.token);
   const [previewDeck, setPreviewDeck] = useState(false);
@@ -99,8 +103,76 @@ export function App() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const streamRef = useRef<EventSource | null>(null);
+  const streamIdRef = useRef<string | null>(null);
+
   const syncActiveAnalysisId = (id: string | null) => {
     syncAnalysisQuery(id);
+  };
+
+  const closeStream = () => {
+    if (streamRef.current) {
+      streamRef.current.close();
+      streamRef.current = null;
+    }
+    streamIdRef.current = null;
+  };
+
+  const attachStream = (analysisId: string) => {
+    if (
+      streamRef.current &&
+      streamIdRef.current === analysisId &&
+      streamRef.current.readyState !== EventSource.CLOSED
+    ) {
+      return;
+    }
+    closeStream();
+    const stream = openAnalysisStream(analysisId);
+    streamRef.current = stream;
+    streamIdRef.current = analysisId;
+    stream.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        setRun((prev) => {
+          if (!prev || prev.analysis_id !== analysisId) return prev;
+          return applyStreamEvent(prev, payload);
+        });
+        if (payload.stage === 'failed') {
+          setError(payload.message || 'The audit failed.');
+        }
+        if (isTerminalRunStatus(payload.stage)) {
+          setLoading(false);
+          getAnalysis(analysisId)
+            .then((data) => {
+              setRun((prev) => {
+                if (!prev || prev.analysis_id !== analysisId) return data;
+                return mergePolledRun(prev, data);
+              });
+              setLoading(false);
+            })
+            .catch(() => setLoading(false));
+          stream.close();
+          if (streamRef.current === stream) {
+            streamRef.current = null;
+            streamIdRef.current = null;
+          }
+        }
+      } catch {
+        /* ignore malformed events */
+      }
+    };
+    stream.onerror = () => {
+      if (stream.readyState === EventSource.CLOSED) return;
+      refreshSessionState().then((state) => {
+        if (state !== 'unauthorized') return;
+        stream.close();
+        if (streamRef.current === stream) {
+          streamRef.current = null;
+          streamIdRef.current = null;
+        }
+        window.dispatchEvent(new CustomEvent('dristik:unauthorized'));
+      });
+    };
   };
 
   const go = (next: AppView, extra?: string) => {
@@ -124,48 +196,10 @@ export function App() {
       if (data.website_url) setUrl(data.website_url);
       syncActiveAnalysisId(data.analysis_id);
 
-      // If still in progress, reconnect live stream
-      if (data.status !== 'completed' && data.status !== 'failed') {
-        const stream = openAnalysisStream(data.analysis_id);
-        stream.onmessage = (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            setRun((prev) => {
-              if (!prev) return prev;
-              const liveTelemetry = payload.telemetry ?? payload.data?.telemetry ?? prev.telemetry;
-              const liveGraph = payload.graph ?? payload.data?.graph ?? prev.graph;
-              return {
-                ...prev,
-                progress_percentage: payload.progress ?? prev.progress_percentage,
-                current_step: payload.message ?? prev.current_step,
-                status: payload.stage ?? prev.status,
-                report: payload.data?.report ?? prev.report,
-                telemetry: liveTelemetry,
-                graph: liveGraph,
-              };
-            });
-            if (payload.stage === 'completed') {
-              setLoading(false);
-              stream.close();
-            } else if (payload.stage === 'failed') {
-              setLoading(false);
-              setError(payload.message || 'The audit failed.');
-              stream.close();
-            }
-          } catch {
-            /* ignore */
-          }
-        };
-        stream.onerror = () => {
-          getAnalysis(data.analysis_id)
-            .then((updated) => {
-              setRun(updated);
-              setLoading(false);
-            })
-            .catch(() => setLoading(false));
-          stream.close();
-        };
+      if (!isTerminalRunStatus(data.status)) {
+        attachStream(data.analysis_id);
       } else {
+        closeStream();
         setLoading(false);
       }
     } catch (err: unknown) {
@@ -283,13 +317,26 @@ export function App() {
         : `${window.location.pathname}${window.location.hash}`;
       window.history.replaceState(null, '', next);
     }
-    fetchMe().then(setUser).catch(() => setUser(null));
-    listAnalyses(6).then(setRecentAudits).catch(() => {});
-
-    const nav = parseNavigation();
-    if (nav.analysisId) {
-      loadAudit(nav.analysisId);
-    }
+    let cancelled = false;
+    restoreSession()
+      .then((sessionUser) => {
+        if (cancelled) return;
+        setUser(sessionUser);
+        setAuthReady(true);
+        if (!sessionUser) return;
+        listAnalyses(6)
+          .then((rows) => {
+            if (!cancelled) setRecentAudits(rows);
+          })
+          .catch(() => {});
+        const nav = parseNavigation();
+        if (nav.analysisId) loadAudit(nav.analysisId);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUser(null);
+        setAuthReady(true);
+      });
 
     const onHash = () => {
       const parsed = parseNavigation();
@@ -303,10 +350,40 @@ export function App() {
     window.addEventListener('hashchange', onHash);
     window.addEventListener('dristik:unauthorized', onUnauthorized);
     return () => {
+      cancelled = true;
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('dristik:unauthorized', onUnauthorized);
+      closeStream();
     };
   }, []);
+
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (view === 'login' || view === 'signup') go('home');
+  }, [authReady, user, view]);
+
+  useEffect(() => {
+    if (!run?.analysis_id || isTerminalRunStatus(run.status)) return;
+    const id = run.analysis_id;
+    let cancelled = false;
+    const tick = () => {
+      getAnalysis(id)
+        .then((data) => {
+          if (cancelled) return;
+          setRun((prev) => {
+            if (!prev || prev.analysis_id !== id) return data;
+            return mergePolledRun(prev, data);
+          });
+          if (isTerminalRunStatus(data.status)) setLoading(false);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [run?.analysis_id, run?.status]);
 
   const statusKey = useRef<string | null>(null);
   useEffect(() => {
@@ -317,7 +394,10 @@ export function App() {
     if (!previous || previous === key) return;
     const [previousId, previousStatus] = previous.split('|');
     if (previousId !== run.analysis_id || previousStatus === run.status) return;
-    if (run.status === 'completed') notify({ title: 'Audit ready', description: run.website_url, tone: 'success' });
+    if (run.status === 'completed') {
+      notify({ title: 'Audit ready', description: run.website_url, tone: 'success' });
+      setTab('report');
+    }
     if (run.status === 'failed') notify({ title: 'Audit failed', description: run.current_step, tone: 'danger' });
   }, [run?.status, run?.analysis_id, run?.website_url, run?.current_step]);
 
@@ -369,49 +449,7 @@ export function App() {
         })
         .catch(() => {});
 
-      const stream = openAnalysisStream(created.analysis_id);
-      stream.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          setRun((prev) => {
-            if (!prev) return prev;
-            const liveTelemetry = payload.telemetry ?? payload.data?.telemetry ?? prev.telemetry;
-            const liveGraph = payload.graph ?? payload.data?.graph ?? prev.graph;
-            return {
-              ...prev,
-              progress_percentage: payload.progress ?? prev.progress_percentage,
-              current_step: payload.message ?? prev.current_step,
-              status: payload.stage ?? prev.status,
-              report: payload.data?.report ?? prev.report,
-              telemetry: liveTelemetry,
-              graph: liveGraph,
-            };
-          });
-
-          if (payload.stage === 'completed') {
-            setLoading(false);
-            stream.close();
-          } else if (payload.stage === 'failed') {
-            setLoading(false);
-            setError(payload.message || 'The audit failed.');
-            stream.close();
-          } else if (payload.stage === 'paused') {
-            setLoading(false);
-          }
-        } catch {
-          /* ignore malformed events */
-        }
-      };
-
-      stream.onerror = () => {
-        getAnalysis(created.analysis_id)
-          .then((data) => {
-            setRun(data);
-            setLoading(false);
-          })
-          .catch(() => setLoading(false));
-        stream.close();
-      };
+      attachStream(created.analysis_id);
     } catch (err: unknown) {
       setLoading(false);
       setError(err instanceof Error ? err.message : 'Could not start the audit.');
@@ -477,6 +515,7 @@ export function App() {
   return (
     <AppShell
       user={user}
+      authReady={authReady}
       view={view}
       tab={tab}
       run={run}
@@ -532,7 +571,21 @@ export function App() {
                     title={workspaceRun.website_url.replace(/^https?:\/\//, '')}
                     description="Crawl, evidence, specialists, and scoring run in sequence. Stay on this page until the report is ready."
                   />
-                  <Pipeline run={workspaceRun} onRefreshRun={() => loadAudit(workspaceRun.analysis_id)} />
+                  <Pipeline
+                    run={workspaceRun}
+                    onRefreshRun={() => {
+                      const id = workspaceRun.analysis_id;
+                      getAnalysis(id)
+                        .then((data) => {
+                          setRun((prev) => {
+                            if (!prev || prev.analysis_id !== id) return data;
+                            return mergePolledRun(prev, data);
+                          });
+                          if (!isTerminalRunStatus(data.status)) attachStream(id);
+                        })
+                        .catch(() => {});
+                    }}
+                  />
                   {workspaceRun.telemetry && (
                     <Telemetry
                       telemetry={workspaceRun.telemetry}
@@ -547,6 +600,9 @@ export function App() {
                 <ErrorBoundary key={tab}>
                 <Suspense fallback={<LoadingBlock label="Loading this section" />}>
                 <div className="space-y-8">
+                  {run?.analysis_id && (
+                    <ReadyPdfStrip analysisId={run.analysis_id} preview={tab === 'report'} />
+                  )}
                   {(tab === 'discover' || tab === 'decide' || tab === 'execute' || tab === 'prove') && (
                     <OperatingWorkflow stage={tab} report={report} onSelectTab={setTab} />
                   )}
@@ -766,8 +822,11 @@ export function App() {
           {view === 'login' && (
             <LoginScreen
               onAuthed={async () => {
-                setUser(await fetchMe());
+                const sessionUser = await fetchMe();
+                setUser(sessionUser);
                 go('home');
+                const nav = parseNavigation();
+                if (sessionUser && nav.analysisId) loadAudit(nav.analysisId);
               }}
               onView={go}
             />
@@ -775,8 +834,11 @@ export function App() {
           {view === 'signup' && (
             <SignupScreen
               onAuthed={async () => {
-                setUser(await fetchMe());
+                const sessionUser = await fetchMe();
+                setUser(sessionUser);
                 go('home');
+                const nav = parseNavigation();
+                if (sessionUser && nav.analysisId) loadAudit(nav.analysisId);
               }}
               onView={go}
             />

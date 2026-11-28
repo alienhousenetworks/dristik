@@ -36,6 +36,7 @@ interface Notice {
 
 interface AppShellProps {
   user: AuthUser | null;
+  authReady?: boolean;
   view: AppView;
   tab: TabId;
   run: AnalysisRun | null;
@@ -65,6 +66,7 @@ const SIDEBAR_KEY = 'dristik_sidebar';
 export function AppShell(props: AppShellProps) {
   const {
     user,
+    authReady = true,
     view,
     tab,
     run,
@@ -482,10 +484,12 @@ export function AppShell(props: AppShellProps) {
                   <Avatar name={user.full_name} src={user.avatar_url} size="sm" />
                   <span className="hidden xl:block text-sm text-ink-700 max-w-[120px] truncate">{user.full_name.split(' ')[0]}</span>
                 </button>
-              ) : (
+              ) : authReady ? (
                 <Button size="sm" onClick={() => onNavigate('login')}>
                   Sign in
                 </Button>
+              ) : (
+                <span className="text-xs text-ink-400">Checking session…</span>
               )}
               <Button variant="secondary" size="sm" className="hidden sm:inline-flex" onClick={onNewAudit}>
                 <Plus className="h-3.5 w-3.5" />

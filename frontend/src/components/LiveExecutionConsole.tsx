@@ -2,12 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AnalysisRun, PipelineGraphState, GraphNode, ActivityEvent } from '../types';
 import {
   getExecutionGraph,
+  getProgressiveReportCatalog,
   pauseAnalysis,
   resumeAnalysis,
   runGraphNode,
   runGraphSection,
   runPillar,
   getAgentWorkforce,
+  ProgressiveReportItem,
 } from '../services/api';
 import { formatMs } from '../lib/format';
 import { ProgressiveReportCenter } from './ProgressiveReportCenter';
@@ -426,6 +428,64 @@ const DEFAULT_NODES_MAP: Record<string, Partial<GraphNode>> = {
   },
 };
 
+export function ReadyPdfStrip({ analysisId, preview = false }: { analysisId: string; preview?: boolean }) {
+  const [items, setItems] = useState<ProgressiveReportItem[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      getProgressiveReportCatalog(analysisId)
+        .then((catalog) => {
+          if (cancelled) return;
+          const ready = [...(catalog.phases || []), ...(catalog.subphases || [])].filter(
+            (item) => item.pdf_ready || item.status === 'COMPLETED',
+          );
+          setItems(ready);
+        })
+        .catch(() => {});
+    };
+    load();
+    const timer = window.setInterval(load, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [analysisId]);
+
+  if (!items.length) return null;
+  const previewItem =
+    [...items].reverse().find((item) => !item.subphase_id && item.pdf_ready && item.download_url) ||
+    [...items].reverse().find((item) => item.pdf_ready && item.download_url);
+  return (
+    <div className="border-b border-line bg-paper-50 px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+        <FileText className="h-3.5 w-3.5" />
+        PDFs ready ({items.length})
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {items.slice(0, 12).map((item) => (
+          <a
+            key={`${item.phase_id}-${item.subphase_id || 'phase'}`}
+            href={item.download_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-md border border-line bg-card px-2 py-1 text-xs font-medium text-ink hover:bg-paper-100"
+          >
+            {item.subphase_id ? `${item.subphase_id} ${item.title || ''}`.trim() : item.phase_name || item.phase_id}
+          </a>
+        ))}
+      </div>
+      {preview && previewItem?.download_url && (
+        <iframe
+          title={previewItem.phase_name || previewItem.title || 'Audit PDF'}
+          src={previewItem.download_url}
+          className="mt-3 h-[70vh] w-full rounded-md border border-line bg-white"
+        />
+      )}
+    </div>
+  );
+}
+
 export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsoleProps) {
   const [graphState, setGraphState] = useState<PipelineGraphState | null>(run.graph || null);
   const [activeTab, setActiveTab] = useState<'phases' | 'terminal' | 'workforce' | 'reports'>('phases');
@@ -460,10 +520,7 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
           setGraphState(data);
         }
       } catch {
-        if (interval) {
-          clearInterval(interval);
-          interval = null;
-        }
+        /* Keep polling. One missed graph response must not freeze the live view. */
       }
     };
 
@@ -480,12 +537,12 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
     };
   }, [run.analysis_id, run.status]);
 
-  // Sync if run prop changes with embedded graph
+  // Use an embedded graph only until the first live poll arrives.
   useEffect(() => {
-    if (run.graph) {
+    if (run.graph && !graphState) {
       setGraphState(run.graph);
     }
-  }, [run.graph]);
+  }, [run.graph, graphState]);
 
   // Fetch workforce when tab is switched to 'workforce'
   useEffect(() => {
@@ -718,7 +775,7 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
   // Percentage resolution - NEVER REMOVED, preserved at 100% when run is completed
   const progressPct = isCompleted
     ? 100
-    : Math.min(100, Math.max(run.progress_percentage || graphState?.progress_percentage || 0, isRunning ? 5 : 0));
+    : Math.min(100, Math.max(run.progress_percentage || 0, graphState?.progress_percentage || 0, isRunning ? 5 : 0));
 
   // Filter activities for terminal
   const events = graphState?.activity_events || [];
@@ -734,6 +791,7 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
 
   return (
     <div className="rounded-xl border border-line bg-card shadow-sm overflow-hidden text-ink">
+      <ReadyPdfStrip analysisId={run.analysis_id} />
       {/* 1. TOP COMMAND BAR */}
       <div className="p-4 sm:p-5 border-b border-line bg-paper-50/70 flex flex-wrap items-center justify-between gap-4">
         <div>

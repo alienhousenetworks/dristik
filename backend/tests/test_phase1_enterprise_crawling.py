@@ -115,6 +115,24 @@ def test_phase1_1_url_discovery_adapters_and_normalization():
     assert len(external_links) == 1
 
 
+def test_crawl_manifest_accepts_missing_js_render_mode():
+    from app.domain.models import CrawlManifest
+    manifest = CrawlManifest(domain="example.com", js_render_mode_used=None)
+    assert manifest.js_render_mode_used == "auto"
+
+
+def test_string_crawl_profile_does_not_crash_checkpoint():
+    """API crawl profiles arrive as lowercase strings such as 'standard'."""
+    cfg = CrawlBudgetConfig.from_profile("standard")
+    assert cfg.profile == CrawlProfile.STANDARD
+    assert cfg.max_pages == 250
+    scheduler = CrawlScheduler(run_id="run_profile_str", config=cfg, checkpoint_dir=Path("/tmp/dristik-crawl-profile-test"))
+    state = scheduler.checkpoint_state()
+    assert state["profile"] == "STANDARD"
+    assert CrawlBudgetConfig.from_profile("full_site").profile == CrawlProfile.FULL_SITE
+    assert CrawlBudgetConfig.from_profile("Quick").profile == CrawlProfile.QUICK
+
+
 def test_phase1_2_crawl_orchestration_profiles_and_priority_queue():
     """Verify crawl profiles, priority queueing (P0 Home first), and scheduler exclusions."""
     # 1. Config from profiles

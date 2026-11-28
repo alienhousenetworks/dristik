@@ -490,6 +490,22 @@ class IdentityStore:
             return None
         return user
 
+    def touch_session(self, token: str, days: int) -> bool:
+        """Slide a live session forward. A missing or expired token stays logged out."""
+        row = self._one(
+            "SELECT expires_at FROM sessions WHERE token_hash = ?",
+            (token_hash(token),),
+        )
+        if not row or row["expires_at"] < _now():
+            if row:
+                self._execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
+            return False
+        self._execute(
+            "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
+            (_now() + days * 86400, token_hash(token)),
+        )
+        return True
+
     def revoke_session(self, token: str) -> None:
         self._execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 

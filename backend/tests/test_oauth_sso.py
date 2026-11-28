@@ -290,6 +290,42 @@ def test_oauth_sso_callback_format_redirect():
         assert "dristik_session=" in res.headers.get("set-cookie", "")
 
 
+def test_ga4_callback_dns_failure_is_an_error_page():
+    """A DNS failure while exchanging the Google code must not be a raw 500."""
+    import httpx
+    from app.connectors.oauth_providers import _sign
+
+    class _DnsFailure:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def post(self, *_args, **_kwargs):
+            raise httpx.ConnectError("Temporary failure in name resolution")
+
+    with patch.object(settings, "GOOGLE_CLIENT_ID", "mock-ga4-id"), \
+         patch.object(settings, "GOOGLE_CLIENT_SECRET", "mock-ga4-sec"), \
+         patch.object(settings, "AUTH_SECRET", "test-oauth-state-signing-secret-0123456789abcdef"), \
+         patch.object(settings, "ENVIRONMENT", "test"), \
+         patch("app.connectors.oauth_providers.connector_store.consume_oauth_nonce", return_value=True), \
+         patch("app.connectors.oauth_providers.httpx.AsyncClient", return_value=_DnsFailure()):
+        state = _sign({
+            "provider": "google_analytics_4",
+            "domain": "https://example.com",
+            "redirect_uri": "https://octaos.org/api/v1/external-authority/oauth/callback",
+            "org_id": "org_dns_failure",
+        })
+        res = client.get(
+            f"/api/v1/external-authority/oauth/callback?code=test_code_123&state={state}",
+        )
+    assert res.status_code == 200, res.text
+    assert "Internal Server Error" not in res.text
+    assert "could not reach the provider" in res.text
+    assert "No connector was saved" in res.text
+
+
 def test_ga4_connector_oauth_hosted_redirect_and_connect():
     """Verify GA4 1-click OAuth flow on hosted server preserves host, saves connected status, and updates status endpoint."""
     import uuid

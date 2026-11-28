@@ -170,6 +170,13 @@ def logout(token: Optional[str]) -> None:
         get_store().revoke_session(token)
 
 
+def refresh_session(token: Optional[str]) -> bool:
+    """Renew the opaque session used as the browser credential. There is no separate JWT."""
+    if not token:
+        return False
+    return get_store().touch_session(token, settings.SESSION_DAYS)
+
+
 def request_password_reset(email: str) -> Optional[str]:
     store = get_store()
     user = store.get_user_by_email(email)

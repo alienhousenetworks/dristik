@@ -87,9 +87,31 @@ def logout(
 
 
 @router.get("/me")
-def me(user: Optional[UserIdentity] = Depends(get_current_user_optional)):
+def me(
+    response: Response,
+    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    token: Optional[str] = Depends(read_session_token),
+):
+    # A cached anonymous /me response would log the browser out on every reload.
+    response.headers["Cache-Control"] = "no-store"
+    if user and token and service.refresh_session(token):
+        _set_session_cookie(response, token)
     if not user:
         return {"user": None}
+    return {"user": service.public_user(user)}
+
+
+@router.post("/refresh")
+def refresh_session(
+    response: Response,
+    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    token: Optional[str] = Depends(read_session_token),
+):
+    """Reissue the session cookie from the current one. Reload calls this before other API requests."""
+    response.headers["Cache-Control"] = "no-store"
+    if not user or not token or not service.refresh_session(token):
+        raise HTTPException(status_code=401, detail="Sign in to continue.")
+    _set_session_cookie(response, token)
     return {"user": service.public_user(user)}
 
 

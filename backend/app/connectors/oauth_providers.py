@@ -355,13 +355,20 @@ async def _exchange(provider: str, code: str, shop: str, redirect_uri: Optional[
             "redirect_uri": redirect_uri,
         }
     headers = {"Accept": "application/json"}
-    async with httpx.AsyncClient(timeout=20) as client:
-        if provider in ("instagram", "whatsapp_business"):
-            # Meta OAuth access-token exchange is a GET with query parameters.
-            body.pop("grant_type", None)
-            response = await client.get(url, params=body, headers=headers)
-        else:
-            response = await client.post(url, data=body, headers=headers)
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            if provider in ("instagram", "whatsapp_business"):
+                # Meta OAuth access-token exchange is a GET with query parameters.
+                body.pop("grant_type", None)
+                response = await client.get(url, params=body, headers=headers)
+            else:
+                response = await client.post(url, data=body, headers=headers)
+    except httpx.HTTPError as exc:
+        logger.warning("OAuth token exchange for %s failed before a token was saved: %s", provider, type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="Dristik could not reach the provider to finish sign-in. No connector was saved. Try again in a moment.",
+        ) from exc
     if not response.is_success:
         raise HTTPException(status_code=400, detail="The provider rejected the authorization code. No connector was saved.")
     try:

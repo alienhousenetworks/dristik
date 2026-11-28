@@ -145,6 +145,12 @@ class AnalysisOrchestrator:
         self.runs: Dict[str, AnalysisRun] = {}
         self.blackboards: Dict[str, CognitiveBlackboard] = {}
         self.event_queues: Dict[str, asyncio.Queue] = {}
+        # One queue per open browser stream. A single shared queue drops events
+        # when a reload opens a second connection.
+        self.event_subscribers: Dict[str, List[asyncio.Queue]] = {}
+        self.event_snapshots: Dict[str, Dict[str, Any]] = {}
+        self._progress_persist_at: Dict[str, float] = {}
+        self._progress_persist_status: Dict[str, str] = {}
         self.crawler = CrawlerService()
         self.mission_director = MissionDirector()
         self.decision_engine = DecisionEngine()
@@ -270,40 +276,101 @@ class AnalysisOrchestrator:
             logger.warning(f"Error loading stored run {analysis_id}: {err}")
         return None
 
+    def _status_snapshot(self, analysis_id: str) -> Dict[str, Any]:
+        cached = self.event_snapshots.get(analysis_id)
+        if cached:
+            return cached
+        run = self.runs.get(analysis_id)
+        if not run:
+            return {
+                "stage": "heartbeat",
+                "progress": 0,
+                "message": "Waiting for the audit",
+                "timestamp": datetime.now().isoformat(),
+                "data": {},
+            }
+        status = run.status.value if hasattr(run.status, "value") else str(run.status)
+        return {
+            "stage": status,
+            "progress": int(run.progress_percentage or 0),
+            "message": run.current_step or "",
+            "timestamp": run.updated_at or datetime.now().isoformat(),
+            "data": {"report_ready": run.report is not None},
+        }
+
+    def _publish_event(self, analysis_id: str, event_payload: Dict[str, Any]) -> None:
+        self.event_snapshots[analysis_id] = event_payload
+        for subscriber in list(self.event_subscribers.get(analysis_id, [])):
+            try:
+                subscriber.put_nowait(event_payload)
+            except asyncio.QueueFull:
+                try:
+                    subscriber.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+                try:
+                    subscriber.put_nowait(event_payload)
+                except asyncio.QueueFull:
+                    pass
+
+    def _maybe_persist_progress(self, run: AnalysisRun, force: bool = False) -> None:
+        now = time.monotonic()
+        status = run.status.value if hasattr(run.status, "value") else str(run.status)
+        last = self._progress_persist_at.get(run.analysis_id, 0.0)
+        status_changed = self._progress_persist_status.get(run.analysis_id) != status
+        # Progress ticks are throttled. A stage change is written immediately so a reload
+        # shows the same stage the live page is on.
+        if not force and not status_changed and now - last < 3:
+            return
+        self._progress_persist_at[run.analysis_id] = now
+        try:
+            self.repository.update_run_progress(
+                run.analysis_id,
+                status=status,
+                progress=int(run.progress_percentage or 0),
+                stage=run.current_step or status,
+            )
+            self._progress_persist_status[run.analysis_id] = status
+        except Exception:
+            self._progress_persist_at[run.analysis_id] = last
+            logger.debug("Could not persist live progress for %s", run.analysis_id, exc_info=True)
+
     async def _emit_event(self, analysis_id: str, stage: str, progress: int, message: str, data: Optional[Dict[str, Any]] = None):
         run = self.runs.get(analysis_id)
         if run:
             run.progress_percentage = progress
-            run.current_step = message
+            if message and stage != "heartbeat":
+                run.current_step = message
             run.updated_at = datetime.now().isoformat()
+            self._maybe_persist_progress(
+                run,
+                force=stage in (AnalysisStage.COMPLETED.value, AnalysisStage.FAILED.value, AnalysisStage.STOPPED.value, AnalysisStage.PAUSED.value),
+            )
 
-        queue = self.event_queues.get(analysis_id)
-        if queue:
-            payload_data = dict(data or {})
-            telemetry_snapshot = None
-            if run and getattr(run, "telemetry", None):
-                try:
-                    telemetry_snapshot = run.telemetry.model_dump(mode="json")
-                    if "telemetry" not in payload_data:
-                        payload_data["telemetry"] = telemetry_snapshot
-                except Exception:
-                    pass
+        payload_data = dict(data or {})
+        # The full report makes the SSE frame large enough that the browser drops the connection
+        # and never applies the completed state. The client refetches the report instead.
+        if "report" in payload_data:
+            payload_data.pop("report", None)
+            payload_data["report_ready"] = True
+        telemetry_snapshot = None
+        if run and getattr(run, "telemetry", None):
+            try:
+                telemetry_snapshot = run.telemetry.model_dump(mode="json")
+                if "telemetry" not in payload_data:
+                    payload_data["telemetry"] = telemetry_snapshot
+            except Exception:
+                pass
 
-            ctrl = get_pipeline_controller(analysis_id)
-            graph_snapshot = ctrl.get_full_graph_state()
-            if "graph" not in payload_data:
-                payload_data["graph"] = graph_snapshot
-
-            event_payload = {
-                "stage": stage,
-                "progress": progress,
-                "message": message,
-                "timestamp": datetime.now().isoformat(),
-                "data": payload_data,
-                "telemetry": telemetry_snapshot,
-                "graph": graph_snapshot,
-            }
-            await queue.put(event_payload)
+        event_payload = {
+            "stage": stage,
+            "progress": progress,
+            "message": message,
+            "timestamp": datetime.now().isoformat(),
+            "data": payload_data,
+            "telemetry": telemetry_snapshot,
+        }
+        self._publish_event(analysis_id, event_payload)
 
     async def _record_progressive_subphase(
         self,
@@ -371,15 +438,40 @@ class AnalysisOrchestrator:
         return entry
 
     async def stream_events(self, analysis_id: str) -> AsyncGenerator[Dict[str, Any], None]:
-        queue = self.event_queues.get(analysis_id)
-        if not queue:
-            return
+        """Broadcast live progress. Each connection gets the latest snapshot, then new events.
 
-        while True:
-            event = await queue.get()
-            yield event
-            if event.get("stage") in [AnalysisStage.COMPLETED.value, AnalysisStage.FAILED.value]:
-                break
+        A missing in-memory queue used to end the response immediately. The browser
+        then reconnected in a loop and the run looked frozen.
+        """
+        queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+        self.event_subscribers.setdefault(analysis_id, []).append(queue)
+        terminal = {
+            AnalysisStage.COMPLETED.value,
+            AnalysisStage.FAILED.value,
+            AnalysisStage.STOPPED.value,
+        }
+        try:
+            yield self._status_snapshot(analysis_id)
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=12)
+                except asyncio.TimeoutError:
+                    snap = self._status_snapshot(analysis_id)
+                    yield {
+                        "stage": "heartbeat",
+                        "progress": snap.get("progress", 0),
+                        "message": snap.get("message", ""),
+                        "timestamp": datetime.now().isoformat(),
+                        "data": snap.get("data") or {},
+                    }
+                    continue
+                yield event
+                if event.get("stage") in terminal:
+                    break
+        finally:
+            subscribers = self.event_subscribers.get(analysis_id, [])
+            if queue in subscribers:
+                subscribers.remove(queue)
 
     async def execute_analysis_pipeline(
         self,

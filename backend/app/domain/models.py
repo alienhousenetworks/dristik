@@ -2380,6 +2380,13 @@ class CrawlManifest(BaseModel):
     crawl_profile_used: str = "STANDARD"
     js_render_mode_used: str = "auto"
 
+    @field_validator("js_render_mode_used", mode="before")
+    @classmethod
+    def _js_render_mode_used_string(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "auto"
+        return str(value)
+
 class UntrustedObservation(BaseModel):
     id: str
     source_url: str

@@ -34,6 +34,28 @@ class RobotsPolicy(str, Enum):
     IGNORE = "IGNORE"
 
 
+def coerce_crawl_profile(profile: Any) -> CrawlProfile:
+    """Turn an API profile name into a CrawlProfile.
+
+    Audits store names such as "standard" and "full_site". Those are strings,
+    and reading .value on them raises AttributeError during the crawl.
+    """
+    if isinstance(profile, CrawlProfile):
+        return profile
+    raw = str(profile or "").strip().upper().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "FULL": CrawlProfile.FULL_SITE,
+        "ALL": CrawlProfile.FULL_SITE,
+        "0": CrawlProfile.FULL_SITE,
+    }
+    if raw in aliases:
+        return aliases[raw]
+    try:
+        return CrawlProfile(raw)
+    except ValueError:
+        return CrawlProfile.STANDARD
+
+
 @dataclass
 class CrawlBudgetConfig:
     profile: CrawlProfile = CrawlProfile.STANDARD
@@ -50,6 +72,7 @@ class CrawlBudgetConfig:
 
     @classmethod
     def from_profile(cls, profile: CrawlProfile, **overrides: Any) -> "CrawlBudgetConfig":
+        profile = coerce_crawl_profile(profile)
         full_site_cap = int(getattr(settings, "FULL_SITE_MAX_PAGES", 10000) or 10000)
         profile_budgets = {
             CrawlProfile.QUICK: 25,
@@ -166,7 +189,7 @@ class CrawlScheduler:
 
         state = {
             "run_id": self.run_id,
-            "profile": self.config.profile.value,
+            "profile": self.config.profile.value if isinstance(self.config.profile, CrawlProfile) else str(self.config.profile),
             "crawled_count": len(self.crawled_urls),
             "crawled_urls": list(self.crawled_urls),
             "queued_count": len(self.queue),

@@ -158,8 +158,9 @@ class ReportRegistry:
     def get_catalog(self, run_id: str) -> Dict[str, Any]:
         self._init_run(run_id)
         # Scan filesystem if registry is empty for this run
-        if not self._registry[run_id]["subphases"]:
+        if not self._registry[run_id]["subphases"] and not self._registry[run_id]["phases"]:
             self._scan_filesystem_for_run(run_id)
+        self._refresh_pdf_flags(run_id)
 
         subphases = list(self._registry[run_id]["subphases"].values())
         phases = list(self._registry[run_id]["phases"].values())
@@ -173,6 +174,48 @@ class ReportRegistry:
             "phases": phases,
             "subphases": subphases,
         }
+
+    def _refresh_pdf_flags(self, run_id: str) -> None:
+        """Mark PDFs ready from disk. A live registry entry can be saved before the file exists."""
+        run_dir = self.storage.base_dir / run_id
+        if not run_dir.exists():
+            return
+        for entry in list(self._registry[run_id]["subphases"].values()):
+            phase_id = entry.get("phase_id")
+            subphase_id = entry.get("subphase_id")
+            if not phase_id or not subphase_id:
+                continue
+            reports_dir = run_dir / phase_id / "reports"
+            if not reports_dir.exists():
+                continue
+            matches = list(reports_dir.glob(f"subphase_{str(subphase_id).replace('.', '_')}*.pdf"))
+            if matches:
+                entry["pdf_ready"] = True
+                entry["pdf_path"] = str(matches[0])
+        for phase_dir in run_dir.iterdir():
+            if not phase_dir.is_dir() or not phase_dir.name.startswith("phase_"):
+                continue
+            reports_dir = phase_dir / "reports"
+            if not reports_dir.exists():
+                continue
+            phase_id = phase_dir.name
+            matches = list(reports_dir.glob(f"{phase_id}*.pdf"))
+            if not matches:
+                continue
+            entry = self._registry[run_id]["phases"].get(phase_id)
+            if entry is None:
+                self._registry[run_id]["phases"][phase_id] = {
+                    "run_id": run_id,
+                    "phase_id": phase_id,
+                    "phase_name": phase_id,
+                    "status": "COMPLETED",
+                    "pdf_ready": True,
+                    "pdf_path": str(matches[0]),
+                    "download_url": f"/api/v1/analyses/{run_id}/phases/{phase_id}/pdf",
+                }
+            else:
+                entry["pdf_ready"] = True
+                entry["pdf_path"] = str(matches[0])
 
     def _scan_filesystem_for_run(self, run_id: str):
         run_dir = self.storage.get_run_dir(run_id)

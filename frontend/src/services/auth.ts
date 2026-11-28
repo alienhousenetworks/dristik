@@ -6,8 +6,26 @@ function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function fetchMe(): Promise<AuthUser | null> {
-  const data = await request<{ user: AuthUser | null }>('/api/v1/auth/me');
+  const data = await request<{ user: AuthUser | null }>('/api/v1/auth/me', { cache: 'no-store' });
   return data.user;
+}
+
+/** Reload renews the session cookie before the rest of the page asks for data. */
+export async function restoreSession(): Promise<AuthUser | null> {
+  try {
+    const data = await request<{ user: AuthUser | null }>('/api/v1/auth/refresh', {
+      method: 'POST',
+      cache: 'no-store',
+    });
+    if (data?.user) return data.user;
+  } catch {
+    /* The cookie is missing or expired. /me confirms a signed-out browser. */
+  }
+  try {
+    return await fetchMe();
+  } catch {
+    return null;
+  }
 }
 
 export async function signup(body: {

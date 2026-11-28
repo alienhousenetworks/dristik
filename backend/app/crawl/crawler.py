@@ -47,7 +47,7 @@ from app.crawl.analyzers.dynamic_content import extract_embedded_cms_content, ne
 from app.crawl.analyzers.visible import extract_visible_page
 from app.crawl.browser import BrowserRenderService
 from app.crawl.response_limits import ResponseTooLargeError, read_response_limited
-from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue
+from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue, coerce_crawl_profile
 from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
 from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
 from app.crawl.coverage_reporter import CrawlCoverageReporter
@@ -592,7 +592,21 @@ class CrawlerService:
         Supports page limit options: 10, 25, 50, 200, 500, or named tiers ('quick', 'standard', 'deep', 'enterprise', 'full_site').
         Discovers robots.txt, sitemaps, internal links, pagination, ranks URLs, and extracts multi-page SEO evidence.
         """
-        effective_profile = profile or (CrawlProfile.FULL_SITE if str(max_pages).lower() in ("full", "full_site", "all", "0") else CrawlProfile.STANDARD)
+        if profile:
+            effective_profile = coerce_crawl_profile(profile)
+        elif str(max_pages).lower() in ("full", "full_site", "all", "0"):
+            effective_profile = CrawlProfile.FULL_SITE
+        else:
+            effective_profile = CrawlProfile.STANDARD
+        # The audit job passes None when the client omits the field. An explicit
+        # None overrides the "auto" default and then fails CrawlManifest validation.
+        js_render_mode = str(js_render_mode or "auto").strip().lower()
+        if js_render_mode not in ("auto", "always", "off"):
+            js_render_mode = "auto"
+        if max_pagination_depth is None:
+            max_pagination_depth = 25
+        if crawl_depth is None:
+            crawl_depth = 5
         if effective_profile == CrawlProfile.FULL_SITE:
             target_max_pages = settings.get_max_crawl_pages("full_site")
         else:

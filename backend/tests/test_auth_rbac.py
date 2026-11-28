@@ -14,7 +14,9 @@ from app.main import app
 @pytest.fixture()
 def client(tmp_path: Path):
     reset_store(str(tmp_path / "auth.db"))
-    with TestClient(app) as test_client:
+    # DEBUG is false in production, so the session cookie is Secure. The test
+    # client must use https or it will keep the cookie and never send it.
+    with TestClient(app, base_url="https://testserver") as test_client:
         yield test_client
 
 
@@ -62,6 +64,25 @@ def test_system_admin_seeded(client: TestClient):
     assert user["is_system"] is True
     assert user["role"] == "system_admin"
     assert user["org_name"] == "Dristik"
+
+
+def test_me_and_refresh_renew_the_session_cookie(client: TestClient):
+    _signup(client)
+    me = client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.headers["cache-control"] == "no-store"
+    assert "dristik_session=" in me.headers.get("set-cookie", "")
+    assert me.json()["user"]["email"] == "owner@acme.test"
+
+    refreshed = client.post("/api/v1/auth/refresh")
+    assert refreshed.status_code == 200
+    assert refreshed.headers["cache-control"] == "no-store"
+    assert "dristik_session=" in refreshed.headers.get("set-cookie", "")
+    assert refreshed.json()["user"]["email"] == "owner@acme.test"
+
+    client.post("/api/v1/auth/logout")
+    denied = client.post("/api/v1/auth/refresh")
+    assert denied.status_code == 401
 
 
 def test_signup_login_me_logout(client: TestClient):
