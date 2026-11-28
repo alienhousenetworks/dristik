@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Badge, Button } from '../../ui';
+import { Badge, Button, ComparisonView } from '../../ui';
 import { seoApi, SeoRemediationTask, SeoVerificationResult } from '../../../services/seoApi';
 import { AlertTriangle, Calendar, CheckCircle2, Clock, Play } from 'lucide-react';
 
@@ -76,7 +76,7 @@ export function SeoRemediationCenter({ auditId, tasks, onTasksUpdated }: SeoReme
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl border border-line bg-paper-subtle">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg border border-line bg-paper-100">
           {(
             [
               ['kanban', 'Kanban'],
@@ -89,9 +89,10 @@ export function SeoRemediationCenter({ auditId, tasks, onTasksUpdated }: SeoReme
           ).map(([id, label]) => (
             <button
               key={id}
+              type="button"
               onClick={() => setView(id)}
-              className={`px-2.5 py-1 text-xs font-semibold rounded-lg ${
-                view === id ? 'bg-primary text-primary-contrast' : 'text-ink-600 hover:text-ink'
+              className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                view === id ? 'bg-paper-50 text-ink border border-line font-semibold' : 'text-ink-500 hover:text-ink border border-transparent'
               }`}
             >
               {label}
@@ -101,40 +102,31 @@ export function SeoRemediationCenter({ auditId, tasks, onTasksUpdated }: SeoReme
       </div>
 
       {errorMsg && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+        <div className="p-3.5 rounded-lg bg-bad/10 border border-bad/30 text-xs text-bad flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" /> {errorMsg}
         </div>
       )}
 
       {/* 6-Row Before/After Live Verification Comparison */}
       {lastResult && (
-        <div className="rounded-xl border border-line bg-paper p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold text-ink">
-              {lastResult.passed ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertTriangle className="w-4 h-4 text-amber-600" />}
+        <div className="space-y-3">
+          <div className="rounded-lg border border-line bg-paper-50 p-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
+              {lastResult.passed ? <CheckCircle2 className="w-4 h-4 text-good" /> : <AlertTriangle className="w-4 h-4 text-warn" />}
               <span>Before / After Verification Comparison — {lastResult.task_id} ({lastResult.verification_status})</span>
             </div>
             <Badge tone={lastResult.passed ? 'good' : 'warn'}>{lastResult.passed ? 'PASSED' : 'STILL OPEN'}</Badge>
+            <p className="w-full text-xs text-ink-500">{lastResult.check_summary}</p>
           </div>
-          <p className="text-xs text-ink-600">{lastResult.check_summary}</p>
-          <table className="w-full text-left text-xs border border-line rounded-lg overflow-hidden">
-            <thead>
-              <tr className="bg-paper-subtle border-b border-line text-[10px] uppercase text-ink-400">
-                <th className="p-2">Dimension</th>
-                <th className="p-2">Before</th>
-                <th className="p-2">After (Live Re-crawl)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line font-mono text-[11px]">
-              {lastResult.comparison_rows.map((r) => (
-                <tr key={r.dimension}>
-                  <td className="p-2 font-sans font-semibold text-ink">{r.dimension}</td>
-                  <td className="p-2 text-ink-500">{r.before}</td>
-                  <td className="p-2 text-ink">{r.after}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ComparisonView
+            beforeLabel="Before"
+            afterLabel="After (Live Re-crawl)"
+            rows={lastResult.comparison_rows.map((r) => ({
+              label: r.dimension,
+              before: <span className="font-mono text-xs">{r.before}</span>,
+              after: <span className="font-mono text-xs">{r.after}</span>,
+            }))}
+          />
         </div>
       )}
 
@@ -225,21 +217,21 @@ export function SeoRemediationCenter({ auditId, tasks, onTasksUpdated }: SeoReme
 
       {view === 'matrix' && (
         <div className="grid gap-4 md:grid-cols-2">
-          <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/20 space-y-2">
-            <h4 className="text-xs font-bold uppercase text-rose-700">Quick Wins &amp; Critical (P0 / P1)</h4>
+          <div className="p-4 rounded-lg border border-bad/30 bg-bad/10 space-y-2.5">
+            <h4 className="text-xs font-semibold text-bad">Quick Wins &amp; Critical (P0 / P1)</h4>
             {tasks.filter((t) => t.priority === 'P0' || t.priority === 'P1').map((t) => (
-              <div key={t.task_id} className="p-2.5 rounded bg-paper border border-line text-xs flex justify-between">
+              <div key={t.task_id} className="p-2.5 rounded-md bg-paper-50 border border-line text-xs flex justify-between gap-2">
                 <span className="font-semibold text-ink">{t.problem}</span>
-                <span className="font-mono text-ink-400">{t.effort}</span>
+                <span className="font-mono text-ink-400 shrink-0">{t.effort}</span>
               </div>
             ))}
           </div>
-          <div className="p-4 rounded-xl border border-line bg-paper-subtle space-y-2">
-            <h4 className="text-xs font-bold uppercase text-ink-600">Scheduled &amp; Iterative (P2 / P3)</h4>
+          <div className="p-4 rounded-lg border border-line bg-paper-50 space-y-2.5">
+            <h4 className="text-xs font-semibold text-ink-500">Scheduled &amp; Iterative (P2 / P3)</h4>
             {tasks.filter((t) => t.priority !== 'P0' && t.priority !== 'P1').map((t) => (
-              <div key={t.task_id} className="p-2.5 rounded bg-paper border border-line text-xs flex justify-between">
+              <div key={t.task_id} className="p-2.5 rounded-md bg-paper-100 border border-line text-xs flex justify-between gap-2">
                 <span className="font-semibold text-ink">{t.problem}</span>
-                <span className="font-mono text-ink-400">{t.effort}</span>
+                <span className="font-mono text-ink-400 shrink-0">{t.effort}</span>
               </div>
             ))}
           </div>

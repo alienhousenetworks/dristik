@@ -245,20 +245,25 @@ export function AppShell(props: AppShellProps) {
       )}
       <div className="lg:flex min-h-screen">
         <aside
-          className={`no-print fixed inset-y-0 left-0 z-modal lg:sticky lg:top-0 lg:z-sticky lg:h-screen border-r border-line bg-paper-50 flex flex-col transition-transform lg:translate-x-0 ${
+          className={`no-print fixed inset-y-0 left-0 z-modal lg:sticky lg:top-0 lg:z-sticky lg:h-screen border-r border-line bg-paper-50 flex flex-col transition-all duration-150 lg:translate-x-0 ${
             mobileOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
           style={{ width: mobileOpen || !collapsed ? 'var(--sidebar)' : 'var(--sidebar-collapsed)' }}
           aria-label="Primary"
         >
-          <div className="h-14 px-3 flex items-center justify-between gap-2 border-b border-line shrink-0">
-            <button type="button" onClick={() => onNavigate('home')} className="flex items-center gap-2 min-w-0" aria-label="Dristik home">
-              <span className="h-7 w-7 shrink-0 rounded-md bg-ink text-[13px] font-semibold text-paper-50 inline-flex items-center justify-center">
+          <div className="h-[60px] px-3.5 flex items-center justify-between gap-2 border-b border-line shrink-0">
+            <button type="button" onClick={() => onNavigate('home')} className="flex items-center gap-2.5 min-w-0" aria-label="Dristik home">
+              <span className="h-7 w-7 shrink-0 rounded-md bg-pine text-[13px] font-bold text-[#0B0D12] inline-flex items-center justify-center tracking-tight">
                 D
               </span>
-              {!compact && <span className="text-base font-semibold leading-none text-ink tracking-tight">Dristik</span>}
+              {!compact && (
+                <div className="min-w-0 text-left">
+                  <span className="text-[15px] font-semibold leading-none text-ink tracking-tight block">DRISTIK</span>
+                  <span className="text-[11px] text-ink-400 leading-none block mt-0.5">Intelligence</span>
+                </div>
+              )}
             </button>
-            <button type="button" className="lg:hidden p-1 text-ink-500" aria-label="Close menu" onClick={() => setMobileOpen(false)}>
+            <button type="button" className="lg:hidden p-1.5 rounded-md text-ink-500 hover:bg-paper-100" aria-label="Close menu" onClick={() => setMobileOpen(false)}>
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -273,9 +278,11 @@ export function AppShell(props: AppShellProps) {
                 findingsCount={findingsCount}
                 pagesCount={pagesCount}
                 onNewAudit={onNewAudit}
+                onOpenConnectors={onOpenConnectors}
               />
             ) : (
-              <nav className="space-y-1" aria-label="Product">\n                {!compact && <p className="px-3 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-400">Workspace</p>}
+              <nav className="space-y-0.5" aria-label="Product">
+                {!compact && <p className="px-2.5 pb-1.5 pt-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-400">Workspace</p>}
                 {productLinks.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -285,10 +292,10 @@ export function AppShell(props: AppShellProps) {
                       onClick={item.onClick}
                       aria-current={item.active ? 'page' : undefined}
                       title={item.label}
-                      className={`workspace-link text-sm ${item.active ? 'is-active' : ''}`}
+                      className={`workspace-link ${item.active ? 'is-active' : ''}`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className={`h-4 w-4 shrink-0 ${item.active ? 'text-white' : 'text-ink-500'}`} aria-hidden />
+                        <Icon className={`h-4 w-4 shrink-0 ${item.active ? 'text-pine' : 'text-ink-400'}`} aria-hidden />
                         {!compact && <span className="truncate">{item.label}</span>}
                       </span>
                     </button>
@@ -297,72 +304,74 @@ export function AppShell(props: AppShellProps) {
               </nav>
             )}
           </div>
-          <div className="border-t border-line p-2 space-y-1">
+          <div className="border-t border-line p-2 space-y-0.5">
             <button
               type="button"
-              className="workspace-link text-sm"
+              className="workspace-link"
               onClick={() => setCommandOpen(true)}
               title="Open tools and quick actions (⌘K)"
             >
               <span className="flex items-center gap-2.5">
-                <Wrench className="h-4 w-4" aria-hidden />
-                {!compact && <span>Tools &amp; settings</span>}
+                <Wrench className="h-4 w-4 text-ink-400" aria-hidden />
+                {!compact && <span>Command &amp; tools</span>}
               </span>
+              {!compact && <kbd className="font-mono text-[11px] text-ink-400">⌘K</kbd>}
             </button>
-            <button type="button" className="workspace-link text-sm" onClick={() => onNavigate('pricing')} title="Pricing">
+            <button type="button" className="workspace-link" onClick={() => onNavigate('pricing')} title="Pricing">
               <span className="flex items-center gap-2.5">
-                <CreditCard className="h-4 w-4" aria-hidden />
-                {!compact && <span>Pricing</span>}
+                <CreditCard className="h-4 w-4 text-ink-400" aria-hidden />
+                {!compact && <span>Plans &amp; billing</span>}
               </span>
             </button>
           </div>
         </aside>
 
         <div className="flex-1 min-w-0 flex flex-col">
-          <header className="no-print sticky top-0 z-sticky topbar border-b border-line h-14 px-3 sm:px-4 flex items-center gap-2 relative">
-            <button type="button" className="lg:hidden p-1.5 rounded-md hover:bg-paper-200" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>
+          <header className="no-print sticky top-0 z-sticky topbar border-b border-line h-[60px] px-4 sm:px-6 flex items-center gap-2.5 relative">
+            <button type="button" className="lg:hidden p-1.5 rounded-md text-ink-500 hover:bg-paper-100" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>
               <Menu className="h-4 w-4" />
             </button>
             <button
               type="button"
-              className="hidden lg:inline-flex p-1.5 rounded-md text-ink-500 hover:bg-paper-200"
+              className="hidden lg:inline-flex p-1.5 rounded-md text-ink-500 hover:text-ink hover:bg-paper-100"
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar ([)' : 'Collapse sidebar ([)'}
               onClick={() => setCollapsed((value) => !value)}
             >
               <PanelLeft className="h-4 w-4" />
             </button>
-            <nav aria-label="Breadcrumb" className="min-w-0 hidden sm:flex items-center gap-1.5 text-sm text-ink-500">
+            <nav aria-label="Breadcrumb" className="min-w-0 hidden sm:flex items-center gap-1.5 text-[13px] text-ink-500">
               {crumbs.map((crumb, index) => (
                 <React.Fragment key={`${crumb.label}-${index}`}>
-                  {index > 0 && <span aria-hidden>/</span>}
+                  {index > 0 && <span className="text-ink-300" aria-hidden>/</span>}
                   {crumb.onClick ? (
-                    <button type="button" onClick={crumb.onClick} className="truncate max-w-[220px] hover:text-ink">
+                    <button type="button" onClick={crumb.onClick} className="truncate max-w-[220px] hover:text-ink transition-colors">
                       {crumb.label}
                     </button>
                   ) : (
-                    <span className="truncate max-w-[220px] text-ink font-medium">{crumb.label}</span>
+                    <span className="truncate max-w-[240px] text-ink font-medium">{crumb.label}</span>
                   )}
                 </React.Fragment>
               ))}
             </nav>
             {run && workspace && (
-              <span className="hidden md:inline-flex items-center gap-1.5 ml-2 text-xs text-ink-500">
+              <span className="hidden md:inline-flex items-center gap-2 ml-2 px-2.5 py-1 rounded-md bg-paper-100 border border-line text-xs text-ink-600">
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
+                  className={`h-2 w-2 rounded-full ${
                     run.status === 'completed' ? 'bg-good' : run.status === 'failed' ? 'bg-bad' : 'bg-pine animate-pulse'
                   }`}
                 />
-                <span className="capitalize" aria-live="polite">{status}</span>
-                <span className="font-mono font-medium text-ink-700 bg-paper-200 px-1.5 py-0.5 rounded text-[11px]">
-                  {run.status === 'completed' ? '100%' : Number.isFinite(run.progress_percentage) ? `${run.progress_percentage}%` : 'Progress not reported'}
+                <span className="capitalize font-medium text-ink" aria-live="polite">{status}</span>
+                <span className="font-mono text-[11px] text-ink-500">
+                  {run.status === 'completed' ? '100%' : Number.isFinite(run.progress_percentage) ? `${run.progress_percentage}%` : '—'}
                 </span>
               </span>
             )}
-            <div className="ml-auto flex items-center gap-1">
-              <Button variant="ghost" size="sm" onClick={() => setCommandOpen(true)} aria-label="Search pages and actions">
-                <Search className="h-4 w-4" />
-                <span className="hidden md:inline">Search pages and actions</span>
-                <kbd className="hidden md:inline font-mono text-[10px] text-ink-400 border border-line rounded px-1">⌘K</kbd>
+            <div className="ml-auto flex items-center gap-1.5">
+              <Button variant="secondary" size="sm" onClick={() => setCommandOpen(true)} aria-label="Search pages and actions">
+                <Search className="h-3.5 w-3.5 text-ink-400" />
+                <span className="hidden md:inline text-ink-500 font-normal">Search findings, pages, actions…</span>
+                <kbd className="hidden md:inline font-mono text-[11px] text-ink-400 bg-paper-50 border border-line rounded px-1.5 py-0.5">⌘K</kbd>
               </Button>
               <RecentAuditsDropdown currentAnalysisId={run?.analysis_id} onSelectAudit={onSelectAudit} onNewAudit={onNewAudit} onAuditDeleted={onDeleteAudit} />
               

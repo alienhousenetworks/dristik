@@ -25,7 +25,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [choice, setChoiceState] = useState<ThemeChoice>(() => {
     const stored = localStorage.getItem(themeStorageKey);
     if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
-    return 'system';
+    return 'dark';
   });
   const [system, setSystem] = useState(systemDark);
 

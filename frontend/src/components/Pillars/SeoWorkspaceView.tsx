@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ExecutiveReport, Finding } from '../../types';
 import { SearchConsoleAttributionView } from '../SearchConsoleAttributionView';
-import { PillarShell } from '../ui';
+import { MetricGroup, StatusIndicator } from '../ui';
 import { AiNarrativePanel } from '../ui/AiNarrativePanel';
 import { SectionExportButtons } from '../ui/SectionExportButtons';
 import { SeoExecutiveOverview } from './seo/SeoExecutiveOverview';
@@ -25,6 +25,7 @@ import {
   SeoRemediationTask,
   SeoScorecardReport,
 } from '../../services/seoApi';
+import { cn } from '../../lib/cn';
 
 interface SeoWorkspaceViewProps {
   report: ExecutiveReport;
@@ -114,8 +115,10 @@ export function SeoWorkspaceView({
   const seoFindings = (report.findings || []).filter(
     (f) => SEO_CATEGORIES.has(String(f.category || '').toUpperCase())
   );
+  const priorityFindingsCount = seoFindings.filter(
+    (f) => f.severity === 'CRITICAL' || f.severity === 'HIGH'
+  ).length;
 
-  // Strictly canonical score — NEVER fall back to a hardcoded magic number like 74
   const rawScore =
     scorecard?.overall_health_score ??
     report.scores?.category_scores?.['TECHNICAL_SEO']?.score ??
@@ -164,75 +167,162 @@ export function SeoWorkspaceView({
     }
   };
 
+  const analysisTabs: Array<{ id: EnterpriseSeoTab; label: string }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'discovery', label: 'Crawl Explorer' },
+    { id: 'architecture', label: 'Site Architecture' },
+    { id: 'linkgraph', label: 'Internal Link Graph' },
+    { id: 'onpage', label: 'On-Page & SERP' },
+    { id: 'intelligence', label: 'Keywords & Content' },
+    { id: 'market', label: 'Local & Global' },
+    { id: 'gsc', label: 'Search Console' },
+    { id: 'integrations', label: 'Integrations & Data' },
+  ];
+
+  const opsTabs: Array<{ id: EnterpriseSeoTab; label: string }> = [
+    { id: 'issues', label: `Findings (${seoFindings.length})` },
+    { id: 'remediation', label: `Remediation (${tasks.length})` },
+    { id: 'index', label: 'Audit Index' },
+    { id: 'enterprise', label: 'Enterprise Assessment' },
+    { id: 'history', label: 'History & Regressions' },
+  ];
+
   return (
-    <PillarShell
-      kicker="Website search performance"
-      title="Search Engine Optimization (SEO)"
-      description="Canonical enterprise SEO operating system: 40 specialist diagnostics, reconciled 6-tier crawl inventory, 9-dimension mathematical scorecard, stack-aware remediation, live re-crawl verification, and multi-profile PDF publishing."
-      scoreLabel="SEO Health Index"
-      score={seoScore != null ? `${seoScore}/100` : 'Unmeasured'}
-      metaLabel="Issues"
-      meta={`${seoFindings.length} flagged`}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <SectionExportButtons analysisId={effectiveAuditId} sectionKey="seo" sectionLabel="SEO" />
-          {effectiveAuditId && (
-            <>
-              <select
-                aria-label="SEO Report Publication Profile"
-                value={selectedProfile}
-                onChange={(e) => setSelectedProfile(e.target.value)}
-                className="px-2 py-1.5 text-xs rounded-lg border border-line bg-paper text-ink"
-              >
-                <option value="complete_book">Complete SEO Audit Book</option>
-                <option value="executive">Executive SEO Brief</option>
-                <option value="technical">Technical SEO Report</option>
-                <option value="content">Content SEO Report</option>
-                <option value="remediation">Remediation Plan</option>
-                <option value="verification">Verification Report</option>
-                <option value="evidence">Evidence Appendix</option>
-              </select>
-              <a
-                href={`/api/v1/reports/${effectiveAuditId}/seo-report?profile=${encodeURIComponent(selectedProfile)}&format=pdf&download=true`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-line bg-paper-100 hover:bg-paper-200 text-ink transition-colors"
-                title="Download the canonical QA-gated SEO Audit Book PDF"
-              >
-                SEO Book PDF
-              </a>
-              <a
-                href={`/api/v1/reports/${effectiveAuditId}/seo-report?profile=${encodeURIComponent(selectedProfile)}&format=print`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-line bg-paper-100 hover:bg-paper-200 text-ink transition-colors"
-                title="Open the print-ready SEO Audit Book HTML"
-              >
-                SEO Book Print
-              </a>
-            </>
-          )}
+    <div data-pillar-shell className="space-y-6">
+      {/* Unified SEO Intelligence Header */}
+      <section className="rounded-lg border border-line bg-paper-50 overflow-hidden">
+        <div className="p-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-line">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs font-medium text-pine">Intelligence / Search Performance</span>
+              <span className="text-xs font-mono text-ink-400">{report.domain}</span>
+              <StatusIndicator tone="completed" label="Analysis complete" />
+            </div>
+            <h1 className="text-2xl font-semibold text-ink tracking-tight">SEO Intelligence</h1>
+            <p className="text-[13px] text-ink-500 max-w-3xl leading-relaxed">
+              Unified search diagnostics: crawl inventory, site architecture, on-page &amp; SERP analysis, keyword intelligence, verified findings, and live re-crawl remediation.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <SectionExportButtons analysisId={effectiveAuditId} sectionKey="seo" sectionLabel="SEO" />
+            {effectiveAuditId && (
+              <>
+                <select
+                  aria-label="SEO Report Publication Profile"
+                  value={selectedProfile}
+                  onChange={(e) => setSelectedProfile(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs rounded-md border border-line bg-paper-100 text-ink"
+                >
+                  <option value="complete_book">Complete SEO Audit Book</option>
+                  <option value="executive">Executive SEO Brief</option>
+                  <option value="technical">Technical SEO Report</option>
+                  <option value="content">Content SEO Report</option>
+                  <option value="remediation">Remediation Plan</option>
+                  <option value="verification">Verification Report</option>
+                  <option value="evidence">Evidence Appendix</option>
+                </select>
+                <a
+                  href={`/api/v1/reports/${effectiveAuditId}/seo-report?profile=${encodeURIComponent(selectedProfile)}&format=pdf&download=true`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary text-xs py-1.5 px-3"
+                  title="Download the canonical QA-gated SEO Audit Book PDF"
+                >
+                  SEO Book PDF
+                </a>
+                <a
+                  href={`/api/v1/reports/${effectiveAuditId}/seo-report?profile=${encodeURIComponent(selectedProfile)}&format=print`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-ghost text-xs py-1.5 px-2.5 border border-line"
+                  title="Open the print-ready SEO Audit Book HTML"
+                >
+                  Print view
+                </a>
+              </>
+            )}
+          </div>
         </div>
-      }
-      tabs={[
-        { id: 'overview', label: 'Executive Dashboard' },
-        { id: 'discovery', label: 'Crawl Explorer' },
-        { id: 'linkgraph', label: 'Internal Link Graph' },
-        { id: 'architecture', label: 'Site Architecture' },
-        { id: 'onpage', label: 'On-Page & SERP' },
-        { id: 'intelligence', label: 'Keyword & Content' },
-        { id: 'integrations', label: 'Connectors & Data' },
-        { id: 'market', label: 'Local & Global' },
-        { id: 'gsc', label: 'Search Console' },
-        { id: 'issues', label: `Findings (${seoFindings.length})` },
-        { id: 'remediation', label: `Remediation & Verify (${tasks.length})` },
-        { id: 'index', label: 'Audit Index' },
-        { id: 'enterprise', label: 'Enterprise Assessment' },
-        { id: 'history', label: 'History & Regressions' },
-      ]}
-      activeTab={activeTab}
-      onTab={handleTabChange}
-    >
+
+        <MetricGroup
+          className="border-0 rounded-none"
+          columns={4}
+          items={[
+            {
+              label: 'SEO health',
+              value: seoScore != null ? seoScore : '—',
+              unit: seoScore != null ? '/ 100' : 'Unmeasured',
+              tone: seoScore == null ? 'default' : seoScore >= 75 ? 'good' : seoScore >= 50 ? 'warn' : 'bad',
+            },
+            {
+              label: 'Flagged issues',
+              value: seoFindings.length,
+              tone: seoFindings.length > 0 ? 'warn' : 'good',
+            },
+            {
+              label: 'Priority findings',
+              value: priorityFindingsCount,
+              tone: priorityFindingsCount > 0 ? 'bad' : 'good',
+              hint: 'Critical & High severity',
+            },
+            {
+              label: 'Remediation tasks',
+              value: tasks.length,
+              hint: `${connectors.filter((c) => c.status === 'CONNECTED').length} integrations live`,
+            },
+          ]}
+        />
+      </section>
+
+      {/* Consistent Grouped Workspace Navigation */}
+      <div className="space-y-2 border-b border-line pb-2">
+        <div className="flex flex-wrap items-center gap-x-1 gap-y-1" role="tablist" aria-label="SEO Workspace">
+          {analysisTabs.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleTabChange(item.id)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap',
+                  active
+                    ? 'bg-paper-200 text-ink font-semibold'
+                    : 'text-ink-500 hover:text-ink hover:bg-paper-100',
+                )}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+          <span className="h-4 w-px bg-line mx-1.5 hidden sm:inline-block" aria-hidden />
+          {opsTabs.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleTabChange(item.id)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap',
+                  active
+                    ? 'bg-pine/15 text-pine font-semibold border border-pine/30'
+                    : 'text-ink-500 hover:text-ink hover:bg-paper-100 border border-transparent',
+                )}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Active Functional Workspace */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
           <AiNarrativePanel
@@ -241,17 +331,19 @@ export function SeoWorkspaceView({
             title="SEO Enterprise AI Narrative & Finding Verification"
           />
           <div className="flex items-center justify-between border-b border-line pb-3">
-            <span className="text-xs uppercase font-bold text-ink-500 tracking-wider">Overview Presentation Mode:</span>
-            <div className="flex items-center border border-line rounded-lg p-0.5 bg-paper-subtle">
+            <span className="text-xs font-medium text-ink-500">Overview presentation mode</span>
+            <div className="inline-flex items-center border border-line rounded-md p-0.5 bg-paper-100">
               <button
+                type="button"
                 onClick={() => setOverviewMode('dashboard')}
-                className={`px-3 py-1 text-xs font-semibold rounded-md ${overviewMode === 'dashboard' ? 'bg-paper shadow-xs text-ink' : 'text-ink-500'}`}
+                className={`px-3 py-1 text-xs font-medium rounded ${overviewMode === 'dashboard' ? 'bg-paper-50 text-ink font-semibold' : 'text-ink-500 hover:text-ink'}`}
               >
                 Operations Dashboard
               </button>
               <button
+                type="button"
                 onClick={() => setOverviewMode('briefing')}
-                className={`px-3 py-1 text-xs font-semibold rounded-md ${overviewMode === 'briefing' ? 'bg-paper shadow-xs text-ink' : 'text-ink-500'}`}
+                className={`px-3 py-1 text-xs font-medium rounded ${overviewMode === 'briefing' ? 'bg-paper-50 text-ink font-semibold' : 'text-ink-500 hover:text-ink'}`}
               >
                 Executive Briefing
               </button>
@@ -319,6 +411,6 @@ export function SeoWorkspaceView({
       {activeTab === 'index' && <AuditIndex report={report} />}
       {activeTab === 'enterprise' && <EnterpriseSeoAudit analysisId={effectiveAuditId} report={report} />}
       {activeTab === 'history' && <DeltaAnalyticsDashboard />}
-    </PillarShell>
+    </div>
   );
 }

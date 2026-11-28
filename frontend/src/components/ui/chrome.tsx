@@ -227,23 +227,23 @@ export function PillarShell({
 }) {
   return (
     <div data-pillar-shell className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
-        <div className="max-w-2xl space-y-1.5">
-          <p className="label">{kicker}</p>
-          <h2 className="text-2xl font-semibold text-ink tracking-tight">{title}</h2>
-          <p className="text-sm text-ink-500 leading-relaxed">{description}</p>
+      <div className="rounded-lg border border-line bg-paper-50 p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+        <div className="max-w-3xl space-y-1.5 min-w-0">
+          <p className="text-xs font-medium text-pine">{kicker}</p>
+          <h1 className="text-2xl font-semibold text-ink tracking-tight">{title}</h1>
+          <p className="text-[13.5px] text-ink-500 leading-relaxed">{description}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-4 self-start">
-          {actions && <div className="flex items-center gap-2">{actions}</div>}
-          <div className="flex items-stretch card overflow-hidden shrink-0">
-            <div className="px-4 py-3 min-w-[112px]">
-              <p className="label">{scoreLabel}</p>
-              <p className="font-mono text-2xl font-semibold text-ink leading-none mt-1">{score}</p>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          <div className="flex items-stretch rounded-lg border border-line bg-paper-100/70 divide-x divide-line overflow-hidden shrink-0">
+            <div className="px-4 py-2.5 min-w-[116px]">
+              <p className="text-xs text-ink-500 font-medium">{scoreLabel}</p>
+              <p data-kpi className="text-[22px] font-semibold text-ink leading-none mt-1 tabular-nums">{score}</p>
             </div>
             {metaLabel && (
-              <div className="px-4 py-3 border-l border-line min-w-[128px]">
-                <p className="label">{metaLabel}</p>
-                <p className="text-sm font-medium text-ink mt-1.5">{meta}</p>
+              <div className="px-4 py-2.5 min-w-[120px]">
+                <p className="text-xs text-ink-500 font-medium">{metaLabel}</p>
+                <p className="text-sm font-semibold text-ink mt-1.5">{meta}</p>
               </div>
             )}
           </div>
