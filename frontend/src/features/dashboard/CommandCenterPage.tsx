@@ -9,28 +9,14 @@ import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { EmptyState, ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { ApiError } from '@/api/client';
 import { useActiveAudit } from '@/lib/useActiveAudit';
-import { extractHonestScoreCards, useAnalysisReport } from './api';
-
-const ACTIVE_STATUSES = new Set([
-  'queued',
-  'ingesting',
-  'deterministic_analysis',
-  'planning',
-  'specialist_execution',
-  'adversarial_verification',
-  'scoring',
-  'executive_synthesis',
-  'running',
-]);
+import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
+import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
   const navigate = useNavigate();
-  const { audit: activeAudit, analyses, analysesQuery } = useActiveAudit(null, 50);
+  const { audit: activeAudit, analyses, analysesQuery } = useActiveAudit(null, 50, { refetchInterval: 8000 });
 
-  const runningAudits = useMemo(
-    () => analyses.filter((a) => ACTIVE_STATUSES.has(String(a.status).toLowerCase())),
-    [analyses],
-  );
+  const runningAudits = useMemo(() => analyses.filter((a) => isRunningAudit(a.status)), [analyses]);
   const latestCompleted = activeAudit;
 
   const reportQuery = useAnalysisReport(latestCompleted?.analysis_id ?? null);
@@ -53,7 +39,7 @@ export function CommandCenterPage() {
   }
 
   const scores = extractHonestScoreCards(reportQuery.data);
-  const topPriorities = (reportQuery.data?.top_10_actions ?? []).slice(0, 5);
+  const topPriorities = extractPriorityActions(reportQuery.data).slice(0, 5);
 
   return (
     <div className="space-y-6">
@@ -100,7 +86,7 @@ export function CommandCenterPage() {
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-medium text-ink-primary">{run.domain}</div>
                   <div className="font-mono text-[11px] text-ink-muted">
-                    {run.status}
+                    {auditStatusLabel(run.status)}
                     {typeof run.progress === 'number' ? ` · ${Math.round(run.progress)}%` : ''}
                   </div>
                 </div>
@@ -230,7 +216,7 @@ export function CommandCenterPage() {
                       >
                         {a.domain}
                       </Link>
-                      <span className="font-mono text-[11px] text-ink-muted">{a.status}</span>
+                      <span className="font-mono text-[11px] text-ink-muted">{auditStatusLabel(a.status)}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="tabular-nums font-mono text-[12px] text-ink-secondary">
@@ -243,6 +229,7 @@ export function CommandCenterPage() {
                       >
                         <Activity className="h-3.5 w-3.5" />
                       </Link>
+                      <DeleteAuditButton analysisId={a.analysis_id} label={a.domain} />
                     </div>
                   </li>
                 ))}

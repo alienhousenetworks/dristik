@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError } from '@/api/client';
@@ -99,6 +99,10 @@ export function NewAuditWizardPage() {
       navigate(`/execution/${res.analysis_id}`);
     },
   });
+
+  useEffect(() => {
+    if (step === 5) submitMutation.reset();
+  }, [step]);
 
   const togglePillar = (key: PillarKey) => {
     setPillars((prev) =>

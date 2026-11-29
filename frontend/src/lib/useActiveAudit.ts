@@ -7,13 +7,13 @@ import { useUiStore } from '@/stores/uiStore';
  * Single source of truth for the active audit across all workspace views.
  * Priority: explicitId (route param) -> ?audit= query param -> persisted uiStore.context.auditId -> latest completed -> first audit.
  */
-export function useActiveAudit(explicitId?: string | null, limit = 50) {
+export function useActiveAudit(explicitId?: string | null, limit = 50, options?: { refetchInterval?: number | false }) {
   const [params, setParams] = useSearchParams();
   const queryAuditId = params.get('audit');
   const storedAuditId = useUiStore((s) => s.context.auditId);
   const selectAuditInStore = useUiStore((s) => s.selectAudit);
 
-  const analysesQuery = useAnalysesList(limit);
+  const analysesQuery = useAnalysesList(limit, options);
   const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
 
   const resolvedAudit: AnalysisSummary | null = useMemo(() => {

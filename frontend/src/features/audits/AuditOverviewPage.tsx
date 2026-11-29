@@ -5,6 +5,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { auditStatusLabel } from '@/features/dashboard/api';
+import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
 import { useUiStore } from '@/stores/uiStore';
 
 interface AnalysisDetail {
@@ -54,7 +56,16 @@ export function AuditOverviewPage() {
     <div className="space-y-6">
       <PageHeader
         title={run?.website_url || `Audit ${id}`}
-        description={`Canonical audit identity hub · Status: ${run?.status ?? 'unknown'}`}
+        description={`Canonical audit identity hub · Status: ${auditStatusLabel(run?.status)}`}
+        actions={
+          id ? (
+            <DeleteAuditButton
+              analysisId={id}
+              label={run?.website_url || id}
+              redirectTo="/audits"
+            />
+          ) : null
+        }
       />
 
       <div className="rounded-card border border-line-subtle bg-surface p-5">

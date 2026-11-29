@@ -9,7 +9,7 @@ import { ScoreRing } from '@/components/trust/ScoreRing';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { useActiveAudit } from '@/lib/useActiveAudit';
-import { useAnalysesList, useAnalysisReport } from './api';
+import { extractPriorityActions, useAnalysesList, useAnalysisReport } from './api';
 
 function toMeasurementStatus(raw: string | null | undefined, score: number | null | undefined): MeasurementStatus {
   if (typeof score === 'number') return 'MEASURED';
@@ -144,7 +144,7 @@ export function PrioritiesMatrixPage() {
   if (listError) return <ErrorState error={listError} />;
   if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
 
-  const actions = reportQuery.data?.top_10_actions ?? [];
+  const actions = extractPriorityActions(reportQuery.data);
 
   return (
     <div className="space-y-5">

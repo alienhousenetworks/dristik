@@ -34,6 +34,8 @@ async def lifespan(_app: FastAPI):
         import app.workers.report_tasks  # noqa: F401
         from app.workers.queue import task_queue
         await task_queue.start()
+        from app.workers.audit_status import reconcile_finished_audits
+        reconcile_finished_audits(force=True)
     except Exception as exc:
         logging.getLogger(__name__).warning("DurableJobQueue startup skipped: %s", exc)
     try:

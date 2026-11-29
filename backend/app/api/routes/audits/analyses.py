@@ -5,12 +5,14 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 import asyncio
 import json
 import math
+import shutil
+from pathlib import Path
 from urllib.parse import urlparse, quote
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, status
 from fastapi.responses import JSONResponse
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.domain.models import (
     AnalysisRequest,
     AnalysisRun,
@@ -191,6 +193,8 @@ async def list_analyses(
     """
     if not Authorizer.can_perform(user, "mission:read"):
         raise HTTPException(status_code=403, detail="You do not have permission to view audits.")
+    from app.workers.audit_status import ACTIVE_AUDIT_STATUSES, reconcile_finished_audits
+    reconcile_finished_audits()
     org_id = user.org_id
     repo = orchestrator.repository
     runs = repo.list_runs(org_id=org_id, limit=limit)
@@ -225,42 +229,63 @@ async def list_analyses(
                 "page_count": getattr(r, "max_pages", 1),
             })
 
-    # DB stored runs
+    # DB stored runs. A terminal database row wins over a stale in-memory active status.
+    by_id = {item["analysis_id"]: item for item in summaries}
     for r in runs:
         aid = r["analysis_id"]
-        if aid not in seen_ids:
-            seen_ids.add(aid)
-            raw_rep = r.get("raw_report_json")
-            run_status = str(r["status"])
-            cro_score = _listed_cro_score(raw_rep)
-            summaries.append({
-                "analysis_id": aid,
-                "website_url": r["website_url"],
-                "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
-                "status": run_status,
-                "progress": r["progress"],
-                "score_overall": _listed_score(raw_rep, r.get("score_overall")),
-                "score_seo": _listed_pillar_score(raw_rep, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
-                "score_geo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
-                "score_aeo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
-                "score_band": r.get("score_band"),
-                "score_cro": cro_score,
-                "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
-                "cro_score_reason": _listed_cro_reason(raw_rep, run_status),
-                "cro_metrics": _listed_cro_metrics(raw_rep),
-                "started_at": r.get("started_at") or r.get("created_at"),
-                "completed_at": r.get("completed_at"),
-                "page_count": r.get("max_pages", 1),
-            })
+        raw_rep = r.get("raw_report_json")
+        run_status = str(r["status"])
+        cro_score = _listed_cro_score(raw_rep)
+        stored = {
+            "analysis_id": aid,
+            "website_url": r["website_url"],
+            "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
+            "status": run_status,
+            "progress": r["progress"],
+            "score_overall": _listed_score(raw_rep, r.get("score_overall")),
+            "score_seo": _listed_pillar_score(raw_rep, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
+            "score_geo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
+            "score_aeo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
+            "score_band": r.get("score_band"),
+            "score_cro": cro_score,
+            "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
+            "cro_score_reason": _listed_cro_reason(raw_rep, run_status),
+            "cro_metrics": _listed_cro_metrics(raw_rep),
+            "started_at": r.get("started_at") or r.get("created_at"),
+            "completed_at": r.get("completed_at"),
+            "page_count": r.get("max_pages", 1),
+        }
+        previous = by_id.get(aid)
+        previous_status = str(previous.get("status") or "").lower() if previous else ""
+        stored_status = run_status.lower()
+        if previous is None or (
+            previous_status in ACTIVE_AUDIT_STATUSES and stored_status not in ACTIVE_AUDIT_STATUSES
+        ):
+            by_id[aid] = stored
+        seen_ids.add(aid)
+
+    ordered = []
+    emitted = set()
+    for item in summaries:
+        current = by_id.get(item["analysis_id"])
+        if current and item["analysis_id"] not in emitted:
+            ordered.append(current)
+            emitted.add(item["analysis_id"])
+    for r in runs:
+        aid = r["analysis_id"]
+        if aid not in emitted and aid in by_id:
+            ordered.append(by_id[aid])
+            emitted.add(aid)
 
     if status:
         want = {s.strip().lower() for s in status.split(",") if s.strip()}
-        summaries = [s for s in summaries if str(s.get("status", "")).lower() in want]
+        ordered = [s for s in ordered if str(s.get("status", "")).lower() in want]
     if domain:
         needle = domain.strip().lower()
-        summaries = [s for s in summaries if needle in str(s.get("domain", "")).lower()]
+        ordered = [s for s in ordered if needle in str(s.get("domain", "")).lower()]
 
-    return summaries
+    return ordered
+
 
 @router.delete("/{analysis_id}")
 async def delete_analysis(
@@ -272,10 +297,27 @@ async def delete_analysis(
         raise HTTPException(status_code=403, detail="You do not have permission to delete audits.")
     run = require_analysis(analysis_id, user, permission="mission:read")
     removed = orchestrator.repository.delete_run(run.analysis_id, org_id=run.org_id)
+    try:
+        orchestrator.repository.delete_jobs_for_analysis(run.analysis_id, run.org_id)
+    except Exception:
+        pass
+    _remove_audit_files(run.analysis_id)
     orchestrator.runs.pop(run.analysis_id, None)
     if not removed and run.analysis_id not in orchestrator.runs:
         return {"deleted": run.analysis_id}
     return {"deleted": run.analysis_id}
+
+
+def _remove_audit_files(analysis_id: str) -> None:
+    """Delete the on-disk run directory for one audit id. Ignore anything outside data/runs."""
+    if not analysis_id or "/" in analysis_id or "\\" in analysis_id or analysis_id in {".", ".."}:
+        return
+    root = Path(data_path("runs")).resolve()
+    target = (root / analysis_id).resolve()
+    if root != target and root not in target.parents:
+        return
+    if target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
 
 @router.post("", response_model=AnalysisRun)
 async def start_analysis(
@@ -319,15 +361,9 @@ async def start_analysis(
 
     from app.domain.commercial.tiers import normalize_tier_id as _norm_tier_pre
     _pre_tier = _norm_tier_pre(request.audit_tier, default="basic")
-    if _pre_tier != "basic" and not settings.has_active_llm_key and not model_provider_id:
-        active_prov = settings.get_active_provider()
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"No LLM API key configured for active provider '{active_prov}'. "
-                f"Please set GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, TOGETHER_API_KEY, or NVIDIA_API_KEY in backend/.env."
-            )
-        )
+    llm_error = settings.llm_configuration_error()
+    if _pre_tier != "basic" and llm_error and not model_provider_id:
+        raise HTTPException(status_code=400, detail=llm_error)
 
     from app.domain.commercial.tiers import (
         estimate_audit_quote,
@@ -503,6 +539,8 @@ def _ensure_canonical_scorecard(report: Any) -> None:
 
 @router.get("/{analysis_id}", response_model=AnalysisRun)
 async def get_analysis_status(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    from app.workers.audit_status import reconcile_finished_audits
+    reconcile_finished_audits()
     run = _get_org_run(analysis_id, user)
     if run.report is not None:
         _ensure_canonical_scorecard(run.report)
