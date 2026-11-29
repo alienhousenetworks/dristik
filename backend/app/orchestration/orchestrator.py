@@ -394,7 +394,80 @@ class AnalysisOrchestrator:
             "data": payload_data,
             "telemetry": telemetry_snapshot,
         }
+        # Persist durable sequenced execution event (skip heartbeats)
+        if stage != "heartbeat":
+            try:
+                from app.orchestration.execution_events import execution_event_store
+                evt_type = str(payload_data.get("event_type") or "")
+                if not evt_type:
+                    if stage == AnalysisStage.COMPLETED.value:
+                        evt_type = "audit_completed"
+                    elif stage == AnalysisStage.FAILED.value:
+                        evt_type = "audit_failed"
+                    else:
+                        evt_type = "agent_progress"
+                persisted = execution_event_store.record(
+                    analysis_id=analysis_id,
+                    event_type=evt_type,
+                    message=message,
+                    stage=stage,
+                    pillar=payload_data.get("pillar"),
+                    agent_id=payload_data.get("agent_id"),
+                    agent_name=payload_data.get("agent_name"),
+                    task_id=payload_data.get("task_id"),
+                    page_url=payload_data.get("page_url") or payload_data.get("active_page_url"),
+                    page_hash=payload_data.get("page_hash"),
+                    section_id=payload_data.get("section_id"),
+                    finding_id=payload_data.get("finding_id"),
+                    progress=float(progress) if progress is not None else None,
+                    payload=payload_data,
+                )
+                event_payload["event_id"] = persisted.event_id
+                event_payload["sequence"] = persisted.sequence
+                event_payload["event_type"] = persisted.event_type
+            except Exception:
+                logger.debug("Durable event recording skipped for %s", analysis_id, exc_info=True)
         self._publish_event(analysis_id, event_payload)
+
+    async def _emit_live_activity(
+        self,
+        analysis_id: str,
+        *,
+        event_type: str,
+        message: str,
+        stage: Optional[str] = None,
+        progress: Optional[int] = None,
+        pillar: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        task_id: Optional[str] = None,
+        page_url: Optional[str] = None,
+        page_hash: Optional[str] = None,
+        section_id: Optional[str] = None,
+        finding_id: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Emit a standardized, durable live-activity event over SSE + RedisEventBridge."""
+        run = self.runs.get(analysis_id)
+        eff_stage = stage or (
+            run.status.value if (run and hasattr(run.status, "value")) else (str(run.status) if run else "specialist_execution")
+        )
+        eff_progress = int(progress if progress is not None else (run.progress_percentage if run else 0))
+        data: Dict[str, Any] = dict(payload or {})
+        data.update(
+            {
+                "event_type": event_type,
+                "pillar": pillar,
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "task_id": task_id,
+                "page_url": page_url,
+                "page_hash": page_hash,
+                "section_id": section_id,
+                "finding_id": finding_id,
+            }
+        )
+        await self._emit_event(analysis_id, eff_stage, eff_progress, message, data=data)
 
     async def _record_progressive_subphase(
         self,
@@ -461,8 +534,8 @@ class AnalysisOrchestrator:
             )
         return entry
 
-    async def stream_events(self, analysis_id: str) -> AsyncGenerator[Dict[str, Any], None]:
-        """Broadcast live progress. Each connection gets the latest snapshot, then new events.
+    async def stream_events(self, analysis_id: str, since_sequence: int = 0) -> AsyncGenerator[Dict[str, Any], None]:
+        """Broadcast live progress. Supports durable event replay via `since_sequence` / `Last-Event-ID`.
 
         A missing in-memory queue used to end the response immediately. The browser
         then reconnected in a loop and the run looked frozen.
@@ -470,17 +543,51 @@ class AnalysisOrchestrator:
         queue: asyncio.Queue = asyncio.Queue(maxsize=100)
         self.event_subscribers.setdefault(analysis_id, []).append(queue)
         from app.orchestration.event_bridge import event_bridge
+        from app.orchestration.execution_events import execution_event_store
         event_bridge.ensure_listener(self)
         terminal = {
             AnalysisStage.COMPLETED.value,
             AnalysisStage.FAILED.value,
             AnalysisStage.STOPPED.value,
         }
+        last_sent_seq = max(0, int(since_sequence or 0))
         try:
             yield self._status_snapshot(analysis_id)
+            # Replay missed durable events on reconnect (Last-Event-ID / since_sequence > 0)
+            if last_sent_seq > 0:
+                replayed, _, _ = execution_event_store.list_events(
+                    analysis_id,
+                    since_sequence=last_sent_seq,
+                    limit=200,
+                )
+                for evt in replayed:
+                    if evt.sequence > last_sent_seq:
+                        last_sent_seq = evt.sequence
+                    yield {
+                        "event_id": evt.event_id,
+                        "sequence": evt.sequence,
+                        "event_type": evt.event_type,
+                        "stage": evt.stage or "specialist_execution",
+                        "progress": int(evt.progress or 0),
+                        "message": evt.message,
+                        "timestamp": evt.timestamp,
+                        "data": {
+                            **(evt.payload or {}),
+                            "event_type": evt.event_type,
+                            "pillar": evt.pillar,
+                            "agent_id": evt.agent_id,
+                            "agent_name": evt.agent_name,
+                            "page_url": evt.page_url,
+                            "page_hash": evt.page_hash,
+                            "section_id": evt.section_id,
+                            "finding_id": evt.finding_id,
+                            "replayed": True,
+                        },
+                    }
+            heartbeat_s = int(getattr(settings, "LIVE_STREAM_HEARTBEAT_SECONDS", 12) or 12)
             while True:
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=12)
+                    event = await asyncio.wait_for(queue.get(), timeout=heartbeat_s)
                 except asyncio.TimeoutError:
                     snap = self._status_snapshot(analysis_id)
                     yield {
@@ -491,6 +598,11 @@ class AnalysisOrchestrator:
                         "data": snap.get("data") or {},
                     }
                     continue
+                ev_seq = event.get("sequence")
+                if isinstance(ev_seq, int) and ev_seq <= last_sent_seq:
+                    continue
+                if isinstance(ev_seq, int):
+                    last_sent_seq = ev_seq
                 yield event
                 if event.get("stage") in terminal:
                     break
@@ -1343,6 +1455,38 @@ class AnalysisOrchestrator:
                     controller.log_activity("node_crawl", "info", "crawl.progress", msg)
                     asyncio.create_task(self._emit_event(analysis_id, "ingesting", progress_pct, msg))
 
+                async def on_page_visual_captured(visual_manifest: Dict[str, Any]):
+                    v_url = visual_manifest.get("url") or website_url
+                    v_hash = visual_manifest.get("page_hash")
+                    sec_list = visual_manifest.get("sections") or []
+                    await self._emit_live_activity(
+                        analysis_id,
+                        event_type="page_visual_captured",
+                        message=f"Captured visual layout and {len(sec_list)} sections for {v_url}",
+                        stage="ingesting",
+                        pillar="crawl",
+                        agent_name="Visual Crawler",
+                        page_url=v_url,
+                        page_hash=v_hash,
+                        payload={
+                            "capture_id": visual_manifest.get("capture_id"),
+                            "capture_status": visual_manifest.get("capture_status"),
+                            "viewport_url": visual_manifest.get("viewport_url"),
+                            "full_page_url": visual_manifest.get("full_page_url"),
+                            "section_count": len(sec_list),
+                            "sections": [
+                                {
+                                    "section_id": s.get("section_id"),
+                                    "role": s.get("role"),
+                                    "heading": s.get("heading"),
+                                    "bbox": s.get("bbox"),
+                                    "screenshot_url": s.get("screenshot_url"),
+                                }
+                                for s in sec_list[:16]
+                            ],
+                        },
+                    )
+
                 manifest = await self.crawler.crawl_site_and_analyze(
                     target_url=website_url,
                     evidence_store=blackboard.evidence_store,
@@ -1354,6 +1498,7 @@ class AnalysisOrchestrator:
                     max_pagination_depth=max_pagination_depth,
                     excluded_path_regexes=excluded_paths,
                     run_id=analysis_id,
+                    visual_callback=on_page_visual_captured,
                 )
                 blackboard.pages = manifest.pages
                 blackboard.crawl_manifest = manifest
@@ -3541,6 +3686,20 @@ class AnalysisOrchestrator:
                     "section": "Evidence gaps & uncorroborated claims",
                     "reason": f"{len(blackboard.blackboard_state['evidence_gaps'])} marketing or audit claim(s) lacked corroborating evidence and are flagged as unverified.",
                 })
+
+            # Attach deterministic visual anchors across SEO, GEO, AEO, CRO findings & Copywriting sections
+            try:
+                from app.reports.visual_anchor import attach_visual_anchors
+                anchor_stats = attach_visual_anchors(report, blackboard.pages, analysis_id)
+                logger.info(
+                    "[%s] Visual anchors attached: anchored=%d unresolved=%d copy_sections=%d",
+                    analysis_id,
+                    anchor_stats.get("anchored", 0),
+                    anchor_stats.get("unresolved", 0),
+                    anchor_stats.get("copy_sections_anchored", 0),
+                )
+            except Exception as _va_err:
+                logger.warning("Visual anchor attachment skipped for %s: %s", analysis_id, _va_err)
 
             # Seal canonical enterprise scorecard before persistence so API, UI, PDFs, and PPTX share one source of truth.
             try:

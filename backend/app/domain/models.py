@@ -80,6 +80,45 @@ def validate_tenant_workspace_id(v: Optional[str], required: bool = False) -> Op
     return cleaned
 
 
+class VisualBoundingBox(BaseModel):
+    """Explicit coordinate-space bounding box for screenshot-to-DOM alignment."""
+    x: float = 0.0
+    y: float = 0.0
+    width: float = 0.0
+    height: float = 0.0
+    coordinate_space: str = "document_css_px"
+    viewport_width: int = 1440
+    viewport_height: int = 900
+    document_width: int = 1440
+    document_height: int = 900
+    screenshot_width: Optional[int] = None
+    screenshot_height: Optional[int] = None
+    above_the_fold: bool = False
+
+
+class VisualElement(BaseModel):
+    """Key interactive or semantic DOM element captured with its bounding box."""
+    element_id: str
+    section_id: Optional[str] = None
+    tag_name: str
+    selector: Optional[str] = None
+    text_excerpt: Optional[str] = None
+    bbox: VisualBoundingBox
+    attributes: Dict[str, Any] = Field(default_factory=dict)
+
+
+class VerificationRecord(BaseModel):
+    """Immutable fix-verification record — 'fixed' is never 'verified' without reinspection."""
+    verification_id: str
+    finding_id: str
+    previous_status: str = "open"
+    verification_status: str = "not_attempted"  # not_attempted | pending_verification | verified_fixed | partially_fixed | not_fixed | regression_detected | unable_to_verify
+    verified_at: Optional[str] = None
+    verification_evidence_ids: List[str] = Field(default_factory=list)
+    verification_method: str = "recrawl_dom_check"
+    notes: Optional[str] = None
+
+
 class FindingEvidence(BaseModel):
     evidence_id: Optional[str] = None
     url: Optional[str] = None
@@ -103,6 +142,20 @@ class FindingEvidence(BaseModel):
     evidence_ref: Optional[EvidenceRef] = None
     is_decorative: Optional[bool] = None
     image_role: Optional[str] = None
+    # Visual Website Intelligence anchor metadata (backward-compatible optional fields)
+    section_id: Optional[str] = None
+    section_role: Optional[str] = None
+    capture_id: Optional[str] = None
+    page_hash: Optional[str] = None
+    dom_snapshot_id: Optional[str] = None
+    element_id: Optional[str] = None
+    visual_snapshot_url: Optional[str] = None
+    visual_snapshot_path: Optional[str] = None
+    full_page_screenshot_url: Optional[str] = None
+    bbox: Optional[VisualBoundingBox] = None
+    visual_anchor_confidence: Optional[str] = None  # exact | high | medium | low | unresolved
+    visual_anchor_method: Optional[str] = None
+    evidence_status: Optional[str] = None
 
 
     @field_validator("excerpt", "value", "snippet", mode="before")
@@ -2014,7 +2067,7 @@ class FieldPerformanceMetrics(BaseModel):
 class PageSection(BaseModel):
     """Structured visible section extracted from a crawled page DOM."""
     section_id: str
-    section_role: str = "body"  # hero | features | pricing | faq | testimonials | case_study | form | about | trust | footer | body
+    section_role: str = "body"  # header | nav | hero | features | benefits | services | product | pricing | faq | testimonials | case_study | form | cta | about | trust | blog | article | footer | body
     dom_tag: str = "section"
     heading_level: Optional[str] = None  # h1 | h2 | h3 | None
     heading_text: str = ""
@@ -2027,6 +2080,16 @@ class PageSection(BaseModel):
     word_count: int = 0
     selector: Optional[str] = None
     content_sha256: Optional[str] = None
+    # Visual Website Intelligence metadata
+    reading_order: int = 0
+    bbox: Optional[VisualBoundingBox] = None
+    screenshot_url: Optional[str] = None
+    screenshot_path: Optional[str] = None
+    dom_snapshot_id: Optional[str] = None
+    capture_id: Optional[str] = None
+    match_method: Optional[str] = None  # exact_selector | element_id | heading_text | role_structure | tag_order
+    match_confidence: Optional[str] = None  # exact | high | medium | low | unresolved
+    visual_elements: List[VisualElement] = Field(default_factory=list)
 
 
 class PageEvidence(BaseModel):
@@ -2106,6 +2169,19 @@ class PageEvidence(BaseModel):
     render_error: Optional[str] = None
     extraction_status: str = "ok"  # ok | partial | failed
     telemetry: Optional[Any] = None  # Canonical immutable PageTelemetry when available
+    # Visual Website Intelligence capture metadata
+    page_hash: Optional[str] = None
+    capture_id: Optional[str] = None
+    full_screenshot_url: Optional[str] = None
+    viewport_screenshot_url: Optional[str] = None
+    full_screenshot_path: Optional[str] = None
+    viewport_screenshot_path: Optional[str] = None
+    dom_snapshot_id: Optional[str] = None
+    visual_width: Optional[int] = None
+    visual_height: Optional[int] = None
+    capture_timestamp: Optional[str] = None
+    capture_status: Optional[str] = None  # completed | partial | failed | skipped | unavailable
+    capture_error: Optional[str] = None
 
 class CopyIssue(BaseModel):
     area: str
@@ -2122,6 +2198,17 @@ class CopySection(BaseModel):
     purpose: str = ""
     seo_geo_notes: Optional[str] = None
     keywords: List[str] = Field(default_factory=list)
+    # Visual Website Intelligence anchor metadata
+    page_url: Optional[str] = None
+    section_role: Optional[str] = None
+    capture_id: Optional[str] = None
+    visual_snapshot_url: Optional[str] = None
+    visual_snapshot_path: Optional[str] = None
+    full_page_screenshot_url: Optional[str] = None
+    bbox: Optional[VisualBoundingBox] = None
+    dom_selector: Optional[str] = None
+    related_finding_id: Optional[str] = None
+    visual_anchor_confidence: Optional[str] = None
 
 class CopyFaqItem(BaseModel):
     question: str

@@ -135,17 +135,22 @@ class BrowserRenderService:
         url: str,
         timeout_ms: Optional[int] = None,
         allow_assets: bool = False,
+        capture_visual: bool = False,
     ) -> Tuple[Optional[str], int, float, Dict[str, str], Optional[str], Optional[str], Optional[Dict[str, Any]]]:
         """
         Renders a page using headless Chromium, waiting for DOM hydration.
         Returns: (html_content, status_code, ttfb_ms, headers, error_msg, inner_text, perf_data)
         inner_text is document.body.innerText — what a person can actually read.
-        perf_data contains W3C Navigation Timing Level 2 and resource footprint.
+        perf_data contains W3C Navigation Timing Level 2, resource footprint, and
+        (when capture_visual=True) an internal `_visual_bundle` with screenshot bytes and DOM boxes.
         """
         if not cls.is_available():
             return None, 0, 0.0, {}, "playwright_not_installed", None, None
 
         timeout = timeout_ms or settings.PLAYWRIGHT_TIMEOUT_MS
+        effective_allow_assets = bool(allow_assets or capture_visual)
+        vp_width = int(getattr(settings, "VISUAL_CAPTURE_VIEWPORT_WIDTH", 1440) or 1440)
+        vp_height = int(getattr(settings, "VISUAL_CAPTURE_VIEWPORT_HEIGHT", 900) or 900)
 
         browser = await cls.get_browser()
         if not browser:
@@ -159,7 +164,7 @@ class BrowserRenderService:
             try:
                 context = await browser.new_context(
                     user_agent=settings.USER_AGENT,
-                    viewport={"width": 1440, "height": 900},
+                    viewport={"width": vp_width, "height": vp_height},
                     ignore_https_errors=True
                 )
                 page = await context.new_page()
@@ -170,7 +175,11 @@ class BrowserRenderService:
                     req = route.request
                     rtype = req.resource_type
                     # Abort heavy media unless performance/visual asset loading is explicitly requested.
-                    if not allow_assets and rtype in ["image", "media", "font"]:
+                    if not effective_allow_assets and rtype in ["image", "media", "font"]:
+                        await route.abort()
+                        return
+                    if effective_allow_assets and rtype == "media":
+                        # Still abort heavy video/audio streams during visual capture
                         await route.abort()
                         return
                     if any(t in req.url.lower() for t in ["google-analytics", "googletagmanager", "hotjar", "facebook.net", "clarity.ms"]):
@@ -375,18 +384,30 @@ class BrowserRenderService:
                 wall_clock_render_ms = round((time.time() - render_start_time) * 1000, 1)
                 if isinstance(perf_data, dict):
                     perf_data["wall_clock_render_ms"] = wall_clock_render_ms
-                    # Images, media, and fonts were aborted in filter_route for crawl speed;
-                    # do not report artificial LCP/CLS values distorted by blocked visual assets.
-                    perf_data["assets_blocked"] = True
-                    perf_data["lcp_ms"] = None
-                    perf_data["cls_score"] = None
+                    perf_data["assets_blocked"] = not effective_allow_assets
+                    if not effective_allow_assets:
+                        # Images, media, and fonts were aborted in filter_route for crawl speed;
+                        # do not report artificial LCP/CLS values distorted by blocked visual assets.
+                        perf_data["lcp_ms"] = None
+                        perf_data["cls_score"] = None
                     if perf_data.get("ttfb_ms") and perf_data["ttfb_ms"] > 0:
                         ttfb_ms = float(perf_data["ttfb_ms"])
                     else:
                         ttfb_ms = 0.0
                 else:
-                    perf_data = {"wall_clock_render_ms": wall_clock_render_ms, "ttfb_ms": 0.0, "assets_blocked": True}
+                    perf_data = {
+                        "wall_clock_render_ms": wall_clock_render_ms,
+                        "ttfb_ms": 0.0,
+                        "assets_blocked": not effective_allow_assets,
+                    }
                     ttfb_ms = 0.0
+
+                if capture_visual:
+                    perf_data["_visual_bundle"] = await cls._capture_visual_bundle(
+                        page,
+                        viewport_width=vp_width,
+                        viewport_height=vp_height,
+                    )
 
                 resp_headers = {**raw_resp_headers, "x-crawler": "playwright-local-js"}
 
@@ -415,6 +436,194 @@ class BrowserRenderService:
                         await cls.recycle_browser_if_needed()
                     except Exception:
                         pass
+
+    @classmethod
+    async def _capture_visual_bundle(
+        cls,
+        page: Any,
+        *,
+        viewport_width: int = 1440,
+        viewport_height: int = 900,
+    ) -> Dict[str, Any]:
+        """Bounded Playwright visual capture: font/image settle, DOM geometry, viewport + full-page PNG."""
+        max_height = int(getattr(settings, "VISUAL_CAPTURE_MAX_HEIGHT", 10000) or 10000)
+        try:
+            # Bounded font and above-the-fold image readiness (never blocks indefinitely)
+            try:
+                await page.evaluate(
+                    """async () => {
+                        const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+                        const fontWait = (document.fonts && document.fonts.ready)
+                            ? Promise.race([document.fonts.ready.catch(() => {}), sleep(1500)])
+                            : Promise.resolve();
+                        const imgs = Array.from(document.images || []).slice(0, 24).filter(img => {
+                            const rect = img.getBoundingClientRect();
+                            return rect.width > 0 && rect.height > 0 && rect.top < window.innerHeight * 1.5;
+                        });
+                        const imgWait = Promise.race([
+                            Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => {
+                                img.addEventListener('load', res, { once: true });
+                                img.addEventListener('error', res, { once: true });
+                            }))),
+                            sleep(2000),
+                        ]);
+                        await Promise.all([fontWait, imgWait]);
+                    }"""
+                )
+            except Exception:
+                pass
+
+            geom = await page.evaluate(
+                """(vpH) => {
+                    const docEl = document.documentElement;
+                    const body = document.body;
+                    const docW = Math.max(docEl ? docEl.scrollWidth : 0, body ? body.scrollWidth : 0, window.innerWidth || 1440);
+                    const docH = Math.max(docEl ? docEl.scrollHeight : 0, body ? body.scrollHeight : 0, window.innerHeight || 900);
+                    const sx = window.scrollX || 0;
+                    const sy = window.scrollY || 0;
+
+                    const makeSelector = (el) => {
+                        const tag = (el.tagName || 'div').toLowerCase();
+                        if (el.id) return `${tag}#${el.id}`;
+                        const cls = (typeof el.className === 'string' ? el.className : '')
+                            .trim().split(/\\s+/).filter(Boolean).slice(0, 2);
+                        return cls.length ? `${tag}.${cls.join('.')}` : tag;
+                    };
+
+                    const isVisible = (el) => {
+                        const st = window.getComputedStyle(el);
+                        if (!st || st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') === 0) return false;
+                        const r = el.getBoundingClientRect();
+                        return r.width >= 20 && r.height >= 20;
+                    };
+
+                    const candidates = Array.from(document.querySelectorAll(
+                        'header, nav, main > section, main > article, main > div, section, article, aside, footer, [data-section], [role="banner"], [role="main"], [role="contentinfo"]'
+                    ));
+                    const seen = new Set();
+                    const dom_boxes = [];
+                    for (let i = 0; i < candidates.length && dom_boxes.length < 60; i++) {
+                        const el = candidates[i];
+                        if (seen.has(el) || !isVisible(el)) continue;
+                        const r = el.getBoundingClientRect();
+                        if (r.height < 40 || r.width < 120) continue;
+                        seen.add(el);
+                        const hEl = el.querySelector('h1, h2, h3');
+                        const heading = hEl ? (hEl.innerText || hEl.textContent || '').trim().slice(0, 180) : '';
+                        const x = Math.max(0, Math.round((r.left + sx) * 10) / 10);
+                        const y = Math.max(0, Math.round((r.top + sy) * 10) / 10);
+                        dom_boxes.push({
+                            order: dom_boxes.length,
+                            tag: (el.tagName || 'div').toLowerCase(),
+                            id: el.id || null,
+                            data_section: el.getAttribute('data-section') || null,
+                            aria_role: el.getAttribute('role') || null,
+                            selector: makeSelector(el),
+                            heading: heading,
+                            text_excerpt: (el.innerText || '').trim().slice(0, 220),
+                            bbox: {
+                                x: x,
+                                y: y,
+                                width: Math.round(r.width * 10) / 10,
+                                height: Math.round(r.height * 10) / 10,
+                                above_the_fold: y < vpH,
+                            }
+                        });
+                    }
+
+                    const elNodes = Array.from(document.querySelectorAll('h1, h2, button, a[href], form'));
+                    const visual_elements = [];
+                    for (let i = 0; i < elNodes.length && visual_elements.length < 80; i++) {
+                        const el = elNodes[i];
+                        if (!isVisible(el)) continue;
+                        const tag = (el.tagName || '').toLowerCase();
+                        if (tag === 'a') {
+                            const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+                            const txt = (el.innerText || '').trim();
+                            if (!txt || txt.length > 60) continue;
+                            if (!/(btn|button|cta|primary|signup|demo|trial|start|buy|contact|pricing)/.test(cls + ' ' + txt.toLowerCase())) continue;
+                        }
+                        const r = el.getBoundingClientRect();
+                        const x = Math.max(0, Math.round((r.left + sx) * 10) / 10);
+                        const y = Math.max(0, Math.round((r.top + sy) * 10) / 10);
+                        visual_elements.push({
+                            element_id: `el_${visual_elements.length + 1}`,
+                            tag_name: tag,
+                            selector: makeSelector(el),
+                            text_excerpt: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 120),
+                            attributes: {
+                                href: tag === 'a' ? (el.getAttribute('href') || '') : undefined,
+                                type: el.getAttribute('type') || undefined,
+                                action: tag === 'form' ? (el.getAttribute('action') || '') : undefined,
+                            },
+                            bbox: {
+                                x: x,
+                                y: y,
+                                width: Math.round(r.width * 10) / 10,
+                                height: Math.round(r.height * 10) / 10,
+                                viewport_width: window.innerWidth || 1440,
+                                viewport_height: vpH,
+                                document_width: docW,
+                                document_height: docH,
+                                above_the_fold: y < vpH,
+                            }
+                        });
+                    }
+
+                    return {
+                        document_width: Math.round(docW),
+                        document_height: Math.round(docH),
+                        device_pixel_ratio: window.devicePixelRatio || 1,
+                        dom_boxes: dom_boxes,
+                        visual_elements: visual_elements,
+                    };
+                }""",
+                viewport_height,
+            )
+
+            doc_w = int((geom or {}).get("document_width") or viewport_width)
+            doc_h = int((geom or {}).get("document_height") or viewport_height)
+            clamped_h = min(max(doc_h, viewport_height), max_height)
+
+            viewport_png = await page.screenshot(
+                type="png",
+                full_page=False,
+                animations="disabled",
+                timeout=10000,
+            )
+            full_png = await page.screenshot(
+                type="png",
+                full_page=True,
+                clip={"x": 0, "y": 0, "width": min(doc_w, viewport_width), "height": clamped_h},
+                animations="disabled",
+                timeout=15000,
+            )
+            return {
+                "capture_status": "completed",
+                "capture_error": None,
+                "viewport_width": viewport_width,
+                "viewport_height": viewport_height,
+                "document_width": doc_w,
+                "document_height": clamped_h,
+                "viewport_png": viewport_png,
+                "full_png": full_png,
+                "dom_boxes": (geom or {}).get("dom_boxes") or [],
+                "visual_elements": (geom or {}).get("visual_elements") or [],
+            }
+        except Exception as exc:
+            logger.warning("[BrowserRenderService] Visual capture failed (continuing DOM crawl): %s", exc)
+            return {
+                "capture_status": "failed",
+                "capture_error": str(exc),
+                "viewport_width": viewport_width,
+                "viewport_height": viewport_height,
+                "document_width": viewport_width,
+                "document_height": viewport_height,
+                "viewport_png": None,
+                "full_png": None,
+                "dom_boxes": [],
+                "visual_elements": [],
+            }
 
     @classmethod
     def _kill_process_tree(cls, pid: int) -> None:

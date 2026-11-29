@@ -284,6 +284,25 @@ class Settings(BaseSettings):
     PLAYWRIGHT_ENABLED: bool = True
     PLAYWRIGHT_TIMEOUT_MS: int = 15000
     PLAYWRIGHT_HEADLESS: bool = True
+    # Visual Website Intelligence & Capture Budgets
+    VISUAL_CAPTURE_ENABLED: bool = True
+    VISUAL_CAPTURE_MAX_PAGES: int = Field(default=10, ge=0, le=100)
+    VISUAL_CAPTURE_MAX_HEIGHT: int = Field(default=10000, ge=900, le=30000)
+    VISUAL_CAPTURE_VIEWPORT_WIDTH: int = Field(default=1440, ge=320, le=2560)
+    VISUAL_CAPTURE_VIEWPORT_HEIGHT: int = Field(default=900, ge=480, le=1600)
+    VISUAL_CAPTURE_SECTION_PREVIEWS: bool = True
+    VISUAL_CAPTURE_SECTION_MAX_WIDTH: int = Field(default=960, ge=320, le=1920)
+    VISUAL_CAPTURE_SECTION_PADDING_PX: int = Field(default=16, ge=0, le=64)
+    VISUAL_CAPTURE_IMAGE_QUALITY: int = Field(default=80, ge=40, le=95)
+    VISUAL_MAX_IMAGE_BYTES: int = Field(default=8 * 1024 * 1024, ge=65536, le=32 * 1024 * 1024)
+    # Durable Execution Event History & Live Stream
+    EXECUTION_EVENT_PERSISTENCE: bool = True
+    EXECUTION_EVENT_REPLAY_LIMIT: int = Field(default=1000, ge=50, le=10000)
+    LIVE_STREAM_HEARTBEAT_SECONDS: int = Field(default=12, ge=5, le=60)
+    # HTML / PDF Report Visual Embedding
+    REPORT_VISUALS_ENABLED: bool = True
+    REPORT_MAX_VISUALS: int = Field(default=30, ge=0, le=150)
+    REPORT_VISUAL_MAX_HEIGHT: int = Field(default=155, ge=80, le=400)
     USER_AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
     def get_max_crawl_pages(self, override: Optional[Any] = None) -> int:

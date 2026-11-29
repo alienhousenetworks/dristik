@@ -12,6 +12,7 @@ from app.api.routes.audits.deep_crawls import router as deep_crawls_router
 from app.api.routes.audits.public_grader import router as public_grader_router
 from app.api.routes.audits.recurring import router as recurring_audits_router
 from app.api.routes.audits.stream import router as stream_router
+from app.api.routes.audits.visuals import router as visuals_router
 from app.api.routes.identity.auth import router as auth_router
 from app.api.routes.identity.orgs import router as orgs_router
 from app.api.routes.platform.commercial import router as commercial_router
@@ -63,6 +64,7 @@ _PREFIXED_ROUTERS = (
     public_grader_router,
     recurring_audits_router,
     stream_router,
+    visuals_router,
     commercial_router,
     payments_router,
     auth_router,

@@ -782,6 +782,11 @@ def _format_finding_cards(findings: List[Any], limit: Optional[int] = None, deta
     cards = []
     target_findings = findings if limit is None else findings[:limit]
     rendered_set = render_ctx.setdefault("_rendered_finding_cards", set()) if render_ctx is not None else _DETAILED_CARDS_RENDERED
+    visual_budget: Dict[str, Any] = {
+        "used": 0,
+        "limit": int(getattr(__import__("app.core.config", fromlist=["settings"]).settings, "REPORT_MAX_VISUALS", 30) or 30),
+        "seen_paths": set(),
+    }
     for idx, finding in enumerate(target_findings):
         if detailed:
             from app.reports.five_point_card_renderer import (
@@ -798,7 +803,7 @@ def _format_finding_cards(findings: List[Any], limit: Optional[int] = None, deta
                 continue
             if fid:
                 rendered_set.add(fid)
-            cards.append(render_five_point_finding_card(finding))
+            cards.append(render_five_point_finding_card(finding, visual_budget=visual_budget))
             continue
         title = _esc(_finding_value(finding, "title", _finding_value(finding, "name", "Finding title unavailable")))
         severity = _esc(str(_finding_value(finding, "severity", "Unclassified")).replace("_", " ").title())

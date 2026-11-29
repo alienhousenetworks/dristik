@@ -447,3 +447,220 @@ def extract_footer_info(soup: BeautifulSoup, page_url: str = "") -> Dict[str, An
         "copyright": copyright_lines[0][:200] if copyright_lines else None,
         "content_sha256": _sha256(f"{page_url}|footer|{text[:2000]}"),
     }
+
+
+def _norm_text(text: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip()).lower()
+
+
+def _match_section_to_dom_box(
+    section: PageSection,
+    dom_boxes: List[Dict[str, Any]],
+    used_indices: set[int],
+    reading_order: int,
+) -> tuple[Optional[Dict[str, Any]], Optional[int], str, str]:
+    """Match a PageSection to a Playwright DOM box using deterministic priority.
+
+    Priority:
+      1. Exact CSS selector match -> ("exact_selector", "exact")
+      2. Stable element id / data-section match -> ("element_id", "exact")
+      3. Heading text match -> ("heading_text", "high")
+      4. Semantic role + DOM structure match -> ("role_structure", "medium")
+      5. Tag + reading-order fallback -> ("tag_order", "low")
+    """
+    sec_sel = (section.selector or "").strip().lower()
+    sec_id_attr = sec_sel.split("#", 1)[1] if "#" in sec_sel else ""
+    sec_heading = _norm_text(section.heading_text)
+    sec_role = (section.section_role or "body").lower()
+    sec_tag = (section.dom_tag or "").lower()
+
+    # 1. Exact CSS selector match
+    if sec_sel:
+        for idx, box in enumerate(dom_boxes):
+            if idx in used_indices:
+                continue
+            if (box.get("selector") or "").strip().lower() == sec_sel:
+                return box, idx, "exact_selector", "exact"
+
+    # 2. Stable element id or data-section match
+    if sec_id_attr:
+        for idx, box in enumerate(dom_boxes):
+            if idx in used_indices:
+                continue
+            bid = (box.get("id") or "").strip().lower()
+            dsec = (box.get("data_section") or "").strip().lower()
+            if bid == sec_id_attr or (dsec and dsec == sec_id_attr):
+                return box, idx, "element_id", "exact"
+
+    # 3. Heading text match
+    if sec_heading and len(sec_heading) >= 4:
+        for idx, box in enumerate(dom_boxes):
+            if idx in used_indices:
+                continue
+            b_head = _norm_text(box.get("heading"))
+            if b_head and (b_head == sec_heading or sec_heading in b_head or b_head in sec_heading):
+                return box, idx, "heading_text", "high"
+
+    # 4. Semantic role + DOM structure match
+    role_hints = {
+        "hero": ("hero", "banner", "header"),
+        "footer": ("footer", "contentinfo"),
+        "pricing": ("pricing", "plan", "tier"),
+        "faq": ("faq", "question"),
+        "testimonials": ("testimonial", "review", "quote"),
+        "form": ("form", "contact", "signup"),
+        "nav": ("nav", "navigation"),
+    }.get(sec_role, (sec_role,))
+    for idx, box in enumerate(dom_boxes):
+        if idx in used_indices:
+            continue
+        blob = " ".join(
+            str(box.get(k) or "") for k in ("selector", "id", "data_section", "aria_role", "tag", "heading")
+        ).lower()
+        if any(h and h in blob for h in role_hints):
+            return box, idx, "role_structure", "medium"
+
+    # 5. Tag + reading-order fallback (only when order is close)
+    for idx, box in enumerate(dom_boxes):
+        if idx in used_indices:
+            continue
+        if (box.get("tag") or "").lower() == sec_tag and abs(int(box.get("order", idx)) - reading_order) <= 2:
+            return box, idx, "tag_order", "low"
+
+    return None, None, "unresolved", "unresolved"
+
+
+def attach_visual_geometry(
+    *,
+    sections: List[PageSection],
+    visual_bundle: Dict[str, Any],
+    analysis_id: str,
+    page_url: str,
+    visual_store: Any,
+) -> Dict[str, Any]:
+    """Attach Playwright DOM bounding boxes, VisualElements, and cropped section URLs to PageSections."""
+    from app.domain.models import VisualBoundingBox, VisualElement
+
+    vp_w = int(visual_bundle.get("viewport_width") or 1440)
+    vp_h = int(visual_bundle.get("viewport_height") or 900)
+    doc_w = int(visual_bundle.get("document_width") or vp_w)
+    doc_h = int(visual_bundle.get("document_height") or vp_h)
+    dom_boxes = list(visual_bundle.get("dom_boxes") or [])
+    raw_elements = list(visual_bundle.get("visual_elements") or [])
+
+    used_indices: set[int] = set()
+    section_crop_specs: List[Dict[str, Any]] = []
+    matched_by_sec_id: Dict[str, PageSection] = {}
+
+    for order_idx, sec in enumerate(sections):
+        sec.reading_order = order_idx
+        box, matched_idx, method, confidence = _match_section_to_dom_box(sec, dom_boxes, used_indices, order_idx)
+        sec.match_method = method
+        sec.match_confidence = confidence
+        if box is not None and matched_idx is not None:
+            used_indices.add(matched_idx)
+            raw_bbox = box.get("bbox") or {}
+            sec.bbox = VisualBoundingBox(
+                x=float(raw_bbox.get("x", 0.0)),
+                y=float(raw_bbox.get("y", 0.0)),
+                width=float(raw_bbox.get("width", 0.0)),
+                height=float(raw_bbox.get("height", 0.0)),
+                coordinate_space="document_css_px",
+                viewport_width=vp_w,
+                viewport_height=vp_h,
+                document_width=doc_w,
+                document_height=doc_h,
+                above_the_fold=bool(raw_bbox.get("above_the_fold", float(raw_bbox.get("y", 0.0)) < vp_h)),
+            )
+            matched_by_sec_id[sec.section_id] = sec
+            section_crop_specs.append(
+                {
+                    "section_id": sec.section_id,
+                    "role": sec.section_role,
+                    "heading": sec.heading_text,
+                    "selector": sec.selector or box.get("selector"),
+                    "bbox": sec.bbox.model_dump(),
+                    "match_method": method,
+                    "match_confidence": confidence,
+                }
+            )
+
+    # Associate captured key VisualElements with their enclosing PageSection
+    for raw_el in raw_elements:
+        eb = raw_el.get("bbox") or {}
+        ex = float(eb.get("x", 0.0))
+        ey = float(eb.get("y", 0.0))
+        ew = float(eb.get("width", 0.0))
+        eh = float(eb.get("height", 0.0))
+        cx = ex + ew / 2.0
+        cy = ey + eh / 2.0
+        owner_sec: Optional[PageSection] = None
+        for sec in sections:
+            if not sec.bbox:
+                continue
+            sb = sec.bbox
+            if sb.x <= cx <= sb.x + sb.width and sb.y <= cy <= sb.y + sb.height:
+                owner_sec = sec
+                break
+        if owner_sec is not None:
+            raw_el["section_id"] = owner_sec.section_id
+            try:
+                owner_sec.visual_elements.append(
+                    VisualElement(
+                        element_id=str(raw_el.get("element_id") or "el"),
+                        section_id=owner_sec.section_id,
+                        tag_name=str(raw_el.get("tag_name") or "div"),
+                        selector=raw_el.get("selector"),
+                        text_excerpt=raw_el.get("text_excerpt"),
+                        bbox=VisualBoundingBox(
+                            x=ex,
+                            y=ey,
+                            width=ew,
+                            height=eh,
+                            coordinate_space="document_css_px",
+                            viewport_width=vp_w,
+                            viewport_height=vp_h,
+                            document_width=doc_w,
+                            document_height=doc_h,
+                            above_the_fold=bool(eb.get("above_the_fold", ey < vp_h)),
+                        ),
+                        attributes={k: v for k, v in (raw_el.get("attributes") or {}).items() if v is not None},
+                    )
+                )
+            except Exception:
+                pass
+
+    manifest = visual_store.save_page_capture(
+        url=page_url,
+        full_image_bytes=visual_bundle.get("full_png"),
+        viewport_image_bytes=visual_bundle.get("viewport_png"),
+        viewport_width=vp_w,
+        viewport_height=vp_h,
+        document_width=doc_w,
+        document_height=doc_h,
+        section_boxes=section_crop_specs,
+        dom_boxes=dom_boxes,
+        visual_elements=raw_elements,
+        capture_status=str(visual_bundle.get("capture_status") or "completed"),
+        capture_error=visual_bundle.get("capture_error"),
+    )
+
+    cap_id = manifest.get("capture_id")
+    dom_snap_id = manifest.get("dom_snapshot_id")
+    shot_w = manifest.get("screenshot_width")
+    shot_h = manifest.get("screenshot_height")
+    saved_by_id = {s.get("section_id"): s for s in (manifest.get("sections") or []) if s.get("section_id")}
+
+    for sec in sections:
+        sec.capture_id = cap_id
+        sec.dom_snapshot_id = dom_snap_id
+        if sec.bbox is not None:
+            sec.bbox.screenshot_width = shot_w
+            sec.bbox.screenshot_height = shot_h
+        saved = saved_by_id.get(sec.section_id)
+        if saved:
+            sec.screenshot_url = saved.get("screenshot_url")
+            sec.screenshot_path = saved.get("screenshot_path")
+
+    return manifest
+

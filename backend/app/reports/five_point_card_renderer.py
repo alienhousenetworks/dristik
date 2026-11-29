@@ -10,9 +10,14 @@ and renders:
 """
 from __future__ import annotations
 
+import base64
 import html as _html
 from collections import Counter
+from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
+from urllib.parse import urlparse
+
+from app.core.config import settings
 
 from app.report_finding_registry import (
     chapter_has_defects,
@@ -114,9 +119,113 @@ def compress_evidence_rows(evidence_items: Sequence[Any]) -> List[Dict[str, Any]
     ]
 
 
+def _encode_local_image_data_uri(image_path: Optional[str]) -> Optional[str]:
+    if not image_path:
+        return None
+    p = Path(str(image_path))
+    if not p.is_file():
+        return None
+    try:
+        raw = p.read_bytes()
+        if not raw or len(raw) > 2 * 1024 * 1024:
+            return None
+        ext = p.suffix.lower()
+        mime = "image/webp" if ext == ".webp" else ("image/png" if ext == ".png" else "image/jpeg")
+        b64 = base64.b64encode(raw).decode("ascii")
+        return f"data:{mime};base64,{b64}"
+    except Exception:
+        return None
+
+
+def _extract_visual_evidence(finding: Any) -> Dict[str, Any]:
+    ev_list = finding_value(finding, "evidence", None) or []
+    for ev in ev_list:
+        is_d = isinstance(ev, dict)
+        v_path = ev.get("visual_snapshot_path") if is_d else getattr(ev, "visual_snapshot_path", None)
+        v_url = ev.get("visual_snapshot_url") if is_d else getattr(ev, "visual_snapshot_url", None)
+        if v_path or v_url:
+            return {
+                "path": v_path,
+                "url": v_url,
+                "page_url": (ev.get("url") if is_d else getattr(ev, "url", None)) or "",
+                "section_role": (ev.get("section_role") if is_d else getattr(ev, "section_role", None)) or "section",
+                "confidence": (ev.get("visual_anchor_confidence") if is_d else getattr(ev, "visual_anchor_confidence", None)) or "observed",
+                "capture_id": (ev.get("capture_id") if is_d else getattr(ev, "capture_id", None)) or "",
+            }
+    va = finding_value(finding, "visual_anchor", None)
+    if isinstance(va, dict) and (va.get("visual_snapshot_path") or va.get("visual_snapshot_url")):
+        return {
+            "path": va.get("visual_snapshot_path"),
+            "url": va.get("visual_snapshot_url"),
+            "page_url": va.get("page_url") or "",
+            "section_role": va.get("section_role") or "section",
+            "confidence": va.get("visual_anchor_confidence") or "observed",
+            "capture_id": va.get("capture_id") or "",
+        }
+    return {}
+
+
+def _render_visual_evidence_block(
+    finding: Any,
+    visual_budget: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Render an aspect-ratio-preserving real section crop inside a finding card."""
+    if not bool(getattr(settings, "REPORT_VISUALS_ENABLED", True)):
+        return ""
+    ve = _extract_visual_evidence(finding)
+    v_path = ve.get("path")
+    if not v_path:
+        return ""
+
+    role = str(ve.get("section_role") or "section").upper()
+    conf = str(ve.get("confidence") or "observed").upper()
+    page_path = urlparse(str(ve.get("page_url") or "")).path or "/"
+    cap_id = str(ve.get("capture_id") or "")
+
+    if visual_budget is not None:
+        seen = visual_budget.setdefault("seen_paths", set())
+        limit = int(visual_budget.get("limit", getattr(settings, "REPORT_MAX_VISUALS", 30)) or 30)
+        used = int(visual_budget.get("used", 0))
+        if v_path in seen:
+            return (
+                f'<div class="fp-visual-dedup" style="margin:4px 0 6px 0;padding:3px 7px;background:#f8fafc;'
+                f'border:1px dashed #cbd5e1;border-radius:3px;font-size:7.2pt;color:#475569;">'
+                f'<strong>Visual Section Evidence:</strong> {_esc(role)} on <code>{_esc(page_path)}</code> '
+                f'(shared capture <code>{_esc(cap_id or "captured")}</code> — preview rendered above)</div>'
+            )
+        if used >= limit:
+            return ""
+        data_uri = _encode_local_image_data_uri(v_path)
+        if not data_uri:
+            return ""
+        seen.add(v_path)
+        visual_budget["used"] = used + 1
+    else:
+        data_uri = _encode_local_image_data_uri(v_path)
+        if not data_uri:
+            return ""
+
+    max_h = int(getattr(settings, "REPORT_VISUAL_MAX_HEIGHT", 155) or 155)
+    return (
+        f'<div class="fp-block fp-visual-evidence" style="margin:5px 0 7px 0;border:1px solid #cbd5e1;'
+        f'border-radius:4px;overflow:hidden;background:#f8fafc;break-inside:avoid;">'
+        f'  <div style="display:flex;justify-content:space-between;align-items:center;padding:3px 7px;'
+        f'background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:6.9pt;font-family:ui-monospace,monospace;color:#334155;">'
+        f'    <span><strong>VISUAL SECTION EVIDENCE</strong> &middot; {_esc(role)} &middot; {_esc(page_path)}</span>'
+        f'    <span>Match: {_esc(conf)}{(" · " + _esc(cap_id)) if cap_id else ""}</span>'
+        f'  </div>'
+        f'  <div style="padding:4px;text-align:center;background:#ffffff;">'
+        f'    <img src="{data_uri}" alt="Captured {_esc(role)} section on {_esc(page_path)}" '
+        f'style="max-width:100%;max-height:{max_h}px;height:auto;object-fit:contain;display:block;margin:0 auto;border-radius:2px;" />'
+        f'  </div>'
+        f'</div>'
+    )
+
+
 def render_five_point_finding_card(
     finding: Any,
     active_connectors: Optional[Iterable[str]] = None,
+    visual_budget: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Render the canonical 5-point finding card (~2-3 cards per PDF page)."""
     fid = _esc(finding_value(finding, "finding_id", finding_value(finding, "id", "FND-001")))
@@ -213,6 +322,8 @@ def render_five_point_finding_card(
     v_why = _esc(verdict.get("why", ""))
     needs_html = f" &middot; <strong>Needs:</strong> {_esc(v_needs)}" if v_needs else " &middot; <strong>Needs:</strong> None (connected)"
 
+    visual_html = _render_visual_evidence_block(finding, visual_budget=visual_budget)
+
     return f"""
     <article class="five-point-finding-card report-avoid-break" data-finding-id="{fid}" style="border:1px solid #cbd5e1;border-left:4px solid {border_col};border-radius:5px;padding:10px 12px;margin:0 0 11px 0;background:#ffffff;break-inside:avoid;">
       <div class="fp-block fp-finding" style="margin-bottom:6px;">
@@ -228,6 +339,8 @@ def render_five_point_finding_card(
           <strong>ID:</strong> <code>{fid}</code> &middot; <strong>URLs:</strong> <code>{_esc(url_summary)}</code> &middot; <strong>Evidence:</strong> <code>{_esc(ev_summary)}</code>
         </div>
       </div>
+
+      {visual_html}
 
       <div class="fp-block fp-algo" style="margin-bottom:6px;">
         <div style="font-size:7.5pt;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:#334155;margin-bottom:2px;">2. Algorithm Analysis</div>
@@ -342,8 +455,17 @@ def render_unified_chapter(
 
     # Part 3: Owned finding cards (rendered in full once) + 1-line cross-references
     if has_defects:
+        chapter_visual_budget: Dict[str, Any] = {
+            "used": 0,
+            "limit": int(getattr(settings, "REPORT_MAX_VISUALS", 30) or 30),
+            "seen_paths": set(),
+        }
         cards_html = "".join(
-            render_five_point_finding_card(f, active_connectors=active_connectors)
+            render_five_point_finding_card(
+                f,
+                active_connectors=active_connectors,
+                visual_budget=chapter_visual_budget,
+            )
             for f in owned_list
         )
     else:

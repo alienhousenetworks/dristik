@@ -572,6 +572,31 @@ class CrawlerService:
             raise RuntimeError(f"Failed to crawl website '{target_url}'. The target URL is unreachable or offline.")
         return manifest.pages[0]
 
+    @staticmethod
+    def _is_priority_visual_page(
+        page_url: str,
+        normalized_root: str,
+        page_type: str,
+        captured_count: int,
+        max_visual_pages: int,
+    ) -> bool:
+        """Prioritize homepage, pricing, product, service, contact, and conversion pages within visual budget."""
+        if max_visual_pages <= 0 or captured_count >= max_visual_pages:
+            return False
+        norm_p = (page_url or "").rstrip("/").lower()
+        norm_r = (normalized_root or "").rstrip("/").lower()
+        if norm_p == norm_r:
+            return True
+        priority_types = {"homepage", "pricing", "product", "service", "contact", "landing", "about", "features"}
+        if (page_type or "").lower() in priority_types:
+            return True
+        path = (urlparse(page_url).path or "/").lower()
+        priority_tokens = ("/pricing", "/plans", "/product", "/features", "/service", "/solution", "/contact", "/demo", "/about", "/faq")
+        if any(tok in path for tok in priority_tokens):
+            return True
+        # Reserve the last 2 slots for priority pages until half the budget is used; otherwise fill representative templates
+        return captured_count < max(1, max_visual_pages - 2)
+
     async def crawl_site_and_analyze(
         self,
         target_url: str,
@@ -586,6 +611,7 @@ class CrawlerService:
         requests_per_second: float = 5.0,
         resume: bool = True,
         run_id: Optional[str] = None,
+        visual_callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
     ) -> CrawlManifest:
         """
         Executes recursive multi-page crawl across the website.
@@ -653,6 +679,13 @@ class CrawlerService:
         crawled_page_urls: Set[str] = set()
         discovered_urls_pool: Set[str] = {normalized_root}
         discovered_via_sitemap_list: List[str] = []
+
+        from app.crawl.visual_snapshots import VisualSnapshotStore, page_url_hash
+        visual_capture_enabled = bool(getattr(settings, "VISUAL_CAPTURE_ENABLED", True)) and BrowserRenderService.is_available()
+        max_visual_pages = int(getattr(settings, "VISUAL_CAPTURE_MAX_PAGES", 10) or 0) if visual_capture_enabled else 0
+        visual_store = VisualSnapshotStore(effective_run_id) if max_visual_pages > 0 else None
+        visual_captured_count = 0
+        visual_budget_lock = asyncio.Lock()
         discovered_via_links_list: List[str] = []
         discovered_via_pagination_list: List[str] = []
         visited_urls: Set[str] = set()
@@ -875,6 +908,7 @@ class CrawlerService:
 
                     # Phase 1: Structured Page Sections, Forms, Navigation & Footer Extraction
                     from app.crawl.analyzers.sections import (
+                        attach_visual_geometry,
                         extract_footer_info,
                         extract_forms_from_soup,
                         extract_nav_items,
@@ -884,6 +918,55 @@ class CrawlerService:
                     page_forms = extract_forms_from_soup(soup, page_url=page_url)
                     page_nav_items = extract_nav_items(soup, page_url=page_url)
                     page_footer_info = extract_footer_info(soup, page_url=page_url)
+
+                    # Visual Website Intelligence: bounded Playwright capture & section cropping
+                    visual_manifest: Optional[Dict[str, Any]] = None
+                    visual_status: Optional[str] = "skipped" if visual_store else "unavailable"
+                    visual_error: Optional[str] = None
+                    if visual_store is not None and 200 <= status_code < 300:
+                        nonlocal visual_captured_count
+                        should_capture = False
+                        async with visual_budget_lock:
+                            if self._is_priority_visual_page(
+                                page_url, normalized_root, page_type, visual_captured_count, max_visual_pages
+                            ):
+                                visual_captured_count += 1
+                                should_capture = True
+                        if should_capture:
+                            try:
+                                vb = None
+                                if isinstance(timing_data, dict):
+                                    vb = timing_data.pop("_visual_bundle", None)
+                                if not isinstance(vb, dict) or not vb.get("full_png"):
+                                    _, _, _, _, _, _, vis_perf = await BrowserRenderService.render_page(
+                                        page_url, capture_visual=True
+                                    )
+                                    if isinstance(vis_perf, dict):
+                                        vb = vis_perf.pop("_visual_bundle", None)
+                                if isinstance(vb, dict):
+                                    visual_manifest = attach_visual_geometry(
+                                        sections=page_sections,
+                                        visual_bundle=vb,
+                                        analysis_id=effective_run_id,
+                                        page_url=page_url,
+                                        visual_store=visual_store,
+                                    )
+                                    visual_status = visual_manifest.get("capture_status") or "completed"
+                                    visual_error = visual_manifest.get("capture_error")
+                                    if visual_callback and visual_manifest:
+                                        try:
+                                            cb_res = visual_callback(visual_manifest)
+                                            if asyncio.iscoroutine(cb_res):
+                                                await cb_res
+                                        except Exception:
+                                            logger.debug("Visual callback error for %s", page_url, exc_info=True)
+                                else:
+                                    visual_status = "failed"
+                                    visual_error = "visual_bundle_unavailable"
+                            except Exception as vis_exc:
+                                logger.warning("[Crawler] Visual capture failed for %s (continuing DOM crawl): %s", page_url, vis_exc)
+                                visual_status = "failed"
+                                visual_error = str(vis_exc)
 
                     # Register section-level and footer RAW evidence slices for full AI provenance
                     for sec in page_sections:
@@ -1069,6 +1152,18 @@ class CrawlerService:
                         content_authority=html_res.get("content_authority"),
                         origin_http_ttfb_ms=origin_http_ttfb_ms if origin_http_ttfb_ms is not None else perf_res.get("ttfb_ms", 0.0),
                         instrumentation_overhead_ms=instrumentation_overhead_ms,
+                        page_hash=(visual_manifest.get("page_hash") if visual_manifest else page_url_hash(page_url)),
+                        capture_id=(visual_manifest.get("capture_id") if visual_manifest else None),
+                        full_screenshot_url=(visual_manifest.get("full_page_url") if visual_manifest else None),
+                        viewport_screenshot_url=(visual_manifest.get("viewport_url") if visual_manifest else None),
+                        full_screenshot_path=(visual_manifest.get("full_page_path") if visual_manifest else None),
+                        viewport_screenshot_path=(visual_manifest.get("viewport_path") if visual_manifest else None),
+                        dom_snapshot_id=(visual_manifest.get("dom_snapshot_id") if visual_manifest else None),
+                        visual_width=(visual_manifest.get("screenshot_width") if visual_manifest else None),
+                        visual_height=(visual_manifest.get("screenshot_height") if visual_manifest else None),
+                        capture_timestamp=(visual_manifest.get("captured_at") if visual_manifest else None),
+                        capture_status=visual_status,
+                        capture_error=visual_error,
                     )
 
             # Iteratively fetch top priority pages until target_max_pages reached or queue empty
