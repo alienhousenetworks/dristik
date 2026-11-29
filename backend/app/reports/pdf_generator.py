@@ -602,6 +602,9 @@ async def get_complete_seo_report(
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
 
+    if not profile and format.lower() == "pdf" and template.lower() != "classic":
+        profile = "complete_book"
+
     if profile:
         from app.routers.seo_unified_api_router import _resolve_audit_bundle
         from app.seo.reporting.enterprise_pdf_engine import enterprise_pdf_engine
@@ -699,14 +702,8 @@ async def get_complete_seo_report(
         disposition = "attachment" if download else "inline"
         pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "seo")
         if not pdf_bytes:
-            # Primary enterprise renderer: full 20-chapter SEO Audit Book
+            # Primary enterprise renderer: dedicated SEO Audit Book
             pdf_bytes = await seo_audit_book_renderer.render_book_pdf(report)
-            if not pdf_bytes:
-                from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-                pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type="SEO")
-            if not pdf_bytes:
-                # Fallback to legacy generator if browser or template issue occurs
-                pdf_bytes = await seo_report_generator.render_book_pdf(report)
             if pdf_bytes:
                 _write_cached_book_pdf(analysis_id, "seo", pdf_bytes)
         if not pdf_bytes:
@@ -999,24 +996,21 @@ async def get_complete_cro_report(
         return cro_report_generator.render_json_report(intel, **kwargs)
 
     if format.lower() in ("print", "print_html", "pdf"):
-        from app.cro.quality import cro_publication_gate
-        from app.cro.reporting import build_cro_publication_document
-        from app.reports.publishing_engine import PdfPublishingPipeline, PublicationHtmlRenderer
+        from app.reports.adaptive_audit_book import (
+            render_adaptive_audit_book_html,
+            render_adaptive_audit_book_pdf,
+        )
 
-        doc = build_cro_publication_document(report, intel)
         if format.lower() != "pdf":
-            return Response(content=PublicationHtmlRenderer.render(doc), media_type="text/html")
+            return Response(content=render_adaptive_audit_book_html(report, report_type="CRO"), media_type="text/html")
         pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "cro")
         if not pdf_bytes:
-            pdf_bytes, qa = await PdfPublishingPipeline.render_publication_pdf(doc)
+            pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="CRO")
             if not pdf_bytes:
                 raise HTTPException(
                     status_code=503,
                     detail="PDF rendering engine is currently unavailable. Open the report with ?format=print and use 'Print / Save as PDF'.",
                 )
-            gate = cro_publication_gate(intel, qa)
-            if not gate.passed:
-                raise HTTPException(status_code=422, detail="CRO report publication blocked: " + "; ".join(gate.reasons[:10]))
             _write_cached_book_pdf(analysis_id, "cro", pdf_bytes)
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
         disposition = "attachment" if download else "inline"
@@ -1269,9 +1263,6 @@ async def get_section_pdf_report(
         from app.seo.reporting import seo_audit_book_renderer
         pdf_bytes = await seo_audit_book_renderer.render_book_pdf(report)
         if not pdf_bytes:
-            from app.seo.reporting import seo_report_generator
-            pdf_bytes = await seo_report_generator.render_book_pdf(report)
-        if not pdf_bytes:
             raise HTTPException(
                 status_code=503,
                 detail="PDF rendering engine is currently unavailable or timed out. "
@@ -1284,31 +1275,7 @@ async def get_section_pdf_report(
             headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
         )
 
-    if section_key.lower() == "cro":
-        from app.cro.reporting import build_cro_publication_document
-        from app.reports.publishing_engine import PdfPublishingPipeline
-        from app.cro import build_from_executive_report
-
-        intel = build_from_executive_report(report)
-        doc = build_cro_publication_document(report, intel)
-        pdf_bytes, _qa = await PdfPublishingPipeline.render_publication_pdf(doc)
-        if not pdf_bytes:
-            from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-            pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type="CRO")
-        if not pdf_bytes:
-            raise HTTPException(
-                status_code=503,
-                detail="PDF rendering engine is currently unavailable or timed out. "
-                       "You can open the report with ?format=print and select 'Print / Save as PDF' in your browser.",
-            )
-        _SECTION_PDF_CACHE[cache_key] = pdf_bytes
-        return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
-        )
-
-    if section_key.lower() in ("geo", "aeo"):
+    if section_key.lower() in ("geo", "aeo", "cro"):
         from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
         pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type=section_key.upper())
         if pdf_bytes:

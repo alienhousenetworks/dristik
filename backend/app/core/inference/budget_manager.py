@@ -109,7 +109,8 @@ class BudgetManager:
             frontier_copy_cap = min(n, 5)
         elif norm_tier == "enterprise" or mode == "frontier_all":
             total_usd = round(total_usd * 1.45, 4)
-            max_calls = max(180, min(700, 110 + (n * 4)))
+            # 4-pillar enterprise runs (SEO+GEO+AEO+CRO + copywriting + critic + narrative) exceed 180 calls before Phase 4.
+            max_calls = max(350, min(900, 220 + (n * 8)))
             frontier_copy_cap = n
         else:
             # Default / premium tiered_frontier (₹20–₹30/page target, with full 35-agent + AEO + reporting call headroom)
