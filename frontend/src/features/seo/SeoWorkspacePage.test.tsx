@@ -111,7 +111,7 @@ function renderWorkspace(initialPath = '/seo') {
 describe('SEO Intelligence Workspace (20-section architecture)', () => {
   it('registers all 20 sections and keeps consolidated sidebar entry in sync', () => {
     expect(SEO_SECTIONS).toHaveLength(21);
-    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'pillars');
+    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'seo');
     expect(pillarsGroup?.items.some((item) => item.to === '/seo')).toBe(true);
     for (const s of SEO_SECTIONS) {
       expect(resolveSeoSectionFromPath(s.path)).toBe(s.id);

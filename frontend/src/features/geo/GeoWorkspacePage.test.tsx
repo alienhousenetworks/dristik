@@ -100,7 +100,7 @@ describe('GEO section registry', () => {
   });
 
   it('consolidated Pillars sidebar group links to /geo', () => {
-    const pillars = NAV_GROUPS.find((g) => g.id === 'pillars');
+    const pillars = NAV_GROUPS.find((g) => g.id === 'geo');
     expect(pillars?.items.some((i) => i.to === '/geo')).toBe(true);
   });
 });

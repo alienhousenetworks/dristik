@@ -99,7 +99,7 @@ function renderAeo(initialPath = '/aeo') {
 describe('AEO Intelligence Workspace (15-section + Exports architecture)', () => {
   it('registers 15 sections + Exports and keeps consolidated sidebar entry in sync', () => {
     expect(AEO_SECTIONS).toHaveLength(16);
-    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'pillars');
+    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'aeo');
     expect(pillarsGroup?.items.some((item) => item.to === '/aeo')).toBe(true);
     for (const s of AEO_SECTIONS) {
       expect(resolveAeoSectionFromPath(s.path)).toBe(s.id);
