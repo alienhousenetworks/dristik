@@ -1,0 +1,117 @@
+/**
+ * Dristik Enterprise API Client
+ * - Base path strictly /api/v1
+ * - Authentication via HttpOnly cookie (credentials: 'include'); never stores tokens in JS storage
+ * - Preserves exact HTTP status, endpoint, backend detail, and request ID for honest diagnostics
+ */
+
+export const API_BASE = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly endpoint: string;
+  readonly detail: string;
+  readonly requestId: string | null;
+  readonly rawBody: unknown;
+
+  constructor(params: {
+    status: number;
+    endpoint: string;
+    detail: string;
+    requestId: string | null;
+    rawBody?: unknown;
+  }) {
+    super(params.detail);
+    this.name = 'ApiError';
+    this.status = params.status;
+    this.endpoint = params.endpoint;
+    this.detail = params.detail;
+    this.requestId = params.requestId;
+    this.rawBody = params.rawBody;
+  }
+}
+
+export interface RequestOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  query?: Record<string, string | number | boolean | null | undefined>;
+}
+
+function buildUrl(path: string, query?: RequestOptions['query']): string {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const full = normalized.startsWith(API_BASE) ? normalized : `${API_BASE}${normalized}`;
+  if (!query) return full;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && v !== '') {
+      params.set(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return qs ? `${full}?${qs}` : full;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { body, query, headers, ...rest } = options;
+  const url = buildUrl(path, query);
+
+  const response = await fetch(url, {
+    ...rest,
+    credentials: 'include',
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      Accept: 'application/json',
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  const requestId =
+    response.headers.get('x-request-id') ??
+    response.headers.get('x-correlation-id') ??
+    null;
+
+  if (!response.ok) {
+    let rawBody: unknown = null;
+    let detail = `HTTP ${response.status} ${response.statusText}`;
+    try {
+      rawBody = await response.json();
+      if (rawBody && typeof rawBody === 'object' && 'detail' in rawBody) {
+        const d = (rawBody as { detail: unknown }).detail;
+        detail = typeof d === 'string' ? d : JSON.stringify(d);
+      }
+    } catch {
+      try {
+        const text = await response.text();
+        if (text) detail = text;
+      } catch {
+        // Keep HTTP status fallback
+      }
+    }
+    throw new ApiError({
+      status: response.status,
+      endpoint: url,
+      detail,
+      requestId,
+      rawBody,
+    });
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+
+  return (await response.json()) as T;
+}
+
+export const api = {
+  get: <T>(path: string, query?: RequestOptions['query']) =>
+    apiRequest<T>(path, { method: 'GET', query }),
+  post: <T>(path: string, body?: unknown, query?: RequestOptions['query']) =>
+    apiRequest<T>(path, { method: 'POST', body, query }),
+  put: <T>(path: string, body?: unknown) =>
+    apiRequest<T>(path, { method: 'PUT', body }),
+  patch: <T>(path: string, body?: unknown) =>
+    apiRequest<T>(path, { method: 'PATCH', body }),
+  delete: <T>(path: string) =>
+    apiRequest<T>(path, { method: 'DELETE' }),
+};

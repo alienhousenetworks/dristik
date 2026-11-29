@@ -1,93 +1,196 @@
-/* Dristik AI — Enterprise Intelligence Platform Design Tokens
-   Dark-first precision surface hierarchy inspired by Linear, Stripe, and Datadog.
-   Canvas: #0B0D12 | Primary Surface: #11151D | Secondary Surface: #171D28
-   Border: #273142 | Accent: #668CFF | Success: #30B887 | Warning: #E5A94B | Critical: #E36B76 */
+/* Dristik Enterprise Design Tokens
+ * Apple HIG visual precision x LinkedIn enterprise trust
+ * Light, Dark, and High-Contrast themes independently crafted.
+ */
 
-:root {
+:root,
+[data-theme='light'] {
   color-scheme: light;
-  --paper: 246 248 251;       /* #F6F8FB */
-  --paper-50: 255 255 255;    /* #FFFFFF */
-  --paper-100: 238 242 247;   /* #EEF2F7 */
-  --paper-200: 226 232 240;   /* #E2E8F0 */
-  --paper-300: 203 213 225;   /* #CBD5E1 */
-  --ink: 15 23 42;            /* #0F172A */
-  --ink-50: 248 250 252;
-  --ink-100: 241 245 249;
-  --ink-200: 226 232 240;
-  --ink-300: 148 163 184;
-  --ink-400: 100 116 139;
-  --ink-500: 71 85 105;
-  --ink-600: 51 65 85;
-  --ink-700: 30 41 59;
-  --ink-800: 15 23 42;
-  --ink-900: 11 13 18;
-  --ink-950: 7 9 14;
-  --line: 216 224 236;        /* #D8E0EC */
-  --pine: 59 102 245;         /* #3B66F5 */
-  --pine-700: 47 84 218;
-  --pine-100: 232 238 255;
-  --pine-solid: 59 102 245;
-  --pine-solid-hover: 47 84 218;
-  --good: 21 128 61;          /* #15803D */
-  --warn: 180 83 9;           /* #B45309 */
-  --bad: 200 30 50;           /* #C81E32 */
-  --on-solid: 255 255 255;
-  --shadow-color: 15 23 42;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-2xl: 12px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --z-sticky: 30;
-  --z-dropdown: 40;
-  --z-overlay: 50;
-  --z-modal: 60;
-  --z-toast: 70;
-  --z-command: 80;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --duration: 150ms;
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-serif: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --sidebar: 240px;
-  --sidebar-collapsed: 68px;
-  --topbar: 60px;
+
+  /* Neutral Surfaces */
+  --bg-canvas: #F5F6F8;
+  --bg-sidebar: #FFFFFF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F8F9FB;
+  --bg-overlay: rgba(255, 255, 255, 0.88);
+
+  /* Ink / Typography */
+  --text-primary: #20242C;
+  --text-secondary: #5C6470;
+  --text-muted: #7B8492;
+
+  /* Hairline Borders */
+  --border-subtle: #E5E7EB;
+  --border-strong: #CBD5E1;
+
+  /* Brand Accent (LinkedIn-inspired professional blue; white-label overrideable) */
+  --accent-primary: #0A66C2;
+  --accent-hover: #004182;
+  --accent-soft: rgba(10, 102, 194, 0.1);
+
+  /* Semantic System 1: Severity (never overrideable by white-label) */
+  --sev-critical: #B42318;
+  --sev-critical-bg: #FEF3F2;
+  --sev-high: #DC6803;
+  --sev-high-bg: #FFFAEB;
+  --sev-medium: #CA8A04;
+  --sev-medium-bg: #FEFCE8;
+  --sev-low: #2563EB;
+  --sev-low-bg: #EFF6FF;
+  --sev-info: #64748B;
+  --sev-info-bg: #F1F5F9;
+
+  /* Semantic System 2: Provenance — 6 Epistemic Classes (never overrideable) */
+  --prov-python: #0D9488;
+  --prov-python-bg: #F0FDFA;
+  --prov-external: #4F46E5;
+  --prov-external-bg: #EEF2FF;
+  --prov-ai: #7C3AED;
+  --prov-ai-bg: #F5F3FF;
+  --prov-hypothesis: #D97706;
+  --prov-hypothesis-bg: #FFFBEB;
+  --prov-proposed: #475569;
+  --prov-proposed-bg: #F8FAFC;
+  --prov-unmeasured: #64748B;
+  --prov-hatch-a: #F1F5F9;
+  --prov-hatch-b: #E2E8F0;
+
+  /* Operational Status */
+  --status-ok: #15803D;
+  --status-degraded: #B45309;
+  --status-failed: #B42318;
+  --status-unknown: #64748B;
+
+  /* Subtle Elevation (drawers & popovers only) */
+  --shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.1);
+
+  /* Focus Ring */
+  --focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--accent-primary);
 }
 
-.dark {
+[data-theme='dark'] {
   color-scheme: dark;
-  --paper: 11 13 18;          /* #0B0D12 — Application background */
-  --paper-50: 17 21 29;       /* #11151D — Primary surface */
-  --paper-100: 23 29 40;      /* #171D28 — Secondary surface */
-  --paper-200: 30 38 53;      /* #1E2635 — Elevated surface */
-  --paper-300: 44 54 74;      /* #2C364A — Interactive hover */
-  --ink: 238 242 248;         /* #EEF2F8 — Primary text */
-  --ink-50: 23 29 40;
-  --ink-100: 30 38 53;
-  --ink-200: 51 64 88;
-  --ink-300: 100 116 142;
-  --ink-400: 130 146 171;
-  --ink-500: 154 168 192;     /* #9AA8C0 — Muted text (>= 4.5:1 on #11151D) */
-  --ink-600: 184 196 216;
-  --ink-700: 209 218 232;     /* #D1DAE8 — Secondary body text */
-  --ink-800: 226 232 242;
-  --ink-900: 238 242 248;
-  --ink-950: 248 250 252;
-  --line: 39 49 66;           /* #273142 — Standard 1px subtle border */
-  --pine: 102 140 255;        /* #668CFF — Primary accent */
-  --pine-700: 82 122 245;
-  --pine-100: 23 35 66;
-  --pine-solid: 102 140 255;  /* #668CFF */
-  --pine-solid-hover: 122 156 255;
-  --good: 48 184 135;         /* #30B887 — Success */
-  --warn: 229 169 75;         /* #E5A94B — Warning */
-  --bad: 227 107 118;         /* #E36B76 — Critical */
-  --on-solid: 11 13 18;
-  --shadow-color: 0 0 0;
+
+  --bg-canvas: #111318;
+  --bg-sidebar: #171A21;
+  --bg-surface: #1C2028;
+  --bg-elevated: #242A34;
+  --bg-overlay: rgba(28, 32, 40, 0.9);
+
+  --text-primary: #F2F4F7;
+  --text-secondary: #A0A8B5;
+  --text-muted: #7A8494;
+
+  --border-subtle: #303743;
+  --border-strong: #434C5E;
+
+  --accent-primary: #70AFFF;
+  --accent-hover: #93C5FD;
+  --accent-soft: rgba(112, 175, 255, 0.14);
+
+  --sev-critical: #F97066;
+  --sev-critical-bg: rgba(180, 35, 24, 0.2);
+  --sev-high: #FDB022;
+  --sev-high-bg: rgba(220, 104, 3, 0.2);
+  --sev-medium: #FACC15;
+  --sev-medium-bg: rgba(202, 138, 4, 0.18);
+  --sev-low: #60A5FA;
+  --sev-low-bg: rgba(37, 99, 235, 0.2);
+  --sev-info: #94A3B8;
+  --sev-info-bg: rgba(100, 116, 139, 0.2);
+
+  --prov-python: #2DD4BF;
+  --prov-python-bg: rgba(13, 148, 136, 0.18);
+  --prov-external: #818CF8;
+  --prov-external-bg: rgba(79, 70, 229, 0.2);
+  --prov-ai: #A78BFA;
+  --prov-ai-bg: rgba(124, 58, 237, 0.2);
+  --prov-hypothesis: #FBBF24;
+  --prov-hypothesis-bg: rgba(217, 119, 6, 0.2);
+  --prov-proposed: #CBD5E1;
+  --prov-proposed-bg: rgba(71, 85, 105, 0.25);
+  --prov-unmeasured: #94A3B8;
+  --prov-hatch-a: #1C2028;
+  --prov-hatch-b: #272D38;
+
+  --status-ok: #4ADE80;
+  --status-degraded: #FBBF24;
+  --status-failed: #F97066;
+  --status-unknown: #94A3B8;
+
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.55);
+  --focus-ring: 0 0 0 2px #111318, 0 0 0 4px var(--accent-primary);
+}
+
+[data-theme='high-contrast'] {
+  color-scheme: dark;
+
+  --bg-canvas: #000000;
+  --bg-sidebar: #0A0A0A;
+  --bg-surface: #121212;
+  --bg-elevated: #1E1E1E;
+  --bg-overlay: rgba(0, 0, 0, 0.96);
+
+  --text-primary: #FFFFFF;
+  --text-secondary: #E2E8F0;
+  --text-muted: #CBD5E1;
+
+  --border-subtle: #64748B;
+  --border-strong: #FFFFFF;
+
+  --accent-primary: #60A5FA;
+  --accent-hover: #93C5FD;
+  --accent-soft: rgba(96, 165, 250, 0.28);
+
+  --sev-critical: #FF8A80;
+  --sev-critical-bg: #3B0A08;
+  --sev-high: #FFD180;
+  --sev-high-bg: #3D2000;
+  --sev-medium: #FFFF8D;
+  --sev-medium-bg: #332B00;
+  --sev-low: #82B1FF;
+  --sev-low-bg: #0A1E42;
+  --sev-info: #E2E8F0;
+  --sev-info-bg: #1E293B;
+
+  --prov-python: #5EEAD4;
+  --prov-python-bg: #042F2E;
+  --prov-external: #A5B4FC;
+  --prov-external-bg: #1E1B4B;
+  --prov-ai: #DDD6FE;
+  --prov-ai-bg: #2E1065;
+  --prov-hypothesis: #FDE68A;
+  --prov-hypothesis-bg: #451A03;
+  --prov-proposed: #F1F5F9;
+  --prov-proposed-bg: #1E293B;
+  --prov-unmeasured: #E2E8F0;
+  --prov-hatch-a: #121212;
+  --prov-hatch-b: #2A2A2A;
+
+  --status-ok: #86EFAC;
+  --status-degraded: #FDE047;
+  --status-failed: #FF8A80;
+  --status-unknown: #E2E8F0;
+
+  --shadow-popover: 0 0 0 1px #FFFFFF;
+  --shadow-drawer: -2px 0 0 #FFFFFF;
+  --focus-ring: 0 0 0 2px #000000, 0 0 0 4px #FFFFFF;
+}
+
+/* Density tokens */
+:root,
+[data-density='comfortable'] {
+  --row-height: 40px;
+  --cell-px: 14px;
+  --cell-py: 10px;
+  --card-p: 20px;
+}
+
+[data-density='compact'] {
+  --row-height: 32px;
+  --cell-px: 10px;
+  --cell-py: 6px;
+  --card-p: 14px;
 }

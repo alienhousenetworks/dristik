@@ -1,0 +1,321 @@
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { createBrowserRouter, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { AppShell } from '@/components/shell/AppShell';
+import { LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
+import { LoginPage } from '@/features/auth-public/LoginPage';
+import { useAuth } from '@/features/auth-public/useAuth';
+import { ROUTE_REGISTRY } from './registry';
+import { useUiStore } from '@/stores/uiStore';
+
+const SignupPage = lazy(() =>
+  import('@/features/auth-public/SignupPage').then((m) => ({ default: m.SignupPage })),
+);
+const PublicGraderPage = lazy(() =>
+  import('@/features/auth-public/PublicGraderPage').then((m) => ({ default: m.PublicGraderPage })),
+);
+const RubricPage = lazy(() =>
+  import('@/features/tools/RubricPage').then((m) => ({ default: m.RubricPage })),
+);
+const ToolsPage = lazy(() =>
+  import('@/features/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })),
+);
+const CommandCenterPage = lazy(() =>
+  import('@/features/dashboard/CommandCenterPage').then((m) => ({ default: m.CommandCenterPage })),
+);
+const PortfolioPage = lazy(() =>
+  import('@/features/dashboard/PortfolioPage').then((m) => ({ default: m.PortfolioPage })),
+);
+const HealthLanesPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.HealthLanesPage })),
+);
+const WorkspaceActivityPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({
+    default: m.WorkspaceActivityPage,
+  })),
+);
+const PrioritiesMatrixPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({
+    default: m.PrioritiesMatrixPage,
+  })),
+);
+const ScoreTrendsPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.ScoreTrendsPage })),
+);
+const AlertsCenterPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.AlertsCenterPage })),
+);
+const OutcomesPage = lazy(() =>
+  import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.OutcomesPage })),
+);
+const AuditsListPage = lazy(() =>
+  import('@/features/audits/AuditsListPage').then((m) => ({ default: m.AuditsListPage })),
+);
+const NewAuditWizardPage = lazy(() =>
+  import('@/features/audits/NewAuditWizardPage').then((m) => ({ default: m.NewAuditWizardPage })),
+);
+const QuickScanPage = lazy(() =>
+  import('@/features/audits/QuickScanPage').then((m) => ({ default: m.QuickScanPage })),
+);
+const AuditPresetsPage = lazy(() =>
+  import('@/features/audits/AuditPresetsPage').then((m) => ({ default: m.AuditPresetsPage })),
+);
+const AuditOverviewPage = lazy(() =>
+  import('@/features/audits/AuditOverviewPage').then((m) => ({ default: m.AuditOverviewPage })),
+);
+const AuditComparePage = lazy(() =>
+  import('@/features/audits/AuditCompareAndAgentsPages').then((m) => ({
+    default: m.AuditComparePage,
+  })),
+);
+const AgentOrchestrationPage = lazy(() =>
+  import('@/features/audits/AuditCompareAndAgentsPages').then((m) => ({
+    default: m.AgentOrchestrationPage,
+  })),
+);
+const AgentVerificationPage = lazy(() =>
+  import('@/features/audits/AuditCompareAndAgentsPages').then((m) => ({
+    default: m.AgentVerificationPage,
+  })),
+);
+const LiveAuditStudioPage = lazy(() =>
+  import('@/features/live-audit/LiveAuditStudioPage').then((m) => ({ default: m.LiveAuditStudioPage })),
+);
+const AgentsWorkforcePage = lazy(() =>
+  import('@/features/agents/AgentsWorkforcePage').then((m) => ({ default: m.AgentsWorkforcePage })),
+);
+const FindingsExplorerPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsExplorerPage').then((m) => ({
+    default: m.FindingsExplorerPage,
+  })),
+);
+const FindingDetailPage = lazy(() =>
+  import('@/features/findings-evidence/FindingDetailPage').then((m) => ({
+    default: m.FindingDetailPage,
+  })),
+);
+const EvidenceLibraryPage = lazy(() =>
+  import('@/features/findings-evidence/EvidenceLibraryPage').then((m) => ({
+    default: m.EvidenceLibraryPage,
+  })),
+);
+const FindingsVerificationPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
+    default: m.FindingsVerificationPage,
+  })),
+);
+const HypothesesPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
+    default: m.HypothesesPage,
+  })),
+);
+const EvidenceGraphPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
+    default: m.EvidenceGraphPage,
+  })),
+);
+const EvidenceContradictionsAndIntegrityPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
+    default: m.EvidenceContradictionsAndIntegrityPage,
+  })),
+);
+const AuditReportWorkspacePage = lazy(() =>
+  import('@/features/report-workspace/AuditReportWorkspacePage').then((m) => ({
+    default: m.AuditReportWorkspacePage,
+  })),
+);
+const SeoWorkspacePage = lazy(() =>
+  import('@/features/seo/SeoWorkspacePage').then((m) => ({ default: m.SeoWorkspacePage })),
+);
+const GeoWorkspacePage = lazy(() =>
+  import('@/features/geo/GeoWorkspacePage').then((m) => ({ default: m.GeoWorkspacePage })),
+);
+const AeoWorkspacePage = lazy(() =>
+  import('@/features/aeo/AeoWorkspacePage').then((m) => ({ default: m.AeoWorkspacePage })),
+);
+const CroWorkspacePage = lazy(() =>
+  import('@/features/cro/CroWorkspacePage').then((m) => ({ default: m.CroWorkspacePage })),
+);
+const CompetitorsWorkspacePage = lazy(() =>
+  import('@/features/competitors/CompetitorsWorkspacePage').then((m) => ({
+    default: m.CompetitorsWorkspacePage,
+  })),
+);
+const RemediationWorkspacePage = lazy(() =>
+  import('@/features/remediation/RemediationWorkspacePage').then((m) => ({
+    default: m.RemediationWorkspacePage,
+  })),
+);
+const DeliverablesWorkspacePage = lazy(() =>
+  import('@/features/deliverables/DeliverablesWorkspacePage').then((m) => ({
+    default: m.DeliverablesWorkspacePage,
+  })),
+);
+const IntelligenceWorkspacePage = lazy(() =>
+  import('@/features/intelligence/IntelligenceWorkspacePage').then((m) => ({
+    default: m.IntelligenceWorkspacePage,
+  })),
+);
+const IntegrationsWorkspacePage = lazy(() =>
+  import('@/features/integrations/IntegrationsWorkspacePage').then((m) => ({
+    default: m.IntegrationsWorkspacePage,
+  })),
+);
+const AuditCopilotPage = lazy(() =>
+  import('@/features/copilot/AuditCopilotPage').then((m) => ({ default: m.AuditCopilotPage })),
+);
+const OrganisationWorkspacePage = lazy(() =>
+  import('@/features/organisation/OrganisationWorkspacePage').then((m) => ({
+    default: m.OrganisationWorkspacePage,
+  })),
+);
+const BillingWorkspacePage = lazy(() =>
+  import('@/features/billing/BillingWorkspacePage').then((m) => ({
+    default: m.BillingWorkspacePage,
+  })),
+);
+const AdminWorkspacePage = lazy(() =>
+  import('@/features/admin/AdminWorkspacePage').then((m) => ({ default: m.AdminWorkspacePage })),
+);
+
+function withSuspense(node: ReactNode) {
+  return <Suspense fallback={<LoadingSkeleton rows={6} />}>{node}</Suspense>;
+}
+
+function ProtectedShell() {
+  const { user, isLoading, logout } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const setContext = useUiStore((s) => s.setContext);
+
+  useEffect(() => {
+    if (user?.organization_name) {
+      setContext({ organizationName: user.organization_name });
+    }
+  }, [user?.organization_name, setContext]);
+
+  if (isLoading) {
+    return (
+      <div className="mx-auto max-w-workspace p-8">
+        <LoadingSkeleton rows={6} />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  }
+
+  return (
+    <AppShell
+      user={user}
+      onLogout={() => {
+        logout.mutate(undefined, {
+          onSettled: () => navigate('/login', { replace: true }),
+        });
+      }}
+    />
+  );
+}
+
+function NotFoundPage() {
+  const navigate = useNavigate();
+  return (
+    <div className="mx-auto max-w-lg py-16">
+      <PermissionState
+        status={403}
+        reason="The requested route does not exist in Dristik Enterprise."
+        actionLabel="Return to Command Center"
+        onAction={() => navigate('/dashboard')}
+      />
+    </div>
+  );
+}
+
+const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
+  '/dashboard': withSuspense(<CommandCenterPage />),
+  '/dashboard/portfolio': withSuspense(<PortfolioPage />),
+  '/dashboard/health': withSuspense(<HealthLanesPage />),
+  '/dashboard/activity': withSuspense(<WorkspaceActivityPage />),
+  '/dashboard/priorities': withSuspense(<PrioritiesMatrixPage />),
+  '/dashboard/score-trends': withSuspense(<ScoreTrendsPage />),
+  '/dashboard/alerts': withSuspense(<AlertsCenterPage />),
+  '/dashboard/outcomes': withSuspense(<OutcomesPage />),
+  '/audits': withSuspense(<AuditsListPage />),
+  '/audits/new': withSuspense(<NewAuditWizardPage />),
+  '/audits/quick-scan': withSuspense(<QuickScanPage />),
+  '/audits/running': withSuspense(<AuditsListPage />),
+  '/audits/scheduled': withSuspense(<IntelligenceWorkspacePage initialTab="schedules" />),
+  '/audits/history': withSuspense(<AuditsListPage />),
+  '/audits/compare': withSuspense(<AuditComparePage />),
+  '/audits/templates': withSuspense(<AuditPresetsPage />),
+  '/audits/:id/overview': withSuspense(<AuditOverviewPage />),
+  '/execution/:id': withSuspense(<LiveAuditStudioPage />),
+  '/agents': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),
+  '/agents/directory': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),
+  '/agents/orchestration': withSuspense(<AgentOrchestrationPage />),
+  '/agents/failures': withSuspense(<AgentsWorkforcePage defaultFilter="failures" />),
+  '/agents/verification': withSuspense(<AgentVerificationPage />),
+  '/agents/providers': withSuspense(<IntegrationsWorkspacePage />),
+  '/reports': withSuspense(<DeliverablesWorkspacePage mode="library" />),
+  '/reports/catalog': withSuspense(<DeliverablesWorkspacePage mode="catalog" />),
+  '/reports/generate': withSuspense(<DeliverablesWorkspacePage mode="generate" />),
+  '/reports/:id': withSuspense(<AuditReportWorkspacePage />),
+  '/findings': withSuspense(<FindingsExplorerPage defaultSeverity="all" />),
+  '/findings/critical': withSuspense(<FindingsExplorerPage defaultSeverity="CRITICAL" />),
+  '/findings/verification': withSuspense(<FindingsVerificationPage />),
+  '/findings/hypotheses': withSuspense(<HypothesesPage />),
+  '/findings/:id': withSuspense(<FindingDetailPage />),
+  '/evidence': withSuspense(<EvidenceLibraryPage />),
+  '/evidence/graph': withSuspense(<EvidenceGraphPage />),
+  '/evidence/contradictions': withSuspense(<EvidenceContradictionsAndIntegrityPage mode="contradictions" />),
+  '/evidence/integrity': withSuspense(<EvidenceContradictionsAndIntegrityPage mode="integrity" />),
+  '/seo': withSuspense(<SeoWorkspacePage initialTab="overview" />),
+  '/geo': withSuspense(<GeoWorkspacePage initialTab="overview" />),
+  '/aeo': withSuspense(<AeoWorkspacePage initialTab="overview" />),
+  '/cro': withSuspense(<CroWorkspacePage initialTab="overview" />),
+  '/competitors': withSuspense(<CompetitorsWorkspacePage />),
+  '/remediation': withSuspense(<RemediationWorkspacePage initialTab="overview" />),
+  '/intelligence': withSuspense(<IntelligenceWorkspacePage initialTab="overview" />),
+  '/integrations': withSuspense(<IntegrationsWorkspacePage />),
+  '/copilot': withSuspense(<AuditCopilotPage />),
+  '/tools': withSuspense(<ToolsPage />),
+  '/organisation': withSuspense(<OrganisationWorkspacePage initialTab="overview" />),
+  '/organisation/sso': withSuspense(<OrganisationWorkspacePage initialTab="sso" />),
+  '/billing': withSuspense(<BillingWorkspacePage initialTab="overview" />),
+  '/admin': withSuspense(<AdminWorkspacePage />),
+};
+
+const protectedRoutes = ROUTE_REGISTRY.filter((r) => !r.public).map((entry) => ({
+  path: entry.path,
+  element: IMPLEMENTED_ROUTES[entry.path] ?? <NotFoundPage />,
+}));
+
+export const router = createBrowserRouter([
+  { path: '/login', element: <LoginPage /> },
+  { path: '/signup', element: withSuspense(<SignupPage />) },
+  { path: '/grader', element: withSuspense(<PublicGraderPage />) },
+  { path: '/rubric', element: withSuspense(<RubricPage />) },
+  {
+    path: '/',
+    element: <ProtectedShell />,
+    children: [
+      { index: true, element: <Navigate to="/dashboard" replace /> },
+      ...protectedRoutes,
+      { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
+      { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
+      { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
+      { path: '/cro/*', element: withSuspense(<CroWorkspacePage />) },
+      { path: '/competitors/*', element: withSuspense(<CompetitorsWorkspacePage />) },
+      { path: '/remediation/*', element: withSuspense(<RemediationWorkspacePage />) },
+      { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },
+      { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
+      { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
+      { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
+      { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },
+      { path: '/billing/invoices', element: withSuspense(<BillingWorkspacePage initialTab="invoices" />) },
+      { path: '/billing/*', element: withSuspense(<BillingWorkspacePage />) },
+      { path: '/admin/*', element: withSuspense(<AdminWorkspacePage />) },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+]);

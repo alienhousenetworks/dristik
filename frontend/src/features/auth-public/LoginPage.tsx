@@ -1,0 +1,116 @@
+import { useState, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from './useAuth';
+import { ApiError } from '@/api/client';
+
+export function LoginPage() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnTo = (location.state as { from?: string } | null)?.from || '/dashboard';
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await login.mutateAsync({ email, password });
+      navigate(returnTo, { replace: true });
+    } catch {
+      // Displayed inline below from login.error
+    }
+  };
+
+  const errMsg =
+    login.error instanceof ApiError
+      ? login.error.detail
+      : login.error instanceof Error
+        ? login.error.message
+        : null;
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
+      <div className="w-full max-w-sm rounded-card border border-line-subtle bg-surface p-7">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent text-[14px] font-bold text-white">
+            D
+          </span>
+          <div>
+            <h1 className="text-[18px] font-semibold text-ink-primary">Sign in to Dristik</h1>
+            <p className="text-[12px] text-ink-secondary">Enterprise Website Intelligence</p>
+          </div>
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4">
+          <div>
+            <label htmlFor="login-email" className="block text-[12px] font-medium text-ink-secondary">
+              Work email
+            </label>
+            <input
+              id="login-email"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px] text-ink-primary focus:border-accent"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="login-password" className="block text-[12px] font-medium text-ink-secondary">
+              Password
+            </label>
+            <div className="relative mt-1">
+              <input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-control border border-line-subtle bg-surface px-3 py-2 pr-10 text-[14px] text-ink-primary focus:border-accent"
+              />
+              <button
+                type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink-primary"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          {errMsg ? (
+            <div
+              role="alert"
+              className="rounded-control border border-[var(--sev-critical)]/30 bg-[var(--sev-critical-bg)] px-3 py-2 text-[12px] text-[var(--sev-critical)]"
+            >
+              {errMsg}
+            </div>
+          ) : null}
+
+          <button
+            type="submit"
+            disabled={login.isPending}
+            className="w-full rounded-control bg-accent px-4 py-2.5 text-[14px] font-medium text-white transition-colors duration-micro hover:bg-accent-hover disabled:opacity-60"
+          >
+            {login.isPending ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+
+        <div className="mt-5 flex items-center justify-between text-[12px] text-ink-secondary">
+          <Link to="/forgot-password" className="hover:text-accent hover:underline">
+            Forgot password?
+          </Link>
+          <Link to="/signup" className="font-medium text-accent hover:underline">
+            Create account
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

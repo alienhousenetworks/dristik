@@ -1,23 +1,15 @@
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import App from './App';
-import { ToastProvider } from './components/ui';
-import { ThemeProvider } from './theme/ThemeProvider';
-import './index.css';
-import './styles/enterprise-ui.css';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { RouterProvider } from 'react-router-dom';
+import '@/styles/tokens.css';
+import '@/styles/globals.css';
+import { AppProviders } from '@/app/providers';
+import { router } from '@/app/router';
 
-// Handle stale chunk hash mismatches caused by server redeployments
-window.addEventListener('vite:preloadError', (event) => {
-  console.warn('Vite preload error detected (stale deployment chunk). Reloading page...', event);
-  window.location.reload();
-});
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ThemeProvider>
-      <ToastProvider>
-        <App />
-      </ToastProvider>
-    </ThemeProvider>
-  </React.StrictMode>,
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <AppProviders>
+      <RouterProvider router={router} />
+    </AppProviders>
+  </StrictMode>,
 );
