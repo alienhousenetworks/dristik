@@ -264,15 +264,9 @@ async def start_analysis(
 
     from app.domain.commercial.tiers import normalize_tier_id as _norm_tier_pre
     _pre_tier = _norm_tier_pre(request.audit_tier, default="basic")
-    if _pre_tier != "basic" and not settings.has_active_llm_key and not model_provider_id:
-        active_prov = settings.get_active_provider()
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"No LLM API key configured for active provider '{active_prov}'. "
-                f"Please set GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, TOGETHER_API_KEY, or NVIDIA_API_KEY in backend/.env."
-            )
-        )
+    llm_error = settings.llm_configuration_error()
+    if _pre_tier != "basic" and llm_error and not model_provider_id:
+        raise HTTPException(status_code=400, detail=llm_error)
 
     from app.domain.commercial.tiers import (
         estimate_audit_quote,

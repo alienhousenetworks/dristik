@@ -9,30 +9,18 @@ import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { EmptyState, ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { ApiError } from '@/api/client';
 import { useUiStore } from '@/stores/uiStore';
-import { extractHonestScoreCards, useAnalysesList, useAnalysisReport } from './api';
-
-const ACTIVE_STATUSES = new Set([
-  'queued',
-  'ingesting',
-  'deterministic_analysis',
-  'planning',
-  'specialist_execution',
-  'adversarial_verification',
-  'scoring',
-  'executive_synthesis',
-  'running',
-]);
+import { extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysesList, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
   const navigate = useNavigate();
   const setContext = useUiStore((s) => s.setContext);
-  const analysesQuery = useAnalysesList(50);
+  const analysesQuery = useAnalysesList(50, { refetchInterval: 8000 });
 
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const runningAudits = useMemo(
-    () => analyses.filter((a) => ACTIVE_STATUSES.has(String(a.status).toLowerCase())),
-    [analyses],
+  const analyses = useMemo(
+    () => (Array.isArray(analysesQuery.data) ? analysesQuery.data : []),
+    [analysesQuery.data],
   );
+  const runningAudits = useMemo(() => analyses.filter((a) => isRunningAudit(a.status)), [analyses]);
   const latestCompleted = useMemo(
     () => analyses.find((a) => String(a.status).toLowerCase() === 'completed') ?? null,
     [analyses],
@@ -68,7 +56,7 @@ export function CommandCenterPage() {
   }
 
   const scores = extractHonestScoreCards(reportQuery.data);
-  const topPriorities = (reportQuery.data?.top_10_actions ?? []).slice(0, 5);
+  const topPriorities = extractPriorityActions(reportQuery.data).slice(0, 5);
 
   return (
     <div className="space-y-6">

@@ -27,6 +27,11 @@ export interface PriorityAction {
   affected_url_count?: number | null;
 }
 
+/** Backend sends ExecutiveTopActionsPlan `{ actions: [...] }`, not a bare array. */
+export interface TopActionsPlan {
+  actions?: unknown[];
+}
+
 export interface ReportSummaryPayload {
   analysis_id?: string;
   domain?: string;
@@ -48,7 +53,68 @@ export interface ReportSummaryPayload {
     confidence?: number | null;
     evidence_coverage?: number | null;
   } | null;
-  top_10_actions?: PriorityAction[];
+  top_10_actions?: PriorityAction[] | TopActionsPlan | null;
+}
+
+const SEVERITIES = new Set<Severity>(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']);
+
+const PRIORITY_SEVERITY: Record<string, Severity> = {
+  P0: 'CRITICAL',
+  P1: 'HIGH',
+  P2: 'MEDIUM',
+  P3: 'LOW',
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return null;
+}
+
+function asSeverity(value: unknown): Severity | undefined {
+  if (typeof value !== 'string') return undefined;
+  const upper = value.toUpperCase();
+  return SEVERITIES.has(upper as Severity) ? (upper as Severity) : undefined;
+}
+
+/**
+ * The report endpoint returns `top_10_actions` as a plan object with an
+ * `actions` list. Older callers assumed a bare array. Both shapes are accepted.
+ */
+export function extractPriorityActions(
+  report: { top_10_actions?: unknown } | null | undefined,
+): PriorityAction[] {
+  const raw = report?.top_10_actions;
+  const plan = asRecord(raw);
+  const rows = Array.isArray(raw) ? raw : Array.isArray(plan?.actions) ? plan.actions : [];
+
+  const actions: PriorityAction[] = [];
+  for (const row of rows) {
+    const rec = asRecord(row);
+    if (!rec) continue;
+    const title = typeof rec.title === 'string' ? rec.title : typeof rec.action === 'string' ? rec.action : '';
+    if (!title) continue;
+    const findingId =
+      typeof rec.finding_id === 'string'
+        ? rec.finding_id
+        : typeof rec.related_finding_id === 'string'
+          ? rec.related_finding_id
+          : undefined;
+    const priority = typeof rec.priority === 'string' ? rec.priority.toUpperCase() : '';
+    const pillar =
+      typeof rec.pillar === 'string' ? rec.pillar : typeof rec.category === 'string' ? rec.category : undefined;
+    actions.push({
+      title,
+      finding_id: findingId,
+      severity: asSeverity(rec.severity) ?? PRIORITY_SEVERITY[priority],
+      pillar,
+      impact: typeof rec.impact === 'string' ? rec.impact : null,
+      effort: typeof rec.effort === 'string' ? rec.effort : null,
+      affected_url_count: typeof rec.affected_url_count === 'number' ? rec.affected_url_count : null,
+    });
+  }
+  return actions;
 }
 
 export function extractHonestScoreCards(report: ReportSummaryPayload | undefined) {
@@ -85,10 +151,35 @@ export function extractHonestScoreCards(report: ReportSummaryPayload | undefined
   };
 }
 
-export function useAnalysesList(limit = 50) {
+/** Pipeline stages that mean the audit is still in progress. The API never returns the literal status "running". */
+export const ACTIVE_AUDIT_STATUSES = new Set([
+  'queued',
+  'ingesting',
+  'deterministic_analysis',
+  'planning',
+  'specialist_execution',
+  'adversarial_verification',
+  'scoring',
+  'executive_synthesis',
+  'running',
+]);
+
+export function isRunningAudit(status: string | null | undefined): boolean {
+  return ACTIVE_AUDIT_STATUSES.has(String(status ?? '').toLowerCase());
+}
+
+export function auditStatusLabel(status: string | null | undefined): string {
+  const value = String(status ?? '').toLowerCase();
+  if (isRunningAudit(value)) return `Running · ${value.replaceAll('_', ' ')}`;
+  if (!value) return 'Unknown';
+  return value.replaceAll('_', ' ');
+}
+
+export function useAnalysesList(limit = 50, options?: { refetchInterval?: number | false }) {
   return useQuery({
     queryKey: ['analyses', 'list', limit],
     queryFn: () => api.get<AnalysisSummary[]>('/analyses', { limit }),
+    refetchInterval: options?.refetchInterval || false,
   });
 }
 

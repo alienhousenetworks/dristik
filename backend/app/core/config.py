@@ -971,6 +971,25 @@ class Settings(BaseSettings):
         creds = self.get_llm_credentials()
         return bool(creds.get("api_key") and creds["api_key"].strip())
 
+    def llm_configuration_error(self) -> Optional[str]:
+        """None when an enterprise audit can call the configured model.
+
+        LLM_PROVIDER=nvidia is decided only by NVIDIA_API_KEY. A commented
+        OpenRouter line, or an OpenRouter key that is unset, must not block it.
+        """
+        prov = (self.LLM_PROVIDER or "auto").lower().strip()
+        if prov in ("nvidia", "nvidiaapi", "nim", "integrate.api.nvidia.com"):
+            if (self.NVIDIA_API_KEY or self.LLM_API_KEY or "").strip():
+                return None
+            return "No NVIDIA API key configured. Set NVIDIA_API_KEY in backend/.env."
+        if self.has_active_llm_key:
+            return None
+        active = self.get_active_provider()
+        return (
+            f"No LLM API key configured for active provider '{active}'. "
+            "Set that provider's API key in backend/.env."
+        )
+
 
 def validate_production_configuration(settings_obj: Settings) -> None:
     """

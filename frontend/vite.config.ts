@@ -14,6 +14,8 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    // Public site is served through octaos.org. Vite 6 rejects unknown Host headers.
+    allowedHosts: ['.octaos.org'],
     proxy: {
       '/api': {
         target: backendTarget,

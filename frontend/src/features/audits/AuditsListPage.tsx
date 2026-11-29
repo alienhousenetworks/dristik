@@ -1,25 +1,29 @@
 import { useMemo } from 'react';
 import { Activity, BookOpen, Plus, Search } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { auditStatusLabel, isRunningAudit, useAnalysesList } from '@/features/dashboard/api';
 
 export function AuditsListPage() {
+  const location = useLocation();
+  const isRunningPage = location.pathname === '/audits/running';
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
-  const statusFilter = params.get('status') ?? 'all';
-  const query = useAnalysesList(100);
+  const statusFilter = params.get('status') ?? (isRunningPage ? 'running' : 'all');
+  const query = useAnalysesList(100, { refetchInterval: isRunningPage ? 5000 : false });
 
   const rows = useMemo(() => {
-    const list = query.data ?? [];
+    const list = Array.isArray(query.data) ? query.data : [];
     return list.filter((item) => {
       const matchesQ =
         !q ||
         item.domain.toLowerCase().includes(q.toLowerCase()) ||
         item.analysis_id.toLowerCase().includes(q.toLowerCase());
+      const value = String(item.status).toLowerCase();
       const matchesStatus =
-        statusFilter === 'all' || String(item.status).toLowerCase() === statusFilter;
+        statusFilter === 'all' ||
+        (statusFilter === 'running' ? isRunningAudit(value) : value === statusFilter);
       return matchesQ && matchesStatus;
     });
   }, [query.data, q, statusFilter]);
@@ -30,8 +34,12 @@ export function AuditsListPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Audits"
-        description="Manage workspace audit runs, monitor live execution, and inspect completed reports."
+        title={isRunningPage ? 'Running Audits' : 'Audits'}
+        description={
+          isRunningPage
+            ? 'Audits that are queued or still executing. This list refreshes every few seconds.'
+            : 'Manage workspace audit runs, monitor live execution, and inspect completed reports.'
+        }
         actions={
           <>
             <Link
@@ -89,11 +97,19 @@ export function AuditsListPage() {
       {rows.length === 0 ? (
         <EmptyState
           variant={q || statusFilter !== 'all' ? 'filtered' : 'no_data'}
-          title={q || statusFilter !== 'all' ? 'No audits match your filters' : 'No audits yet'}
+          title={
+            isRunningPage && statusFilter === 'running' && !q
+              ? 'No audits are running'
+              : q || statusFilter !== 'all'
+                ? 'No audits match your filters'
+                : 'No audits yet'
+          }
           description={
-            q || statusFilter !== 'all'
-              ? 'Adjust or clear your filter criteria.'
-              : 'Create your first audit to start measuring website intelligence.'
+            isRunningPage && statusFilter === 'running' && !q
+              ? 'Start an audit from New Audit. In-progress stages such as ingesting and specialist execution appear here.'
+              : q || statusFilter !== 'all'
+                ? 'Adjust or clear your filter criteria.'
+                : 'Create your first audit to start measuring website intelligence.'
           }
         />
       ) : (
@@ -123,7 +139,7 @@ export function AuditsListPage() {
                     <div className="font-mono text-[11px] text-ink-muted">{run.analysis_id}</div>
                   </td>
                   <td className="px-[var(--cell-px)] font-mono text-[12px] text-ink-secondary">
-                    {run.status}
+                    {auditStatusLabel(run.status)}
                   </td>
                   <td className="tabular-nums px-[var(--cell-px)] font-mono text-[12px]">
                     {typeof run.progress === 'number' ? `${Math.round(run.progress)}%` : '—'}

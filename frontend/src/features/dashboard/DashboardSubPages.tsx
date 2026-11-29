@@ -9,7 +9,7 @@ import { ScoreRing } from '@/components/trust/ScoreRing';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
-import { useAnalysesList, useAnalysisReport } from './api';
+import { extractPriorityActions, useAnalysesList, useAnalysisReport } from './api';
 
 export function HealthLanesPage() {
   const analysesQuery = useAnalysesList(20);
@@ -109,7 +109,7 @@ export function PrioritiesMatrixPage() {
   if (analysesQuery.isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
   if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
 
-  const actions = reportQuery.data?.top_10_actions ?? [];
+  const actions = extractPriorityActions(reportQuery.data);
 
   return (
     <div className="space-y-5">
