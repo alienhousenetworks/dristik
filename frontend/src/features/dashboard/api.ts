@@ -168,9 +168,17 @@ export function isRunningAudit(status: string | null | undefined): boolean {
   return ACTIVE_AUDIT_STATUSES.has(String(status ?? '').toLowerCase());
 }
 
+const TERMINAL_AUDIT_LABELS: Record<string, string> = {
+  completed: 'Completed',
+  failed: 'Failed',
+  paused: 'Paused',
+  stopped: 'Stopped',
+};
+
 export function auditStatusLabel(status: string | null | undefined): string {
   const value = String(status ?? '').toLowerCase();
   if (isRunningAudit(value)) return `Running · ${value.replaceAll('_', ' ')}`;
+  if (TERMINAL_AUDIT_LABELS[value]) return TERMINAL_AUDIT_LABELS[value];
   if (!value) return 'Unknown';
   return value.replaceAll('_', ' ');
 }

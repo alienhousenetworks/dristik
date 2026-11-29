@@ -32,8 +32,32 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
     credit_reference_id = payload.get("credit_reference_id") or None
     competitors = list(payload.get("competitors") or [])
 
-    if model_provider_id and org_id:
-        with use_provider_override(str(model_provider_id), org_id):
+    from app.workers.audit_status import persist_pipeline_result
+
+    try:
+        if model_provider_id and org_id:
+            with use_provider_override(str(model_provider_id), org_id):
+                return await orchestrator.execute_analysis_pipeline(
+                    analysis_id,
+                    url,
+                    max_pages,
+                    site_type,
+                    declared_notes,
+                    country,
+                    language,
+                    target_pillars,
+                    audit_tier=audit_tier,
+                    credits_charged=credits_charged,
+                    crawl_profile=crawl_profile,
+                    js_render_mode=js_render_mode,
+                    excluded_paths=excluded_paths,
+                    max_pagination_depth=max_pagination_depth,
+                    crawl_depth=crawl_depth,
+                    credit_reference_id=credit_reference_id,
+                    competitors=competitors,
+                )
+
+        with use_tenant_context(org_id or "__global__"):
             return await orchestrator.execute_analysis_pipeline(
                 analysis_id,
                 url,
@@ -53,27 +77,8 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
                 credit_reference_id=credit_reference_id,
                 competitors=competitors,
             )
-
-    with use_tenant_context(org_id or "__global__"):
-        return await orchestrator.execute_analysis_pipeline(
-            analysis_id,
-            url,
-            max_pages,
-            site_type,
-            declared_notes,
-            country,
-            language,
-            target_pillars,
-            audit_tier=audit_tier,
-            credits_charged=credits_charged,
-            crawl_profile=crawl_profile,
-            js_render_mode=js_render_mode,
-            excluded_paths=excluded_paths,
-            max_pagination_depth=max_pagination_depth,
-            crawl_depth=crawl_depth,
-            credit_reference_id=credit_reference_id,
-            competitors=competitors,
-        )
+    finally:
+        persist_pipeline_result(analysis_id)
 
 
 task_queue.register_handler("audit.execute", run_audit_task)

@@ -5,12 +5,14 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 import asyncio
 import json
 import math
+import shutil
+from pathlib import Path
 from urllib.parse import urlparse, quote
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, status
 from fastapi.responses import JSONResponse
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.domain.models import (
     AnalysisRequest,
     AnalysisRun,
@@ -162,6 +164,8 @@ async def list_analyses(
     """
     if not Authorizer.can_perform(user, "mission:read"):
         raise HTTPException(status_code=403, detail="You do not have permission to view audits.")
+    from app.workers.audit_status import ACTIVE_AUDIT_STATUSES, reconcile_finished_audits
+    reconcile_finished_audits()
     org_id = user.org_id
     repo = orchestrator.repository
     runs = repo.list_runs(org_id=org_id, limit=limit)
@@ -190,28 +194,47 @@ async def list_analyses(
                 "page_count": getattr(r, "max_pages", 1),
             })
 
-    # DB stored runs
+    # DB stored runs. A terminal database row wins over a stale in-memory active status.
+    by_id = {item["analysis_id"]: item for item in summaries}
     for r in runs:
         aid = r["analysis_id"]
-        if aid not in seen_ids:
-            seen_ids.add(aid)
-            summaries.append({
-                "analysis_id": aid,
-                "website_url": r["website_url"],
-                "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
-                "status": r["status"],
-                "progress": r["progress"],
-                "score_overall": _listed_score(r.get("raw_report_json"), r.get("score_overall")),
-                "score_band": r.get("score_band"),
-                "score_cro": _listed_cro_score(r.get("raw_report_json")),
-                "cro_score_status": "MEASURED" if _listed_cro_score(r.get("raw_report_json")) is not None else "UNAVAILABLE",
-                "cro_metrics": _listed_cro_metrics(r.get("raw_report_json")),
-                "started_at": r.get("started_at") or r.get("created_at"),
-                "completed_at": r.get("completed_at"),
-                "page_count": r.get("max_pages", 1),
-            })
+        stored = {
+            "analysis_id": aid,
+            "website_url": r["website_url"],
+            "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
+            "status": r["status"],
+            "progress": r["progress"],
+            "score_overall": _listed_score(r.get("raw_report_json"), r.get("score_overall")),
+            "score_band": r.get("score_band"),
+            "score_cro": _listed_cro_score(r.get("raw_report_json")),
+            "cro_score_status": "MEASURED" if _listed_cro_score(r.get("raw_report_json")) is not None else "UNAVAILABLE",
+            "cro_metrics": _listed_cro_metrics(r.get("raw_report_json")),
+            "started_at": r.get("started_at") or r.get("created_at"),
+            "completed_at": r.get("completed_at"),
+            "page_count": r.get("max_pages", 1),
+        }
+        previous = by_id.get(aid)
+        previous_status = str(previous.get("status") or "").lower() if previous else ""
+        stored_status = str(stored["status"] or "").lower()
+        if previous is None or (
+            previous_status in ACTIVE_AUDIT_STATUSES and stored_status not in ACTIVE_AUDIT_STATUSES
+        ):
+            by_id[aid] = stored
+        seen_ids.add(aid)
 
-    return summaries
+    ordered = []
+    emitted = set()
+    for item in summaries:
+        current = by_id.get(item["analysis_id"])
+        if current and item["analysis_id"] not in emitted:
+            ordered.append(current)
+            emitted.add(item["analysis_id"])
+    for r in runs:
+        aid = r["analysis_id"]
+        if aid not in emitted and aid in by_id:
+            ordered.append(by_id[aid])
+            emitted.add(aid)
+    return ordered
 
 @router.delete("/{analysis_id}")
 async def delete_analysis(
@@ -223,10 +246,27 @@ async def delete_analysis(
         raise HTTPException(status_code=403, detail="You do not have permission to delete audits.")
     run = require_analysis(analysis_id, user, permission="mission:read")
     removed = orchestrator.repository.delete_run(run.analysis_id, org_id=run.org_id)
+    try:
+        orchestrator.repository.delete_jobs_for_analysis(run.analysis_id, run.org_id)
+    except Exception:
+        pass
+    _remove_audit_files(run.analysis_id)
     orchestrator.runs.pop(run.analysis_id, None)
     if not removed and run.analysis_id not in orchestrator.runs:
         return {"deleted": run.analysis_id}
     return {"deleted": run.analysis_id}
+
+
+def _remove_audit_files(analysis_id: str) -> None:
+    """Delete the on-disk run directory for one audit id. Ignore anything outside data/runs."""
+    if not analysis_id or "/" in analysis_id or "\\" in analysis_id or analysis_id in {".", ".."}:
+        return
+    root = Path(data_path("runs")).resolve()
+    target = (root / analysis_id).resolve()
+    if root != target and root not in target.parents:
+        return
+    if target.is_dir():
+        shutil.rmtree(target, ignore_errors=True)
 
 @router.post("", response_model=AnalysisRun)
 async def start_analysis(
@@ -442,6 +482,8 @@ def _ensure_canonical_scorecard(report: Any) -> None:
 
 @router.get("/{analysis_id}", response_model=AnalysisRun)
 async def get_analysis_status(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    from app.workers.audit_status import reconcile_finished_audits
+    reconcile_finished_audits()
     run = _get_org_run(analysis_id, user)
     if run.report is not None:
         _ensure_canonical_scorecard(run.report)

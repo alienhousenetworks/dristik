@@ -1,4 +1,4 @@
-import { extractPriorityActions, isRunningAudit } from './api';
+import { auditStatusLabel, extractPriorityActions, isRunningAudit } from './api';
 
 describe('isRunningAudit', () => {
   it('treats pipeline stages as running and ignores completed runs', () => {
@@ -7,6 +7,15 @@ describe('isRunningAudit', () => {
     expect(isRunningAudit('queued')).toBe(true);
     expect(isRunningAudit('completed')).toBe(false);
     expect(isRunningAudit('failed')).toBe(false);
+  });
+});
+
+describe('auditStatusLabel', () => {
+  it('shows a finished audit as Completed and keeps live stages running', () => {
+    expect(auditStatusLabel('completed')).toBe('Completed');
+    expect(auditStatusLabel('FAILED')).toBe('Failed');
+    expect(auditStatusLabel('specialist_execution')).toBe('Running · specialist execution');
+    expect(auditStatusLabel('queued')).toBe('Running · queued');
   });
 });
 

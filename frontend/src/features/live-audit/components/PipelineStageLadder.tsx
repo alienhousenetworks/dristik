@@ -1,5 +1,6 @@
 import { Radio } from 'lucide-react';
 import type { SseConnectionStatus } from '@/api/sse';
+import { auditStatusLabel } from '@/features/dashboard/api';
 import { cn } from '@/lib/cn';
 
 const PIPELINE_STEPS = [
@@ -33,7 +34,7 @@ export function PipelineStageLadder({
         <div className="flex items-center gap-2 text-[12px]">
           <span className="font-semibold text-ink-primary">Execution Stage</span>
           <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-ink-secondary">
-            {normalized}
+            {auditStatusLabel(normalized)}
           </span>
           {typeof progress === 'number' ? (
             <span className="tabular-nums font-mono text-[11px] text-ink-muted">

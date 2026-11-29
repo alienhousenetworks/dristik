@@ -275,6 +275,7 @@ class AnalysisOrchestrator:
                     created_at=stored.get("started_at") or stored.get("created_at") or datetime.now().isoformat(),
                     updated_at=stored.get("completed_at") or stored.get("started_at") or datetime.now().isoformat(),
                     completed_at=stored.get("completed_at"),
+                    error=stored.get("error_message"),
                     report=report_obj
                 )
                 self.runs[analysis_id] = run

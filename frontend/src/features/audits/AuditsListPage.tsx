@@ -4,6 +4,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { auditStatusLabel, isRunningAudit, useAnalysesList } from '@/features/dashboard/api';
+import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
 
 export function AuditsListPage() {
   const location = useLocation();
@@ -11,7 +12,7 @@ export function AuditsListPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get('q') ?? '';
   const statusFilter = params.get('status') ?? (isRunningPage ? 'running' : 'all');
-  const query = useAnalysesList(100, { refetchInterval: isRunningPage ? 5000 : false });
+  const query = useAnalysesList(100, { refetchInterval: 5000 });
 
   const rows = useMemo(() => {
     const list = Array.isArray(query.data) ? query.data : [];
@@ -171,6 +172,7 @@ export function AuditsListPage() {
                         <BookOpen className="h-3.5 w-3.5" />
                         Report
                       </Link>
+                      <DeleteAuditButton analysisId={run.analysis_id} label={run.domain} />
                     </div>
                   </td>
                 </tr>

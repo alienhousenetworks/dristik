@@ -389,6 +389,205 @@ class AuditRepository:
                 )
                 conn.commit()
 
+    def set_terminal_status(
+        self,
+        analysis_id: str,
+        *,
+        status: str,
+        progress: int,
+        stage: str,
+        error: Optional[str] = None,
+    ) -> bool:
+        """Set completed or failed without rewriting the saved report.
+
+        A row that is already completed, failed, or stopped is left alone unless
+        the new status is the same value. That keeps a real completion from being
+        overwritten by a later empty failure write.
+        """
+        now_iso = datetime.now(timezone.utc).isoformat()
+        status = (status or "").strip().lower()
+        finished = 1 if status in {"completed", "failed", "stopped"} else 0
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import text
+                sql = text(
+                    """UPDATE audits
+                       SET status = :status,
+                           progress = :progress,
+                           stage = :stage,
+                           error_message = CASE
+                               WHEN :status = 'completed' THEN NULL
+                               WHEN :error IS NOT NULL THEN :error
+                               ELSE error_message
+                           END,
+                           completed_at = CASE
+                               WHEN :finished = 1 THEN COALESCE(completed_at, :now)
+                               ELSE completed_at
+                           END,
+                           updated_at = :now
+                       WHERE analysis_id = :analysis_id
+                         AND (
+                           lower(COALESCE(status, '')) NOT IN ('completed', 'failed', 'stopped')
+                           OR lower(COALESCE(status, '')) = :status
+                         )"""
+                )
+                params = {
+                    "status": status,
+                    "progress": int(progress or 0),
+                    "stage": stage,
+                    "error": error,
+                    "finished": finished,
+                    "now": now_iso,
+                    "analysis_id": analysis_id,
+                }
+                with get_unified_engine(self.database_url).begin() as pg_conn:
+                    result = pg_conn.execute(sql, params)
+                    return int(result.rowcount or 0) > 0
+            with self._get_conn() as conn:
+                cur = conn.execute(
+                    """UPDATE audits
+                       SET status = ?,
+                           progress = ?,
+                           stage = ?,
+                           error_message = CASE
+                               WHEN ? = 'completed' THEN NULL
+                               WHEN ? IS NOT NULL THEN ?
+                               ELSE error_message
+                           END,
+                           completed_at = CASE
+                               WHEN ? = 1 THEN COALESCE(completed_at, ?)
+                               ELSE completed_at
+                           END,
+                           updated_at = ?
+                       WHERE analysis_id = ?
+                         AND (
+                           lower(COALESCE(status, '')) NOT IN ('completed', 'failed', 'stopped')
+                           OR lower(COALESCE(status, '')) = ?
+                         )""",
+                    (
+                        status,
+                        int(progress or 0),
+                        stage,
+                        status,
+                        error,
+                        error,
+                        finished,
+                        now_iso,
+                        now_iso,
+                        analysis_id,
+                        status,
+                    ),
+                )
+                conn.commit()
+                return cur.rowcount > 0
+
+    def reconcile_finished_audits(self) -> List[Dict[str, Any]]:
+        """Move audits whose worker job already finished out of the active stages."""
+        from app.workers.audit_status import decide_terminal_status
+
+        applied: List[Dict[str, Any]] = []
+        for row in self._fetch_open_audits_with_jobs():
+            decision = decide_terminal_status(
+                audit_status=str(row.get("status") or ""),
+                job_status=row.get("job_status"),
+                job_error=row.get("job_error"),
+                has_report=bool(row.get("has_report")),
+                has_score=row.get("score_overall") is not None,
+                checkpoint_stage=row.get("checkpoint_stage"),
+                stage=row.get("stage"),
+                progress=int(row.get("progress") or 0),
+            )
+            if not decision:
+                continue
+            wrote = self.set_terminal_status(
+                str(row["analysis_id"]),
+                status=decision["status"],
+                progress=int(decision["progress"]),
+                stage=str(decision["stage"]),
+                error=decision.get("error"),
+            )
+            if wrote:
+                applied.append({"analysis_id": row["analysis_id"], **decision})
+        return applied
+
+    def _fetch_open_audits_with_jobs(self) -> List[Dict[str, Any]]:
+        sql = """
+        SELECT a.analysis_id,
+               a.status,
+               a.progress,
+               a.stage,
+               a.score_overall,
+               CASE
+                   WHEN a.raw_report_json IS NOT NULL AND length(a.raw_report_json) > 2 THEN 1
+                   ELSE 0
+               END AS has_report,
+               j.status AS job_status,
+               j.last_error AS job_error,
+               c.stage AS checkpoint_stage
+        FROM audits a
+        LEFT JOIN background_jobs j ON j.job_id = (
+            SELECT job_id FROM background_jobs
+            WHERE analysis_id = a.analysis_id AND job_type = 'audit.execute'
+            ORDER BY created_at DESC LIMIT 1
+        )
+        LEFT JOIN audit_checkpoints c ON c.checkpoint_id = (
+            SELECT checkpoint_id FROM audit_checkpoints
+            WHERE analysis_id = a.analysis_id
+            ORDER BY step_number DESC, created_at DESC LIMIT 1
+        )
+        WHERE lower(COALESCE(a.status, '')) IN (
+            'queued', 'ingesting', 'deterministic_analysis', 'planning',
+            'specialist_execution', 'adversarial_verification', 'scoring',
+            'executive_synthesis', 'running'
+        )
+        """
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import text
+                try:
+                    with get_unified_engine(self.database_url).connect() as pg_conn:
+                        rows = pg_conn.execute(text(sql)).mappings().all()
+                        return [dict(row) for row in rows]
+                except Exception as exc:
+                    logger.warning("Open-audit lookup skipped: %s", exc)
+                    return []
+            try:
+                with self._get_conn() as conn:
+                    return [dict(row) for row in conn.execute(sql).fetchall()]
+            except sqlite3.OperationalError as exc:
+                if "no such table" in str(exc).lower():
+                    return []
+                raise
+
+    def delete_jobs_for_analysis(self, analysis_id: str, org_id: str) -> None:
+        """Drop durable jobs for an audit so a deleted run is not started again."""
+        if not analysis_id or not org_id:
+            return
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import text
+                try:
+                    with get_unified_engine(self.database_url).begin() as pg_conn:
+                        pg_conn.execute(
+                            text(
+                                "DELETE FROM background_jobs WHERE analysis_id = :aid AND org_id = :org"
+                            ),
+                            {"aid": analysis_id, "org": org_id},
+                        )
+                except Exception as exc:
+                    logger.warning("Could not delete jobs for %s: %s", analysis_id, exc)
+                return
+            try:
+                with self._get_conn() as conn:
+                    conn.execute(
+                        "DELETE FROM background_jobs WHERE analysis_id = ? AND org_id = ?",
+                        (analysis_id, org_id),
+                    )
+                    conn.commit()
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc).lower():
+                    logger.warning("Could not delete jobs for %s: %s", analysis_id, exc)
+
     def get_run(self, analysis_id: str, org_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Fetches an audit record by analysis_id, optionally verifying org_id ownership."""
         with self._lock:

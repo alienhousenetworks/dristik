@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
 import { useLiveAuditStore } from '@/stores/liveAuditStore';
 import { useUiStore } from '@/stores/uiStore';
 import { useLiveAuditSession } from './hooks/useLiveAuditSession';
@@ -57,6 +58,13 @@ export function LiveAuditStudioPage() {
             >
               Open Report
             </Link>
+            {id ? (
+              <DeleteAuditButton
+                analysisId={id}
+                label={statusQuery.data?.website_url || id}
+                redirectTo="/audits"
+              />
+            ) : null}
           </>
         }
       />

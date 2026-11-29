@@ -9,7 +9,8 @@ import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { EmptyState, ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { ApiError } from '@/api/client';
 import { useUiStore } from '@/stores/uiStore';
-import { extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysesList, useAnalysisReport } from './api';
+import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
+import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysesList, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
   const navigate = useNavigate();
@@ -103,7 +104,7 @@ export function CommandCenterPage() {
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-medium text-ink-primary">{run.domain}</div>
                   <div className="font-mono text-[11px] text-ink-muted">
-                    {run.status}
+                    {auditStatusLabel(run.status)}
                     {typeof run.progress === 'number' ? ` · ${Math.round(run.progress)}%` : ''}
                   </div>
                 </div>
@@ -233,7 +234,7 @@ export function CommandCenterPage() {
                       >
                         {a.domain}
                       </Link>
-                      <span className="font-mono text-[11px] text-ink-muted">{a.status}</span>
+                      <span className="font-mono text-[11px] text-ink-muted">{auditStatusLabel(a.status)}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="tabular-nums font-mono text-[12px] text-ink-secondary">
@@ -246,6 +247,7 @@ export function CommandCenterPage() {
                       >
                         <Activity className="h-3.5 w-3.5" />
                       </Link>
+                      <DeleteAuditButton analysisId={a.analysis_id} label={a.domain} />
                     </div>
                   </li>
                 ))}
