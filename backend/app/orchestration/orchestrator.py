@@ -2350,6 +2350,13 @@ class AnalysisOrchestrator:
                 observatory_records=(ai_visibility_scorecard.observatory_records if ai_visibility_scorecard else []),
                 audit_id=analysis_id,
             )
+            # Hand a compact competitive brief to the page copywriter (Stage 4).
+            try:
+                from app.crawl.copy_analysis_brief import compact_competitive_brief
+
+                blackboard.blackboard_state["copy_competitive_brief"] = compact_competitive_brief(comp_report_obj)
+            except Exception as brief_err:  # never block the audit on the copy brief
+                logger.info("copy competitive brief skipped: %s", type(brief_err).__name__)
 
             external_authority_payload = {
                 "title": "External Authority & Entity Intelligence",
@@ -3418,6 +3425,18 @@ class AnalysisOrchestrator:
                 telemetry=telemetry_data,
                 crawl_manifest=manifest,
                 page_reports=blackboard.page_reports,
+                page_reports_unavailable_reason=(
+                    None
+                    if blackboard.page_reports
+                    else (
+                        "SEO pillar was not selected for this audit, so per-page reports were not generated."
+                        if effective_pillars is not None and "seo" not in effective_pillars
+                        else "Per-page copywriting is disabled for this audit tier (copywriting_page_cap=0)."
+                        if tier_features.copywriting_page_cap == 0
+                        else f"Page intelligence ran over {len(manifest.pages)} crawled page(s) but produced 0 page reports "
+                        "(no crawled pages, or the AI provider returned no usable output)."
+                    )
+                ),
                 crawl_summary={
                     "total_pages_crawled": len(manifest.pages),
                     "total_pages_discovered": manifest.total_pages_discovered,
@@ -3604,7 +3623,14 @@ class AnalysisOrchestrator:
                 logger.error(f"VALIDATION GATE FAILED for run {analysis_id}:\n{gate_result.summary()}")
                 run.status = AnalysisStage.FAILED
                 run.current_step = f"Report validation gate failure: {', '.join(gate_result.failed_checks)}"
-                run.error = "; ".join(gate_result.failure_reasons[:5]) if getattr(gate_result, "failure_reasons", None) else "VALIDATION_GATE_FAILED"
+                reasons = getattr(gate_result, "failure_reasons", None)
+                if isinstance(reasons, dict):
+                    reason_items = [f"[{k}]: {v}" for k, v in list(reasons.items())[:5]]
+                elif isinstance(reasons, (list, tuple)):
+                    reason_items = [str(r) for r in reasons[:5]]
+                else:
+                    reason_items = []
+                run.error = "; ".join(reason_items) if reason_items else "VALIDATION_GATE_FAILED"
                 try:
                     self.repository.save_run(run)
                 except Exception:

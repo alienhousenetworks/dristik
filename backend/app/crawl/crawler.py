@@ -32,12 +32,15 @@ from app.crawl.analyzers.html import analyze_html_content, distill_semantic_cont
 from app.crawl.analyzers.metadata import analyze_meta_tags
 from app.crawl.robots import declared_sitemaps
 from app.crawl.url_frontier import (
+    EcommerceAllocationPolicy,
+    ProductSampleStratifier,
     classify_page_type,
     normalize_url,
     order_for_roles,
     page_priority,
     url_role,
 )
+from app.domain.ecommerce_platform import detect_commerce_platform, detect_site_composition
 from app.crawl.analyzers.dom import analyze_dom_structure
 from app.crawl.analyzers.schema import analyze_schema_markup
 from app.crawl.analyzers.links import analyze_link_graph
@@ -612,6 +615,7 @@ class CrawlerService:
         resume: bool = True,
         run_id: Optional[str] = None,
         visual_callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
+        site_type: Optional[str] = None,
     ) -> CrawlManifest:
         """
         Executes recursive multi-page crawl across the website.
@@ -1168,6 +1172,12 @@ class CrawlerService:
 
             # Iteratively fetch top priority pages until target_max_pages reached or queue empty
             processed_since_checkpoint = 0
+            admitted_facet_samples = 0
+            site_composition = detect_site_composition(
+                urls=list(discovered_urls_pool),
+                pages=crawled_pages,
+                site_type=site_type,
+            )
             while len(crawled_pages) < target_max_pages and not scheduler.is_cancelled:
                 remaining_candidates = [
                     u for u in discovered_urls_pool 
@@ -1177,7 +1187,18 @@ class CrawlerService:
                 if not remaining_candidates:
                     break
                 
-                sorted_candidates = self._order_for_roles(remaining_candidates, crawled_pages)
+                site_composition = detect_site_composition(
+                    urls=list(discovered_urls_pool),
+                    pages=crawled_pages,
+                    site_type=site_type,
+                )
+                sorted_candidates = order_for_roles(
+                    remaining_candidates,
+                    crawled_pages,
+                    max_pages=target_max_pages,
+                    site_composition=site_composition,
+                    site_type=site_type,
+                )
                 concurrency_cap = settings.FULL_SITE_CONCURRENCY * 2 if effective_profile == CrawlProfile.FULL_SITE else settings.CRAWL_CONCURRENCY * 2
                 batch_limit = min(concurrency_cap, target_max_pages - len(crawled_pages))
                 batch = sorted_candidates[: max(1, batch_limit)]
@@ -1186,16 +1207,32 @@ class CrawlerService:
                 for u in batch:
                     norm_b = self._normalize_url(u, base_domain, base_origin) or u
                     visited_urls.add(norm_b)
-                    is_trap, trap_reason = UrlNormalizer.is_facet_trap(norm_b, max_pagination_depth=max_pagination_depth)
-                    if is_trap:
-                        frontier.record_exclusion(norm_b, trap_reason)
-                        scheduler.excluded_urls.add(norm_b)
-                        continue
+                    if site_composition != "non_commerce":
+                        admit_ok, trap_reason = UrlNormalizer.should_admit_facet_url(
+                            u,
+                            admitted_facet_samples=admitted_facet_samples,
+                            max_facet_samples=3,
+                            max_facets=2,
+                            max_pagination_depth=max_pagination_depth,
+                        )
+                        if not admit_ok:
+                            frontier.record_exclusion(norm_b, trap_reason)
+                            scheduler.excluded_urls.add(norm_b)
+                            continue
+                        dual_info = UrlNormalizer.normalize_dual(u, base_domain)
+                        if dual_info["is_faceted"]:
+                            admitted_facet_samples += 1
+                    else:
+                        is_trap, trap_reason = UrlNormalizer.is_facet_trap(norm_b, max_pagination_depth=max_pagination_depth)
+                        if is_trap:
+                            frontier.record_exclusion(norm_b, trap_reason)
+                            scheduler.excluded_urls.add(norm_b)
+                            continue
                     if scheduler.is_path_excluded(norm_b):
                         frontier.record_exclusion(norm_b, "USER_REGEX_EXCLUDED")
                         scheduler.excluded_urls.add(norm_b)
                         continue
-                    frontier.admit(norm_b)
+                    frontier.admit(u)
                     admitted_batch.append(u)
 
                 if not admitted_batch:
@@ -1286,6 +1323,32 @@ class CrawlerService:
             excluded_urls=list(scheduler.excluded_urls),
             failed_urls=[item.get("url", "") for item in broken_links if item.get("url")],
         )
+        final_composition = detect_site_composition(
+            urls=list(discovered_urls_pool),
+            pages=crawled_pages,
+            site_type=site_type,
+        )
+        if final_composition != "non_commerce":
+            plat_res = detect_commerce_platform(
+                pages=crawled_pages,
+                urls=list(discovered_urls_pool),
+                has_commerce_signals=True,
+            )
+            alloc_policy = EcommerceAllocationPolicy(
+                max_pages=target_max_pages,
+                site_composition=final_composition,
+            )
+            template_intel["commerce_context"] = {
+                "site_composition": final_composition,
+                "platform": plat_res.platform.value,
+                "platform_confidence": plat_res.confidence_tier,
+                "platform_evidence": plat_res.evidence,
+                "sampling_coverage_matrix": ProductSampleStratifier.coverage_matrix(crawled_pages),
+                "archetype_quotas": alloc_policy.archetype_quotas(),
+                "coverage_limitations": alloc_policy.coverage_limitations(crawled_pages),
+                "admitted_facet_samples": admitted_facet_samples,
+                "original_observed_urls": dict(list(frontier.original_observed_urls.items())[:200]),
+            }
 
         # 4. Crawl Coverage and Exclusion Reporting
         coverage_report_obj, _ = CrawlCoverageReporter.generate_coverage_report(

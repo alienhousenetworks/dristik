@@ -86,6 +86,14 @@ def oauth_login_or_signup(
         if existing:
             if not existing.is_active:
                 raise ValueError("This account has been deactivated.")
+            # Never attach an SSO identity to a password account automatically:
+            # whoever created that account could have registered a victim's email
+            # first. The owner signs in with the password and links from settings.
+            if (getattr(existing, "auth_provider", None) or "local") == "local":
+                raise ValueError(
+                    "An account with this email already exists. Sign in with your password, "
+                    "then connect this sign-in method from your account settings."
+                )
             user = store.link_oauth(existing.user_id, provider, oauth_id, avatar_url)
             assert user is not None
             token = new_token()
@@ -114,6 +122,26 @@ def oauth_login_or_signup(
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token
+
+
+def link_identity(user: UserIdentity, provider: str, oauth_id: str, avatar_url: Optional[str] = None) -> UserIdentity:
+    """Attach an SSO identity to the signed-in account (explicit, session-bound linking)."""
+    store = get_store()
+    other = store.get_user_by_oauth(provider, oauth_id)
+    if other and other.user_id != user.user_id:
+        raise ValueError(f"This {provider.title()} account is already used by another Dristik account.")
+    linked = store.link_oauth(user.user_id, provider, oauth_id, avatar_url)
+    assert linked is not None
+    return linked
+
+
+def unlink_identity(user: UserIdentity) -> UserIdentity:
+    store = get_store()
+    if not store.has_password(user.user_id):
+        raise ValueError("Set a password before removing your only sign-in method.")
+    updated = store.unlink_oauth(user.user_id)
+    assert updated is not None
+    return updated
 
 
 def signup(full_name: str, email: str, password: str, organization_name: str) -> Tuple[UserIdentity, str]:

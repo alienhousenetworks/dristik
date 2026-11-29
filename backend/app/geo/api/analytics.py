@@ -6,7 +6,7 @@ Failed requests are tracked separately and never interpreted as a negative brand
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 
 from app.geo.pipeline_store import geo_pipeline_store
@@ -21,17 +21,27 @@ def _successful(record: Any) -> bool:
     return bool(text) and not lowered.startswith(("api error", "request failed", "error:"))
 
 
+def _failure_reason(record: Any) -> str:
+    text = (record.raw_response_text or "").strip()
+    if not text:
+        return "Empty response returned by engine"
+    return text[:240]
+
+
 def _measure(records: List[Any]) -> Dict[str, Any]:
     successful = [r for r in records if _successful(r)]
+    failed = [r for r in records if not _successful(r)]
     total = len(records)
     mentioned = sum(bool(r.was_mentioned) for r in successful)
     cited = sum(bool(r.was_cited) for r in successful)
     score_points = [100.0 if r.was_cited else 55.0 if r.was_mentioned else 0.0 for r in successful]
+    error_reasons = sorted({_failure_reason(r) for r in failed})
     return {
         "status": "MEASURED" if successful else "UNAVAILABLE",
         "observations": len(successful),
         "attempted": total,
-        "failed_or_empty": total - len(successful),
+        "failed_or_empty": len(failed),
+        "failure_reasons": error_reasons,
         "mentions": mentioned,
         "citations": cited,
         "mention_rate_pct": round(100 * mentioned / len(successful), 1) if successful else None,
@@ -44,12 +54,17 @@ def _measure(records: List[Any]) -> Dict[str, Any]:
 def get_geo_analytics(
     domain: str = Query(..., min_length=1, description="Domain to inspect"),
     limit: int = Query(30, ge=1, le=100, description="Number of latest snapshots"),
+    audit_id: Optional[str] = Query(None, description="Optional audit/snapshot ID to scope analytics"),
 ) -> Dict[str, Any]:
     clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0].strip()
     if not clean_domain:
         raise HTTPException(status_code=422, detail="A valid domain is required.")
 
     snapshots = geo_pipeline_store.get_domain_history(clean_domain, limit=limit)
+    if audit_id:
+        matched = [s for s in snapshots if getattr(s, "snapshot_id", None) == audit_id]
+        if matched:
+            snapshots = matched
     history: List[Dict[str, Any]] = []
     latest_records: List[Any] = []
     for snapshot in snapshots:

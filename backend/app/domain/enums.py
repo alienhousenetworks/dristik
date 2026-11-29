@@ -613,7 +613,51 @@ class ConnectorType(str, Enum):
     HUBSPOT = "hubspot"
     SALESFORCE = "salesforce"
     STRIPE = "stripe"
+    # Search, web data and analytics providers managed through the integration catalog
+    BING_WEBMASTER = "bing_webmaster"
+    INDEXNOW = "indexnow"
+    PAGESPEED = "pagespeed"
+    MOZ = "moz"
+    FIRECRAWL = "firecrawl"
+    POSTHOG = "posthog"
+    CLARITY = "clarity"
+    GROWTHBOOK = "growthbook"
+    WOOCOMMERCE = "woocommerce"
+    WORDPRESS_SELF_HOSTED = "wordpress_self_hosted"
+    # Model providers (BYOK or built-in)
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GROQ = "groq"
+    OPENROUTER = "openrouter"
+    TOGETHER = "together"
+    NVIDIA = "nvidia"
+    DEEPSEEK = "deepseek"
+    XAI = "xai"
+    MOONSHOT = "moonshot"
     # Existing provider aliases remain available for backwards compatibility.
+
+
+class IntegrationStatus(str, Enum):
+    """Integration lifecycle states (Integration Manual v3.0, section 1.2).
+
+    A configured environment variable never produces OPERATIONAL or VERIFIED:
+    VERIFIED needs a successful live provider request, OPERATIONAL also needs a
+    successful data synchronization.
+    """
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+    NOT_CONNECTED = "NOT_CONNECTED"
+    CONNECTED = "CONNECTED"
+    VERIFIED = "VERIFIED"
+    SYNCING = "SYNCING"
+    OPERATIONAL = "OPERATIONAL"
+    DEGRADED = "DEGRADED"
+    RATE_LIMITED = "RATE_LIMITED"
+    EXPIRED = "EXPIRED"
+    REVOKED = "REVOKED"
+    FAILED = "FAILED"
+    DISABLED = "DISABLED"
+    REQUIRES_IMPLEMENTATION = "REQUIRES_IMPLEMENTATION"
+    UNMEASURED = "UNMEASURED"
 
 
 class ConnectorHealthStatus(str, Enum):

@@ -140,12 +140,19 @@ async def test_page_intelligence_uses_real_sections_aeo_gaps_and_no_double_body(
     assert "additional_context" not in captured_kwargs
     sf = captured_kwargs["site_facts"]
     assert sf["observed_sections"][0]["section_id"] == "sec_hero"
-    assert any("Homepage title is too short" in g for g in sf["pillar_audit_gaps"])
-    assert not any("False positive" in g for g in sf["pillar_audit_gaps"])
-    assert any("Does Acme Cloud offer a free tier?" in q for q in sf["aeo_unanswered_questions"])
+    brief = sf["analysis_brief"]
+    titles = [f["title"] for f in brief["findings"]]
+    assert "Homepage title is too short" in titles
+    assert brief["findings"][0]["id"] == "f_seo_1" and brief["findings"][0]["pillar"] == "seo"
+    assert not any("False positive" in t for t in titles)
+    assert any("Does Acme Cloud offer a free tier?" == q["question"] for q in brief["aeo_unanswered_questions"])
     assert captured_kwargs["model_tier"] == "reasoning_model"
     assert len(bb.page_reports) == 1
     assert bb.page_reports[0].copywriting.llm_status == "ok"
+    # Transparency: the report records what the copywriter read
+    inputs = bb.page_reports[0].copywriting.analysis_inputs
+    assert inputs["findings_total"] == 1 and inputs["findings_by_pillar"] == {"seo": 1}
+    assert inputs["aeo_unanswered_questions"] == 1
 
 
 @pytest.mark.asyncio
@@ -322,3 +329,49 @@ def test_orchestrator_uses_ai_chapter_narratives_and_single_pass_ai_remediation(
     assert "AiRemediationSynthesizer(model_router)" in src
     # Ensure duplicate second build_remediation_plan call was removed
     assert src.count("self.remediation_planner.build_remediation_plan(") == 1
+
+
+def test_copy_brief_traceability_and_competitor_compaction():
+    from types import SimpleNamespace as NS
+
+    from app.crawl.copy_analysis_brief import compact_competitive_brief
+    from app.crawl.page_intelligence import _parse_copy_result
+    from app.domain.models import PageCopyAudit
+
+    parsed = _parse_copy_result(
+        {
+            "analysis": "Fix title.",
+            "suggested": {
+                "sections": [
+                    {
+                        "section_id": "s1",
+                        "section_name": "Hero",
+                        "suggested_copy": "New hero",
+                        "addresses_findings": ["f_seo_1", "made_up"],
+                        "insight_sources": ["SEO", "competitor", "bogus"],
+                    }
+                ]
+            },
+        },
+        PageCopyAudit(),
+    )
+    sec = parsed.suggested.sections[0]
+    assert sec.addresses_findings == ["f_seo_1", "made_up"]  # filtered against brief ids later in _llm_copy
+    assert sec.insight_sources == ["seo", "competitor"]
+
+    report = NS(
+        competitors=[NS(company_name="Rival", canonical_domain="rival.com")],
+        gap_matrix=[
+            NS(dimension_name="Content", dimension_key="content", target_score=40,
+               competitor_scores={"rival.com": 80}, deltas={"rival.com": -40}, verdict="Rival publishes deeper guides"),
+            NS(dimension_name="Tech", dimension_key="tech", target_score=90,
+               competitor_scores={"rival.com": 70}, deltas={"rival.com": 20}, verdict="Ahead"),
+        ],
+        causal_explanations=[NS(competitor_name="Rival", competitor_domain="rival.com",
+                                reasons_they_outperform=["Clear pricing page"], areas_target_wins=["Faster setup"])],
+    )
+    brief = compact_competitive_brief(report)
+    assert [g["dimension"] for g in brief["gaps_behind"]] == ["Content"]
+    assert brief["why_competitors_outperform"][0]["reasons"] == ["Clear pricing page"]
+    assert brief["areas_target_wins"] == ["Faster setup"]
+    assert compact_competitive_brief(None) == {}

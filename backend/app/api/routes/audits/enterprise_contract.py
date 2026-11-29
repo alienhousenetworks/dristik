@@ -45,7 +45,7 @@ class FindingRetestRequest(BaseModel):
     verified_by: Optional[str] = Field(default="automated_retest", description="Verifier identifier")
 
 
-def _extract_crawl_urls(run: AnalysisRun) -> Dict[str, List[str]]:
+def _extract_crawl_urls(run: AnalysisRun) -> Dict[str, Any]:
     report = run.report
     manifest = getattr(report, "crawl_manifest", None) if report else None
     requested = [run.website_url] if getattr(run, "website_url", None) else []
@@ -53,22 +53,34 @@ def _extract_crawl_urls(run: AnalysisRun) -> Dict[str, List[str]]:
     crawled: List[str] = []
     analyzed: List[str] = []
     failed: List[str] = []
+    failed_detail: Dict[str, str] = {}
 
     if manifest:
         disc_raw = getattr(manifest, "discovered_urls", None) or []
         if isinstance(disc_raw, (list, tuple, set)):
             discovered = [str(u) for u in disc_raw if u]
+        manifest_failed = getattr(manifest, "failed_urls", None)
+        if isinstance(manifest_failed, dict):
+            for fu, ferr in manifest_failed.items():
+                fu_s = str(fu)
+                if fu_s not in failed_detail:
+                    failed.append(fu_s)
+                    failed_detail[fu_s] = str(ferr or "Crawl request failed")
         pages = getattr(manifest, "pages", None) or []
         for p in pages:
             u = getattr(p, "url", None)
             if not u:
                 continue
+            u_s = str(u)
             sc = getattr(p, "status_code", 200) or 200
-            if int(sc) >= 400 or getattr(p, "error", None):
-                failed.append(str(u))
+            page_err = getattr(p, "error", None)
+            if int(sc) >= 400 or page_err:
+                if u_s not in failed_detail:
+                    failed.append(u_s)
+                failed_detail[u_s] = str(page_err) if page_err else f"HTTP {int(sc)}"
             else:
-                crawled.append(str(u))
-                analyzed.append(str(u))
+                crawled.append(u_s)
+                analyzed.append(u_s)
 
     if not crawled and report and getattr(report, "page_reports", None):
         for pr in report.page_reports:
@@ -86,13 +98,22 @@ def _extract_crawl_urls(run: AnalysisRun) -> Dict[str, List[str]]:
         "crawled_urls": crawled,
         "analyzed_urls": analyzed,
         "failed_urls": failed,
+        "failed_urls_detail": failed_detail,
     }
 
 
-def _build_connector_coverage(run: AnalysisRun, url_scope: Dict[str, List[str]]) -> List[Dict[str, Any]]:
+def _first_non_empty(*values: Any) -> Optional[str]:
+    for v in values:
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
+def _build_connector_coverage(run: AnalysisRun, url_scope: Dict[str, Any]) -> List[Dict[str, Any]]:
     report = run.report
     crawled_cnt = len(url_scope["crawled_urls"])
     disc_cnt = max(len(url_scope["discovered_urls"]), crawled_cnt)
+    failed_detail: Dict[str, str] = url_scope.get("failed_urls_detail") or {}
     manifest = getattr(report, "crawl_manifest", None) if report else None
     pages = (getattr(manifest, "pages", None) or []) if manifest else []
 
@@ -112,53 +133,98 @@ def _build_connector_coverage(run: AnalysisRun, url_scope: Dict[str, List[str]])
         or (comp_audit and getattr(comp_audit, "competitors", None))
     )
 
+    hs = getattr(report, "honest_scores", None) if report else None
+    run_status = getattr(getattr(run, "status", None), "value", getattr(run, "status", None)) or "unknown"
+    run_err = _first_non_empty(getattr(run, "error_message", None), getattr(run, "error", None))
+
+    crawl_fail_reason = (
+        "; ".join(f"{u}: {err}" for u, err in list(failed_detail.items())[:3])
+        if failed_detail
+        else _first_non_empty(run_err, f"0 pages crawled (audit status: {run_status}).")
+    )
+    gsc_reason = _first_non_empty(
+        getattr(ext_auth, "gsc_reason", None),
+        getattr(ext_auth, "gsc_error", None),
+        getattr(getattr(report, "search_console", None), "reason", None),
+        "GSC OAuth property not connected for this organization.",
+    )
+    ga4_reason = _first_non_empty(
+        getattr(ext_auth, "ga4_reason", None),
+        getattr(ext_auth, "ga4_error", None),
+        "GA4 OAuth property not connected for this organization.",
+    )
+    crux_reason = _first_non_empty(
+        getattr(ext_auth, "crux_reason", None),
+        getattr(ext_auth, "crux_error", None),
+        getattr(ext_auth, "pagespeed_error", None),
+        "No CrUX / PageSpeed field record returned (API key missing or origin below CrUX traffic threshold).",
+    )
+    ai_reason = _first_non_empty(
+        getattr(hs, "ai_visibility_reason", None),
+        getattr(getattr(report, "geo_readiness", None), "not_measured_reason", None),
+        "No live AI prompt evaluations were executed in this audit run.",
+    )
+    comp_reason = _first_non_empty(
+        getattr(comp_audit, "unavailable_reason", None),
+        getattr(comp_bakeoff, "unavailable_reason", None),
+        "No competitor domains were supplied or discovered for this audit.",
+    )
+
     return [
         {
             "source": "Website crawl",
-            "status": "MEASURED" if crawled_cnt > 0 else "NOT_TESTED",
+            "status": "MEASURED" if crawled_cnt > 0 else "UNAVAILABLE",
             "coverage": f"{crawled_cnt} of {disc_cnt} discovered URLs" if disc_cnt > 0 else "0 URLs",
-            "notes": "Public HTML/HTTP crawl completed." if crawled_cnt > 0 else "No pages crawled.",
+            "notes": "Public HTML/HTTP crawl completed." if crawled_cnt > 0 else crawl_fail_reason,
+            "reason": None if crawled_cnt > 0 else crawl_fail_reason,
+            "failed_urls_detail": failed_detail,
         },
         {
             "source": "Rendered DOM",
-            "status": "MEASURED" if dom_Snapshots > 0 else "NOT_TESTED",
+            "status": "MEASURED" if dom_Snapshots > 0 else "UNAVAILABLE",
             "coverage": f"{dom_Snapshots} of {max(1, crawled_cnt)} crawled URLs" if crawled_cnt > 0 else "0 URLs",
-            "notes": "DOM snapshot extraction verified." if dom_Snapshots > 0 else "DOM snapshot unavailable.",
+            "notes": "DOM snapshot extraction verified." if dom_Snapshots > 0 else (crawl_fail_reason if crawled_cnt == 0 else "Crawled pages did not retain HTML/DOM content."),
+            "reason": None if dom_Snapshots > 0 else (crawl_fail_reason if crawled_cnt == 0 else "Crawled pages did not retain HTML/DOM content."),
         },
         {
             "source": "Google Search Console (GSC)",
             "status": "MEASURED" if gsc_connected else "NOT_CONFIGURED",
             "coverage": "Property connected" if gsc_connected else "0 queries",
-            "notes": "Verified search query & indexing telemetry." if gsc_connected else "Connect GSC to measure impressions, clicks, and index coverage.",
+            "notes": "Verified search query & indexing telemetry." if gsc_connected else gsc_reason,
+            "reason": None if gsc_connected else gsc_reason,
         },
         {
             "source": "Google Analytics 4 (GA4)",
             "status": "MEASURED" if ga4_connected else "NOT_CONFIGURED",
             "coverage": "Property connected" if ga4_connected else "0 sessions",
-            "notes": "Verified session & conversion funnel telemetry." if ga4_connected else "Connect GA4 to measure conversion rates and funnel drop-off.",
+            "notes": "Verified session & conversion funnel telemetry." if ga4_connected else ga4_reason,
+            "reason": None if ga4_connected else ga4_reason,
         },
         {
             "source": "Chrome UX Report (CrUX)",
             "status": "MEASURED" if crux_connected else "UNAVAILABLE",
-            "coverage": "Origin field data" if crux_connected else "Lab TTFB only",
-            "notes": "28-day p75 field Core Web Vitals." if crux_connected else "Field CrUX unavailable; using lab response timings.",
+            "coverage": "Origin field data" if crux_connected else "Unavailable",
+            "notes": "28-day p75 field Core Web Vitals." if crux_connected else crux_reason,
+            "reason": None if crux_connected else crux_reason,
         },
         {
             "source": "AI answer testing",
             "status": "MEASURED" if len(aeo_queries) > 0 else "NOT_TESTED",
             "coverage": f"{len(aeo_queries)} prompt evaluations" if aeo_queries else "0 prompts",
-            "notes": "Grounded AI citation and answer synthesis." if aeo_queries else "No AI test runs were recorded for this audit.",
+            "notes": "Grounded AI citation and answer synthesis." if aeo_queries else ai_reason,
+            "reason": None if aeo_queries else ai_reason,
         },
         {
             "source": "Competitor research",
             "status": "MEASURED" if has_competitors else "NOT_CONFIGURED",
             "coverage": "Named competitor benchmarked" if has_competitors else "0 competitors",
-            "notes": "Direct competitor bake-off observations recorded." if has_competitors else "No named competitors configured for comparison.",
+            "notes": "Direct competitor bake-off observations recorded." if has_competitors else comp_reason,
+            "reason": None if has_competitors else comp_reason,
         },
     ]
 
 
-def _build_five_pillar_scorecard(run: AnalysisRun, url_scope: Dict[str, List[str]]) -> Dict[str, Any]:
+def _build_five_pillar_scorecard(run: AnalysisRun, url_scope: Dict[str, Any]) -> Dict[str, Any]:
     report = run.report
     crawled_cnt = len(url_scope["crawled_urls"])
     disc_cnt = max(len(url_scope["discovered_urls"]), crawled_cnt, 1)
@@ -202,12 +268,48 @@ def _build_five_pillar_scorecard(run: AnalysisRun, url_scope: Dict[str, List[str
     findings = canonicalize_report_findings(report.findings if report else [])
     ev_total = sum(len(f.evidence_ids or f.evidence_refs or f.evidence or []) for f in findings)
 
+    hs = getattr(report, "honest_scores", None) if report else None
+    run_status = getattr(getattr(run, "status", None), "value", getattr(run, "status", None)) or "unknown"
+    failed_detail: Dict[str, str] = url_scope.get("failed_urls_detail") or {}
+    crawl_reason = (
+        "Crawl failed: " + "; ".join(f"{u} ({e})" for u, e in list(failed_detail.items())[:2])
+        if failed_detail
+        else f"No pages crawled (audit status: {run_status})."
+    )
+
+    seo_missing = _first_non_empty(
+        crawl_reason if crawled_cnt == 0 else None,
+        getattr(hs, "google_search_reason", None),
+        "SEO category scores were not produced for this audit run.",
+    )
+    geo_missing = _first_non_empty(
+        crawl_reason if crawled_cnt == 0 else None,
+        getattr(getattr(report, "geo_readiness", None), "not_measured_reason", None),
+        getattr(hs, "ai_visibility_reason", None),
+        "GEO readiness score was not produced for this audit run.",
+    )
+    aeo_missing = _first_non_empty(
+        getattr(hs, "ai_visibility_reason", None),
+        getattr(hs, "ai_readiness_reason", None),
+        "No live AI answer test runs were recorded for this audit.",
+    )
+    cro_missing = _first_non_empty(
+        crawl_reason if crawled_cnt == 0 else None,
+        getattr(getattr(report, "cro_audit", None), "unavailable_reason", None),
+        getattr(getattr(report, "cro_audit", None), "reason", None),
+        "CRO pillar score was not produced for this audit run.",
+    )
+    comp_missing = _first_non_empty(
+        getattr(comp_bakeoff, "unavailable_reason", None),
+        "No competitor benchmark was run for this audit.",
+    )
+
     pillars_spec = [
-        ("SEO", 0.30, seo_score, crawled_cnt > 0, "Technical, on-page, and crawlability signals.", "Requires public crawl execution."),
-        ("GEO", 0.25, geo_score, crawled_cnt > 0 and geo_score is not None, "Structured schema, entity disambiguation, and extractability.", "Requires DOM & schema extraction."),
-        ("AEO", 0.20, aeo_score, len(aeo_queries) > 0 and aeo_score is not None, "Grounded AI answer synthesis and prompt-set evaluation.", "No AI answer test runs were recorded."),
-        ("CRO", 0.15, cro_score, crawled_cnt > 0 and cro_score is not None, "Journey friction, CTA clarity, and trust architecture.", "Requires rendered page & CTA inspection."),
-        ("Competitive", 0.10, comp_score, comp_score is not None, "Head-to-head buyer query bake-off against named rivals.", "No competitor benchmark configured."),
+        ("SEO", 0.30, seo_score, crawled_cnt > 0, "Technical, on-page, and crawlability signals.", seo_missing),
+        ("GEO", 0.25, geo_score, crawled_cnt > 0 and geo_score is not None, "Structured schema, entity disambiguation, and extractability.", geo_missing),
+        ("AEO", 0.20, aeo_score, len(aeo_queries) > 0 and aeo_score is not None, "Grounded AI answer synthesis and prompt-set evaluation.", aeo_missing),
+        ("CRO", 0.15, cro_score, crawled_cnt > 0 and cro_score is not None, "Journey friction, CTA clarity, and trust architecture.", cro_missing),
+        ("Competitive", 0.10, comp_score, comp_score is not None, "Head-to-head buyer query bake-off against named rivals.", comp_missing),
     ]
 
     pillars: List[Dict[str, Any]] = []
@@ -571,8 +673,15 @@ async def generate_audit_deliverables_manifest(
     return {
         "audit_id": analysis_id,
         "deliverables": {
-            "executive_audit_pdf": f"/api/v1/reports/{analysis_id}/pdf?mode=executive",
-            "technical_audit_workbook": f"/api/v1/reports/{analysis_id}/pdf?mode=complete_book",
+            "master_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
+            "seo_audit_pdf": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
+            "geo_audit_pdf": f"/api/v1/reports/{analysis_id}/geo-report?format=pdf&download=true",
+            "aeo_audit_pdf": f"/api/v1/reports/{analysis_id}/aeo-report?format=pdf&download=true",
+            "cro_audit_pdf": f"/api/v1/reports/{analysis_id}/cro-report?format=pdf&download=true",
+            "executive_deck_pptx": f"/api/v1/reports/{analysis_id}/deck.pptx",
+            "executive_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
+            "technical_audit_workbook": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
+            "books_catalog": f"/api/v1/reports/{analysis_id}/books",
             "developer_ticket_pack_count": len(tickets),
             "verification_checklist_count": len(checklist),
             "machine_readable_audit_json": f"/api/v1/audits/{analysis_id}",

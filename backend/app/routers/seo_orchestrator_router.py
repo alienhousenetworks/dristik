@@ -85,7 +85,10 @@ async def start_seo_audit(
         raise HTTPException(status_code=403, detail="Permission 'mission:create' required.")
 
     clean_domain = req.domain.replace("https://", "").replace("http://", "").rstrip("/")
-    ws_id = (req.workspace_id or f"ws_{org_id}").strip()
+    # Workspace is derived server-side; client values cannot select another tenant's workspace.
+    ws_id = f"ws_{org_id}"
+    if req.workspace_id and req.workspace_id.strip() and req.workspace_id.strip() != ws_id:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
 
     # Idempotency check
     if idempotency_key:

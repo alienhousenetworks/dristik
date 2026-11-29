@@ -69,9 +69,10 @@ export const ROUTE_REGISTRY: RouteRegistryEntry[] = [
 
   // Modules 07–14 Entry Surfaces (expanded in P3–P5)
   { path: '/seo', title: 'SEO Intelligence', description: 'Core Report vs SEO Engine workspace.', group: 'seo', status: 'B', phase: 'P3', apiSource: 'Report SEO category_scores, /seo/audits/{id}/scores' },
-  { path: '/geo', title: 'GEO Intelligence', description: 'Separate Readiness vs Observed AI Visibility workspace.', group: 'geo', status: 'B', phase: 'P3', apiSource: '/geo/audits, scores, visibility' },
+  { path: '/geo', title: 'GEO Intelligence', description: 'Separate Readiness vs Observed AI Visibility workspace.', group: 'geo', status: 'B', phase: 'P3', apiSource: '/geo/audits/{id}/{scores,visibility,responses,platforms,prompts,citations,entities,competitors,sources,bundle,recommendations,findings,evidence}, /geo/monitoring/{history,alerts,schedules}' },
   { path: '/aeo', title: 'AEO Intelligence', description: 'Answerability, questions, snippets, and schema workspace.', group: 'aeo', status: 'B', phase: 'P3', apiSource: '/reports/{id}/aeo-report, aeo-analytics' },
   { path: '/cro', title: 'CRO & Conversion', description: 'Funnels, journeys, CTAs, forms, WCAG, and experiments.', group: 'cro', status: 'B', phase: 'P3', apiSource: '/cro/audits, /enterprise/cro/*' },
+  { path: '/copywriting', title: 'Copywriting Intelligence', description: 'Section-by-section AI copy grounded in SEO, AEO, GEO, CRO and competitor findings.', group: 'copywriting', status: 'B', phase: 'P3', apiSource: '/analyses/{id}/report → page_reports[].copywriting' },
   { path: '/competitors', title: 'Competitor Intelligence', description: 'Confirmed rivals, benchmarks, and bakeoffs.', group: 'competitors', status: 'B', phase: 'P3', apiSource: '/intelligence/competitors*' },
   { path: '/remediation', title: 'Remediation Command Centre', description: 'Findings to tasks, patches, approvals, and retests.', group: 'remediation', status: 'B', phase: 'P4', apiSource: '/remediation/patches/{analysis_id}' },
   { path: '/intelligence', title: 'Continuous Intelligence & Radar', description: 'Ongoing monitoring, radar diffs, and external authority.', group: 'intelligence', status: 'P', phase: 'P5', apiSource: 'continuous, radar, external-authority, performance-data' },

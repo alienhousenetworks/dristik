@@ -135,6 +135,9 @@ const AeoWorkspacePage = lazy(() =>
 const CroWorkspacePage = lazy(() =>
   import('@/features/cro/CroWorkspacePage').then((m) => ({ default: m.CroWorkspacePage })),
 );
+const CopywritingWorkspacePage = lazy(() =>
+  import('@/features/copywriting/CopywritingWorkspacePage').then((m) => ({ default: m.CopywritingWorkspacePage })),
+);
 const CompetitorsWorkspacePage = lazy(() =>
   import('@/features/competitors/CompetitorsWorkspacePage').then((m) => ({
     default: m.CompetitorsWorkspacePage,
@@ -270,9 +273,10 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/evidence/contradictions': withSuspense(<EvidenceContradictionsAndIntegrityPage mode="contradictions" />),
   '/evidence/integrity': withSuspense(<EvidenceContradictionsAndIntegrityPage mode="integrity" />),
   '/seo': withSuspense(<SeoWorkspacePage initialTab="overview" />),
-  '/geo': withSuspense(<GeoWorkspacePage initialTab="overview" />),
+  '/geo': withSuspense(<GeoWorkspacePage />),
   '/aeo': withSuspense(<AeoWorkspacePage initialTab="overview" />),
   '/cro': withSuspense(<CroWorkspacePage initialTab="overview" />),
+  '/copywriting': withSuspense(<CopywritingWorkspacePage />),
   '/competitors': withSuspense(<CompetitorsWorkspacePage />),
   '/remediation': withSuspense(<RemediationWorkspacePage initialTab="overview" />),
   '/intelligence': withSuspense(<IntelligenceWorkspacePage initialTab="overview" />),
@@ -304,7 +308,9 @@ export const router = createBrowserRouter([
       { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
       { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
       { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
+      { path: '/cro/pages', element: withSuspense(<CroWorkspacePage initialTab="pages" />) },
       { path: '/cro/*', element: withSuspense(<CroWorkspacePage />) },
+      { path: '/copywriting/*', element: withSuspense(<CopywritingWorkspacePage />) },
       { path: '/competitors/*', element: withSuspense(<CompetitorsWorkspacePage />) },
       { path: '/remediation/*', element: withSuspense(<RemediationWorkspacePage />) },
       { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },

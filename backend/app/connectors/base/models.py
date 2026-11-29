@@ -21,6 +21,8 @@ class ConnectorCredentials(BaseModel):
     repository: Optional[str] = None
     branch: Optional[str] = "main"
     scopes: List[str] = Field(default_factory=list)
+    # Provider-specific credential fields from the integration catalog (encrypted with the rest).
+    extra: Dict[str, str] = Field(default_factory=dict)
 
 class ConnectorHealth(BaseModel):
     provider: ConnectorType

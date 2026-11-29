@@ -508,8 +508,8 @@ async def get_mcp_user(
     """Authenticate a Dristik-issued connection key or preserve signed-in MCP access."""
     auth_header = authorization if isinstance(authorization, str) else ""
     token = auth_header.split(" ", 1)[1].strip() if auth_header.lower().startswith("bearer ") else ""
-    if not token and request is not None:
-        token = request.query_params.get("token") or request.query_params.get("api_key") or ""
+    # Keys are accepted only in the Authorization header. Query-string keys end
+    # up in proxy and access logs.
     if not token.startswith("drk_live_"):
         if session_user is None:
             raise HTTPException(status_code=401, detail="Provide a Dristik connection API key or sign in.")

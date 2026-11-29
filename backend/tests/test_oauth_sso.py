@@ -128,21 +128,24 @@ def test_oauth_sso_signup_and_login_flow():
 
 def test_oauth_sso_links_to_existing_email():
     """
-    If a user already registered with email/password, signing in via OAuth with the same email
-    links the OAuth identity to the existing account rather than creating duplicate.
+    If a user already registered with email/password, an OAuth sign-in with the same email
+    is refused instead of being linked automatically (account pre-hijack protection).
+    The owner signs in with the password and links the provider from settings.
     """
+    import uuid
     store = get_store()
-    existing_email = "link_test_user@example.com"
-    if not store.email_taken(existing_email):
-        org = store.create_organization("Existing Org", "existing-org-unique-slug")
-        store.create_user(org["org_id"], existing_email, "Existing Name", "Password123!", UserRole.OWNER)
+    suffix = uuid.uuid4().hex[:8]
+    existing_email = f"link_test_user_{suffix}@example.com"
+    gh_id = f"gh_{suffix}"
+    org = store.create_organization("Existing Org", f"existing-org-{suffix}")
+    store.create_user(org["org_id"], existing_email, "Existing Name", "Password123!", UserRole.OWNER)
 
     user_before = store.get_user_by_email(existing_email)
     assert user_before is not None
 
     mock_profile = {
         "provider": "github",
-        "oauth_id": "gh_12345678",
+        "oauth_id": gh_id,
         "email": existing_email,
         "full_name": "GitHub Existing Name",
         "avatar_url": "https://avatars.githubusercontent.com/u/12345678",
@@ -154,14 +157,12 @@ def test_oauth_sso_links_to_existing_email():
             f"/api/v1/auth/oauth/github/callback?code=gh_code&state={state}&format=json"
         )
         assert res.status_code == 200
-        data = res.json()
-        assert data["user"]["user_id"] == user_before.user_id
-        assert data["user"]["email"] == existing_email
+        assert "already exists" in res.text
+        assert "dristik_session=" not in res.headers.get("set-cookie", "")
 
-        # Verify in store that oauth_id was recorded
         user_after = store.get_user(user_before.user_id)
-        assert user_after.oauth_id == "gh_12345678"
-        assert user_after.auth_provider == "github"
+        assert user_after.oauth_id != gh_id
+        assert user_after.auth_provider == "local"
 
 
 def test_connectors_oauth_providers_status():
@@ -311,13 +312,24 @@ def test_ga4_callback_dns_failure_is_an_error_page():
          patch.object(settings, "ENVIRONMENT", "test"), \
          patch("app.connectors.oauth_providers.connector_store.consume_oauth_nonce", return_value=True), \
          patch("app.connectors.oauth_providers.httpx.AsyncClient", return_value=_DnsFailure()):
+        import uuid
+        dns_client = TestClient(app, base_url="https://testserver")
+        signup = dns_client.post("/api/v1/auth/signup", json={
+            "full_name": "DNS Owner",
+            "email": f"dns_{uuid.uuid4().hex[:8]}@example.com",
+            "password": "OwnerPass1",
+            "organization_name": "DNS Org",
+        })
+        assert signup.status_code == 200, signup.text
+        owner = signup.json()["user"]
         state = _sign({
             "provider": "google_analytics_4",
             "domain": "https://example.com",
             "redirect_uri": "https://octaos.org/api/v1/external-authority/oauth/callback",
-            "org_id": "org_dns_failure",
+            "org_id": owner["org_id"],
+            "user_id": owner["user_id"],
         })
-        res = client.get(
+        res = dns_client.get(
             f"/api/v1/external-authority/oauth/callback?code=test_code_123&state={state}",
         )
     assert res.status_code == 200, res.text
@@ -369,6 +381,8 @@ def test_ga4_connector_oauth_hosted_redirect_and_connect():
             "provider": "google_analytics_4",
             "domain": "acme-store.com",
             "redirect_uri": "https://hosted-app.dristik.ai/api/v1/connectors/oauth/callback",
+            "org_id": org_id,
+            "user_id": signup.json()["user"]["user_id"],
         })
         mock_token_data = {
             "access_token": "ya29.mock_ga4_token",

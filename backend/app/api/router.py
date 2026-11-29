@@ -35,6 +35,7 @@ from app.api.routes.integrations.connect_chat import router as connect_chat_rout
 from app.api.routes.integrations.provider_adapters import router as provider_adapters_router
 from app.api.routes.integrations.external_authority import router as external_authority_router
 from app.api.routes.integrations.google import router as integrations_router
+from app.api.routes.integrations.hub import router as integration_hub_router
 from app.api.routes.integrations.performance_data import router as performance_data_router
 from app.api.routes.remediation.patches import router as remediation_router
 from app.aeo.router import router as aeo_reports_router
@@ -87,6 +88,7 @@ _PREFIXED_ROUTERS = (
     continuous_intelligence_router,
     meta_router,
     integrations_router,
+    integration_hub_router,
     performance_data_router,
     workspaces_router,
     live_ai_citation_router,

@@ -520,7 +520,10 @@ class Settings(BaseSettings):
     STRIPE_WEBHOOK_SECRET: Optional[str] = None
 
     # Privacy, Retention, Security & Ingestion Governance
+    # 32-byte key (base64/urlsafe-base64, a Fernet key, or 64 hex chars) for tenant credentials.
     CREDENTIAL_ENCRYPTION_KEY: Optional[str] = None
+    # Comma-separated previous keys, still accepted for decryption during rotation.
+    CREDENTIAL_ENCRYPTION_KEY_PREVIOUS: Optional[str] = None
     INGEST_RATE_LIMIT_PER_MIN: int = 600
     INGEST_MAX_PAYLOAD_BYTES: int = 262144
     BEHAVIORAL_RETENTION_DAYS: int = 90

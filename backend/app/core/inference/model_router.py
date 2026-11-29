@@ -96,6 +96,35 @@ class ModelRouter:
 
         provider_id, org_id = override
         from app.api.routes.integrations import provider_adapters
+        from app.connectors import llm_resolver
+
+        if llm_resolver.is_catalog_connection(provider_id):
+            try:
+                resolved = llm_resolver.resolve(provider_id, org_id)
+            except llm_resolver.LlmConnectionError as exc:
+                raise RuntimeError(str(exc)) from exc
+            from app.connectors import gateway
+            gateway.record_usage(org_id, resolved.catalog_key, "chat_completion", resolved.mode)
+            started = time.perf_counter()
+            response = await provider_adapters._invoke(
+                resolved.adapter, resolved.model, resolved.api_key,
+                str(kwargs.get("user_prompt") or ""),
+                kwargs.get("system_prompt"),
+                int(kwargs.get("max_tokens") or 1200),
+                float(kwargs.get("temperature") if kwargs.get("temperature") is not None else 0.1),
+            )
+            usage = response.get("usage") or {}
+            input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", usage.get("promptTokenCount", 0)))
+            output_tokens = usage.get("completion_tokens", usage.get("output_tokens", usage.get("candidatesTokenCount", 0)))
+            return {
+                "content": response.get("text", ""),
+                "provider": resolved.catalog_key,
+                "model": resolved.model,
+                "input_tokens": int(input_tokens or 0),
+                "output_tokens": int(output_tokens or 0),
+                "latency_ms": (time.perf_counter() - started) * 1000,
+                "stop_reason": None,
+            }
 
         with provider_adapters._db() as conn:
             row = conn.execute(

@@ -9,9 +9,13 @@ export interface AnalysisSummary {
   status: AnalysisStatus | string;
   progress: number | null;
   score_overall: number | null;
+  score_seo?: number | null;
+  score_geo?: number | null;
+  score_aeo?: number | null;
   score_band?: string | null;
   score_cro?: number | null;
   cro_score_status?: string | null;
+  cro_score_reason?: string | null;
   started_at?: string | null;
   completed_at?: string | null;
   page_count?: number | null;
@@ -31,6 +35,7 @@ export interface ReportSummaryPayload {
   analysis_id?: string;
   domain?: string;
   narrative_mode?: NarrativeMode | null;
+  narrative_unavailable_reason?: string | null;
   certification_status?: string | null;
   publication_status?: string | null;
   blockers?: unknown[];
@@ -38,8 +43,15 @@ export interface ReportSummaryPayload {
   integrity_repairs_log?: unknown[];
   honest_scores?: {
     human_score?: number | null;
+    human_status?: string | null;
+    human_reason?: string | null;
     google_score?: number | null;
+    google_status?: string | null;
+    google_reason?: string | null;
+    google_search_reason?: string | null;
     ai_readiness_score?: number | null;
+    ai_readiness_status?: string | null;
+    ai_readiness_reason?: string | null;
     live_ai_citation_score?: number | null;
     ai_visibility_status?: string | null;
     ai_visibility_reason?: string | null;
@@ -72,15 +84,15 @@ export function extractHonestScoreCards(report: ReportSummaryPayload | undefined
             : status === 'INSUFFICIENT_DATA'
               ? 'INSUFFICIENT_DATA'
               : 'NOT_MEASURED',
-    reason: reason ?? (typeof score === 'number' ? null : 'Not returned by backend for this audit'),
+    reason: typeof score === 'number' ? null : (reason ?? null),
     formula_version: formula,
     evidence_coverage: cov,
   });
 
   return {
-    human: make(hs?.human_score),
-    google: make(hs?.google_score),
-    aiReadiness: make(hs?.ai_readiness_score),
+    human: make(hs?.human_score, hs?.human_status, hs?.human_reason),
+    google: make(hs?.google_score, hs?.google_status, hs?.google_reason ?? hs?.google_search_reason),
+    aiReadiness: make(hs?.ai_readiness_score, hs?.ai_readiness_status, hs?.ai_readiness_reason),
     aiVisibility: make(hs?.live_ai_citation_score, hs?.ai_visibility_status, hs?.ai_visibility_reason),
   };
 }

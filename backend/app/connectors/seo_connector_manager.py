@@ -205,7 +205,7 @@ class ConnectorManager:
                     (workspace_id, provider_id),
                 ).fetchone()
 
-        if row and row["status"] == "CONNECTED":
+        if row and row["status"] in ("CONNECTED", "PENDING_VERIFICATION"):
             scopes = []
             try:
                 scopes = json.loads(row["scopes_json"] or "[]")
@@ -220,7 +220,10 @@ class ConnectorManager:
                 pass
             quota_used = int(row["daily_quota_used"] or 0)
             quota_limit = int(row["daily_quota_limit"] or meta["daily_quota_limit"])
-            status_val = "QUOTA_EXCEEDED" if quota_used >= quota_limit else "CONNECTED"
+            if row["status"] == "PENDING_VERIFICATION":
+                status_val = "PENDING_VERIFICATION"
+            else:
+                status_val = "QUOTA_EXCEEDED" if quota_used >= quota_limit else "CONNECTED"
             return ConnectorStatus(
                 provider_id=provider_id,
                 label=meta["label"],
@@ -228,7 +231,8 @@ class ConnectorManager:
                 status=status_val,
                 credential_source=cred_source,
                 env_available=env_available,
-                scopes_granted=scopes or meta["scopes_required"],
+                # Only scopes the provider reported; required scopes are never assumed granted.
+                scopes_granted=scopes,
                 scopes_required=meta["scopes_required"],
                 daily_quota_limit=quota_limit,
                 daily_quota_used=quota_used,
@@ -262,6 +266,14 @@ class ConnectorManager:
     ) -> List[ConnectorStatus]:
         return [self.get_connector_status(pid, workspace_id=workspace_id, org_id=org_id) for pid in self.PROVIDERS]
 
+    # Providers whose credentials can be verified with a live, read-only request.
+    PROBE_KEYS = {
+        "pagespeed_crux": "crux",
+        "backlink_provider": "dataforseo",
+        "keyword_serp_provider": "dataforseo",
+        "bing_webmaster": "bing_webmaster",
+    }
+
     def connect_provider(
         self,
         provider_id: str,
@@ -277,24 +289,42 @@ class ConnectorManager:
             raise ValueError("Credentials payload must be a dictionary.")
 
         mode = str(credentials.get("credential_mode") or "byok").lower().strip()
-        if mode == "env":
+        if mode in ("env", "builtin"):
             env_creds = self._env_credentials_for(provider_id)
             if not env_creds:
-                raise ValueError(f"Server .env credentials are not configured for {provider_id}.")
+                raise ValueError(f"Built-in Dristik credentials are not available for {provider_id}.")
             to_store = {"credential_mode": "env", "provider_id": provider_id}
-            health_msg = "Connected using server .env credentials."
+            probe_values = env_creds
         else:
             non_mode_vals = [str(v).strip() for k, v in credentials.items() if k != "credential_mode" and v is not None]
             if not any(non_mode_vals):
                 raise ValueError("Non-empty OAuth token or API key credentials are required for BYOK mode.")
             to_store = {**credentials, "credential_mode": "byok"}
-            health_msg = "Encrypted BYOK credentials stored and validated."
+            probe_values = credentials
+
+        # A connection is CONNECTED only after a live provider call succeeds.
+        probe_key = self.PROBE_KEYS.get(provider_id)
+        if probe_key:
+            from app.connectors.probes import run_probe_sync
+            values = dict(probe_values)
+            if probe_key == "dataforseo":
+                values.setdefault("login", values.get("username") or "")
+                values.setdefault("password", values.get("app_password") or values.get("api_key") or "")
+            result = run_probe_sync(probe_key, values)
+            if not result.ok:
+                raise ValueError(result.message)
+            status_value = "CONNECTED"
+            health_msg = result.message
+        else:
+            status_value = "PENDING_VERIFICATION"
+            health_msg = "Credentials stored. They have not been verified with a live provider request yet."
 
         meta = self.PROVIDERS[provider_id]
         key = _resolve_encryption_key()
         encrypted = encrypt_json(to_store, key_material=key)
         now_iso = datetime.now(timezone.utc).isoformat()
-        scopes = credentials.get("scopes") if isinstance(credentials.get("scopes"), list) else meta["scopes_required"]
+        # Scopes are recorded only when the provider reported them; never assumed.
+        scopes = credentials.get("scopes") if isinstance(credentials.get("scopes"), list) else []
 
         with self._connect() as conn:
             existing = conn.execute(
@@ -309,10 +339,10 @@ class ConnectorManager:
                     id, org_id, workspace_id, connector_type, status,
                     encrypted_credentials, scopes_json, daily_quota_limit,
                     daily_quota_used, health_message, last_synced_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'CONNECTED', ?, ?, ?, 0, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 ON CONFLICT(workspace_id, connector_type) DO UPDATE SET
                     org_id = excluded.org_id,
-                    status = 'CONNECTED',
+                    status = excluded.status,
                     encrypted_credentials = excluded.encrypted_credentials,
                     scopes_json = excluded.scopes_json,
                     health_message = excluded.health_message,
@@ -324,11 +354,12 @@ class ConnectorManager:
                     org_id,
                     workspace_id,
                     provider_id,
+                    status_value,
                     encrypted,
                     json.dumps(scopes),
                     meta["daily_quota_limit"],
                     health_msg,
-                    now_iso,
+                    now_iso if status_value == "CONNECTED" else None,
                     now_iso,
                 ),
             )
@@ -341,17 +372,14 @@ class ConnectorManager:
         workspace_id: str = "ws_default",
         org_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        # Credentials are only ever decrypted inside an explicit tenant boundary.
+        if not (org_id or "").strip():
+            return None
         with self._connect() as conn:
-            if org_id:
-                row = conn.execute(
-                    "SELECT encrypted_credentials FROM seo_connectors WHERE workspace_id = ? AND connector_type = ? AND org_id = ? AND status = 'CONNECTED'",
-                    (workspace_id, provider_id, org_id),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT encrypted_credentials FROM seo_connectors WHERE workspace_id = ? AND connector_type = ? AND status = 'CONNECTED'",
-                    (workspace_id, provider_id),
-                ).fetchone()
+            row = conn.execute(
+                "SELECT encrypted_credentials FROM seo_connectors WHERE workspace_id = ? AND connector_type = ? AND org_id = ? AND status IN ('CONNECTED', 'PENDING_VERIFICATION')",
+                (workspace_id, provider_id, org_id),
+            ).fetchone()
         if not row or not row["encrypted_credentials"]:
             return None
         decrypted = decrypt_json(row["encrypted_credentials"], key_material=_resolve_encryption_key())
@@ -396,7 +424,8 @@ class ConnectorManager:
         provider = self.AGENT_TO_PROVIDER.get(agent_id)
         if not provider:
             return True
-        return self.get_connector_status(provider, workspace_id=workspace_id).status == "CONNECTED"
+        # Pending connections may run: the agent's first data pull is their verification.
+        return self.get_connector_status(provider, workspace_id=workspace_id).status in ("CONNECTED", "PENDING_VERIFICATION")
 
 
 seo_connector_manager = ConnectorManager()

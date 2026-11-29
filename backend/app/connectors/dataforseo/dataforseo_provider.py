@@ -55,10 +55,10 @@ def resolve_dataforseo_credentials(
     Resolves DataForSEO login and password respecting the user's chosen option ('env' vs 'byok'):
     1. If explicit_login and explicit_password are provided, use them ('byok').
     2. If credential_mode == 'env', use server .env / settings ('env').
-    3. Check active DataForSEO integration in connector_store (for the current/given org):
+    3. Check active DataForSEO integration in connector_store for the given org only:
        - If integration chose 'env', use server .env.
        - If integration chose 'byok', use the stored BYOK credentials without falling back to .env.
-    4. Otherwise, fall back to server .env credentials if present.
+    4. Otherwise nothing: an organization without a DataForSEO connection is not connected.
     """
     from app.core.config import settings
 
@@ -79,19 +79,11 @@ def resolve_dataforseo_credentials(
         from app.connectors.store import connector_store
         from app.domain.enums import ConnectorType, ConnectorHealthStatus
 
-        resolved_org = org_id
-        if not resolved_org:
-            try:
-                from app.identity.tenancy.tenant_context import current_org_id
-                resolved_org = current_org_id.get()
-            except Exception:
-                resolved_org = None
-
-        candidates = (
-            connector_store.list_integrations(org_id=resolved_org)
-            if resolved_org
-            else list(connector_store._integrations.values())
-        )
+        # Tenant isolation: stored (BYOK) credentials are only ever read for the
+        # explicitly supplied organization. Without an org there is no stored
+        # lookup at all, never a scan across every tenant's integrations.
+        resolved_org = (org_id or "").strip() or None
+        candidates = connector_store.list_integrations(org_id=resolved_org) if resolved_org else []
         for integ in candidates:
             if integ.provider == ConnectorType.DATAFORSEO and integ.status == ConnectorHealthStatus.CONNECTED:
                 integ_mode = str((integ.settings or {}).get("credential_mode") or "auto").lower().strip()
@@ -109,7 +101,9 @@ def resolve_dataforseo_credentials(
     except Exception:
         pass
 
-    return env_login, env_pwd, "env"
+    # No implicit platform fallback: built-in (metered) credentials are used only
+    # when the organization explicitly chose built-in mode.
+    return None, None, "none"
 
 
 class KeywordAndBacklinkProvider:
@@ -130,7 +124,12 @@ class KeywordAndBacklinkProvider:
             p_arg = None if password == "__UNSET__" else password
             self.login = (l_arg or "").strip() or None
             self.password = (p_arg or "").strip() or None
-            self.credential_source = "byok" if (self.login or self.password) else "none"
+            if not (self.login or self.password):
+                self.credential_source = "none"
+            elif str(credential_mode or "").lower() in ("env", "builtin"):
+                self.credential_source = "env"
+            else:
+                self.credential_source = "byok"
         else:
             self.login, self.password, self.credential_source = resolve_dataforseo_credentials(
                 org_id=org_id,
@@ -163,14 +162,24 @@ class KeywordAndBacklinkProvider:
 
     def _post(self, path: str, payload: List[Dict[str, Any]]) -> Dict[str, Any]:
         import httpx
-        response = httpx.post(
-            f"https://api.dataforseo.com{path}",
-            json=payload,
-            auth=(self.login or "", self.password or ""),
-            timeout=20.0,
-        )
+        from app.connectors import gateway
+
+        mode = gateway.BUILTIN if self.credential_source == "env" else gateway.BYOK
+        # Built-in calls are charged before the request; refused when credits run out.
+        charged = gateway.charge(self._org_id, "dataforseo", path, mode)
+        try:
+            response = httpx.post(
+                f"https://api.dataforseo.com{path}",
+                json=payload,
+                auth=(self.login or "", self.password or ""),
+                timeout=20.0,
+            )
+        except Exception:
+            gateway.refund(self._org_id or "", "dataforseo", charged, "request failed")
+            raise
         if response.status_code != 200:
-            raise RuntimeError(f"DataForSEO HTTP {response.status_code}: {response.text[:240]}")
+            gateway.refund(self._org_id or "", "dataforseo", charged, f"HTTP {response.status_code}")
+            raise RuntimeError(f"DataForSEO HTTP {response.status_code}")
         body = response.json()
         tasks = body.get("tasks") or []
         if not tasks:

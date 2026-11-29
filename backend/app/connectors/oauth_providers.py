@@ -7,6 +7,7 @@ No token is invented, and saving a token does not invent metrics.
 import base64
 import hashlib
 import hmac
+import re
 import html
 import json
 import urllib.parse
@@ -303,13 +304,39 @@ def provider_status(request: Optional[Request] = None) -> Dict[str, Any]:
     return {"redirect_uri": redirect_uri, "providers": out}
 
 
+_SHOP_HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.myshopify\.com$")
+
+
 def _shop_host(shop: str) -> str:
-    host = shop.replace("https://", "").replace("http://", "").split("/")[0].strip().lower()
-    if host and "." not in host:
+    """Return a canonical storename.myshopify.com host or refuse.
+
+    The value is matched against a strict pattern so query strings, fragments,
+    credentials or ports can never redirect the token exchange to another host.
+    """
+    host = (shop or "").strip().lower()
+    for prefix in ("https://", "http://"):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    host = host.split("/")[0]
+    if host and "." not in host and _SHOP_HOST_RE.match(f"{host}.myshopify.com"):
         host = f"{host}.myshopify.com"
-    if not host.endswith(".myshopify.com"):
+    if not _SHOP_HOST_RE.match(host):
         raise HTTPException(status_code=400, detail="Shopify sign-in needs a storename.myshopify.com address.")
     return host
+
+
+def _verify_shopify_hmac(request: Request) -> bool:
+    """Verify Shopify's OAuth callback HMAC over the query string."""
+    secret = _setting("SHOPIFY_CLIENT_SECRET")
+    params = list(request.query_params.multi_items())
+    supplied = next((v for k, v in params if k == "hmac"), "")
+    if not secret or not supplied:
+        return False
+    message = "&".join(
+        f"{k}={v}" for k, v in sorted((k, v) for k, v in params if k not in ("hmac", "signature"))
+    )
+    digest = hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(digest, supplied)
 
 
 def _authorize_url(provider: str, state: str, shop: str, redirect_uri: Optional[str] = None) -> str:
@@ -578,6 +605,7 @@ def oauth_authorize(
         "repository": repository,
         "redirect_uri": redirect_uri,
         "org_id": user.org_id,
+        "user_id": user.user_id,
     })
     return RedirectResponse(_authorize_url(provider, state, shop, redirect_uri))
 
@@ -612,7 +640,31 @@ async def oauth_callback(
     spec = PROVIDERS.get(provider)
     if spec is None or not _configured(spec):
         return _page("Sign-in failed", "This OAuth provider is not configured.", success=False)
-    shop_host = shop or saved.get("shop") or ""
+
+    # The callback must arrive in the same signed-in session that started it,
+    # so a victim cannot be tricked into attaching their account to another org.
+    session_token = request.cookies.get(SESSION_COOKIE)
+    session_user = get_store().user_from_session(session_token) if session_token else None
+    if (
+        session_user is None
+        or not saved.get("user_id")
+        or session_user.user_id != saved.get("user_id")
+        or session_user.org_id != saved.get("org_id")
+    ):
+        return _oauth_fail("This connection was not started by the signed-in user in this browser. Start it again from Integrations.")
+
+    if provider == "shopify":
+        # Only the shop recorded in the signed state is trusted.
+        try:
+            shop_host = _shop_host(saved.get("shop") or "")
+        except HTTPException as exc:
+            return _oauth_fail(str(exc.detail))
+        if shop and shop.strip().lower() != shop_host:
+            return _oauth_fail("Shopify returned a different store than the one requested.")
+        if not _verify_shopify_hmac(request):
+            return _oauth_fail("Shopify callback signature did not verify.")
+    else:
+        shop_host = ""
     redirect_uri = saved.get("redirect_uri") or _callback(request)
     try:
         token_data = await _exchange(provider, code, shop_host, redirect_uri)
@@ -644,9 +696,7 @@ async def oauth_callback(
         except Exception as exc:
             logger.warning("[GA4] Could not auto-discover properties via Admin API: %s", exc)
 
-    token = request.cookies.get(SESSION_COOKIE)
-    session_user = get_store().user_from_session(token) if token else None
-    org_id = saved.get("org_id") or (session_user.org_id if session_user else "")
+    org_id = saved.get("org_id") or ""
     if not org_id:
         return _page(
             "Sign-in required",
@@ -713,22 +763,6 @@ async def oauth_callback(
             "Authorization returned a token, but the provider API handshake did not pass: " + html.escape(health.message) + ". The connection remains unverified.",
             success=False,
         )
-
-    # Sync singleton connector references if applicable
-    if provider in ("google_analytics_4", "google_analytics"):
-        try:
-            from app.integrations.google_connectors import ga4_connector
-            ga4_connector._connected = True
-            if discovered_prop:
-                ga4_connector.property_id = discovered_prop
-        except Exception:
-            pass
-    elif provider == "google_search_console":
-        try:
-            from app.integrations.google_connectors import gsc_connector
-            gsc_connector._connected = True
-        except Exception:
-            pass
 
     safe_target = html.escape(str(target))
     return_path = "/?connector=connected&provider=" + urllib.parse.quote(provider)

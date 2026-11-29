@@ -38,13 +38,18 @@ def notify(
     message["To"] = recipient
     message.set_content(body)
     try:
-        with smtplib.SMTP(host, int(settings.SMTP_PORT or 587), timeout=15) as smtp:
+        port = int(settings.SMTP_PORT or 587)
+        smtp_cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+        with smtp_cls(host, port, timeout=15) as smtp:
             smtp.ehlo()
-            if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
+            # Encrypt whenever the server offers it, not only when logging in.
+            if smtp_cls is smtplib.SMTP and smtp.has_extn("starttls"):
                 smtp.starttls()
+                smtp.ehlo()
+            if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
                 smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
             smtp.send_message(message)
     except Exception as exc:
-        logger.warning("Notification %s failed: %s", event, exc)
-        return {"event": event, "delivery_status": "failed", "detail": str(exc)}
+        logger.warning("Notification %s failed: %s", event, type(exc).__name__)
+        return {"event": event, "delivery_status": "failed", "detail": type(exc).__name__}
     return {"event": event, "delivery_status": "sent", "detail": recipient}

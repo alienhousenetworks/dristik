@@ -363,7 +363,9 @@ def test_all_remaining_benchmark_scenarios_and_experiments_and_encrypted_connect
     monkeypatch.setenv("EXTERNAL_INTEGRATION_ENCRYPTION_KEY", "unit-test-geo-secret-key-2026")
     conn_mgr = GEOConnectorManager(store=store)
     conn = conn_mgr.connect_provider(tenant_id="org_bench", platform_id="perplexity", api_key="pplx-secret-value-12345")
-    assert conn.connected is True
+    # A stored key is not a verified connection until a live provider call succeeds.
+    assert conn.connected is False
+    assert conn.auth_status == "NOT_VERIFIED"
     assert conn.has_stored_secret is True
     assert "pplx-secret-value-12345" not in conn.model_dump_json()
     raw_cipher = store.get_encrypted_provider_secret("org_bench", "perplexity")

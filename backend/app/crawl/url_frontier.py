@@ -5,8 +5,10 @@ there is one implementation of normalization and role ordering.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set
+import re
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urldefrag, urljoin, urlparse
 
 
@@ -32,8 +34,26 @@ def classify_page_type(path: str) -> str:
     p = path.lower().strip("/")
     if not p or p == "":
         return "homepage"
+    segments = [seg for seg in p.split("/") if seg]
+    first = segments[0] if segments else ""
+
     if any(k in p for k in ["privacy", "terms", "legal", "cookie", "gdpr", "compliance"]):
         return "legal"
+    if any(k in p for k in ["checkout", "order/pay", "onepage"]) or first in ("checkouts", "checkout"):
+        return "checkout"
+    if first in ("cart", "basket", "bag") or p.endswith(("/cart", "/cart.php", "/basket", "/bag")):
+        return "cart"
+    if any(k in p for k in ["shipping", "returns", "return-policy", "refund", "warranty", "delivery-policy", "exchange-policy"]):
+        return "policy"
+    if first in ("search", "find") or p.endswith("/search"):
+        return "search"
+    if any(k in p for k in ["faq", "frequently-asked"]):
+        return "faq"
+    # Collection-scoped PDP (e.g. /collections/shoes/products/runner) is a product page
+    if "/products/" in f"/{p}/" or "/product/" in f"/{p}/" or first in ("products", "product", "p", "dp", "item", "sku"):
+        return "product"
+    if any(f"/{k}/" in f"/{p}/" or p == k for k in ("collections", "collection", "categories", "category", "product-category", "product-tag", "shop", "store", "c")):
+        return "collection"
     if any(k in p for k in ["blog", "news", "articles", "posts", "insights", "resources"]):
         return "blog"
     if any(k in p for k in ["pricing", "price", "plans", "tier", "subscription", "cost"]):
@@ -55,11 +75,11 @@ def url_role(url: str) -> str:
     ptype = classify_page_type(parsed.path)
     if ptype == "homepage":
         return "homepage"
-    if ptype == "product":
+    if ptype in ("product", "collection"):
         return "commercial"
-    if ptype in ("pricing", "contact"):
+    if ptype in ("pricing", "contact", "cart", "checkout"):
         return "high_intent"
-    if ptype == "about":
+    if ptype in ("about", "policy", "faq"):
         return "proof"
     return "other"
 
@@ -70,9 +90,15 @@ def page_priority(url: str) -> int:
     weights = {
         "homepage": 100,
         "pricing": 95,
+        "collection": 90,
         "product": 85,
+        "cart": 84,
+        "checkout": 83,
+        "policy": 82,
         "about": 80,
+        "faq": 78,
         "contact": 75,
+        "search": 72,
         "docs": 70,
         "blog": 55,
         "legal": 45,
@@ -81,15 +107,292 @@ def page_priority(url: str) -> int:
     return weights.get(ptype, 30)
 
 
-def order_for_roles(urls: List[str], crawled_pages: List[Any]) -> List[str]:
+@dataclass
+class EcommerceAllocationPolicy:
+    """Single configurable allocation policy scaling archetype slots to max_pages.
+
+    Supports three site compositions:
+    - `non_commerce`: returns empty dict (existing B2B/general frontier runs unchanged).
+    - `pure_commerce`: prioritizes Home, Collections, diverse PDPs, Cart, Checkout, Policies, FAQ, Search, About.
+    - `hybrid`: splits slots between core website sections (Home, Services/Pricing, About, Blog/Docs, Contact)
+      and e-commerce store sections (Collections, PDPs, Cart, Checkout, Policies) so neither side starves.
+    """
+
+    max_pages: int = 25
+    site_composition: str = "pure_commerce"
+
+    def archetype_quotas(self) -> Dict[str, int]:
+        budget = max(1, int(self.max_pages or 25))
+        if self.site_composition == "non_commerce":
+            return {}
+
+        if self.site_composition == "hybrid":
+            if budget <= 10:
+                base = [
+                    ("homepage", 1), ("product", 2), ("collection", 1), ("pricing", 1),
+                    ("cart", 1), ("policy", 1), ("about", 1), ("blog", 1), ("contact", 1),
+                ]
+            elif budget <= 25:
+                base = [
+                    ("homepage", 1), ("collection", 2), ("product", 5), ("cart", 1),
+                    ("checkout", 1), ("policy", 2), ("pricing", 1), ("docs", 2),
+                    ("blog", 2), ("about", 1), ("contact", 1), ("faq", 1), ("search", 1),
+                ]
+            else:
+                pdp_quota = min(20, max(6, int(budget * 0.28)))
+                col_quota = min(8, max(3, int(budget * 0.12)))
+                base = [
+                    ("homepage", 1), ("collection", col_quota), ("product", pdp_quota),
+                    ("cart", 1), ("checkout", 1), ("policy", 2), ("faq", 1), ("search", 1),
+                    ("pricing", 2), ("docs", 3), ("blog", 3), ("about", 1), ("contact", 1),
+                ]
+        else:
+            # pure_commerce
+            if budget <= 10:
+                base = [
+                    ("homepage", 1), ("collection", 2), ("product", 3), ("cart", 1),
+                    ("policy", 1), ("checkout", 1), ("about", 1),
+                ]
+            elif budget <= 25:
+                base = [
+                    ("homepage", 1), ("collection", 4), ("product", 9), ("cart", 1),
+                    ("checkout", 1), ("policy", 2), ("faq", 1), ("search", 1),
+                    ("about", 1), ("blog", 1),
+                ]
+            else:
+                pdp_quota = min(30, max(10, int(budget * 0.40)))
+                col_quota = min(10, max(5, int(budget * 0.16)))
+                base = [
+                    ("homepage", 1), ("collection", col_quota), ("product", pdp_quota),
+                    ("cart", 1), ("checkout", 1), ("policy", 3), ("faq", 1), ("search", 1),
+                    ("about", 1), ("contact", 1), ("blog", 2),
+                ]
+
+        # Enforce hard feasibility: total reserved slots NEVER exceed max_pages
+        quotas: Dict[str, int] = {}
+        remaining = budget
+        for archetype, want in base:
+            if remaining <= 0:
+                break
+            take = min(want, remaining)
+            if take > 0:
+                quotas[archetype] = take
+                remaining -= take
+        return quotas
+
+    def coverage_limitations(self, crawled_pages: Sequence[Any]) -> List[str]:
+        """Report archetypes that could not be sampled due to budget or discovery limits."""
+        quotas = self.archetype_quotas()
+        if not quotas:
+            return []
+        observed: Dict[str, int] = {}
+        for page in crawled_pages or ():
+            u = getattr(page, "url", "") or (page.get("url", "") if isinstance(page, dict) else "")
+            pt = classify_page_type(urlparse(u).path)
+            observed[pt] = observed.get(pt, 0) + 1
+        limitations: List[str] = []
+        for archetype, target in quotas.items():
+            got = observed.get(archetype, 0)
+            if got < target:
+                limitations.append(
+                    f"Archetype '{archetype}' sampled {got}/{target} target page(s) within max_pages={self.max_pages}."
+                )
+        return limitations
+
+
+class ProductSampleStratifier:
+    """Stratifies PDP sampling across 6 product characteristics rather than URL prefix alone.
+
+    Dimensions tracked:
+    - category: distinct collection/category path or slug family
+    - variants: size/color/configuration options
+    - availability: in_stock vs out_of_stock vs preorder
+    - pricing: discounted/sale vs regular vs premium
+    - trust: customer reviews/ratings present vs unreviewed
+    - content: rich description (>=150 words) vs thin (<80 words)
+    """
+
+    DIMENSIONS = ("category", "variants", "availability", "pricing", "trust", "content")
+
+    @classmethod
+    def extract_page_traits(cls, page: Any) -> Dict[str, str]:
+        u = str(getattr(page, "url", "") or (page.get("url", "") if isinstance(page, dict) else ""))
+        html = str(getattr(page, "raw_html", "") or (page.get("raw_html", "") if isinstance(page, dict) else ""))
+        body = str(getattr(page, "body_text", "") or (page.get("body_text", "") if isinstance(page, dict) else ""))
+        low = f"{html[:15000]} {body[:5000]}".lower()
+
+        # Category / slug bucket
+        segs = [s for s in urlparse(u).path.strip("/").split("/") if s]
+        cat_bucket = segs[1] if len(segs) >= 3 and segs[0] in ("collections", "categories", "category", "shop") else (segs[-1].split("-")[0] if segs else "root")
+
+        has_variants = bool(re.search(r"(?:variant|swatch|select\s+size|select\s+color|choose\s+an\s+option|attribute_pa_)", low))
+        if any(k in low for k in ("out of stock", "sold out", "currently unavailable", "outofstock")):
+            avail = "out_of_stock"
+        elif any(k in low for k in ("pre-order", "preorder", "coming soon")):
+            avail = "preorder"
+        else:
+            avail = "in_stock"
+
+        if any(k in low for k in ("compare-at", "was $", "save ", "% off", "sale price", "discounted")):
+            pricing = "discounted"
+        else:
+            pricing = "regular"
+
+        trust = "reviewed" if re.search(r"(?:customer\s+reviews?|verified\s+buyer|aggregaterating|\d\.\d\s*(?:/\s*5|stars))", low) else "unreviewed"
+        wc = len(body.split()) if body else len(re.sub(r"<[^>]+>", " ", html).split())
+        content = "rich" if wc >= 150 else ("thin" if wc < 80 else "standard")
+
+        return {
+            "category": cat_bucket,
+            "variants": "multi_variant" if has_variants else "single_sku",
+            "availability": avail,
+            "pricing": pricing,
+            "trust": trust,
+            "content": content,
+        }
+
+    @classmethod
+    def coverage_matrix(cls, crawled_pages: Sequence[Any]) -> Dict[str, List[str]]:
+        matrix: Dict[str, Set[str]] = {d: set() for d in cls.DIMENSIONS}
+        for page in crawled_pages or ():
+            u = str(getattr(page, "url", "") or (page.get("url", "") if isinstance(page, dict) else ""))
+            if classify_page_type(urlparse(u).path) != "product":
+                continue
+            traits = cls.extract_page_traits(page)
+            for dim, val in traits.items():
+                matrix[dim].add(val)
+        return {dim: sorted(vals) for dim, vals in matrix.items()}
+
+    @classmethod
+    def score_candidate_diversity(
+        cls,
+        url: str,
+        seen_categories: Set[str],
+        coverage: Dict[str, List[str]],
+        hint_text: str = "",
+    ) -> int:
+        """Higher score favors PDPs from unseen categories/slug families and uncovered traits."""
+        score = 0
+        segs = [s for s in urlparse(url).path.strip("/").split("/") if s]
+        slug = segs[-1].lower() if segs else ""
+        family = segs[1].lower() if len(segs) >= 3 and segs[0] in ("collections", "categories", "shop") else (slug.split("-")[0] if slug else "")
+        if family and family not in seen_categories:
+            score += 40
+        low_hint = f"{url} {hint_text}".lower()
+        if "out_of_stock" not in coverage.get("availability", []) and any(k in low_hint for k in ("sold-out", "out-of-stock", "clearance")):
+            score += 20
+        if "discounted" not in coverage.get("pricing", []) and any(k in low_hint for k in ("sale", "deal", "discount", "outlet")):
+            score += 15
+        if "multi_variant" not in coverage.get("variants", []) and any(k in low_hint for k in ("variant=", "size", "color", "shirt", "shoe", "jacket")):
+            score += 15
+        if "single_sku" not in coverage.get("variants", []) and any(k in low_hint for k in ("accessory", "bag", "cap", "gift", "card")):
+            score += 10
+        return score
+
+
+def order_for_roles(
+    urls: List[str],
+    crawled_pages: List[Any],
+    *,
+    max_pages: Optional[int] = None,
+    site_composition: str = "non_commerce",
+    site_type: Optional[str] = None,
+) -> List[str]:
     """
     Fill unfilled roles before spending the remaining budget on the priority queue.
-    Homepage, primary commercial, high-intent, a second commercial URL, then proof.
 
-    Each open role reserves one URL. Scoring every commercial URL with the same
-    bonus lets a long product list take the whole budget in one batch and leave
-    pricing, contact, and about unfetched.
+    - For `non_commerce` sites: preserves the exact existing B2B/general role ordering
+      (Homepage, primary commercial, high-intent, second commercial, proof).
+    - For `pure_commerce` and `hybrid` sites: enforces `EcommerceAllocationPolicy`
+      quotas scaled to `max_pages` and uses `ProductSampleStratifier` so PDPs are
+      diversified across categories/traits and never starve collections, cart, checkout,
+      policies, or core non-store pages.
     """
+    effective_comp = site_composition
+    if effective_comp == "non_commerce" and site_type:
+        st_low = site_type.lower()
+        if "hybrid" in st_low:
+            effective_comp = "hybrid"
+        elif any(k in st_low for k in ("ecommerce", "e-commerce", "d2c", "dtc", "shop", "store", "retail", "marketplace", "subscription", "b2b_commerce", "digital_product")):
+            effective_comp = "pure_commerce"
+
+    if effective_comp in ("pure_commerce", "hybrid"):
+        policy = EcommerceAllocationPolicy(
+            max_pages=max_pages or max(25, len(crawled_pages) + len(urls)),
+            site_composition=effective_comp,
+        )
+        quotas = policy.archetype_quotas()
+        crawled_counts: Dict[str, int] = {}
+        seen_pdp_families: Set[str] = set()
+        for page in crawled_pages:
+            u = getattr(page, "url", "") or (page.get("url", "") if isinstance(page, dict) else "")
+            pt = classify_page_type(urlparse(u).path)
+            crawled_counts[pt] = crawled_counts.get(pt, 0) + 1
+            if pt == "product":
+                segs = [s for s in urlparse(u).path.strip("/").split("/") if s]
+                fam = segs[1].lower() if len(segs) >= 3 and segs[0] in ("collections", "categories", "shop") else (segs[-1].split("-")[0].lower() if segs else "")
+                if fam:
+                    seen_pdp_families.add(fam)
+
+        cov_matrix = ProductSampleStratifier.coverage_matrix(crawled_pages)
+
+        # Reserve slots for every archetype that has remaining quota
+        remaining = list(urls)
+        slot_bonus: Dict[str, int] = {}
+        priority_order = [
+            "homepage", "collection", "cart", "checkout", "policy",
+            "pricing", "product", "faq", "search", "about", "contact", "docs", "blog",
+        ]
+        tier_base = 10000
+        for idx, archetype in enumerate(priority_order):
+            quota = quotas.get(archetype, 0)
+            needed = max(0, quota - crawled_counts.get(archetype, 0))
+            if needed <= 0:
+                continue
+            candidates = [u for u in remaining if classify_page_type(urlparse(u).path) == archetype]
+            if not candidates:
+                continue
+            if archetype == "product":
+                # Diversify across unseen categories/slug families and uncovered traits
+                chosen_list: List[str] = []
+                local_seen = set(seen_pdp_families)
+                pool = list(candidates)
+                for _ in range(min(needed, len(pool))):
+                    best = max(
+                        pool,
+                        key=lambda u: ProductSampleStratifier.score_candidate_diversity(u, local_seen, cov_matrix),
+                    )
+                    chosen_list.append(best)
+                    pool.remove(best)
+                    segs = [s for s in urlparse(best).path.strip("/").split("/") if s]
+                    fam = segs[1].lower() if len(segs) >= 3 and segs[0] in ("collections", "categories", "shop") else (segs[-1].split("-")[0].lower() if segs else "")
+                    if fam:
+                        local_seen.add(fam)
+            else:
+                chosen_list = candidates[:needed]
+
+            bonus = tier_base - idx * 500
+            for rank_offset, chosen in enumerate(chosen_list):
+                slot_bonus[chosen] = bonus - rank_offset
+                if chosen in remaining:
+                    remaining.remove(chosen)
+
+        # Soft-demote overflow PDPs when other non-PDP archetypes still exist in remaining
+        pdp_quota = quotas.get("product", 5)
+        pdp_already = crawled_counts.get("product", 0)
+
+        def _commerce_rank(url: str) -> int:
+            if url in slot_bonus:
+                return slot_bonus[url] + page_priority(url)
+            pt = classify_page_type(urlparse(url).path)
+            base = page_priority(url)
+            if pt == "product" and pdp_already >= pdp_quota:
+                return base - 50
+            return base
+
+        return sorted(urls, key=_commerce_rank, reverse=True)
+
+    # --- Existing non-commerce role ordering (100% preserved) ---
     commercial_count = 0
     filled = set()
     for page in crawled_pages:
@@ -164,10 +467,16 @@ def normalize_url(raw_url: str, base_domain: str, base_origin: str) -> Optional[
 
     query = parsed.query
     if query:
+        tracking_prefixes = (
+            "utm_", "fbclid", "gclid", "gclsrc", "dclid", "msclkid", "ref",
+            "mc_cid", "mc_eid", "srsltid", "pr_prod_strat", "pr_rec_id",
+            "pr_rec_pid", "pr_ref_pid", "pr_seq", "oseid", "shpxid", "_pos", "_sid", "_ss",
+        )
         filtered_params = []
         for param in query.split("&"):
             k = param.split("=")[0].lower()
-            if not any(k.startswith(p) for p in ["utm_", "fbclid", "gclid", "ref", "mc_cid"]):
+            # Never strip locale/currency or product variant params before SEO evaluation
+            if not any(k == p or k.startswith(p) for p in tracking_prefixes):
                 filtered_params.append(param)
         query = "&".join(filtered_params)
 
@@ -192,6 +501,7 @@ class UrlFrontier:
         self.exclusion_reasons: Dict[str, str] = {}
         self.url_depths: Dict[str, int] = {}
         self.in_links_counts: Dict[str, int] = {}
+        self.original_observed_urls: Dict[str, str] = {}
 
     def normalize(self, raw_url: str) -> Optional[str]:
         return normalize_url(raw_url, self.base_domain, self.base_origin)
@@ -211,6 +521,7 @@ class UrlFrontier:
         normalized = self.normalize(raw_url)
         if not normalized:
             return None
+        self.original_observed_urls.setdefault(normalized, raw_url)
         self.discovered_urls.add(normalized)
         if normalized not in self.url_depths or depth < self.url_depths[normalized]:
             self.url_depths[normalized] = depth

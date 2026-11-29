@@ -196,3 +196,64 @@ class FindingDeduplicator:
             recommendation_text=cfg["recommendation"],
             relevant_disciplines=cfg["disciplines"],
         )
+
+    @staticmethod
+    def calibrate_commerce_severity(
+        *,
+        business_impact: str,
+        technical_impact: str,
+        affected_page_count: int,
+        is_systemic_template: bool = False,
+    ) -> str:
+        """Calibrate severity from business impact + technical impact + affected page scale."""
+        impact_rank = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+        score = impact_rank.get(business_impact.upper(), 2) + impact_rank.get(technical_impact.upper(), 2)
+        if is_systemic_template or affected_page_count >= 10:
+            score += 2
+        elif affected_page_count >= 3:
+            score += 1
+        if score >= 8:
+            return "CRITICAL"
+        if score >= 6:
+            return "HIGH"
+        if score >= 4:
+            return "MEDIUM"
+        return "LOW"
+
+    @classmethod
+    def consolidate_template_findings(cls, raw_findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Merge repeated template-level issues into one finding without hiding affected URLs."""
+        grouped: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        for f in raw_findings or []:
+            key = (str(f.get("code") or f.get("title") or "generic"), str(f.get("template_id") or f.get("page_type") or "site"))
+            grouped.setdefault(key, []).append(f)
+
+        consolidated: List[Dict[str, Any]] = []
+        for (code, tpl), items in grouped.items():
+            urls: List[str] = []
+            ev_ids: List[str] = []
+            for it in items:
+                for u in (it.get("affected_urls") or ([it["url"]] if it.get("url") else [])):
+                    if u and u not in urls:
+                        urls.append(u)
+                for eid in (it.get("evidence_ids") or []):
+                    if eid and eid not in ev_ids:
+                        ev_ids.append(eid)
+
+            head = dict(items[0])
+            is_systemic = len(urls) >= 2 and tpl != "site"
+            head["code"] = code
+            head["template_id"] = tpl
+            head["affected_urls"] = urls
+            head["affected_page_count"] = len(urls)
+            head["is_systemic_template"] = is_systemic
+            head["evidence_ids"] = ev_ids
+            head["confidence_tier"] = head.get("confidence_tier") or "verified"
+            head["severity"] = cls.calibrate_commerce_severity(
+                business_impact=str(head.get("business_impact") or head.get("severity") or "MEDIUM"),
+                technical_impact=str(head.get("technical_impact") or head.get("severity") or "MEDIUM"),
+                affected_page_count=len(urls),
+                is_systemic_template=is_systemic,
+            )
+            consolidated.append(head)
+        return consolidated

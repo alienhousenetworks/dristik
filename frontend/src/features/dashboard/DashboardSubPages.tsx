@@ -1,34 +1,67 @@
-import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '@/api/client';
+import type { MeasurementStatus } from '@/api/types';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ScoreRing } from '@/components/trust/ScoreRing';
-import { NotMeasured } from '@/components/trust/NotMeasured';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 import { useAnalysesList, useAnalysisReport } from './api';
 
+function toMeasurementStatus(raw: string | null | undefined, score: number | null | undefined): MeasurementStatus {
+  if (typeof score === 'number') return 'MEASURED';
+  if (raw === 'NOT_CONFIGURED' || raw === 'DATA_UNAVAILABLE' || raw === 'INSUFFICIENT_DATA') return raw;
+  return 'NOT_MEASURED';
+}
+
 export function HealthLanesPage() {
-  const analysesQuery = useAnalysesList(20);
-  const latest = useMemo(
-    () => (analysesQuery.data ?? []).find((a) => String(a.status).toLowerCase() === 'completed') ?? null,
-    [analysesQuery.data],
-  );
+  const { audit: latest, isLoading: listLoading, error: listError } = useActiveAudit(null, 50);
   const reportQuery = useAnalysisReport(latest?.analysis_id ?? null);
 
-  if (analysesQuery.isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (listLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (listError) return <ErrorState error={listError} />;
   if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
 
   const hs = reportQuery.data?.honest_scores;
   const lanes = [
-    { label: 'Technical & Human UX', score: hs?.human_score ?? null, link: '/seo/technical' },
-    { label: 'SEO (Google Search)', score: hs?.google_score ?? null, link: '/seo' },
-    { label: 'GEO (AI Readiness)', score: hs?.ai_readiness_score ?? null, link: '/geo' },
-    { label: 'AI Visibility (Live)', score: hs?.live_ai_citation_score ?? null, link: '/geo/visibility' },
-    { label: 'CRO (Conversion)', score: latest?.score_cro ?? null, link: '/cro' },
+    {
+      label: 'Technical & Human UX',
+      score: hs?.human_score ?? null,
+      status: toMeasurementStatus(hs?.human_status, hs?.human_score),
+      reason: hs?.human_reason ?? null,
+      link: '/seo/technical',
+    },
+    {
+      label: 'SEO (Google Search)',
+      score: hs?.google_score ?? null,
+      status: toMeasurementStatus(hs?.google_status, hs?.google_score),
+      reason: hs?.google_reason ?? hs?.google_search_reason ?? null,
+      link: '/seo',
+    },
+    {
+      label: 'GEO (AI Readiness)',
+      score: hs?.ai_readiness_score ?? null,
+      status: toMeasurementStatus(hs?.ai_readiness_status, hs?.ai_readiness_score),
+      reason: hs?.ai_readiness_reason ?? null,
+      link: '/geo',
+    },
+    {
+      label: 'AI Visibility (Live)',
+      score: hs?.live_ai_citation_score ?? null,
+      status: toMeasurementStatus(hs?.ai_visibility_status, hs?.live_ai_citation_score),
+      reason: hs?.ai_visibility_reason ?? null,
+      link: '/geo/visibility',
+    },
+    {
+      label: 'CRO (Conversion)',
+      score: latest?.score_cro ?? null,
+      status: toMeasurementStatus(latest?.cro_score_status, latest?.score_cro),
+      reason: latest?.cro_score_reason ?? null,
+      link: '/cro',
+    },
   ];
 
   return (
@@ -48,6 +81,8 @@ export function HealthLanesPage() {
               label={lane.label}
               value={{
                 score: typeof lane.score === 'number' ? lane.score : null,
+                status: lane.status,
+                reason: lane.reason,
                 formula_version: hs?.formula_version,
                 evidence_coverage: hs?.evidence_coverage,
               }}
@@ -102,11 +137,11 @@ export function WorkspaceActivityPage() {
 }
 
 export function PrioritiesMatrixPage() {
-  const analysesQuery = useAnalysesList(20);
-  const latest = (analysesQuery.data ?? []).find((a) => String(a.status).toLowerCase() === 'completed') ?? null;
+  const { audit: latest, isLoading: listLoading, error: listError } = useActiveAudit(null, 50);
   const reportQuery = useAnalysisReport(latest?.analysis_id ?? null);
 
-  if (analysesQuery.isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (listLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (listError) return <ErrorState error={listError} />;
   if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
 
   const actions = reportQuery.data?.top_10_actions ?? [];
@@ -265,8 +300,7 @@ export function AlertsCenterPage() {
 }
 
 export function OutcomesPage() {
-  const analysesQuery = useAnalysesList(20);
-  const latest = (analysesQuery.data ?? []).find((a) => String(a.status).toLowerCase() === 'completed') ?? null;
+  const { audit: latest, isLoading: listLoading, error: listError } = useActiveAudit(null, 50);
 
   const outcomeQuery = useQuery({
     queryKey: ['dashboard', 'outcomes', latest?.analysis_id],
@@ -275,23 +309,43 @@ export function OutcomesPage() {
     retry: false,
   });
 
-  if (analysesQuery.isLoading || outcomeQuery.isLoading) return <LoadingSkeleton rows={4} />;
+  if (listLoading || outcomeQuery.isLoading) return <LoadingSkeleton rows={4} />;
+  if (listError) return <ErrorState error={listError} />;
+
+  const entries = outcomeQuery.data ? Object.entries(outcomeQuery.data) : [];
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Measured Outcomes & ROI"
-        description="Measured outcomes separated strictly from modelled ROI assumptions."
+        description={
+          latest
+            ? `Measured outcomes for ${latest.domain} (${latest.analysis_id}), separated strictly from modelled assumptions.`
+            : 'Measured outcomes separated strictly from modelled ROI assumptions.'
+        }
       />
-      {outcomeQuery.error || !outcomeQuery.data ? (
-        <NotMeasured
-          status="DATA_UNAVAILABLE"
-          reason="No measured outcome run recorded for the latest audit yet. Schedule an outcome verification run after deploying fixes."
+      {outcomeQuery.error ? (
+        <ErrorState error={outcomeQuery.error} onRetry={() => void outcomeQuery.refetch()} />
+      ) : entries.length === 0 ? (
+        <EmptyState
+          title="No outcome records returned"
+          description="Backend returned an empty outcome payload for the selected audit."
         />
       ) : (
-        <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-          {JSON.stringify(outcomeQuery.data, null, 2)}
-        </pre>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {entries.map(([key, val]) => (
+            <div key={key} className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{key}</div>
+              <div className="mt-1 break-words text-[13px] font-medium text-ink-primary">
+                {val === null || val === undefined
+                  ? '—'
+                  : typeof val === 'object'
+                    ? JSON.stringify(val)
+                    : String(val)}
+              </div>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

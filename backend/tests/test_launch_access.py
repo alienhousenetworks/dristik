@@ -6,7 +6,8 @@ import uuid
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
-from app.connectors.store import _decrypt, _encrypt, _keystream, _secret_key
+from app.connectors.store import _decrypt, _encrypt
+from app.connectors.crypto_keyring import _keystream, _legacy_key as _secret_key
 from app.core.config import settings
 from app.crawl.analyzers.lighthouse import LighthouseRunner
 from app.domain.enums import Category, PatchApprovalStatus, PatchRiskLevel
@@ -112,10 +113,22 @@ def test_public_grader_ignores_spoofed_forwarded_for(monkeypatch):
 
 
 def test_connector_secrets_use_aes_gcm_and_still_read_legacy_rows():
+    import base64 as _b64
+    from unittest.mock import patch as _patch
+
     secret = '{"token":"abc"}'
-    sealed = _encrypt(secret)
-    assert sealed.startswith("aesgcm:")
-    assert _decrypt(sealed) == secret
+    # Without CREDENTIAL_ENCRYPTION_KEY (development) rows use the legacy AES-GCM key.
+    with _patch.object(settings, "CREDENTIAL_ENCRYPTION_KEY", None):
+        sealed = _encrypt(secret)
+        assert sealed.startswith("aesgcm:")
+        assert _decrypt(sealed) == secret
+    # With a configured key, rows are versioned v2 AES-256-GCM under that key.
+    key = _b64.urlsafe_b64encode(os.urandom(32)).decode()
+    with _patch.object(settings, "CREDENTIAL_ENCRYPTION_KEY", key):
+        sealed_v2 = _encrypt(secret)
+        assert sealed_v2.startswith("v2:")
+        assert _decrypt(sealed_v2) == secret
+        assert _decrypt(sealed) == secret  # legacy rows still readable for re-encryption
 
     raw = secret.encode("utf-8")
     nonce = os.urandom(16)

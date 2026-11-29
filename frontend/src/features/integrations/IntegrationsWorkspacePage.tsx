@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plug } from 'lucide-react';
-import { api } from '@/api/client';
+import { useLocation } from 'react-router-dom';
+import { api, API_BASE } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 
@@ -12,10 +13,25 @@ interface ConnectorEntry {
   category?: string;
   status?: string;
   description?: string;
+  reason?: string | null;
+}
+
+type IntTab = 'registry' | 'connected' | 'providers' | 'mcp';
+
+function tabFromPath(pathname: string): IntTab {
+  if (pathname.includes('/connected')) return 'connected';
+  if (pathname.includes('/providers')) return 'providers';
+  if (pathname.includes('/mcp')) return 'mcp';
+  return 'registry';
 }
 
 export function IntegrationsWorkspacePage() {
-  const [tab, setTab] = useState<'registry' | 'connected' | 'providers' | 'mcp'>('registry');
+  const { pathname } = useLocation();
+  const [tab, setTab] = useState<IntTab>(() => tabFromPath(pathname));
+
+  useEffect(() => {
+    setTab(tabFromPath(pathname));
+  }, [pathname]);
 
   const registryQuery = useQuery({
     queryKey: ['integrations', 'registry'],
@@ -100,12 +116,12 @@ export function IntegrationsWorkspacePage() {
             </div>
           </dl>
           <a
-            href="/openapi.json"
+            href={`${API_BASE}/openapi/download`}
             target="_blank"
             rel="noreferrer"
             className="inline-block text-[12px] font-medium text-accent hover:underline"
           >
-            Inspect live OpenAPI schema (/openapi.json) →
+            Download OpenAPI schema ({API_BASE}/openapi/download) →
           </a>
         </div>
       ) : activeQuery.isLoading ? (

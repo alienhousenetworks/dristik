@@ -23,6 +23,8 @@ const STEPS = [
   '6. Review JSON',
 ] as const;
 
+const PAGE_PRESETS = [1, 5, 10, 25, 50, 100] as const;
+
 export function NewAuditWizardPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -30,7 +32,7 @@ export function NewAuditWizardPage() {
 
   const [step, setStep] = useState(0);
   const [websiteUrl, setWebsiteUrl] = useState('');
-  const [country, setCountry] = useState('US');
+  const [country, setCountry] = useState('Global');
   const [language, setLanguage] = useState('en');
   const [industry, setIndustry] = useState('');
   const [siteType, setSiteType] = useState('');
@@ -40,10 +42,18 @@ export function NewAuditWizardPage() {
   );
   const [competitorInput, setCompetitorInput] = useState('');
   const [competitors, setCompetitors] = useState<string[]>([]);
-  const [crawlProfile, setCrawlProfile] = useState(preset?.crawl_profile ?? 'standard');
+  const [crawlProfile, setCrawlProfile] = useState<'standard' | 'deep' | 'full_site'>(
+    preset?.crawl_profile === 'deep' || preset?.crawl_profile === 'full_site'
+      ? preset.crawl_profile
+      : 'standard',
+  );
   const [maxPages, setMaxPages] = useState(preset?.max_crawl_pages ?? 10);
+  const [crawlDepth, setCrawlDepth] = useState(5);
+  const [jsRenderMode, setJsRenderMode] = useState<'auto' | 'always' | 'off'>('auto');
   const [auditTier, setAuditTier] = useState(preset?.audit_tier ?? 'basic');
   const [voucherCode, setVoucherCode] = useState('');
+
+  const isFullSite = crawlProfile === 'full_site';
 
   const balanceQuery = useQuery({
     queryKey: ['payments', 'credits', 'balance'],
@@ -52,11 +62,15 @@ export function NewAuditWizardPage() {
   });
 
   const quoteQuery = useQuery({
-    queryKey: ['payments', 'quote', auditTier, maxPages],
+    queryKey: ['payments', 'quote', auditTier, crawlProfile, isFullSite ? null : maxPages],
     queryFn: () =>
       api.get<{ credits_required?: number; amount?: number; currency?: string; detail?: string }>(
         '/payments/quote',
-        { tier: auditTier, max_pages: maxPages },
+        {
+          tier: auditTier,
+          crawl_profile: crawlProfile,
+          ...(isFullSite ? {} : { max_pages: maxPages }),
+        },
       ),
     enabled: step >= 4,
     retry: false,
@@ -67,13 +81,15 @@ export function NewAuditWizardPage() {
     target_pillars: pillars,
     competitors,
     crawl_profile: crawlProfile,
-    max_crawl_pages: maxPages,
+    max_crawl_pages: isFullSite ? null : maxPages,
+    crawl_depth: crawlDepth,
+    js_render_mode: jsRenderMode,
     audit_tier: auditTier,
     country,
     language,
     ...(industry.trim() ? { industry: industry.trim() } : {}),
     ...(siteType.trim() ? { site_type: siteType.trim() } : {}),
-    ...(notes.trim() ? { notes: notes.trim() } : {}),
+    ...(notes.trim() ? { declared_site_type_notes: notes.trim() } : {}),
     ...(voucherCode.trim() ? { voucher_code: voucherCode.trim() } : {}),
   };
 
@@ -142,6 +158,79 @@ export function NewAuditWizardPage() {
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px] text-ink-primary"
               />
+            </div>
+
+            {/* Crawl Scope & Page Count Selector right on Step 1 */}
+            <div className="rounded-control border border-line-subtle bg-elevated/60 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[13px] font-semibold text-ink-primary">
+                    Pages to Crawl
+                  </div>
+                  <div className="text-[11px] text-ink-secondary">
+                    Choose a specific page limit or enable Full Site Crawl (respects backend safety ceiling).
+                  </div>
+                </div>
+                <div className="inline-flex rounded-control border border-line-subtle bg-surface p-0.5 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setCrawlProfile(crawlProfile === 'full_site' ? 'standard' : crawlProfile)}
+                    className={`rounded-[6px] px-3 py-1 font-medium transition-colors duration-micro ${
+                      !isFullSite ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary'
+                    }`}
+                  >
+                    Specific Pages
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCrawlProfile('full_site')}
+                    className={`rounded-[6px] px-3 py-1 font-medium transition-colors duration-micro ${
+                      isFullSite ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary'
+                    }`}
+                  >
+                    Full Site Crawl
+                  </button>
+                </div>
+              </div>
+
+              {isFullSite ? (
+                <div className="rounded-control border border-accent/30 bg-accent-soft/50 px-3 py-2 text-[12px] text-ink-primary">
+                  <span className="font-semibold text-accent">Full Site Crawl enabled</span> — sends{' '}
+                  <code className="font-mono">crawl_profile: "full_site"</code> and{' '}
+                  <code className="font-mono">max_crawl_pages: null</code> so Dristik crawls all discoverable site URLs up to the server safety ceiling.
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {PAGE_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setMaxPages(n)}
+                      className={`rounded-control border px-3 py-1.5 font-mono text-[12px] transition-colors duration-micro ${
+                        maxPages === n
+                          ? 'border-accent bg-accent-soft font-semibold text-accent'
+                          : 'border-line-subtle bg-surface text-ink-secondary hover:border-line-strong'
+                      }`}
+                    >
+                      {n} {n === 1 ? 'page' : 'pages'}
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5 pl-1">
+                    <label htmlFor="wiz-pages-step1" className="text-[12px] text-ink-muted">
+                      Custom:
+                    </label>
+                    <input
+                      id="wiz-pages-step1"
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={maxPages}
+                      onChange={(e) => setMaxPages(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                      className="w-20 rounded-control border border-line-subtle bg-surface px-2.5 py-1 font-mono text-[13px] text-ink-primary"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
@@ -288,12 +377,12 @@ export function NewAuditWizardPage() {
               <select
                 id="wiz-profile"
                 value={crawlProfile}
-                onChange={(e) => setCrawlProfile(e.target.value)}
+                onChange={(e) => setCrawlProfile(e.target.value as 'standard' | 'deep' | 'full_site')}
                 className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
               >
-                <option value="quick">Quick (limited sample)</option>
                 <option value="standard">Standard</option>
                 <option value="deep">Deep</option>
+                <option value="full_site">Full Site Crawl (all discoverable pages)</option>
               </select>
             </div>
             <div>
@@ -304,11 +393,42 @@ export function NewAuditWizardPage() {
                 id="wiz-pages"
                 type="number"
                 min={1}
-                max={200}
-                value={maxPages}
-                onChange={(e) => setMaxPages(Math.max(1, Number(e.target.value) || 1))}
+                max={500}
+                disabled={isFullSite}
+                value={isFullSite ? '' : maxPages}
+                placeholder={isFullSite ? 'Full site (no fixed page cap)' : undefined}
+                onChange={(e) => setMaxPages(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 font-mono text-[14px] disabled:bg-elevated disabled:text-ink-muted"
+              />
+            </div>
+            <div>
+              <label htmlFor="wiz-depth" className="block text-[12px] font-medium text-ink-secondary">
+                Max crawl depth
+              </label>
+              <input
+                id="wiz-depth"
+                type="number"
+                min={1}
+                max={20}
+                value={crawlDepth}
+                onChange={(e) => setCrawlDepth(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
                 className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 font-mono text-[14px]"
               />
+            </div>
+            <div>
+              <label htmlFor="wiz-js" className="block text-[12px] font-medium text-ink-secondary">
+                JavaScript rendering
+              </label>
+              <select
+                id="wiz-js"
+                value={jsRenderMode}
+                onChange={(e) => setJsRenderMode(e.target.value as 'auto' | 'always' | 'off')}
+                className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
+              >
+                <option value="auto">Auto (render JS when needed)</option>
+                <option value="always">Always (Playwright headless browser)</option>
+                <option value="off">Off (static HTML only)</option>
+              </select>
             </div>
           </div>
         ) : null}
@@ -327,7 +447,9 @@ export function NewAuditWizardPage() {
                   className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
                 >
                   <option value="basic">Basic (deterministic)</option>
-                  <option value="pro">Pro (AI specialists)</option>
+                  <option value="starter">Starter</option>
+                  <option value="growth">Growth</option>
+                  <option value="premium">Premium</option>
                   <option value="enterprise">Enterprise (full workforce)</option>
                 </select>
               </div>

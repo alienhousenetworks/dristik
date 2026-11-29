@@ -14,15 +14,17 @@ def test_connector_manager_listing():
     assert "keyword_serp_provider" in ids
     assert "google_business_profile" in ids
 
-def test_connector_handshake_and_disconnect():
-    mgr = ConnectorManager()
+def test_connector_handshake_and_disconnect(tmp_path):
+    mgr = ConnectorManager(db_path=str(tmp_path / "connectors.db"))
     # Initial status
     status = mgr.get_connector_status("google_business_profile")
     assert status.status == "NOT_CONFIGURED"
 
     # Connect
     connected = mgr.connect_provider("google_business_profile", {"api_key": "test_key_123"})
-    assert connected.status == "CONNECTED"
+    # No live probe exists for pasted GBP tokens, so the connection is stored as unverified.
+    assert connected.status == "PENDING_VERIFICATION"
+    assert connected.last_sync_timestamp is None
     assert mgr.is_agent_connector_active("agent_local_gbp") is True
 
     # Disconnect

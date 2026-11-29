@@ -48,6 +48,11 @@ class QuestionPageNode(BaseModel):
     factual_confidence: float
     last_verified_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     detected_anomalies: List[MappingAnomalyType] = Field(default_factory=list)
+    entity_name: Optional[str] = None
+    entity_type: Optional[str] = None
+    question_category: Optional[str] = None
+    is_current: Optional[bool] = None
+    evidence_excerpt: Optional[str] = None
 
 
 class QuestionPageGraphReport(BaseModel):
@@ -136,9 +141,18 @@ class QuestionPageGraphEngine:
                     full_count += 1
                     passage = f"Answer verified on {target_url} with full contextual support."
 
-            # Check for outdated content indicators (e.g. mentions 2021/2022)
-            if target_url and any(yr in url_to_text[target_url] for yr in ["2020", "2021", "2022"]):
-                anomalies.append(MappingAnomalyType.OUTDATED_ANSWER)
+            # Check for outdated content indicators (e.g. mentions 2020/2021/2022 or discontinued)
+            is_current: Optional[bool] = None
+            evidence_excerpt: Optional[str] = None
+            if target_url:
+                t_text = url_to_text[target_url]
+                is_stale = any(yr in t_text for yr in ["2020", "2021", "2022", "discontinued"])
+                if is_stale:
+                    anomalies.append(MappingAnomalyType.OUTDATED_ANSWER)
+                    is_current = False
+                else:
+                    is_current = True
+                evidence_excerpt = t_text[:220].strip()
 
             nodes.append(
                 QuestionPageNode(
@@ -151,6 +165,11 @@ class QuestionPageGraphEngine:
                     completeness_pct=completeness,
                     factual_confidence=confidence,
                     detected_anomalies=anomalies,
+                    entity_name=getattr(q, "entity_name", None),
+                    entity_type=getattr(q, "entity_type", None),
+                    question_category=getattr(q, "question_category", None),
+                    is_current=is_current,
+                    evidence_excerpt=evidence_excerpt,
                 )
             )
 

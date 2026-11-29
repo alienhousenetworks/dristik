@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, RotateCcw, ShieldCheck, XCircle } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { api, API_BASE } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ConfirmDialog } from '@/components/states/ConfirmDialog';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import { RoadmapView } from './RoadmapView';
 
 interface RemediationPatch {
   patch_id?: string;
@@ -28,7 +29,7 @@ interface PatchesResponse {
   patches?: RemediationPatch[];
 }
 
-type RemTab = 'overview' | 'kanban' | 'patches' | 'approvals' | 'verification';
+type RemTab = 'overview' | 'roadmap' | 'kanban' | 'patches' | 'approvals' | 'verification';
 type PatchAction = 'approve' | 'reject' | 'apply' | 'rollback' | 'verify';
 
 const KANBAN_STATUSES = [
@@ -45,19 +46,18 @@ const KANBAN_STATUSES = [
 ] as const;
 
 export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialTab?: RemTab }) {
-  const [params, setParams] = useSearchParams();
+  const { pathname } = useLocation();
   const [tab, setTab] = useState<RemTab>(initialTab);
+
+  useEffect(() => {
+    const seg = pathname.split('/')[2] as RemTab | undefined;
+    if (seg && ['roadmap', 'kanban', 'patches', 'approvals', 'verification'].includes(seg)) setTab(seg);
+  }, [pathname]);
   const [selectedPatch, setSelectedPatch] = useState<RemediationPatch | null>(null);
   const [pendingAction, setPendingAction] = useState<{ patchId: string; action: PatchAction } | null>(null);
   const queryClient = useQueryClient();
 
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
 
   const patchesQuery = useQuery({
     queryKey: ['remediation', 'patches', selectedAuditId],
@@ -81,8 +81,8 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
     },
   });
 
-  if (analysesQuery.isLoading || patchesQuery.isLoading) return <LoadingSkeleton rows={6} />;
-  if (patchesQuery.error) {
+  if (analysesQuery.isLoading || (tab !== 'roadmap' && patchesQuery.isLoading)) return <LoadingSkeleton rows={6} />;
+  if (tab !== 'roadmap' && patchesQuery.error) {
     return <ErrorState error={patchesQuery.error} onRetry={() => void patchesQuery.refetch()} />;
   }
 
@@ -105,25 +105,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
         description="Safe engineering lifecycle: Finding → Patch Diff Review → Approval → Apply → Verification & Retest."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {analyses.length > 0 ? (
-              <select
-                aria-label="Select audit for remediation"
-                value={selectedAuditId ?? ''}
-                onChange={(e) => {
-                  const next = new URLSearchParams(params);
-                  next.set('audit', e.target.value);
-                  setParams(next, { replace: true });
-                }}
-                className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 font-mono text-[12px]"
-              >
-                {analyses.map((a) => (
-                  <option key={a.analysis_id} value={a.analysis_id}>
-                    {a.domain}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            {selectedAuditId ? (
+                        {selectedAuditId ? (
               <a
                 href={`${API_BASE}/remediation/download-pack/${selectedAuditId}`}
                 className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-primary hover:bg-elevated"
@@ -140,6 +122,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
         {(
           [
             ['overview', 'Command Centre'],
+            ['roadmap', '7/30/90-Day Roadmap'],
             ['kanban', 'Kanban Board'],
             ['patches', 'Patches & Diff Review'],
             ['approvals', 'Approvals Queue'],
@@ -165,7 +148,9 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
 
       {patchActionMutation.error ? <ErrorState error={patchActionMutation.error} /> : null}
 
-      {tab === 'kanban' ? (
+      {tab === 'roadmap' ? (
+        <RoadmapView auditId={selectedAuditId} />
+      ) : tab === 'kanban' ? (
         <div className="flex gap-3 overflow-x-auto pb-2">
           {KANBAN_STATUSES.map((col) => {
             const colItems = patches.filter(

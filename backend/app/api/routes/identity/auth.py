@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -11,6 +11,9 @@ from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, get_current_user_optional, read_session_token
 from app.identity.security import SESSION_COOKIE
 from app.identity import service
+
+import logging
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -117,24 +120,41 @@ def refresh_session(
 
 @router.post("/forgot-password")
 def forgot_password(body: ForgotBody):
+    """Email a single-use reset link. The response never reveals whether the email exists."""
+    from app.core.notifications import notify
+
+    has_email_transport = bool((getattr(settings, "SMTP_HOST", None) or "").strip() and
+                               (getattr(settings, "SMTP_FROM", None) or getattr(settings, "SMTP_USERNAME", None)))
     token = service.request_password_reset(body.email)
-    has_email_transport = bool(getattr(settings, "SMTP_HOST", None) or getattr(settings, "RESEND_API_KEY", None))
-    
     if not has_email_transport:
         payload = {
             "ok": True,
             "delivery_status": "not_configured",
-            "message": "Password reset email delivery is not configured on this instance. Please contact your system administrator.",
+            "message": "Password reset email delivery is not configured on this instance. Please contact your administrator.",
         }
         if token and settings.DEBUG:
-            payload["reset_token"] = token
-            payload["reset_path"] = f"#reset?token={token}"
+            payload["reset_path"] = f"/reset-password?token={token}"
         return payload
 
+    if token:
+        frontend = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
+        link = f"{frontend}/reset-password?token={token}"
+        result = notify(
+            subject="Reset your Dristik password",
+            body=(
+                "Someone asked to reset the password for this Dristik account.\n\n"
+                f"Reset it here (the link works once and expires in 1 hour):\n{link}\n\n"
+                "If you did not ask for this, you can ignore this email."
+            ),
+            to_email=body.email.strip().lower(),
+            event="password_reset",
+        )
+        if result.get("delivery_status") != "sent":
+            logger.warning("Password reset email was not delivered (%s).", result.get("delivery_status"))
     return {
         "ok": True,
         "delivery_status": "sent",
-        "message": "If that email is registered, a password reset link has been dispatched.",
+        "message": "If that email is registered, a password reset link is on its way.",
     }
 
 
@@ -192,12 +212,82 @@ def oauth_sso_authorize(
     """Initiates 1-Click OAuth SSO flow redirecting to Google or GitHub consent screen."""
     from app.identity import oauth_service
     from fastapi.responses import RedirectResponse
-    auth_url = oauth_service.get_authorize_url(provider, redirect_path=redirect)
-    return RedirectResponse(auth_url)
+    auth_url, nonce = oauth_service.begin_authorization(provider, redirect_path=redirect)
+    res = RedirectResponse(auth_url)
+    # Binds the eventual callback to this browser (login-CSRF protection).
+    res.set_cookie(
+        key=oauth_service.SSO_BINDING_COOKIE,
+        value=oauth_service.binding_digest(nonce),
+        max_age=oauth_service._state_ttl(),
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+        path="/api",
+    )
+    return res
+
+
+def _binding_cookie_response(auth_url: str, nonce: str):
+    from fastapi.responses import RedirectResponse
+    from app.identity import oauth_service
+
+    res = RedirectResponse(auth_url)
+    res.set_cookie(
+        key=oauth_service.SSO_BINDING_COOKIE,
+        value=oauth_service.binding_digest(nonce),
+        max_age=oauth_service._state_ttl(),
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+        path="/api",
+    )
+    return res
+
+
+@router.get("/oauth/{provider}/link")
+def oauth_sso_link(
+    provider: str,
+    redirect: str = "/account/security",
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Start linking Google/GitHub to the signed-in account. The callback must return to this session."""
+    from app.identity import oauth_service
+    auth_url, nonce = oauth_service.begin_authorization(provider, redirect_path=redirect, link_user_id=user.user_id)
+    return _binding_cookie_response(auth_url, nonce)
+
+
+@router.get("/sign-in-methods")
+def sign_in_methods(user: UserIdentity = Depends(get_current_user)):
+    """Which sign-in methods this account has. Never returns provider account identifiers."""
+    from app.identity import oauth_service
+    from app.identity.store import get_store
+
+    current = (getattr(user, "auth_provider", None) or "local").lower()
+    providers = oauth_service.get_sso_providers()
+    return {
+        "password": get_store().has_password(user.user_id),
+        "providers": {
+            key: {"name": meta["name"], "configured": bool(meta["configured"]), "linked": current == key}
+            for key, meta in providers.items()
+        },
+    }
+
+
+@router.post("/oauth/{provider}/unlink")
+def oauth_sso_unlink(provider: str, user: UserIdentity = Depends(get_current_user)):
+    current = (getattr(user, "auth_provider", None) or "local").lower()
+    if current != provider.lower().strip():
+        raise HTTPException(status_code=404, detail="That sign-in method is not linked to this account.")
+    try:
+        service.unlink_identity(user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True}
 
 
 @router.get("/oauth/{provider}/callback")
 async def oauth_sso_callback(
+    request: Request,
     provider: str,
     response: Response,
     code: Optional[str] = None,
@@ -286,13 +376,31 @@ async def oauth_sso_callback(
         return HTMLResponse(content=content)
 
     if error:
-        return _page("Sign-In Cancelled", f"The sign-in request was cancelled or rejected by {provider.title()}: {error}", success=False)
+        return _page("Sign-In Cancelled", f"The sign-in request was cancelled or rejected by {provider.title()}.", success=False)
 
     if not code or not state:
         return _page("Sign-In Failed", "Missing authorization code or state from provider.", success=False)
 
     try:
-        profile, redirect_target = await oauth_service.exchange_and_get_profile(provider, code, state)
+        binding_cookie = request.cookies.get(oauth_service.SSO_BINDING_COOKIE)
+        profile, redirect_target = await oauth_service.exchange_and_get_profile(
+            provider, code, state, binding_cookie=binding_cookie
+        )
+        link_user_id = profile.get("link_user_id")
+        if link_user_id:
+            # Linking: only the same signed-in user who started it may finish it.
+            from app.identity.store import get_store
+            session_token = request.cookies.get(SESSION_COOKIE)
+            session_user = get_store().user_from_session(session_token) if session_token else None
+            if session_user is None or session_user.user_id != link_user_id:
+                return _page("Linking failed", "Sign in to Dristik in this browser, then link the account again.", success=False)
+            service.link_identity(session_user, profile["provider"], profile["oauth_id"], profile.get("avatar_url"))
+            return _page(
+                "Account linked",
+                f"{provider.title()} sign-in is now linked to your Dristik account.",
+                success=True,
+                redirect_url=_same_tab_return(redirect_target),
+            )
         user, token = service.oauth_login_or_signup(
             provider=profile["provider"],
             oauth_id=profile["oauth_id"],
@@ -300,9 +408,12 @@ async def oauth_sso_callback(
             full_name=profile["full_name"],
             avatar_url=profile.get("avatar_url"),
         )
-    except Exception as exc:
-        err_msg = str(exc)
-        return _page("Sign-In Failed", f"Could not complete single sign-on: {err_msg}", success=False)
+    except HTTPException as exc:
+        return _page("Sign-In Failed", f"Could not complete single sign-on: {exc.detail}", success=False)
+    except ValueError as exc:
+        return _page("Sign-In Failed", str(exc), success=False)
+    except Exception:
+        return _page("Sign-In Failed", "Could not complete single sign-on. Please try again.", success=False)
 
     _set_session_cookie(response, token)
 

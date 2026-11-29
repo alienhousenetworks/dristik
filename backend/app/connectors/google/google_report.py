@@ -269,15 +269,17 @@ def load_search_console(domain: str, org_id: Optional[str] = None) -> Any:
     return search_console_engine.generate_search_attribution(domain, org_id=org_id)
 
 
-def load_analytics(domain: str) -> Any:
-    """Read a saved GA4 connection. A missing property or token stays NOT_CONNECTED."""
+def load_analytics(domain: str, org_id: Optional[str] = None) -> Any:
+    """Read the org's saved GA4 connection. A missing org, property or token stays NOT_CONNECTED."""
+    if not (org_id or "").strip():
+        return {"state": "NOT_CONNECTED"}
     try:
         from app.connectors.store import connector_store
         from app.domain.enums import ConnectorType
         from app.connectors.google.google_api import query_ga4_with_token, refresh_google_access_token
 
-        for integ in connector_store.list_integrations():
-            if getattr(integ, "provider", None) != ConnectorType.GOOGLE_ANALYTICS_4:
+        for integ in connector_store.list_integrations(org_id=org_id):
+            if getattr(integ, "provider", None) not in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
                 continue
             connector = connector_store.get_connector(getattr(integ, "integration_id", ""))
             creds = getattr(connector, "credentials", None)
@@ -322,7 +324,7 @@ def load_analytics(domain: str) -> Any:
 
     try:
         from app.connectors.google.google_connectors import ga4_connector
-        return ga4_connector.fetch_performance(domain)
+        return ga4_connector.fetch_performance(domain, org_id=org_id)
     except Exception:
         logger.info("GA4 service-account lookup failed")
         return {"state": "FETCH_FAILED"}
@@ -346,7 +348,10 @@ def collect_google_performance(
     def _load_console(host: str) -> Any:
         return load_search_console(host, org_id=org_id)
 
+    def _load_analytics(host: str) -> Any:
+        return load_analytics(host, org_id=org_id)
+
     return {
         "search_console": _guard(search_console_loader or _load_console, domain, map_search_console, SEARCH_CONSOLE),
-        "analytics": _guard(analytics_loader or load_analytics, domain, map_analytics, ANALYTICS),
+        "analytics": _guard(analytics_loader or _load_analytics, domain, map_analytics, ANALYTICS),
     }

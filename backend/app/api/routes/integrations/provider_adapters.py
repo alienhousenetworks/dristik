@@ -26,7 +26,12 @@ PROVIDERS = {
     "openrouter": ("https://openrouter.ai/api/v1", "openai"),
     "anthropic": ("https://api.anthropic.com/v1", "anthropic"),
     "gemini": ("https://generativelanguage.googleapis.com/v1beta", "gemini"),
-    "kimi": ("https://api.moonshot.cn/v1", "openai"),
+    # International Moonshot keys use api.moonshot.ai; override with MOONSHOT_BASE_URL for the China host.
+    "kimi": ((os.getenv("MOONSHOT_BASE_URL") or "https://api.moonshot.ai/v1").rstrip("/"), "openai"),
+    "groq": ("https://api.groq.com/openai/v1", "openai"),
+    "together": ("https://api.together.xyz/v1", "openai"),
+    "nvidia": ("https://integrate.api.nvidia.com/v1", "openai"),
+    "perplexity": ("https://api.perplexity.ai", "openai"),
 }
 
 

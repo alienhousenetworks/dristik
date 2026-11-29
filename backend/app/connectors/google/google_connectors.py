@@ -18,8 +18,8 @@ class GscQueryItem(BaseModel):
     query: str
     clicks: int
     impressions: int
-    ctr: float
-    position: float
+    ctr: Optional[float] = None
+    position: Optional[float] = None
     provenance: MetricProvenanceState = MetricProvenanceState.MEASURED
 
 
@@ -27,10 +27,10 @@ class GscPerformanceSummary(BaseModel):
     connected: bool
     domain: str
     provenance: MetricProvenanceState = MetricProvenanceState.NOT_CONFIGURED
-    total_clicks: int = 0
-    total_impressions: int = 0
-    average_ctr: float = 0.0
-    average_position: float = 0.0
+    total_clicks: Optional[int] = None
+    total_impressions: Optional[int] = None
+    average_ctr: Optional[float] = None
+    average_position: Optional[float] = None
     queries: List[GscQueryItem] = Field(default_factory=list)
     crawl_coverage_errors: List[str] = Field(default_factory=list)
     source: str = "google_search_console_v1"
@@ -42,12 +42,12 @@ class Ga4PerformanceSummary(BaseModel):
     property_id: Optional[str] = None
     domain: str
     provenance: MetricProvenanceState = MetricProvenanceState.NOT_CONFIGURED
-    sessions_30d: int = 0
-    engagement_rate: float = 0.0
-    bounce_rate: float = 0.0
-    avg_session_duration_sec: float = 0.0
-    conversions_count: int = 0
-    conversion_rate: float = 0.0
+    sessions_30d: Optional[int] = None
+    engagement_rate: Optional[float] = None
+    bounce_rate: Optional[float] = None
+    avg_session_duration_sec: Optional[float] = None
+    conversions_count: Optional[int] = None
+    conversion_rate: Optional[float] = None
     top_landing_pages: List[Dict[str, Any]] = Field(default_factory=list)
     source: str = "google_analytics_4_data_api"
     status_notice: Optional[str] = None
@@ -57,9 +57,8 @@ class GoogleSearchConsoleConnector:
     """Queries Google Search Console Search Analytics API. Fail-closed without fake fixtures."""
 
     def __init__(self, credentials_json: Optional[str] = None):
-        from app.core.config import settings
-        if credentials_json is None:
-            credentials_json = settings.GOOGLE_APPLICATION_CREDENTIALS or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        # Credentials must be supplied explicitly for one tenant. The platform
+        # service account is never used implicitly for customer properties.
         self.credentials_json = credentials_json or None
         self._connected = bool(self.credentials_json and self.verify_credentials(self.credentials_json))
 
@@ -88,10 +87,6 @@ class GoogleSearchConsoleConnector:
                 connected=False,
                 domain=clean_domain,
                 provenance=MetricProvenanceState.NOT_CONFIGURED,
-                total_clicks=0,
-                total_impressions=0,
-                average_ctr=0.0,
-                average_position=0.0,
                 queries=[],
                 crawl_coverage_errors=[],
                 source="google_search_console_v1",
@@ -113,6 +108,7 @@ class GoogleSearchConsoleConnector:
         rows = payload.get("rows") or []
         queries: List[GscQueryItem] = []
         clicks = impressions = 0
+        positioned_impressions = 0
         weighted_position = 0.0
         for row in rows:
             keys = row.get("keys") or []
@@ -120,15 +116,19 @@ class GoogleSearchConsoleConnector:
                 continue
             row_clicks = int(row.get("clicks") or 0)
             row_impressions = int(row.get("impressions") or 0)
+            row_position = row.get("position")
+            row_ctr = row.get("ctr")
             clicks += row_clicks
             impressions += row_impressions
-            weighted_position += float(row.get("position") or 0) * row_impressions
+            if row_position is not None:
+                weighted_position += float(row_position) * row_impressions
+                positioned_impressions += row_impressions
             queries.append(GscQueryItem(
                 query=str(keys[0]),
                 clicks=row_clicks,
                 impressions=row_impressions,
-                ctr=float(row.get("ctr") or 0),
-                position=float(row.get("position") or 0),
+                ctr=float(row_ctr) if row_ctr is not None else None,
+                position=float(row_position) if row_position is not None else None,
                 provenance=MetricProvenanceState.MEASURED,
             ))
         return GscPerformanceSummary(
@@ -137,32 +137,31 @@ class GoogleSearchConsoleConnector:
             provenance=MetricProvenanceState.MEASURED,
             total_clicks=clicks,
             total_impressions=impressions,
-            average_ctr=(clicks / impressions) if impressions else 0.0,
-            average_position=(weighted_position / impressions) if impressions else 0.0,
+            average_ctr=(clicks / impressions) if impressions else None,
+            average_position=(weighted_position / positioned_impressions) if positioned_impressions else None,
             queries=queries,
             crawl_coverage_errors=[],
-            source="gsc_verified_oauth",
+            source="gsc_service_account",
             status_notice="Measured from the Google Search Console Search Analytics API.",
         )
 
 
 class GoogleAnalytics4Connector:
-    """Queries GA4 Data API. Fail-closed without fake fixtures."""
+    """Queries the GA4 Data API for one organization's own authorized integration.
 
-    def __init__(self, property_id: Optional[str] = None, credentials_json: Optional[str] = None):
-        from app.core.config import settings
-        if property_id is None:
-            property_id = settings.GA4_PROPERTY_ID or os.getenv("GA4_PROPERTY_ID")
-        self.property_id = property_id or None
+    There is no platform-wide property id and no platform service account
+    fallback: a tenant sees GA4 data only through a GA4 integration it owns.
+    """
+
+    def __init__(self, property_id: Optional[str] = None, credentials_json: Optional[str] = None, org_id: Optional[str] = None):
+        self.property_id = (property_id or "").strip() or None
         self._credentials_json = credentials_json
+        self.org_id = (org_id or "").strip() or None
         creds = self.credentials_path()
-        self._connected = bool(self.property_id and self.property_id.strip() and creds and self.verify_credentials(creds))
+        self._connected = bool(self.property_id and creds and self.verify_credentials(creds))
 
     def credentials_path(self) -> Optional[str]:
-        from app.core.config import settings
-        if self._credentials_json:
-            return self._credentials_json
-        return settings.GOOGLE_APPLICATION_CREDENTIALS or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        return self._credentials_json or None
 
     def verify_credentials(self, credentials_path: str) -> bool:
         if not credentials_path or not os.path.exists(credentials_path):
@@ -175,20 +174,29 @@ class GoogleAnalytics4Connector:
             logger.warning("[GA4] Credential validation failed: %s", exc)
             return False
 
-    @property
-    def is_connected(self) -> bool:
-        if self._connected:
-            return True
+    def _org_integrations(self, org_id: Optional[str]) -> List[Any]:
+        clean = (org_id or self.org_id or "").strip()
+        if not clean:
+            return []
         try:
             from app.connectors.store import connector_store
-            from app.domain.enums import ConnectorType, ConnectorHealthStatus
-            for integ in connector_store.list_integrations():
-                if integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
-                    if integ.status == ConnectorHealthStatus.CONNECTED:
-                        return True
+            from app.domain.enums import ConnectorType
+            return [
+                integ for integ in connector_store.list_integrations(org_id=clean)
+                if integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS)
+            ]
         except Exception:
-            pass
-        return False
+            return []
+
+    def is_connected_for(self, org_id: Optional[str]) -> bool:
+        if self._connected:
+            return True
+        from app.domain.enums import ConnectorHealthStatus
+        return any(i.status == ConnectorHealthStatus.CONNECTED for i in self._org_integrations(org_id))
+
+    @property
+    def is_connected(self) -> bool:
+        return self.is_connected_for(None)
 
     def verify_property_id(self, prop_id: str) -> bool:
         """Validates that GA4 property ID is non-empty and formatted appropriately."""
@@ -220,7 +228,7 @@ class GoogleAnalytics4Connector:
                 status_notice="GA4 Data API returned no sessions metric.",
             )
         sessions = int(parsed["sessions"])
-        conversions = int(parsed["conversions"]) if "conversions" in parsed else 0
+        conversions = int(parsed["conversions"]) if "conversions" in parsed else None
 
         # Extract per-page landing metrics if dimensions were returned
         top_landing_pages = []
@@ -254,51 +262,47 @@ class GoogleAnalytics4Connector:
             domain=domain,
             provenance=MetricProvenanceState.MEASURED,
             sessions_30d=sessions,
-            engagement_rate=parsed.get("engagementRate", 0.0),
-            bounce_rate=parsed.get("bounceRate", 0.0),
-            avg_session_duration_sec=parsed.get("averageSessionDuration", 0.0),
+            engagement_rate=parsed.get("engagementRate"),
+            bounce_rate=parsed.get("bounceRate"),
+            avg_session_duration_sec=parsed.get("averageSessionDuration"),
             conversions_count=conversions,
-            conversion_rate=(conversions / sessions) if sessions else 0.0,
+            conversion_rate=(conversions / sessions) if (sessions and conversions is not None) else None,
             top_landing_pages=top_landing_pages,
             source="ga4_verified_oauth",
             status_notice="Measured from the GA4 Data API for the last 30 days.",
         )
 
-    def fetch_performance(self, domain: str) -> Ga4PerformanceSummary:
-        """Fetches visitor engagement and conversion metrics. Supports OAuth and service account integrations."""
+    def fetch_performance(self, domain: str, org_id: Optional[str] = None) -> Ga4PerformanceSummary:
+        """Fetch engagement and conversion metrics from the org's own GA4 integration."""
         clean_domain = domain.replace("https://", "").replace("http://", "").split("/")[0]
 
-        # 1. Check connector_store for active OAuth or service account integration
         try:
             from app.connectors.store import connector_store
-            from app.domain.enums import ConnectorType
             from app.connectors.google.google_api import query_ga4_with_token, query_ga4, refresh_google_access_token
 
-            for integ in connector_store.list_integrations():
-                if integ.provider not in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
-                    continue
+            for integ in self._org_integrations(org_id):
                 connector = connector_store.get_connector(integ.integration_id)
                 creds = getattr(connector, "credentials", None) if connector else None
                 raw = getattr(creds, "api_key", None) or getattr(creds, "app_password", None) or ""
-                parsed = {}
+                parsed: Any = {}
                 if raw:
                     try:
                         parsed = json.loads(raw) if isinstance(raw, str) else raw
                     except Exception:
                         parsed = {}
+                if not isinstance(parsed, dict):
+                    parsed = {}
                 settings_dict = getattr(integ, "settings", None) or {}
-                prop = (
-                    self.property_id
-                    or (parsed.get("property_id") if isinstance(parsed, dict) else None)
-                    or settings_dict.get("property_id")
-                )
+                prop = self.property_id or parsed.get("property_id") or settings_dict.get("property_id")
                 if not prop:
                     continue
 
-                if isinstance(parsed, dict) and (parsed.get("access_token") or parsed.get("refresh_token")):
+                if parsed.get("access_token") or parsed.get("refresh_token"):
                     token = parsed.get("access_token")
                     refresh = parsed.get("refresh_token")
                     try:
+                        if not token:
+                            raise RuntimeError("401 missing access token")
                         payload = query_ga4_with_token(token, prop)
                     except Exception as exc:
                         if refresh and ("401" in str(exc) or "expired" in str(exc).lower()):
@@ -312,60 +316,47 @@ class GoogleAnalytics4Connector:
                             raise
                     return self._build_performance_summary(clean_domain, prop, payload)
 
-                if isinstance(parsed, dict) and parsed.get("type") == "service_account":
+                if parsed.get("type") == "service_account":
                     payload = query_ga4(parsed, prop)
                     return self._build_performance_summary(clean_domain, prop, payload)
         except Exception as exc:
-            logger.warning("[GA4] Live store query failed for %s: %s", clean_domain, exc)
+            logger.warning("[GA4] Live query failed for %s: %s", clean_domain, type(exc).__name__)
             return Ga4PerformanceSummary(
                 connected=False,
                 property_id=self.property_id,
                 domain=clean_domain,
                 provenance=MetricProvenanceState.FAILED,
-                status_notice=f"GA4 Data API query failed: {exc}",
-            )
-
-        if not self._connected:
-            return Ga4PerformanceSummary(
-                connected=False,
-                property_id=None,
-                domain=clean_domain,
-                provenance=MetricProvenanceState.NOT_CONFIGURED,
-                sessions_30d=0,
-                engagement_rate=0.0,
-                bounce_rate=0.0,
-                avg_session_duration_sec=0.0,
-                conversions_count=0,
-                conversion_rate=0.0,
-                top_landing_pages=[],
-                source="google_analytics_4_data_api",
-                status_notice="Google Analytics 4 is not connected. Enter a verified GA4 Property ID to stream live session and conversion telemetry.",
+                status_notice="GA4 Data API query failed. No sessions are shown.",
             )
 
         credentials_path = self.credentials_path()
-        if not credentials_path or not self.property_id:
-            return Ga4PerformanceSummary(
-                connected=False,
-                property_id=self.property_id,
-                domain=clean_domain,
-                provenance=MetricProvenanceState.NOT_CONFIGURED,
-                status_notice="Google Analytics 4 needs both a property ID and a service-account JSON.",
-            )
-        try:
-            from app.connectors.google.google_api import query_ga4
-            payload = query_ga4(credentials_path, self.property_id)
-        except Exception as exc:
-            logger.warning("[GA4] Live query failed for %s: %s", clean_domain, exc)
-            return Ga4PerformanceSummary(
-                connected=False,
-                property_id=self.property_id,
-                domain=clean_domain,
-                provenance=MetricProvenanceState.FAILED,
-                status_notice=f"GA4 Data API query failed: {exc}",
-            )
-        return self._build_performance_summary(clean_domain, self.property_id, payload)
+        if self._connected and credentials_path and self.property_id:
+            try:
+                from app.connectors.google.google_api import query_ga4
+                payload = query_ga4(credentials_path, self.property_id)
+            except Exception as exc:
+                logger.warning("[GA4] Live query failed for %s: %s", clean_domain, type(exc).__name__)
+                return Ga4PerformanceSummary(
+                    connected=False,
+                    property_id=self.property_id,
+                    domain=clean_domain,
+                    provenance=MetricProvenanceState.FAILED,
+                    status_notice="GA4 Data API query failed. No sessions are shown.",
+                )
+            return self._build_performance_summary(clean_domain, self.property_id, payload)
+
+        return Ga4PerformanceSummary(
+            connected=False,
+            property_id=None,
+            domain=clean_domain,
+            provenance=MetricProvenanceState.NOT_CONFIGURED,
+            top_landing_pages=[],
+            source="google_analytics_4_data_api",
+            status_notice="Google Analytics 4 is not connected for this organization. Sessions and conversions were not retrieved.",
+        )
 
 
-# Global singletons
+# Backwards-compatible module objects. They hold no credentials and no
+# property id; callers must pass an org_id to read a tenant's own integration.
 gsc_connector = GoogleSearchConsoleConnector()
 ga4_connector = GoogleAnalytics4Connector()

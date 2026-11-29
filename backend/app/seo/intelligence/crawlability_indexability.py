@@ -287,3 +287,156 @@ class UrlArchitectureAuditor:
             language_prefix=lang_prefix,
             architectural_defects=defects,
         )
+
+
+# ============================================================================
+# 3.1.4: E-Commerce Indexability, Facets, Variants & International Diagnostics
+# ============================================================================
+
+class EcommerceIndexabilityFinding(BaseModel):
+    code: str
+    severity: str  # "HIGH", "MEDIUM", "LOW"
+    url: str
+    detail: str
+    recommendation: str
+
+
+class EcommerceIndexabilityReport(BaseModel):
+    original_observed_url: str
+    normalized_identity_url: str
+    parameter_kinds: Dict[str, List[str]] = Field(default_factory=dict)
+    is_collection_scoped_pdp: bool = False
+    is_faceted_or_sort_url: bool = False
+    is_variant_url: bool = False
+    has_locale_currency_param: bool = False
+    hreflang_locales: List[str] = Field(default_factory=list)
+    has_x_default_hreflang: bool = False
+    is_out_of_stock_soft_404: bool = False
+    findings: List[EcommerceIndexabilityFinding] = Field(default_factory=list)
+
+
+class EcommerceIndexabilityAuditor:
+    """Evaluates e-commerce SEO indexability on `original_observed_url` (never stripped)."""
+
+    @classmethod
+    def audit_commerce_page(
+        cls,
+        *,
+        original_observed_url: str,
+        status_code: int = 200,
+        html: str = "",
+        canonical_tag: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> EcommerceIndexabilityReport:
+        from app.crawl.url_discovery import ParameterKind, UrlNormalizer
+
+        dual = UrlNormalizer.normalize_dual(original_observed_url)
+        param_kinds = dual["parameter_kinds"]
+        parsed = urlparse(original_observed_url)
+        path = parsed.path or "/"
+        low_html = (html or "").lower()
+
+        # Detect noindex
+        hdrs = {k.lower(): v.lower() for k, v in (headers or {}).items()}
+        has_noindex = "noindex" in hdrs.get("x-robots-tag", "")
+        meta_robots = re.search(r'<meta[^>]*name=["\']robots["\'][^>]*content=["\']([^"\']+)["\']', html or "", re.I)
+        if meta_robots and "noindex" in meta_robots.group(1).lower():
+            has_noindex = True
+
+        # Extract canonical from HTML if not explicitly passed
+        effective_canonical = canonical_tag
+        if not effective_canonical and html:
+            can_m = re.search(r'<link[^>]*rel=["\']canonical["\'][^>]*href=["\']([^"\']+)["\']', html, re.I)
+            if can_m:
+                effective_canonical = can_m.group(1).strip()
+
+        findings: List[EcommerceIndexabilityFinding] = []
+
+        # 1. Collection-scoped PDP duplicate check (Shopify /collections/<cat>/products/<slug>)
+        col_pdp_m = re.search(r"/collections/[^/]+(/products/[^/?#]+)", path, re.I)
+        is_col_pdp = bool(col_pdp_m)
+        if is_col_pdp and col_pdp_m:
+            expected_clean_pdp = col_pdp_m.group(1).rstrip("/")
+            if not effective_canonical or "/collections/" in effective_canonical.lower():
+                findings.append(EcommerceIndexabilityFinding(
+                    code="ECOM_COLLECTION_SCOPED_PDP_CANONICAL",
+                    severity="HIGH",
+                    url=original_observed_url,
+                    detail=f"Collection-scoped product URL does not canonicalize to canonical PDP path '{expected_clean_pdp}'.",
+                    recommendation=f"Set <link rel='canonical'> to the root product URL ({expected_clean_pdp}) to prevent duplicate PDP indexation.",
+                ))
+
+        # 2. Faceted / sort URL indexability leak
+        is_facet_or_sort = bool(param_kinds.get(ParameterKind.FACET.value) or param_kinds.get(ParameterKind.SORT.value))
+        clean_base_path = f"{parsed.scheme}://{parsed.netloc}{path}".rstrip("/")
+        canon_points_clean = bool(effective_canonical and effective_canonical.split("?")[0].rstrip("/") == clean_base_path and "?" not in effective_canonical)
+        if is_facet_or_sort and status_code == 200 and not has_noindex and not canon_points_clean:
+            findings.append(EcommerceIndexabilityFinding(
+                code="ECOM_FACET_INDEXATION_LEAK",
+                severity="HIGH",
+                url=original_observed_url,
+                detail="Faceted or sorted URL is indexable (200 OK without noindex or canonical to clean collection URL).",
+                recommendation="Add canonical to the base collection URL or apply meta robots noindex,follow on non-strategic filter/sort combinations.",
+            ))
+
+        # 3. Variant URL canonical / indexability check
+        is_variant = bool(param_kinds.get(ParameterKind.VARIANT.value))
+        if is_variant and status_code == 200 and not effective_canonical:
+            findings.append(EcommerceIndexabilityFinding(
+                code="ECOM_VARIANT_MISSING_CANONICAL",
+                severity="MEDIUM",
+                url=original_observed_url,
+                detail="Product variant URL has no declared canonical tag, risking duplicate SKU indexation.",
+                recommendation="Declare canonical pointing to the parent PDP (or self-canonical only when the variant has unique search demand and distinct Product JSON-LD).",
+            ))
+
+        # 4. Out-of-stock / discontinued PDP handling
+        visible_text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html or "", flags=re.I | re.S)
+        visible_text = re.sub(r"<[^>]+>", " ", visible_text).strip()
+        is_oos = any(k in visible_text.lower() for k in ("out of stock", "sold out", "currently unavailable", "discontinued"))
+        has_oos_schema = "outofstock" in low_html or "discontinued" in low_html
+        is_oos_soft_404 = bool(is_oos and status_code == 200 and len(visible_text.split()) < 60)
+        if is_oos_soft_404:
+            findings.append(EcommerceIndexabilityFinding(
+                code="ECOM_OOS_THIN_SOFT_404",
+                severity="MEDIUM",
+                url=original_observed_url,
+                detail="Out-of-stock product page returns HTTP 200 with thin content (<60 words), risking soft-404 classification.",
+                recommendation="Retain full product specs + related alternatives with schema.org/OutOfStock for temporary stockouts, or return 410/301 for permanently discontinued SKUs.",
+            ))
+        elif is_oos and status_code == 200 and not has_oos_schema:
+            findings.append(EcommerceIndexabilityFinding(
+                code="ECOM_OOS_MISSING_SCHEMA_AVAILABILITY",
+                severity="LOW",
+                url=original_observed_url,
+                detail="Page displays out-of-stock status but does not declare schema.org/OutOfStock in Product Offer JSON-LD.",
+                recommendation="Sync offers.availability to https://schema.org/OutOfStock when inventory is depleted.",
+            ))
+
+        # 5. International commerce: hreflang + locale/currency canonical preservation
+        hreflang_matches = re.findall(r'<link[^>]*rel=["\']alternate["\'][^>]*hreflang=["\']([^"\']+)["\']', html or "", re.I)
+        hreflang_locales = list(dict.fromkeys(h.lower() for h in hreflang_matches))
+        has_x_default = "x-default" in hreflang_locales
+        has_locale_currency = bool(param_kinds.get(ParameterKind.LOCALE_CURRENCY.value))
+        if has_locale_currency and effective_canonical and "?" not in effective_canonical and not hreflang_locales:
+            findings.append(EcommerceIndexabilityFinding(
+                code="ECOM_LOCALE_CURRENCY_CANONICAL_COLLAPSE",
+                severity="MEDIUM",
+                url=original_observed_url,
+                detail="Currency/locale parameterized URL collapses canonical to base URL without hreflang alternates.",
+                recommendation="Use dedicated regional URLs or self-referencing canonicals with reciprocal hreflang (including x-default) for international storefronts.",
+            ))
+
+        return EcommerceIndexabilityReport(
+            original_observed_url=original_observed_url,
+            normalized_identity_url=dual["normalized_identity_url"],
+            parameter_kinds=param_kinds,
+            is_collection_scoped_pdp=is_col_pdp,
+            is_faceted_or_sort_url=is_facet_or_sort,
+            is_variant_url=is_variant,
+            has_locale_currency_param=has_locale_currency,
+            hreflang_locales=hreflang_locales,
+            has_x_default_hreflang=has_x_default,
+            is_out_of_stock_soft_404=is_oos_soft_404,
+            findings=findings,
+        )

@@ -2209,6 +2209,9 @@ class CopySection(BaseModel):
     dom_selector: Optional[str] = None
     related_finding_id: Optional[str] = None
     visual_anchor_confidence: Optional[str] = None
+    # Traceability: which audit findings / pillars this rewrite resolves
+    addresses_findings: List[str] = Field(default_factory=list)
+    insight_sources: List[str] = Field(default_factory=list)  # seo | aeo | geo | cro | content | trust | competitor
 
 class CopyFaqItem(BaseModel):
     question: str
@@ -2271,6 +2274,8 @@ class PageCopyAudit(BaseModel):
     ai_rewritten_copy: Optional[SuggestedCopy] = None
     ai_execution_status: Optional[Dict[str, Any]] = None
     copy_validation_status: str = "not_run"  # not_run | passed | failed
+    # What the copywriter read before writing (findings per pillar, AEO/AI gaps, competitors)
+    analysis_inputs: Dict[str, Any] = Field(default_factory=dict)
 
 class PageUxSignals(BaseModel):
     cta_count: int = 0
@@ -3476,6 +3481,8 @@ class ExecutiveReport(BaseModel):
     crawl_summary: Dict[str, Any] = Field(default_factory=dict)
     crawl_manifest: Optional[CrawlManifest] = None
     page_reports: List[PageReport] = Field(default_factory=list)
+    # Exact cause when page_reports is empty (pillar excluded, tier cap, or stage produced nothing).
+    page_reports_unavailable_reason: Optional[str] = None
     agent_execution_trace: List[Dict[str, Any]] = Field(default_factory=list)
     policy_pack: str = "enterprise_web_intel_v4"
     target_pillars: Optional[List[str]] = None

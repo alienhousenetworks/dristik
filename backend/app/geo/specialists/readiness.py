@@ -18,6 +18,9 @@ from app.geo.models import (
 from app.geo.specialists import GEOAuditContext
 
 PAGE_TYPE_PATTERNS = (
+    ("checkout", ("/checkout", "/checkouts", "/order/pay")),
+    ("cart", ("/cart", "/basket", "/bag")),
+    ("policy", ("/shipping", "/returns", "/return-policy", "/refund", "/warranty", "/delivery-policy")),
     ("pricing", ("/pricing", "/plans", "/cost")),
     ("about", ("/about", "/company", "/team")),
     ("comparison", ("/vs", "/compare", "/comparison", "/alternative")),
@@ -26,9 +29,9 @@ PAGE_TYPE_PATTERNS = (
     ("faq", ("/faq", "/questions")),
     ("contact", ("/contact", "/support", "/demo")),
     ("legal", ("/privacy", "/terms", "/legal", "/security", "/compliance")),
-    ("product", ("/product", "/solution", "/feature", "/platform")),
+    ("product", ("/products/", "/product/", "/p/", "/dp/", "/item/", "/sku/", "/product", "/solution", "/feature", "/platform")),
     ("service", ("/service", "/consulting", "/agency")),
-    ("category", ("/category", "/collection", "/solutions")),
+    ("category", ("/collections/", "/collection/", "/categories/", "/category/", "/product-category/", "/shop", "/store", "/solutions")),
     ("editorial", ("/blog", "/article", "/insights", "/news", "/resources")),
 )
 
@@ -191,15 +194,31 @@ def run_department_d(ctx: GEOAuditContext) -> Tuple[GEOAgentOutput, Dict[str, An
     missing_faq = True
     missing_freshness = True
 
+    from app.domain.ecommerce_platform import is_store_page_type
+
     brand_low = ctx.scope.brand_name.lower()
     for idx, p in enumerate(ctx.pages):
         body = (p.body_text or "").strip()
         low = body.lower()
+        raw_html = ctx.raw_html_map.get(p.url, "") or ""
+        raw_low = raw_html.lower()
         words = len(body.split())
         ptype = classify_page_type(p.url, idx)
-        has_def = bool(re.search(r"\b(?:is a|is an|provides|automates|helps|offers|designed for)\b", low))
+        schemas_low = [str(s).lower() for s in (p.schema_types or [])]
+        is_commerce_page = bool(
+            is_store_page_type(ptype)
+            and (
+                "product" in schemas_low
+                or "offer" in schemas_low
+                or "itemlist" in schemas_low
+                or any(k in p.url.lower() for k in ("/products/", "/product/", "/collections/", "/categories/", "/shop", "/store", "/cart", "/checkout", "/shipping", "/returns"))
+                or any(k in low for k in ("add to cart", "add to bag", "in stock", "out of stock", "shipping", "return policy"))
+            )
+        )
+
+        has_def = bool(re.search(r"\b(?:is a|is an|provides|automates|helps|offers|designed for|made from|crafted with|built for)\b", low))
         has_pricing = bool(re.search(r"(?:\$|€|£|₹|\bUSD\b|\bEUR\b)\s*\d+|\bpricing\b|\bplans?\b", low))
-        has_table = "<table" in (ctx.raw_html_map.get(p.url, "").lower()) or ("|" in body and body.count("|") >= 4)
+        has_table = "<table" in raw_low or ("|" in body and body.count("|") >= 4)
         has_comp = ptype == "comparison" or any(k in low for k in ("compared to", "comparison", "versus", " vs "))
         has_faq = ptype == "faq" or "frequently asked" in low or "FAQPage" in (p.schema_types or []) or body.count("?") >= 3
         has_author = bool(re.search(r"\b(?:written by|reviewed by|author|editorial team)\b", low))
@@ -216,33 +235,77 @@ def run_department_d(ctx: GEOAuditContext) -> Tuple[GEOAgentOutput, Dict[str, An
         if has_date:
             missing_freshness = False
 
-        # Compute readiness subscores strictly from observed signals (no artificial non-zero floors).
-        clarity = round(max(0.0, min(100.0, (50.0 if has_def else 0.0) + (25.0 if brand_low and brand_low in low else 0.0) + (25.0 if words >= 180 else (10.0 if words >= 80 else 0.0)) - min(20.0, has_fluff * 5.0))), 1)
-        completeness = round(min(100.0, (30.0 if words >= 300 else (10.0 if words >= 120 else 0.0)) + (20.0 if has_faq else 0.0) + (20.0 if has_pricing else 0.0) + (15.0 if has_table else 0.0) + (15.0 if has_evidence else 0.0)), 1)
-        specificity = round(min(100.0, (50.0 if has_evidence else 0.0) + (25.0 if has_table else 0.0) + (25.0 if any(pr.lower() in low for pr in (ctx.scope.products or ctx.scope.services or [])) else 0.0)), 1)
-        structure = round(min(100.0, (35.0 if (p.h1 or []) else 0.0) + (25.0 if (p.h2 or []) else 0.0) + (20.0 if (has_table or has_faq) else 0.0) + (20.0 if (p.meta_description or "").strip() else 0.0)), 1)
-        extractability = round((clarity * 0.35 + structure * 0.35 + specificity * 0.30), 1)
-        freshness = 85.0 if has_date else 0.0
-        trust = round(min(100.0, (35.0 if has_author else 0.0) + (35.0 if has_evidence else 0.0) + (30.0 if (p.schema_types or []) else 0.0)), 1)
-        differentiation = round(min(100.0, (45.0 if has_evidence else 0.0) + (35.0 if has_comp else 0.0) + (20.0 if has_table else 0.0)), 1)
-        overall = round((clarity + completeness + specificity + structure + extractability + freshness + trust) / 7.0, 1)
-
         issues: List[str] = []
         recs: List[str] = []
         missing_qs: List[str] = []
-        if not has_def:
-            issues.append("Missing clear factual definition of product/service.")
-            recs.append("Add a factual 40–60 word opening definition stating what the product does, who it serves, and documented scope.")
-            missing_qs.append(f"What does {ctx.scope.brand_name} do on {ptype}?")
-        if not has_evidence:
-            issues.append("Key claims lack supporting metrics, documentation, or verifiable evidence.")
-            recs.append("Support capability claims with documented specifications, limitations, or verifiable customer proof.")
-        if has_fluff >= 2:
-            issues.append("Marketing superlatives dilute factual specificity.")
-            recs.append("Replace vague superlatives with concrete feature/limitation statements.")
-        if not has_date:
-            issues.append("No visible last-updated or publication date.")
-            recs.append("Display truthful last-updated dates on documentation, pricing, and editorial pages.")
+
+        if is_commerce_page:
+            # Section-wise E-Commerce AI-Shopping Readiness Rubric (does not penalize for missing B2B blog authors / SOC 2)
+            has_specs = bool(re.search(r"\b(?:dimensions?|weight|material|ingredients?|fabric|capacity|size\s+guide|specifications?|specs|gsm|mm|cm|oz|kg|cotton|leather|stainless)\b", low))
+            has_identifiers = bool(re.search(r"\b(?:sku|gtin|gtin13|mpn|upc|ean|model\s*#?)\b", f"{low} {raw_low}"))
+            has_availability = bool(re.search(r"\b(?:in\s+stock|out\s+of\s+stock|sold\s+out|pre-?order|ships\s+in|instock|outofstock)\b", f"{low} {raw_low}"))
+            has_reviews = bool(re.search(r"(?:customer\s+reviews?|verified\s+buyer|aggregaterating|\d\.\d\s*(?:/\s*5|stars)|\d+\s+reviews?)", f"{low} {raw_low}"))
+            has_use_case = bool(re.search(r"\b(?:ideal\s+for|best\s+for|designed\s+for|suitable\s+for|perfect\s+for|great\s+for)\b", low))
+            has_compat = bool(re.search(r"\b(?:compatible\s+with|fits\s+|sizing|size\s+chart|true\s+to\s+size|works\s+with)\b", low))
+            has_shipping_returns = bool(re.search(r"\b(?:shipping|delivery|return\s+policy|\d+-day\s+return|warranty|refund|merchantreturnpolicy)\b", f"{low} {raw_low}"))
+            has_product_schema = any(s in ("product", "offer", "productgroup", "itemlist") for s in schemas_low)
+
+            # Check price/availability parity between visible text and JSON-LD
+            parity_ok = True
+            if "out of stock" in low and "instock" in raw_low and "outofstock" not in raw_low:
+                parity_ok = False
+                issues.append("Visible out-of-stock status conflicts with InStock JSON-LD availability.")
+
+            clarity = round(max(0.0, min(100.0, (35.0 if has_def or has_use_case else 0.0) + (25.0 if brand_low and brand_low in low else 0.0) + (25.0 if words >= 80 else (15.0 if words >= 40 else 0.0)) + (15.0 if has_pricing else 0.0) - min(20.0, has_fluff * 5.0))), 1)
+            completeness = round(min(100.0, (25.0 if has_specs else 0.0) + (20.0 if has_pricing else 0.0) + (15.0 if has_availability else 0.0) + (20.0 if has_shipping_returns else 0.0) + (10.0 if has_use_case or has_compat else 0.0) + (10.0 if has_faq or has_table else 0.0)), 1)
+            specificity = round(min(100.0, (35.0 if has_specs else 0.0) + (25.0 if has_identifiers else 0.0) + (20.0 if has_compat or has_use_case else 0.0) + (20.0 if has_table or has_comp else 0.0)), 1)
+            structure = round(min(100.0, (30.0 if (p.h1 or []) else 0.0) + (20.0 if (p.h2 or []) else 0.0) + (30.0 if has_product_schema else 0.0) + (20.0 if (p.meta_description or "").strip() else 0.0)), 1)
+            extractability = round((clarity * 0.35 + structure * 0.35 + specificity * 0.30), 1)
+            freshness = 85.0 if (has_availability and parity_ok) else (45.0 if has_availability else 20.0)
+            trust = round(min(100.0, (35.0 if has_reviews else 0.0) + (30.0 if has_shipping_returns else 0.0) + (25.0 if has_product_schema else 0.0) + (10.0 if parity_ok else 0.0)), 1)
+            differentiation = round(min(100.0, (35.0 if has_use_case else 0.0) + (35.0 if has_comp else 0.0) + (30.0 if has_specs else 0.0)), 1)
+            overall = round((clarity + completeness + specificity + structure + extractability + freshness + trust) / 7.0, 1)
+
+            if not has_specs:
+                issues.append("Missing structured product specifications (materials, dimensions, ingredients, or sizing).")
+                recs.append("Add a scannable specification table or bullet list so AI shopping engines can compare product attributes.")
+            if not has_identifiers:
+                issues.append("Missing machine-readable product identifiers (SKU, GTIN, or MPN).")
+                recs.append("Include SKU/GTIN/MPN in both Product JSON-LD and visible product details.")
+            if not has_reviews:
+                issues.append("No visible customer reviews or AggregateRating signals detected on product page.")
+                recs.append("Surface verified customer reviews and AggregateRating schema to strengthen AI recommendation trust.")
+            if not has_shipping_returns:
+                issues.append("Shipping, delivery timeframe, or return policy is not clearly visible on the product page.")
+                recs.append("Add concise shipping timeframe, warranty, and return summary adjacent to the product offer and in MerchantReturnPolicy schema.")
+            if has_fluff >= 2:
+                issues.append("Marketing superlatives dilute factual product specificity.")
+                recs.append("Replace vague superlatives with concrete specs, use cases, and compatibility facts.")
+        else:
+            # Existing B2B / Editorial readiness rubric (100% preserved for non-commerce pages & hybrid non-store sections)
+            clarity = round(max(0.0, min(100.0, (50.0 if has_def else 0.0) + (25.0 if brand_low and brand_low in low else 0.0) + (25.0 if words >= 180 else (10.0 if words >= 80 else 0.0)) - min(20.0, has_fluff * 5.0))), 1)
+            completeness = round(min(100.0, (30.0 if words >= 300 else (10.0 if words >= 120 else 0.0)) + (20.0 if has_faq else 0.0) + (20.0 if has_pricing else 0.0) + (15.0 if has_table else 0.0) + (15.0 if has_evidence else 0.0)), 1)
+            specificity = round(min(100.0, (50.0 if has_evidence else 0.0) + (25.0 if has_table else 0.0) + (25.0 if any(pr.lower() in low for pr in (ctx.scope.products or ctx.scope.services or [])) else 0.0)), 1)
+            structure = round(min(100.0, (35.0 if (p.h1 or []) else 0.0) + (25.0 if (p.h2 or []) else 0.0) + (20.0 if (has_table or has_faq) else 0.0) + (20.0 if (p.meta_description or "").strip() else 0.0)), 1)
+            extractability = round((clarity * 0.35 + structure * 0.35 + specificity * 0.30), 1)
+            freshness = 85.0 if has_date else 0.0
+            trust = round(min(100.0, (35.0 if has_author else 0.0) + (35.0 if has_evidence else 0.0) + (30.0 if (p.schema_types or []) else 0.0)), 1)
+            differentiation = round(min(100.0, (45.0 if has_evidence else 0.0) + (35.0 if has_comp else 0.0) + (20.0 if has_table else 0.0)), 1)
+            overall = round((clarity + completeness + specificity + structure + extractability + freshness + trust) / 7.0, 1)
+
+            if not has_def:
+                issues.append("Missing clear factual definition of product/service.")
+                recs.append("Add a factual 40–60 word opening definition stating what the product does, who it serves, and documented scope.")
+                missing_qs.append(f"What does {ctx.scope.brand_name} do on {ptype}?")
+            if not has_evidence:
+                issues.append("Key claims lack supporting metrics, documentation, or verifiable evidence.")
+                recs.append("Support capability claims with documented specifications, limitations, or verifiable customer proof.")
+            if has_fluff >= 2:
+                issues.append("Marketing superlatives dilute factual specificity.")
+                recs.append("Replace vague superlatives with concrete feature/limitation statements.")
+            if not has_date:
+                issues.append("No visible last-updated or publication date.")
+                recs.append("Display truthful last-updated dates on documentation, pricing, and editorial pages.")
 
         if overall < 55.0:
             weak_pages.append(p.url)

@@ -42,15 +42,34 @@ export function AdminWorkspacePage() {
     return <ErrorState error={overviewQuery.error} onRetry={() => void overviewQuery.refetch()} />;
   }
 
+  const entries = Object.entries(overviewQuery.data ?? {});
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Staff Administration"
         description="Platform-wide operational overview (GET /api/v1/system/overview)."
       />
-      <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px] text-ink-primary">
-        {JSON.stringify(overviewQuery.data, null, 2)}
-      </pre>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {entries
+          .filter(([, v]) => v === null || typeof v !== 'object')
+          .map(([key, val]) => (
+            <div key={key} className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{key}</div>
+              <div className="mt-1 font-mono text-[18px] font-semibold text-ink-primary">
+                {val === null || val === undefined ? '—' : String(val)}
+              </div>
+            </div>
+          ))}
+      </div>
+      <details className="rounded-card border border-line-subtle bg-surface p-4">
+        <summary className="cursor-pointer font-mono text-[12px] font-medium text-ink-secondary">
+          Inspect full system payload
+        </summary>
+        <pre className="mt-3 overflow-auto font-mono text-[11px] text-ink-secondary">
+          {JSON.stringify(overviewQuery.data, null, 2)}
+        </pre>
+      </details>
     </div>
   );
 }

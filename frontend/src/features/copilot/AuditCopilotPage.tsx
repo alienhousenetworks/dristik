@@ -1,12 +1,11 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { AiStatusBanner } from '@/components/trust/IntegrityStrip';
 import { ErrorState } from '@/components/states/DataStates';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 
 interface LocalMessage {
   id: string;
@@ -16,17 +15,10 @@ interface LocalMessage {
 }
 
 export function AuditCopilotPage() {
-  const [params, setParams] = useSearchParams();
-  const [prompt, setPrompt] = useState('');
+    const [prompt, setPrompt] = useState('');
   const [messages, setMessages] = useState<LocalMessage[]>([]);
 
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const { auditId: selectedAuditId } = useActiveAudit(null, 50);
 
   const chatMutation = useMutation({
     mutationFn: (question: string) =>
@@ -62,24 +54,7 @@ export function AuditCopilotPage() {
         title="Audit Copilot"
         description="Ask questions grounded in a selected audit. Conversation history is stored on this device only."
         actions={
-          analyses.length > 0 ? (
-            <select
-              aria-label="Select audit context for Copilot"
-              value={selectedAuditId ?? ''}
-              onChange={(e) => {
-                const next = new URLSearchParams(params);
-                next.set('audit', e.target.value);
-                setParams(next, { replace: true });
-              }}
-              className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 font-mono text-[12px]"
-            >
-              {analyses.map((a) => (
-                <option key={a.analysis_id} value={a.analysis_id}>
-                  {a.domain} · {a.status}
-                </option>
-              ))}
-            </select>
-          ) : null
+          null
         }
       />
 

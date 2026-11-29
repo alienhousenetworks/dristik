@@ -37,7 +37,7 @@ def test_gsc_bad_credentials_file_is_not_measured(tmp_path):
     connector = GoogleSearchConsoleConnector(credentials_json=str(path))
     summary = connector.fetch_performance("https://example.com")
     assert summary.provenance != MetricProvenanceState.MEASURED
-    assert summary.total_clicks == 0
+    assert summary.total_clicks is None
     assert summary.queries == []
 
 

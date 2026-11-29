@@ -30,6 +30,8 @@ class CanonicalBusinessModel(str, Enum):
     B2B_SAAS = "B2B_SAAS"
     SUBSCRIPTION = "SUBSCRIPTION"
     MARKETPLACE = "MARKETPLACE"
+    B2B_COMMERCE = "B2B_COMMERCE"
+    DIGITAL_PRODUCTS = "DIGITAL_PRODUCTS"
     LOCAL_BUSINESS = "LOCAL_BUSINESS"
     PROFESSIONAL_SERVICES = "PROFESSIONAL_SERVICES"
     LEAD_GENERATION = "LEAD_GENERATION"
@@ -38,6 +40,51 @@ class CanonicalBusinessModel(str, Enum):
     BOOKING_APPOINTMENT = "BOOKING_APPOINTMENT"
     FINANCIAL_SERVICES = "FINANCIAL_SERVICES"
     UNKNOWN_MIXED = "UNKNOWN_MIXED"
+
+
+COMMERCE_MODELS = frozenset({
+    CanonicalBusinessModel.ECOMMERCE_D2C,
+    CanonicalBusinessModel.MARKETPLACE,
+    CanonicalBusinessModel.SUBSCRIPTION,
+    CanonicalBusinessModel.B2B_COMMERCE,
+    CanonicalBusinessModel.DIGITAL_PRODUCTS,
+})
+
+
+def is_commerce_model(model: Optional[CanonicalBusinessModel]) -> bool:
+    return model in COMMERCE_MODELS if model is not None else False
+
+
+def has_commerce_component(classification: Optional["BusinessModelClassification"]) -> bool:
+    if classification is None:
+        return False
+    if is_commerce_model(classification.primary_model):
+        return True
+    return any(is_commerce_model(m) for m in (classification.secondary_models or []))
+
+
+COMMERCE_MODEL_REQUIREMENTS: Dict[CanonicalBusinessModel, Dict[str, List[str]]] = {
+    CanonicalBusinessModel.ECOMMERCE_D2C: {
+        "required_checks": ["product_discovery", "variants", "fulfillment_shipping", "returns_policy"],
+        "question_categories": ["discovery", "comparison", "specification", "compatibility", "purchase", "delivery", "returns", "support", "post_purchase"],
+    },
+    CanonicalBusinessModel.MARKETPLACE: {
+        "required_checks": ["seller_identity", "seller_ratings", "duplicate_listings", "seller_fulfillment", "buyer_protection"],
+        "question_categories": ["discovery", "comparison", "specification", "purchase", "delivery", "returns", "support"],
+    },
+    CanonicalBusinessModel.SUBSCRIPTION: {
+        "required_checks": ["recurring_pricing", "renewal_terms", "cancellation_ease", "billing_transparency"],
+        "question_categories": ["discovery", "comparison", "specification", "purchase", "delivery", "returns", "support", "post_purchase"],
+    },
+    CanonicalBusinessModel.B2B_COMMERCE: {
+        "required_checks": ["bulk_pricing", "moq_disclosure", "quote_rfq_flow", "account_pricing", "purchase_order_workflow"],
+        "question_categories": ["discovery", "comparison", "specification", "compatibility", "purchase", "delivery", "support"],
+    },
+    CanonicalBusinessModel.DIGITAL_PRODUCTS: {
+        "required_checks": ["instant_delivery", "licensing_terms", "download_access_clarity", "digital_refund_policy"],
+        "question_categories": ["discovery", "comparison", "specification", "compatibility", "purchase", "returns", "support", "post_purchase"],
+    },
+}
 
 
 ClassificationStatus = Literal[
@@ -87,6 +134,12 @@ _USER_TYPE_ALIASES: Dict[str, CanonicalBusinessModel] = {
     "subscription": CanonicalBusinessModel.SUBSCRIPTION,
     "subscription_business": CanonicalBusinessModel.SUBSCRIPTION,
     "marketplace": CanonicalBusinessModel.MARKETPLACE,
+    "b2b_commerce": CanonicalBusinessModel.B2B_COMMERCE,
+    "wholesale": CanonicalBusinessModel.B2B_COMMERCE,
+    "b2b_ecommerce": CanonicalBusinessModel.B2B_COMMERCE,
+    "digital_products": CanonicalBusinessModel.DIGITAL_PRODUCTS,
+    "digital_downloads": CanonicalBusinessModel.DIGITAL_PRODUCTS,
+    "digital_store": CanonicalBusinessModel.DIGITAL_PRODUCTS,
     "local": CanonicalBusinessModel.LOCAL_BUSINESS,
     "local_business": CanonicalBusinessModel.LOCAL_BUSINESS,
     "local_services": CanonicalBusinessModel.LOCAL_BUSINESS,
@@ -237,8 +290,16 @@ def classify_business_model(
             _add(CanonicalBusinessModel.B2B_SAAS, "saas_motion_signals", "moderate", url, "SaaS trial/demo/API signals observed")
 
         # --- MARKETPLACE ---
-        if any(p in text_blob for p in ("become a seller", "verified sellers", "browse listings", "multi-vendor", "buyer protection", "sell on our marketplace")):
+        if any(p in text_blob for p in ("become a seller", "verified sellers", "browse listings", "multi-vendor", "buyer protection", "sell on our marketplace", "sold by", "seller rating")):
             _add(CanonicalBusinessModel.MARKETPLACE, "marketplace_two_sided", "strong", url, "Two-sided buyer/seller marketplace signals observed")
+
+        # --- B2B COMMERCE (WHOLESALE / BULK) ---
+        if sum(1 for k in ("minimum order quantity", "moq", "bulk pricing", "wholesale pricing", "request a quote", "purchase order", "net 30", "net-30", "trade account", "tiered volume") if k in text_blob) >= 2:
+            _add(CanonicalBusinessModel.B2B_COMMERCE, "b2b_commerce_bulk_signals", "strong", url, "B2B commerce bulk/MOQ/wholesale ordering signals observed")
+
+        # --- DIGITAL PRODUCTS ---
+        if sum(1 for k in ("instant download", "digital download", "license key", "commercial license", "downloadable", "pdf download", "digital delivery") if k in text_blob) >= 2:
+            _add(CanonicalBusinessModel.DIGITAL_PRODUCTS, "digital_product_signals", "strong", url, "Digital product licensing/instant-download signals observed")
 
         # --- LOCAL BUSINESS ---
         if any(s in ("localbusiness", "medicalclinic", "dentist", "physician", "restaurant", "attorney", "legalservice", "plumber", "autorepair", "hairsalon", "hospital") for s in schemas):
@@ -388,6 +449,8 @@ def to_cro_business_model(model: CanonicalBusinessModel) -> Any:
         CanonicalBusinessModel.B2B_SAAS: CROBusinessModelType.SAAS,
         CanonicalBusinessModel.SUBSCRIPTION: CROBusinessModelType.SUBSCRIPTION,
         CanonicalBusinessModel.MARKETPLACE: CROBusinessModelType.MARKETPLACE,
+        CanonicalBusinessModel.B2B_COMMERCE: CROBusinessModelType.ECOMMERCE,
+        CanonicalBusinessModel.DIGITAL_PRODUCTS: CROBusinessModelType.ECOMMERCE,
         CanonicalBusinessModel.LOCAL_BUSINESS: CROBusinessModelType.LOCAL_SERVICES,
         CanonicalBusinessModel.PROFESSIONAL_SERVICES: CROBusinessModelType.PROFESSIONAL_SERVICES,
         CanonicalBusinessModel.LEAD_GENERATION: CROBusinessModelType.B2B_LEAD_GEN,

@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 
 interface EvidenceTrace {
   evidence_id?: string;
@@ -28,16 +27,8 @@ interface EvidenceExplorerResponse {
 }
 
 export function EvidenceLibraryPage() {
-  const [params, setParams] = useSearchParams();
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+    const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
 
   const query = useQuery({
     queryKey: ['evidence', 'explorer', selectedAuditId],
@@ -66,24 +57,7 @@ export function EvidenceLibraryPage() {
         title="Evidence Library"
         description="Cryptographic evidence records, source URLs, DOM selectors, and capture timestamps."
         actions={
-          analyses.length > 0 ? (
-            <select
-              aria-label="Select audit for evidence"
-              value={selectedAuditId ?? ''}
-              onChange={(e) => {
-                const next = new URLSearchParams(params);
-                next.set('audit', e.target.value);
-                setParams(next, { replace: true });
-              }}
-              className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 font-mono text-[12px]"
-            >
-              {analyses.map((a) => (
-                <option key={a.analysis_id} value={a.analysis_id}>
-                  {a.domain} · {a.status}
-                </option>
-              ))}
-            </select>
-          ) : null
+          null
         }
       />
 
@@ -112,7 +86,13 @@ export function EvidenceLibraryPage() {
                   <tr key={id} className="h-[var(--row-height)] hover:bg-elevated/60">
                     <td className="px-[var(--cell-px)] font-mono text-[12px] text-ink-primary">{id}</td>
                     <td className="px-[var(--cell-px)]">
-                      <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
+                      {t.source || t.evidence_type ? (
+                        <span className="font-mono text-[11px] text-ink-secondary">
+                          {t.source ?? t.evidence_type}
+                        </span>
+                      ) : (
+                        <ProvenanceBadge epistemicClass="NOT_MEASURED" />
+                      )}
                     </td>
                     <td className="max-w-xs truncate px-[var(--cell-px)] font-mono text-[11px] text-ink-secondary">
                       {t.url ?? '—'}

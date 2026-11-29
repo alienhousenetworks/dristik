@@ -49,6 +49,27 @@ def resolve_crux_api_key(explicit: Optional[str] = None, credential_mode: str = 
     return None
 
 
+
+def _health_from_probe(provider, result, source=None):
+    """Map a live probe result to ConnectorHealth. Only a passing probe is CONNECTED."""
+    from app.connectors import probes as _p
+    status = {
+        _p.OK: ConnectorHealthStatus.CONNECTED,
+        _p.AUTH_FAILED: ConnectorHealthStatus.UNAUTHORIZED,
+        _p.RATE_LIMITED: ConnectorHealthStatus.DEGRADED,
+        _p.UNAVAILABLE: ConnectorHealthStatus.UNAVAILABLE,
+    }.get(result.code, ConnectorHealthStatus.ERROR)
+    kwargs = dict(
+        provider=provider,
+        status=status,
+        authenticated=bool(result.ok),
+        message=result.message,
+        last_checked_at=datetime.now(timezone.utc).isoformat(),
+    )
+    if source is not None:
+        kwargs["credential_source"] = source
+    return ConnectorHealth(**kwargs)
+
 class CruxConnector(BaseConnector, ExternalTelemetryConnector):
     """
     Connects to Google Chrome User Experience Report (CrUX).
@@ -83,15 +104,8 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
             )
 
-        return ConnectorHealth(
-            provider=ConnectorType.CRUX,
-            status=ConnectorHealthStatus.CONNECTED,
-            authenticated=True,
-            credential_source=source,
-            message=f"Google CrUX authenticated with {'Server .env' if source == 'env' else 'Custom BYOK'} API key.",
-            last_checked_at=datetime.now(timezone.utc).isoformat(),
-            permissions_granted=["crux_field_metrics", "core_web_vitals"],
-        )
+        from app.connectors.probes import run_probe
+        return _health_from_probe(ConnectorType.CRUX, await run_probe("crux", {"api_key": key}), source)
 
     async def discover_site_structure(self) -> Dict[str, Any]:
         return {"metrics": ["largest_contentful_paint", "interaction_to_next_paint", "cumulative_layout_shift"]}
@@ -163,14 +177,17 @@ class CruxConnector(BaseConnector, ExternalTelemetryConnector):
                         except (ValueError, TypeError):
                             return None
 
-                    def _extract_distribution(m_name: str) -> Dict[str, float]:
+                    def _extract_distribution(m_name: str) -> Dict[str, Optional[float]]:
+                        # A missing histogram bucket is unmeasured, not 0%.
                         m_obj = raw_metrics.get(m_name, {})
                         hist = m_obj.get("histogram", [])
-                        dist = {"good": 0.0, "needs_improvement": 0.0, "poor": 0.0}
-                        if len(hist) >= 3:
-                            dist["good"] = round(float(hist[0].get("density", 0.0)), 2)
-                            dist["needs_improvement"] = round(float(hist[1].get("density", 0.0)), 2)
-                            dist["poor"] = round(float(hist[2].get("density", 0.0)), 2)
+                        dist: Dict[str, Optional[float]] = {"good": None, "needs_improvement": None, "poor": None}
+                        for idx, key in enumerate(("good", "needs_improvement", "poor")):
+                            if idx < len(hist) and hist[idx].get("density") is not None:
+                                try:
+                                    dist[key] = round(float(hist[idx]["density"]), 2)
+                                except (TypeError, ValueError):
+                                    dist[key] = None
                         return dist
 
                     metrics = {

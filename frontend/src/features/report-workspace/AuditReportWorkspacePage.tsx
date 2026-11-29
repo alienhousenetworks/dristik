@@ -8,31 +8,62 @@ import { ScoreRing } from '@/components/trust/ScoreRing';
 import { AiStatusBanner, IntegrityStrip } from '@/components/trust/IntegrityStrip';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { extractHonestScoreCards, type ReportSummaryPayload } from '@/features/dashboard/api';
+import { CopywritingPanel, type PageReportPayload } from '@/features/cro/CopywritingPanel';
+import { FiveBooksPanel } from '@/features/deliverables/FiveBooksPanel';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 
-type ReportTab = 'overview' | 'scorecard' | 'coverage' | 'integrity' | 'ai-health';
+type ReportTab = 'overview' | 'pdfs' | 'scorecard' | 'copywriting' | 'coverage' | 'integrity' | 'ai-health';
 
 const TABS: Array<{ id: ReportTab; label: string }> = [
   { id: 'overview', label: 'Executive Overview' },
+  { id: 'pdfs', label: '5 Main PDFs & Exports' },
   { id: 'scorecard', label: 'Scorecard' },
+  { id: 'copywriting', label: 'Copywriting' },
   { id: 'coverage', label: 'Coverage & Gaps' },
   { id: 'integrity', label: 'Integrity & Blockers' },
   { id: 'ai-health', label: 'AI Health' },
 ];
 
+interface CoverageSourceRow {
+  source: string;
+  status: string;
+  coverage: string;
+  notes?: string | null;
+  reason?: string | null;
+}
+
+interface CoveragePayload {
+  coverage_pct?: number;
+  sampling_status?: string;
+  crawled_urls?: string[];
+  failed_urls?: string[];
+  failed_urls_detail?: Record<string, string>;
+  sources?: CoverageSourceRow[];
+}
+
 interface FullReportPayload extends ReportSummaryPayload {
   story_summary?: string | null;
   category_scores?: Record<string, number | null>;
   evidence_gaps?: Array<{ reason?: string; surface?: string; impact?: string }>;
+  page_reports?: PageReportPayload[];
 }
 
 export function AuditReportWorkspacePage() {
   const { id } = useParams<{ id: string }>();
+  useActiveAudit(id ?? null, 50);
   const [tab, setTab] = useState<ReportTab>('overview');
 
   const reportQuery = useQuery({
     queryKey: ['reports', 'workspace', id],
     queryFn: () => api.get<FullReportPayload>(`/analyses/${id}/report`),
     enabled: Boolean(id),
+  });
+
+  const coverageQuery = useQuery({
+    queryKey: ['reports', 'coverage', id],
+    queryFn: () => api.get<CoveragePayload>(`/audits/${id}/coverage`),
+    enabled: Boolean(id) && tab === 'coverage',
+    retry: false,
   });
 
   if (reportQuery.isLoading) return <LoadingSkeleton rows={6} />;
@@ -112,7 +143,10 @@ export function AuditReportWorkspacePage() {
           <section className="rounded-card border border-line-subtle bg-surface p-6">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-[18px] font-semibold text-ink-primary">Executive Narrative</h2>
-              <AiStatusBanner mode={report?.narrative_mode ?? 'ai_generated'} />
+              <AiStatusBanner
+                mode={report?.narrative_mode ?? 'unavailable'}
+                reason={report?.narrative_unavailable_reason ?? undefined}
+              />
             </div>
             {report?.story_summary ? (
               <p className="whitespace-pre-line text-[15px] leading-relaxed text-ink-secondary">
@@ -121,12 +155,19 @@ export function AuditReportWorkspacePage() {
             ) : (
               <NotMeasured
                 status="DATA_UNAVAILABLE"
-                reason="No executive narrative returned for this audit."
+                reason={
+                  report?.narrative_unavailable_reason ??
+                  'No executive narrative returned by backend for this audit.'
+                }
               />
             )}
           </section>
+
+          <FiveBooksPanel auditId={id ?? null} showExtras={false} />
         </div>
       ) : null}
+
+      {tab === 'pdfs' ? <FiveBooksPanel auditId={id ?? null} showExtras /> : null}
 
       {tab === 'scorecard' ? (
         <section className="rounded-card border border-line-subtle bg-surface p-6">
@@ -160,22 +201,77 @@ export function AuditReportWorkspacePage() {
         </section>
       ) : null}
 
+      {tab === 'copywriting' ? (
+        <CopywritingPanel pageReports={report?.page_reports ?? []} />
+      ) : null}
+
       {tab === 'coverage' ? (
-        <section className="space-y-3 rounded-card border border-line-subtle bg-surface p-6">
-          <h2 className="text-[18px] font-semibold text-ink-primary">Evidence & Telemetry Gaps</h2>
-          {(report?.evidence_gaps ?? []).length === 0 ? (
-            <p className="text-[13px] text-ink-secondary">No explicit evidence gaps reported.</p>
-          ) : (
-            <ul className="space-y-2">
-              {report!.evidence_gaps!.map((g, i) => (
-                <li key={i} className="rounded-control border border-line-subtle bg-elevated p-3 text-[13px]">
-                  <div className="font-medium text-ink-primary">{g.surface ?? 'Telemetry gap'}</div>
-                  <div className="text-ink-secondary">{g.reason ?? 'Not measured'}</div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <div className="space-y-4">
+          <section className="space-y-3 rounded-card border border-line-subtle bg-surface p-6">
+            <h2 className="text-[18px] font-semibold text-ink-primary">Data Source Coverage &amp; Exact Unavailability Reasons</h2>
+            {coverageQuery.isLoading ? (
+              <LoadingSkeleton rows={4} />
+            ) : coverageQuery.error ? (
+              <ErrorState error={coverageQuery.error} onRetry={() => void coverageQuery.refetch()} />
+            ) : (coverageQuery.data?.sources ?? []).length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line-subtle text-[11px] uppercase text-ink-muted">
+                      <th className="py-2 pr-3">Source</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 pr-3">Coverage</th>
+                      <th className="py-2">Exact Detail / Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-subtle">
+                    {coverageQuery.data!.sources!.map((src) => (
+                      <tr key={src.source} className="align-top">
+                        <td className="py-2.5 pr-3 font-medium text-ink-primary">{src.source}</td>
+                        <td className="py-2.5 pr-3 font-mono text-[11px] text-ink-secondary">{src.status}</td>
+                        <td className="py-2.5 pr-3 font-mono text-[12px] text-ink-secondary">{src.coverage}</td>
+                        <td className="py-2.5 text-ink-secondary">{src.reason || src.notes || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+
+            {coverageQuery.data?.failed_urls_detail &&
+            Object.keys(coverageQuery.data.failed_urls_detail).length > 0 ? (
+              <div className="mt-4 space-y-2 border-t border-line-subtle pt-4">
+                <h3 className="text-[14px] font-semibold text-ink-primary">
+                  Failed URLs ({Object.keys(coverageQuery.data.failed_urls_detail).length})
+                </h3>
+                <ul className="space-y-1.5 text-[12px]">
+                  {Object.entries(coverageQuery.data.failed_urls_detail).map(([url, err]) => (
+                    <li key={url} className="rounded-control border border-line-subtle bg-elevated px-3 py-2">
+                      <div className="font-mono text-ink-primary">{url}</div>
+                      <div className="text-[var(--sev-high)]">{err}</div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="space-y-3 rounded-card border border-line-subtle bg-surface p-6">
+            <h2 className="text-[18px] font-semibold text-ink-primary">Evidence &amp; Telemetry Gaps</h2>
+            {(report?.evidence_gaps ?? []).length === 0 ? (
+              <p className="text-[13px] text-ink-secondary">No explicit evidence gaps reported.</p>
+            ) : (
+              <ul className="space-y-2">
+                {report!.evidence_gaps!.map((g, i) => (
+                  <li key={i} className="rounded-control border border-line-subtle bg-elevated p-3 text-[13px]">
+                    <div className="font-medium text-ink-primary">{g.surface ?? 'Telemetry gap'}</div>
+                    <div className="text-ink-secondary">{g.reason ?? '—'}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       ) : null}
 
       {tab === 'integrity' ? (

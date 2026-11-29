@@ -38,8 +38,8 @@ async def test_gsc_connector_unconfigured_fail_closed():
     assert res.domain == "acme-analytics.io"
     assert res.status == "NOT_CONNECTED"
     assert res.is_connected is False
-    assert res.metrics["total_clicks"] == 0
-    assert res.metrics["total_impressions"] == 0
+    assert res.metrics["total_clicks"] is None
+    assert res.metrics["total_impressions"] is None
     assert res.metrics["queries"] == []
     assert "not connected" in res.unavailability_reason.lower()
     assert res.evidence_ref is None
@@ -218,24 +218,54 @@ async def test_external_seo_connector_fail_closed():
     assert res.connector_id == "external_seo"
     assert res.status == "NOT_CONNECTED"
     assert res.is_connected is False
-    assert res.metrics["referring_domains"] == 0
-    assert res.metrics["backlink_count"] == 0
+    assert res.metrics["referring_domains"] is None
+    assert res.metrics["backlink_count"] is None
     assert "not connected" in res.unavailability_reason.lower()
+
+
+def _measured_backlinks(domain="acme.io", referring=212, backlinks=4051):
+    from app.connectors.dataforseo.dataforseo_provider import BacklinkProfileSummary
+    from app.domain.enums import MetricProvenanceState
+    return BacklinkProfileSummary(
+        domain=domain,
+        connected=True,
+        provenance=MetricProvenanceState.MEASURED,
+        referring_domains=referring,
+        total_backlinks=backlinks,
+        status_notice="Live backlink summary from DataForSEO.",
+        source="dataforseo_live_api",
+    )
 
 
 @pytest.mark.asyncio
 async def test_external_seo_connector_configured():
+    """Metrics come only from the (mocked) DataForSEO response, never from fixtures."""
+    from app.connectors.dataforseo.dataforseo_provider import KeywordAndBacklinkProvider
+
+    connector = ExternalSeoConnector(ConnectorCredentials(
+        provider=ConnectorType.DATAFORSEO, credential_mode="byok", username="login", app_password="secret",
+    ))
+    with patch.object(KeywordAndBacklinkProvider, "fetch_backlink_profile", return_value=_measured_backlinks()):
+        res = await connector.fetch_telemetry("acme.io")
+
+    assert res.status == "CONNECTED"
+    assert res.is_connected is True
+    assert res.metrics["referring_domains"] == 212
+    assert res.metrics["backlink_count"] == 4051
+    assert res.metrics["organic_keywords_count"] is None
+    assert res.evidence_ref is not None
+    assert res.evidence_ref.source_type == "external"
+
+
+@pytest.mark.asyncio
+async def test_external_seo_connector_api_key_alone_is_not_connected():
+    """An Ahrefs-style key on the DataForSEO connector is not DataForSEO credentials."""
     connector = ExternalSeoConnector(
         ConnectorCredentials(provider=ConnectorType.DATAFORSEO, api_key="ahrefs_test_key")
     )
     res = await connector.fetch_telemetry("acme.io")
-
-    assert res.status == "CONNECTED"
-    assert res.is_connected is True
-    assert res.metrics["referring_domains"] > 0
-    assert res.metrics["backlink_count"] > 0
-    assert res.evidence_ref is not None
-    assert res.evidence_ref.source_type == "external"
+    assert res.is_connected is False
+    assert res.metrics["referring_domains"] is None
 
 
 # ------------------------------------------------------------------------------
@@ -247,7 +277,9 @@ async def test_external_telemetry_service_aggregation():
     gsc = GoogleSearchConsoleConnector(ConnectorCredentials(provider=ConnectorType.GOOGLE_SEARCH_CONSOLE))
     ga4 = GoogleAnalytics4Connector(ConnectorCredentials(provider=ConnectorType.GOOGLE_ANALYTICS_4))
     crux = CruxConnector(ConnectorCredentials(provider=ConnectorType.CRUX, api_key="test_key"))
-    seo = ExternalSeoConnector(ConnectorCredentials(provider=ConnectorType.DATAFORSEO, api_key="ahrefs_key"))
+    seo = ExternalSeoConnector(ConnectorCredentials(
+        provider=ConnectorType.DATAFORSEO, credential_mode="byok", username="login", app_password="secret",
+    ))
 
     service = ExternalTelemetryService(gsc=gsc, ga4=ga4, crux=crux, external_seo=seo)
     estore = EvidenceStore("run_test_telemetry")
@@ -267,7 +299,10 @@ async def test_external_telemetry_service_aggregation():
     mock_resp.status_code = 200
     mock_resp.json = lambda: crux_api_response
 
-    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
+    from app.connectors.dataforseo.dataforseo_provider import KeywordAndBacklinkProvider
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post, \
+         patch.object(KeywordAndBacklinkProvider, "fetch_backlink_profile",
+                      return_value=_measured_backlinks("enterprise-domain.com")):
         mock_post.return_value = mock_resp
         package = await service.fetch_all_telemetry("enterprise-domain.com", evidence_store=estore)
 

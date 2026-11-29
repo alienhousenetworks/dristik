@@ -1,18 +1,82 @@
-import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { NotMeasured } from '@/components/trust/NotMeasured';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+
+function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
+  const entries = Object.entries(data);
+  if (entries.length === 0) {
+    return <EmptyState title="Empty payload" description="Backend returned an empty object." />;
+  }
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+        {entries
+          .filter(([, v]) => v === null || typeof v !== 'object')
+          .map(([k, v]) => (
+            <div key={k} className="rounded-card border border-line-subtle bg-surface p-3.5">
+              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{k}</div>
+              <div className="mt-1 font-mono text-[13px] font-medium text-ink-primary">
+                {v === null || v === undefined ? '—' : String(v)}
+              </div>
+            </div>
+          ))}
+      </div>
+      {entries
+        .filter(([, v]) => v !== null && typeof v === 'object')
+        .map(([k, v]) => (
+          <details key={k} open className="rounded-card border border-line-subtle bg-surface p-4">
+            <summary className="cursor-pointer font-mono text-[12px] font-semibold uppercase tracking-wider text-ink-secondary">
+              {k} {Array.isArray(v) ? `(${v.length})` : ''}
+            </summary>
+            {Array.isArray(v) && v.length > 0 && typeof v[0] === 'object' && v[0] !== null ? (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[12px]">
+                  <thead>
+                    <tr className="border-b border-line-subtle text-[11px] uppercase text-ink-muted">
+                      {Object.keys(v[0] as Record<string, unknown>)
+                        .slice(0, 6)
+                        .map((col) => (
+                          <th key={col} className="px-2 py-1.5 font-mono">
+                            {col}
+                          </th>
+                        ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-subtle">
+                    {(v as Array<Record<string, unknown>>).slice(0, 50).map((row, idx) => (
+                      <tr key={idx}>
+                        {Object.keys(v[0] as Record<string, unknown>)
+                          .slice(0, 6)
+                          .map((col) => (
+                            <td key={col} className="px-2 py-1.5 font-mono text-ink-secondary">
+                              {row[col] === null || row[col] === undefined
+                                ? '—'
+                                : typeof row[col] === 'object'
+                                  ? JSON.stringify(row[col])
+                                  : String(row[col])}
+                            </td>
+                          ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <pre className="mt-2 max-h-64 overflow-auto rounded bg-elevated p-3 font-mono text-[11px] text-ink-secondary">
+                {JSON.stringify(v, null, 2)}
+              </pre>
+            )}
+          </details>
+        ))}
+    </div>
+  );
+}
 
 export function AuditComparePage() {
-  const analysesQuery = useAnalysesList(50);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const [baseId, setBaseId] = useState<string>('');
-
-  const selectedId = baseId || analyses[0]?.analysis_id || null;
+  const { auditId: selectedId, isLoading, error } = useActiveAudit(null, 50);
 
   const compareQuery = useQuery({
     queryKey: ['audits', 'comparison', selectedId],
@@ -21,7 +85,8 @@ export function AuditComparePage() {
     retry: false,
   });
 
-  if (analysesQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (isLoading) return <LoadingSkeleton rows={5} />;
+  if (error) return <ErrorState error={error} />;
 
   return (
     <div className="space-y-5">
@@ -29,20 +94,7 @@ export function AuditComparePage() {
         title="Compare Audit Runs"
         description="Side-by-side score deltas and finding changes with formula_version transparency."
         actions={
-          analyses.length > 0 ? (
-            <select
-              aria-label="Select target audit to compare"
-              value={selectedId ?? ''}
-              onChange={(e) => setBaseId(e.target.value)}
-              className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 font-mono text-[12px]"
-            >
-              {analyses.map((a) => (
-                <option key={a.analysis_id} value={a.analysis_id}>
-                  {a.domain} · {a.analysis_id.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-          ) : null
+          null
         }
       />
 
@@ -54,65 +106,66 @@ export function AuditComparePage() {
       {compareQuery.isLoading ? (
         <LoadingSkeleton rows={4} />
       ) : compareQuery.error ? (
-        <NotMeasured
-          status="DATA_UNAVAILABLE"
-          reason="No baseline audit comparison available for the selected run."
-        />
+        <ErrorState error={compareQuery.error} onRetry={() => void compareQuery.refetch()} />
+      ) : compareQuery.data ? (
+        <StructuredRecordGrid data={compareQuery.data} />
       ) : (
-        <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-          {JSON.stringify(compareQuery.data, null, 2)}
-        </pre>
+        <EmptyState title="No comparison data" description="Select an audit with a previous run for the same domain." />
       )}
     </div>
   );
 }
 
 export function AgentOrchestrationPage() {
-  const analysesQuery = useAnalysesList(20);
-  const latest = (analysesQuery.data ?? [])[0] ?? null;
+  const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
 
   const graphQuery = useQuery({
-    queryKey: ['agents', 'graph', latest?.analysis_id],
-    queryFn: () => api.get<Record<string, unknown>>(`/analyses/${latest?.analysis_id}/graph`),
-    enabled: Boolean(latest?.analysis_id),
+    queryKey: ['agents', 'graph', auditId],
+    queryFn: () => api.get<Record<string, unknown>>(`/analyses/${auditId}/graph`),
+    enabled: Boolean(auditId),
     retry: false,
   });
 
-  if (analysesQuery.isLoading || graphQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (isLoading || graphQuery.isLoading) return <LoadingSkeleton rows={5} />;
+  if (error) return <ErrorState error={error} />;
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Orchestration Topology (Read-Only)"
-        description="Stages, pillar waves, and agent dependencies returned by GET /analyses/{id}/graph."
+        title="Orchestration Topology"
+        description={
+          audit
+            ? `Stages, pillar waves, and agent dependencies for ${audit.domain} (${audit.analysis_id}).`
+            : 'Stages, pillar waves, and agent dependencies returned by GET /analyses/{id}/graph.'
+        }
       />
-      {graphQuery.error || !graphQuery.data ? (
-        <NotMeasured reason="Orchestration DAG is not available for the latest audit." />
+      {graphQuery.error ? (
+        <ErrorState error={graphQuery.error} onRetry={() => void graphQuery.refetch()} />
+      ) : graphQuery.data ? (
+        <StructuredRecordGrid data={graphQuery.data} />
       ) : (
-        <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-          {JSON.stringify(graphQuery.data, null, 2)}
-        </pre>
+        <EmptyState title="No orchestration graph" description="Backend returned no graph nodes for this audit." />
       )}
     </div>
   );
 }
 
 export function AgentVerificationPage() {
-  const analysesQuery = useAnalysesList(20);
-  const latest = (analysesQuery.data ?? []).find((a) => String(a.status).toLowerCase() === 'completed') ?? null;
+  const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
 
   const findingsQuery = useQuery({
-    queryKey: ['agents', 'verification-findings', latest?.analysis_id],
+    queryKey: ['agents', 'verification-findings', auditId],
     queryFn: () =>
       api.get<Array<{ finding_id?: string; title: string; adversarial_reviewed?: boolean; held_from_executive?: boolean }>>(
-        `/analyses/${latest?.analysis_id}/findings`,
+        `/analyses/${auditId}/findings`,
       ),
-    enabled: Boolean(latest?.analysis_id),
+    enabled: Boolean(auditId),
     retry: false,
   });
 
-  if (analysesQuery.isLoading || findingsQuery.isLoading) return <LoadingSkeleton rows={4} />;
-  if (findingsQuery.error) return <ErrorState error={findingsQuery.error} />;
+  if (isLoading || findingsQuery.isLoading) return <LoadingSkeleton rows={4} />;
+  if (error) return <ErrorState error={error} />;
+  if (findingsQuery.error) return <ErrorState error={findingsQuery.error} onRetry={() => void findingsQuery.refetch()} />;
 
   const reviewed = (findingsQuery.data ?? []).filter(
     (f) => f.adversarial_reviewed || f.held_from_executive,
@@ -122,7 +175,11 @@ export function AgentVerificationPage() {
     <div className="space-y-4">
       <PageHeader
         title="Adversarial Verification Outcomes"
-        description="Findings explicitly reviewed, demoted, or held from executive summary by governance verification."
+        description={
+          audit
+            ? `Findings explicitly reviewed, demoted, or held for ${audit.domain} (${audit.analysis_id}).`
+            : 'Findings explicitly reviewed, demoted, or held from executive summary by governance verification.'
+        }
       />
       {reviewed.length === 0 ? (
         <EmptyState

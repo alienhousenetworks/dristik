@@ -71,6 +71,9 @@ class BusinessQuestion(BaseModel):
     target_page_url: Optional[str] = None
     priority_score: float = 75.0
     has_verified_demand: bool = False
+    entity_name: Optional[str] = None
+    entity_type: Optional[str] = None  # "product" | "category" | "brand"
+    question_category: Optional[str] = None  # discovery | comparison | specification | compatibility | purchase | delivery | returns | support | post_purchase
 
 
 def compute_question_priority(
@@ -349,4 +352,106 @@ class QuestionUniverseGenerator:
             faq_items=faq_items,
             gsc_queries=gsc_queries,
             support_tickets=support_tickets,
+        )
+
+    @classmethod
+    def generate_commerce_shopping_universe(
+        cls,
+        *,
+        domain: str,
+        brand_name: str,
+        category: str,
+        products: List[str],
+        business_model: str = "ECOMMERCE_D2C",
+        geographic_relevance: str = "Global",
+    ) -> QuestionUniverseReport:
+        """Synthesize a 9-category e-commerce shopping question graph grounded in real entities.
+
+        Categories: discovery, comparison, specification, compatibility, purchase,
+        delivery, returns, support, post_purchase.
+        """
+        b = (brand_name or domain).strip()
+        cat = (category or "products").strip()
+        prods = [p.strip() for p in (products or []) if p and p.strip()][:5] or [f"{b} product"]
+        bm = (business_model or "ECOMMERCE_D2C").upper()
+
+        p0 = prods[0]
+        p1 = prods[1] if len(prods) > 1 else f"alternative {cat}"
+        q_list: List[BusinessQuestion] = []
+        idx = 1
+
+        def _add(
+            text: str,
+            q_cat: str,
+            intent: QuestionIntent,
+            stage: FunnelStage,
+            imp: BusinessImportance,
+            ev_type: str,
+            entity_name: str,
+            entity_type: str,
+            stream: QuestionOriginStream = QuestionOriginStream.PRODUCT_CATALOG,
+        ) -> None:
+            nonlocal idx
+            q_list.append(
+                BusinessQuestion(
+                    question_id=f"AEO-SHOP-{idx:03d}",
+                    question_text=text,
+                    intent=intent,
+                    topic_cluster=q_cat.replace("_", " ").title(),
+                    audience_persona="Online Shopper",
+                    funnel_stage=stage,
+                    business_importance=imp,
+                    geographic_relevance=geographic_relevance,
+                    required_evidence_type=ev_type,
+                    origin_stream=stream,
+                    priority_score=compute_question_priority(intent, imp, is_commercial=intent in (QuestionIntent.COMMERCIAL, QuestionIntent.TRANSACTIONAL)),
+                    entity_name=entity_name,
+                    entity_type=entity_type,
+                    question_category=q_cat,
+                )
+            )
+            idx += 1
+
+        # 1. Discovery
+        _add(f"Which {b} {cat} is best suited for everyday or first-time buyers?", "discovery", QuestionIntent.COMMERCIAL, FunnelStage.TOP_OF_FUNNEL, BusinessImportance.HIGH, "CATEGORY_GUIDE", cat, "category")
+        # 2. Comparison
+        _add(f"How does {p0} compare to {p1} in features, materials, and price?", "comparison", QuestionIntent.COMMERCIAL, FunnelStage.MID_FUNNEL, BusinessImportance.CRITICAL, "COMPARISON_SPEC", p0, "product")
+        # 3. Specification
+        _add(f"What are the exact specifications, materials, and dimensions of {p0}?", "specification", QuestionIntent.INFORMATIONAL, FunnelStage.MID_FUNNEL, BusinessImportance.HIGH, "PRODUCT_SPEC", p0, "product")
+        # 4. Compatibility / Fit
+        _add(f"What sizing, fit, or device compatibility requirements apply to {p0}?", "compatibility", QuestionIntent.INFORMATIONAL, FunnelStage.MID_FUNNEL, BusinessImportance.HIGH, "COMPATIBILITY_SPEC", p0, "product")
+        # 5. Purchase (Price & Availability)
+        _add(f"What is the current price and stock availability of {p0}?", "purchase", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "PRICING_DATA", p0, "product")
+        # 6. Delivery / Fulfillment
+        if bm == "DIGITAL_PRODUCTS":
+            _add(f"How is {p0} delivered after purchase and what license terms apply?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "LICENSE_DELIVERY", p0, "product")
+        elif bm == "MARKETPLACE":
+            _add(f"Who is the verified seller for {p0} and how long does seller fulfillment take?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SELLER_FULFILLMENT", p0, "product")
+        elif bm == "B2B_COMMERCE":
+            _add(f"What is the minimum order quantity (MOQ), bulk pricing, and lead time for {p0}?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "B2B_BULK_TERMS", p0, "product")
+        else:
+            _add(f"How long does shipping and delivery take for {b} orders and what does it cost?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SHIPPING_POLICY", b, "brand", QuestionOriginStream.FAQ_SECTION)
+        # 7. Returns / Cancellation
+        if bm == "SUBSCRIPTION":
+            _add(f"How do renewal billing and subscription cancellation work for {b}?", "returns", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SUBSCRIPTION_TERMS", b, "brand", QuestionOriginStream.FAQ_SECTION)
+        else:
+            _add(f"Can I return or exchange {p0} and what is {b}'s refund policy?", "returns", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "POLICY_TERMS", b, "brand", QuestionOriginStream.FAQ_SECTION)
+        # 8. Support / Warranty
+        _add(f"How do I claim warranty coverage or contact {b} customer support for {p0}?", "support", QuestionIntent.INFORMATIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.HIGH, "WARRANTY_SUPPORT", b, "brand", QuestionOriginStream.FAQ_SECTION)
+        # 9. Post-purchase
+        _add(f"How do I care for, maintain, or get the best results from {p0}?", "post_purchase", QuestionIntent.INFORMATIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.MEDIUM, "CARE_GUIDE", p0, "product")
+
+        intent_map: Dict[str, int] = {}
+        stream_map: Dict[str, int] = {}
+        for q in q_list:
+            intent_map[q.intent.value] = intent_map.get(q.intent.value, 0) + 1
+            stream_map[q.origin_stream.value] = stream_map.get(q.origin_stream.value, 0) + 1
+
+        return QuestionUniverseReport(
+            domain=domain,
+            brand_name=b,
+            total_questions_generated=len(q_list),
+            intent_breakdown=intent_map,
+            stream_breakdown=stream_map,
+            questions=q_list,
         )

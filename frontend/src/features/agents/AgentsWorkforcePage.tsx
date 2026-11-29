@@ -5,7 +5,7 @@ import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 
 interface WorkforceAgent {
   agent_id: string;
@@ -30,14 +30,7 @@ export function AgentsWorkforcePage({
   defaultFilter?: 'all' | 'failures';
 }) {
   const [params, setParams] = useSearchParams();
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
 
   const q = params.get('q') ?? '';
   const statusFilter = params.get('status') ?? defaultFilter;
@@ -87,24 +80,7 @@ export function AgentsWorkforcePage({
         title={defaultFilter === 'failures' ? 'Agent Failures & Unavailability' : 'AI Agent Workforce'}
         description={`Audit-scoped workforce (${totalFromApi} agents returned by backend). No global catalog endpoint exists.`}
         actions={
-          analyses.length > 0 ? (
-            <select
-              aria-label="Select audit for agent workforce"
-              value={selectedAuditId ?? ''}
-              onChange={(e) => {
-                const next = new URLSearchParams(params);
-                next.set('audit', e.target.value);
-                setParams(next, { replace: true });
-              }}
-              className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 font-mono text-[12px] text-ink-primary"
-            >
-              {analyses.map((a) => (
-                <option key={a.analysis_id} value={a.analysis_id}>
-                  {a.domain} · {a.status}
-                </option>
-              ))}
-            </select>
-          ) : null
+          null
         }
       />
 

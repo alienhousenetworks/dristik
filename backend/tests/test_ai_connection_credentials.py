@@ -277,9 +277,9 @@ def test_live_mcp_handshake_end_to_end(isolated_db, monkeypatch):
     assert "https://api.dristik.ai/api/v1/mcp" in sse_resp.text
 
     # 5. SSE with query parameter token (browser EventSource compatibility)
+    # Keys in the query string are refused (they leak into access logs).
     sse_query_resp = client.get(f"/api/v1/mcp/sse?token={api_key}")
-    assert sse_query_resp.status_code == 200
-    assert "event: endpoint" in sse_query_resp.text
+    assert sse_query_resp.status_code == 401
 
     # 6. POST /api/v1/mcp JSON-RPC initialize
     init_payload = {
@@ -566,7 +566,8 @@ def test_kimi_provider_creation_and_encryption(isolated_db, monkeypatch):
     assert res["status"] == "configured_not_tested"
     assert res["provider"] == "kimi"
     assert "api_key" not in res
-    assert providers.PROVIDERS["kimi"][0] == "https://api.moonshot.cn/v1"
+    # International keys use api.moonshot.ai by default (MOONSHOT_BASE_URL overrides).
+    assert providers.PROVIDERS["kimi"][0] == "https://api.moonshot.ai/v1"
 
 
 def test_blackboard_read_and_claim_submit(isolated_db):

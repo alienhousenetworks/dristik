@@ -16,10 +16,11 @@ def test_gsc_connector_unconfigured_fail_closed():
     assert summary.domain == "acme-analytics.io"
     assert summary.connected is False
     assert summary.provenance == MetricProvenanceState.NOT_CONFIGURED
-    assert summary.total_clicks == 0
-    assert summary.total_impressions == 0
-    assert summary.average_ctr == 0.0
-    assert summary.average_position == 0.0
+    # Missing measurements are None, never zero.
+    assert summary.total_clicks is None
+    assert summary.total_impressions is None
+    assert summary.average_ctr is None
+    assert summary.average_position is None
     assert len(summary.queries) == 0
     assert "not configured" in summary.status_notice.lower()
 
@@ -32,10 +33,10 @@ def test_ga4_connector_unconfigured_fail_closed():
     assert summary.domain == "acme-analytics.io"
     assert summary.connected is False
     assert summary.provenance == MetricProvenanceState.NOT_CONFIGURED
-    assert summary.sessions_30d == 0
-    assert summary.bounce_rate == 0.0
-    assert summary.conversion_rate == 0.0
-    assert summary.conversions_count == 0
+    assert summary.sessions_30d is None
+    assert summary.bounce_rate is None
+    assert summary.conversion_rate is None
+    assert summary.conversions_count is None
     assert len(summary.top_landing_pages) == 0
     assert "not connected" in summary.status_notice.lower()
 
@@ -60,27 +61,25 @@ def test_integrations_api_router_zero_synthetic():
     assert "google_analytics_4" in data
     assert "dataforseo_keyword_index" in data
 
-    # Unconfigured GSC endpoint must return NOT_CONFIGURED and 0 clicks
+    # Unconfigured GSC endpoint returns an explicit status and no clicks at all
     gsc_resp = client.get("/api/v1/integrations/gsc/performance?domain=example.com")
     assert gsc_resp.status_code == 200
     gsc_data = gsc_resp.json()
     assert gsc_data["domain"] == "example.com"
-    assert gsc_data["connected"] is False
-    assert gsc_data["provenance"] == "NOT_CONFIGURED"
-    assert gsc_data["total_clicks"] == 0
-    assert len(gsc_data["queries"]) == 0
+    assert gsc_data["state"] != "MEASURED"
+    assert "clicks" not in gsc_data
 
-    # Unconfigured GA4 endpoint must return NOT_CONFIGURED and 0 sessions
+    # Unconfigured GA4 endpoint must return NOT_CONFIGURED and no sessions
     ga4_resp = client.get("/api/v1/integrations/ga4/performance?domain=example.com")
     assert ga4_resp.status_code == 200
     ga4_data = ga4_resp.json()
     assert ga4_data["domain"] == "example.com"
     assert ga4_data["provenance"] == "NOT_CONFIGURED"
-    assert ga4_data["sessions_30d"] == 0
+    assert ga4_data["sessions_30d"] is None
 
-    # Test connect validation fails-closed on invalid credentials
+    # Server file-path credentials are no longer accepted
     invalid_gsc = client.post("/api/v1/integrations/gsc/connect", json={"credentials_json_path": "/nonexistent/path.json"})
-    assert invalid_gsc.status_code == 400
+    assert invalid_gsc.status_code == 410
 
     invalid_ga4 = client.post("/api/v1/integrations/ga4/connect", json={"property_id": "   "})
     assert invalid_ga4.status_code == 400
