@@ -100,9 +100,10 @@ export function NewAuditWizardPage() {
     },
   });
 
+  const { reset: resetSubmit } = submitMutation;
   useEffect(() => {
-    if (step === 5) submitMutation.reset();
-  }, [step]);
+    if (step === 5) resetSubmit();
+  }, [step, resetSubmit]);
 
   const togglePillar = (key: PillarKey) => {
     setPillars((prev) =>

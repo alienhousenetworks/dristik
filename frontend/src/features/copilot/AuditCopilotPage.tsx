@@ -24,7 +24,7 @@ export function AuditCopilotPage() {
     mutationFn: (question: string) =>
       api.post<{ answer?: string; response?: string; citations?: string[] }>(
         `/analyses/${selectedAuditId}/copilot`,
-        { question, message: question },
+        { question },
       ),
     onSuccess: (res) => {
       setMessages((prev) => [

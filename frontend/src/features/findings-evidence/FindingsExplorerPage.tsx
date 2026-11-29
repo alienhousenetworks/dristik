@@ -52,8 +52,11 @@ export function FindingsExplorerPage({
 
   const setParam = (key: string, val: string | null) => {
     const next = new URLSearchParams(params);
-    if (!val || val === 'all') next.delete(key);
-    else next.set(key, val);
+    if (!val || (val === 'all' && !(key === 'severity' && defaultSeverity !== 'all'))) {
+      next.delete(key);
+    } else {
+      next.set(key, val);
+    }
     setParams(next, { replace: true });
   };
 
@@ -83,6 +86,9 @@ export function FindingsExplorerPage({
   };
 
   if (analysesQuery.isLoading || findingsQuery.isLoading) return <LoadingSkeleton rows={7} />;
+  if (analysesQuery.error) {
+    return <ErrorState error={analysesQuery.error} onRetry={() => void analysesQuery.refetch()} />;
+  }
   if (findingsQuery.error) {
     return <ErrorState error={findingsQuery.error} onRetry={() => void findingsQuery.refetch()} />;
   }

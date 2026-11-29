@@ -81,7 +81,10 @@ async def get_competitor_benchmark(
     )
 
 @router.post("/competitors/reject")
-async def record_competitor_rejection(req: CompetitorRejectionRequest):
+async def record_competitor_rejection(
+    req: CompetitorRejectionRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """Stores rejected competitor domain so it is permanently excluded from future suggestions."""
     rejection_store.record_rejection(req.target_domain, req.rejected_domain)
     return {

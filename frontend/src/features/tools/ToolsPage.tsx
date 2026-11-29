@@ -11,8 +11,11 @@ export function ToolsPage() {
   const [tool, setTool] = useState<ToolSlug>('ai-crawler-checker');
 
   const runTool = useMutation({
-    mutationFn: () =>
-      api.post<Record<string, unknown>>(`/tools/${tool}`, { website_url: url.trim(), url: url.trim() }),
+    mutationFn: () => {
+      const value = url.trim();
+      const body = tool === 'llms-txt-validator' ? { content: value } : { target: value };
+      return api.post<Record<string, unknown>>(`/tools/${tool}`, body);
+    },
   });
 
   const handleSubmit = (e: FormEvent) => {
@@ -34,17 +37,29 @@ export function ToolsPage() {
       >
         <div className="min-w-[220px] flex-1">
           <label htmlFor="tool-url" className="block text-[12px] font-medium text-ink-secondary">
-            Target URL
+            {tool === 'llms-txt-validator' ? 'llms.txt Content' : 'Target URL'}
           </label>
-          <input
-            id="tool-url"
-            type="url"
-            required
-            placeholder="https://example.com"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
-          />
+          {tool === 'llms-txt-validator' ? (
+            <textarea
+              id="tool-url"
+              required
+              rows={3}
+              placeholder="# Site Name&#10;> Concise description"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 font-mono text-[13px]"
+            />
+          ) : (
+            <input
+              id="tool-url"
+              type="url"
+              required
+              placeholder="https://example.com"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
+            />
+          )}
         </div>
         <div>
           <label htmlFor="tool-select" className="block text-[12px] font-medium text-ink-secondary">

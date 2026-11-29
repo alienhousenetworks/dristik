@@ -7,11 +7,16 @@ from __future__ import annotations
 
 from collections import defaultdict
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.geo.pipeline_store import geo_pipeline_store
+from app.identity.deps import get_current_user
 
-router = APIRouter(prefix="/geo-analytics", tags=["GEO KPI Analytics"])
+router = APIRouter(
+    prefix="/geo-analytics",
+    tags=["GEO KPI Analytics"],
+    dependencies=[Depends(get_current_user)],
+)
 METHODOLOGY_VERSION = "live-visibility-v1"
 
 

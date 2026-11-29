@@ -240,7 +240,10 @@ async def ops_connectors_health(user: UserIdentity = Depends(get_current_user)) 
 
 
 @router.get("/ops/metrics")
-async def ops_metrics(format: str = "json") -> Response:
+async def ops_metrics(
+    format: str = "json",
+    user: UserIdentity = Depends(get_current_user),
+) -> Response:
     if format.lower() == "prometheus":
         return Response(content=metrics_collector.to_prometheus_text(), media_type="text/plain")
     import json

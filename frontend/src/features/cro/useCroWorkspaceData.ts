@@ -41,29 +41,41 @@ export function useCroWorkspaceData(opts: {
   });
 
   const funnelsQuery = useQuery({
-    queryKey: ['cro', 'analytics-funnels'],
-    queryFn: () => api.get<{ items?: Array<Record<string, unknown>> }>('/cro/analytics/funnels'),
+    queryKey: ['cro', 'analytics-funnels', auditId],
+    queryFn: () =>
+      api.get<{ items?: Array<Record<string, unknown>> }>('/cro/analytics/funnels', {
+        audit_id: auditId ?? undefined,
+      }),
     enabled: hasAudit && section === 'funnels',
     retry: false,
   });
 
   const eventsQuery = useQuery({
-    queryKey: ['cro', 'analytics-events'],
-    queryFn: () => api.get<{ items?: Array<Record<string, unknown>> }>('/cro/analytics/events'),
+    queryKey: ['cro', 'analytics-events', auditId],
+    queryFn: () =>
+      api.get<{ items?: Array<Record<string, unknown>> }>('/cro/analytics/events', {
+        audit_id: auditId ?? undefined,
+      }),
     enabled: hasAudit && section === 'behavioural',
     retry: false,
   });
 
   const experimentsQuery = useQuery({
-    queryKey: ['cro', 'experiments'],
-    queryFn: () => api.get<{ items?: CroExperimentItem[] }>('/cro/experiments'),
+    queryKey: ['cro', 'experiments', auditId],
+    queryFn: () =>
+      api.get<{ items?: CroExperimentItem[] }>('/cro/experiments', {
+        audit_id: auditId ?? undefined,
+      }),
     enabled: hasAudit && (section === 'overview' || section === 'experiments'),
     retry: false,
   });
 
   const tasksQuery = useQuery({
-    queryKey: ['cro', 'remediation-tasks'],
-    queryFn: () => api.get<{ items?: CroRemediationTask[] }>('/cro/remediation/tasks'),
+    queryKey: ['cro', 'remediation-tasks', auditId],
+    queryFn: () =>
+      api.get<{ items?: CroRemediationTask[] }>('/cro/remediation/tasks', {
+        audit_id: auditId ?? undefined,
+      }),
     enabled: hasAudit && section === 'recommendations',
     retry: false,
   });

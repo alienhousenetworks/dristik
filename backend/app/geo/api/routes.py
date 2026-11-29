@@ -65,7 +65,11 @@ from app.geo.remediation_classifier import (
     AeoRemediationPack,
 )
 
-router = APIRouter(prefix="/geo-pipeline", tags=["GEO/AEO Pipeline"])
+router = APIRouter(
+    prefix="/geo-pipeline",
+    tags=["GEO/AEO Pipeline"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 class CitationGapAnalysisRequest(BaseModel):

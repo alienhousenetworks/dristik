@@ -28,8 +28,8 @@ export function OrganisationWorkspacePage({ initialTab = 'overview' }: { initial
   const whiteLabelMutation = useMutation({
     mutationFn: () =>
       api.put('/tenancy/white-label', {
-        brand_name: brandName.trim() || undefined,
-        accent_color: accentHex,
+        brand_name: brandName.trim() || orgQuery.data?.name || 'Dristik',
+        primary_color: accentHex,
       }),
   });
 

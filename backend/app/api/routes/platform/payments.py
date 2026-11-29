@@ -545,7 +545,7 @@ async def get_plans():
     }
 
 @router.post("/create-order", response_model=OrderResponse)
-async def create_order(req: CreateOrderRequest):
+async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get_current_user)):
     """
     Creates a Razorpay Order ID.
     Communicates directly with the live Razorpay Orders API.
@@ -783,7 +783,7 @@ async def verify_payment(req: VerifyPaymentRequest):
     )
 
 @router.post("/invoice", response_model=GstInvoiceResponse)
-async def generate_gst_invoice(req: GstInvoiceRequest):
+async def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depends(get_current_user)):
     """
     Generates a formal Commercial Purchase Receipt for business expense accounting.
     Exempt / Unregistered under Section 22 of CGST Act (0% GST charged).
@@ -803,7 +803,7 @@ async def generate_gst_invoice(req: GstInvoiceRequest):
     plan_name = plan["name"] if plan else order.plan_name
     base_inr = order.amount_inr
 
-    inv_num = f"RCPT-DRK-2026-{uuid.uuid4().hex[:6].upper()}"
+    inv_num = f"RCPT-DRK-{time.strftime('%Y')}-{uuid.uuid4().hex[:6].upper()}"
     inv_date = time.strftime("%d-%m-%Y")
 
     return GstInvoiceResponse(

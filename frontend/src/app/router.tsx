@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AppShell } from '@/components/shell/AppShell';
-import { LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
+import { LoadingSkeleton } from '@/components/states/DataStates';
 import { LoginPage } from '@/features/auth-public/LoginPage';
 import { useAuth } from '@/features/auth-public/useAuth';
 import { ROUTE_REGISTRY } from './registry';
@@ -224,12 +224,18 @@ function NotFoundPage() {
   const navigate = useNavigate();
   return (
     <div className="mx-auto max-w-lg py-16">
-      <PermissionState
-        status={403}
-        reason="The requested route does not exist in Dristik Enterprise."
-        actionLabel="Return to Command Center"
-        onAction={() => navigate('/dashboard')}
-      />
+      <div className="rounded-card border border-line-subtle bg-surface p-6 text-center space-y-3">
+        <div className="font-mono text-[12px] font-semibold uppercase tracking-wider text-ink-muted">404 Not Found</div>
+        <h2 className="text-[18px] font-semibold text-ink-primary">Page not found</h2>
+        <p className="text-[13px] text-ink-secondary">The requested route does not exist in Dristik Enterprise.</p>
+        <button
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          className="rounded-control bg-accent px-4 py-2 text-[13px] font-medium text-white hover:bg-accent-hover"
+        >
+          Return to Command Center
+        </button>
+      </div>
     </div>
   );
 }

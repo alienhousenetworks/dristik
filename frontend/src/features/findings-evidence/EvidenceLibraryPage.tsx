@@ -47,6 +47,7 @@ export function EvidenceLibraryPage() {
   };
 
   if (analysesQuery.isLoading || query.isLoading) return <LoadingSkeleton rows={6} />;
+  if (analysesQuery.error) return <ErrorState error={analysesQuery.error} onRetry={() => void analysesQuery.refetch()} />;
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
 
   const traces = query.data?.traces ?? [];

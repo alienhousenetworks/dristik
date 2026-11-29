@@ -16,7 +16,7 @@ export function PublicGraderPage() {
   const [url, setUrl] = useState('');
 
   const gradeMutation = useMutation({
-    mutationFn: () => api.post<PublicGradeResult>('/public/grade', { website_url: url.trim() }),
+    mutationFn: () => api.post<PublicGradeResult>('/public/grade', { domain: url.trim() }),
   });
 
   const handleSubmit = (e: FormEvent) => {

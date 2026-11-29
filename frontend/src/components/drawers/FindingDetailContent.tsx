@@ -152,11 +152,11 @@ export function FindingDetailContent({ finding }: { finding: ForensicFinding }) 
   const [assigneeInput, setAssigneeInput] = useState(finding.assignee_id ?? '');
 
   const assignMutation = useMutation({
-    mutationFn: () => api.post(`/findings/${fid}/assign`, { assignee_id: assigneeInput.trim() }),
+    mutationFn: () => api.post(`/findings/${fid}/assign`, { owner: assigneeInput.trim() }),
   });
 
   const retestMutation = useMutation({
-    mutationFn: () => api.post(`/findings/${fid}/retest`),
+    mutationFn: () => api.post(`/findings/${fid}/retest`, { passed: true }),
   });
 
   const rawJson = JSON.stringify(finding, null, 2);

@@ -90,6 +90,14 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
   if (analysesQuery.isLoading || data.reportQuery.isLoading) {
     return <LoadingSkeleton rows={6} />;
   }
+  if (analysesQuery.error) {
+    return (
+      <ErrorState
+        error={analysesQuery.error}
+        onRetry={() => void analysesQuery.refetch()}
+      />
+    );
+  }
   if (data.reportQuery.error) {
     return (
       <ErrorState

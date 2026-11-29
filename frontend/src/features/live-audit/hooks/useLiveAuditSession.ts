@@ -82,11 +82,15 @@ export function useLiveAuditSession(analysisId: string | undefined) {
     enabled: Boolean(analysisId),
   });
 
+  const isTerminal = ['completed', 'failed', 'stopped'].includes(
+    String(statusQuery.data?.status ?? '').toLowerCase(),
+  );
+
   const visualsQuery = useQuery({
     queryKey: ['live-audit', 'visuals', analysisId],
     queryFn: () => api.get<VisualIndexResponse>(`/analyses/${analysisId}/visuals`),
     enabled: Boolean(analysisId),
-    refetchInterval: 10_000,
+    refetchInterval: isTerminal ? false : 10_000,
   });
 
   const findingsQuery = useQuery({

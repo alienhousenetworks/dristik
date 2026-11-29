@@ -34,11 +34,13 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
   });
 
   const createSchedule = useMutation({
-    mutationFn: () =>
-      api.post('/recurring-audits', {
+    mutationFn: () => {
+      const cadenceDaysMap: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 };
+      return api.post('/recurring-audits', {
         website_url: domainInput.trim(),
-        cadence,
-      }),
+        cadence_days: cadenceDaysMap[cadence] ?? 7,
+      });
+    },
     onSuccess: () => {
       setDomainInput('');
       void queryClient.invalidateQueries({ queryKey: ['intelligence', 'recurring-audits'] });
