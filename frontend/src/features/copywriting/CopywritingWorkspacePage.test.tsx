@@ -82,7 +82,7 @@ function renderAt(path: string) {
 
 describe('Copywriting workspace', () => {
   it('is linked from the consolidated Pillars sidebar group and resolves all section paths', () => {
-    const group = NAV_GROUPS.find((g) => g.id === 'pillars');
+    const group = NAV_GROUPS.find((g) => g.id === 'copywriting');
     expect(group?.items.some((i) => i.to === '/copywriting')).toBe(true);
     for (const s of COPY_SECTIONS) expect(resolveCopySectionFromPath(s.path)).toBe(s.id);
   });

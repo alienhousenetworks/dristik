@@ -71,7 +71,7 @@ function renderCro(initialPath = '/cro') {
 describe('CRO & Conversion Intelligence (16-section + Exports architecture)', () => {
   it('registers 16 sections + Exports and keeps consolidated sidebar entry in sync', () => {
     expect(CRO_SECTIONS).toHaveLength(17);
-    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'pillars');
+    const pillarsGroup = NAV_GROUPS.find((g) => g.id === 'cro');
     expect(pillarsGroup?.items.some((item) => item.to === '/cro')).toBe(true);
     for (const s of CRO_SECTIONS) {
       expect(resolveCroSectionFromPath(s.path)).toBe(s.id);

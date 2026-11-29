@@ -3,12 +3,21 @@ import {
   Building2,
   ClipboardCheck,
   FileSearch,
-  Layers,
+  Globe,
   LayoutDashboard,
+  MessageSquareQuote,
+  PenLine,
   Plug,
+  Search,
+  TrendingUp,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import { AEO_SECTIONS } from '@/features/aeo/aeoSections';
+import { COPY_SECTIONS } from '@/features/copywriting/copySections';
+import { CRO_SECTIONS } from '@/features/cro/croSections';
+import { GEO_SECTIONS } from '@/features/geo/geoSections';
+import { SEO_SECTIONS } from '@/features/seo/seoSections';
 
 export interface NavItem {
   label: string;
@@ -24,6 +33,9 @@ export interface NavGroup {
   staffOnly?: boolean;
   items: NavItem[];
 }
+
+const sectionItems = (sections: { label: string; path: string }[]): NavItem[] =>
+  sections.map((s) => ({ label: s.label, to: s.path }));
 
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -56,17 +68,39 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: 'pillars',
-    label: 'Intelligence Pillars',
-    icon: Layers,
+    id: 'seo',
+    label: 'SEO Intelligence',
+    icon: Search,
     entry: '/seo',
-    items: [
-      { label: 'SEO Intelligence', to: '/seo' },
-      { label: 'GEO AI Visibility', to: '/geo' },
-      { label: 'AEO Answerability', to: '/aeo' },
-      { label: 'CRO & Conversion', to: '/cro' },
-      { label: 'Copywriting', to: '/copywriting' },
-    ],
+    items: sectionItems(SEO_SECTIONS),
+  },
+  {
+    id: 'geo',
+    label: 'GEO AI Visibility',
+    icon: Globe,
+    entry: '/geo',
+    items: sectionItems(GEO_SECTIONS),
+  },
+  {
+    id: 'aeo',
+    label: 'AEO Answerability',
+    icon: MessageSquareQuote,
+    entry: '/aeo',
+    items: sectionItems(AEO_SECTIONS),
+  },
+  {
+    id: 'cro',
+    label: 'CRO & Conversion',
+    icon: TrendingUp,
+    entry: '/cro',
+    items: sectionItems(CRO_SECTIONS),
+  },
+  {
+    id: 'copywriting',
+    label: 'Copywriting',
+    icon: PenLine,
+    entry: '/copywriting',
+    items: sectionItems(COPY_SECTIONS),
   },
   {
     id: 'findings',
