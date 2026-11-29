@@ -289,6 +289,20 @@ class AnalysisOrchestrator:
             return cached
         run = self.runs.get(analysis_id)
         if not run:
+            # The audit may be running in another worker; read the progress it persists.
+            stored = None
+            try:
+                stored = self.repository.get_run(analysis_id)
+            except Exception:
+                logger.debug("Status snapshot lookup failed for %s", analysis_id, exc_info=True)
+            if stored:
+                return {
+                    "stage": str(stored.get("status") or "heartbeat"),
+                    "progress": int(stored.get("progress") or 0),
+                    "message": str(stored.get("stage") or ""),
+                    "timestamp": str(stored.get("updated_at") or datetime.now().isoformat()),
+                    "data": {"report_ready": bool(stored.get("raw_report_json"))},
+                }
             return {
                 "stage": "heartbeat",
                 "progress": 0,
@@ -305,7 +319,10 @@ class AnalysisOrchestrator:
             "data": {"report_ready": run.report is not None},
         }
 
-    def _publish_event(self, analysis_id: str, event_payload: Dict[str, Any]) -> None:
+    def _publish_event(self, analysis_id: str, event_payload: Dict[str, Any], *, from_bridge: bool = False) -> None:
+        if not from_bridge:
+            from app.orchestration.event_bridge import event_bridge
+            event_bridge.publish(analysis_id, event_payload)
         self.event_snapshots[analysis_id] = event_payload
         for subscriber in list(self.event_subscribers.get(analysis_id, [])):
             try:
@@ -452,6 +469,8 @@ class AnalysisOrchestrator:
         """
         queue: asyncio.Queue = asyncio.Queue(maxsize=100)
         self.event_subscribers.setdefault(analysis_id, []).append(queue)
+        from app.orchestration.event_bridge import event_bridge
+        event_bridge.ensure_listener(self)
         terminal = {
             AnalysisStage.COMPLETED.value,
             AnalysisStage.FAILED.value,
@@ -2775,6 +2794,10 @@ class AnalysisOrchestrator:
                             if not f.provenance_hash:
                                 f.provenance_hash = ev.hash
 
+            # Confidence follows evidence: cap each finding by its verification status and linked evidence.
+            from app.domain.evidence.confidence_policy import apply_finding_confidence
+            apply_finding_confidence(final_findings)
+
             blackboard.evidence_graph.link_findings_and_claims(final_findings, current_claims)
             from app.domain.evidence.fusion import multi_plane_fusion
             multi_plane_fusion.fuse_all_planes(
@@ -4586,6 +4609,7 @@ class AnalysisOrchestrator:
 
     def _analysis_has_running_node(self, analysis_id: str) -> bool:
         controller = get_pipeline_controller(analysis_id)
+        controller.refresh_from_store()  # another worker may be running a step
         return any(state.status == GraphNodeStatus.RUNNING for state in controller.nodes_state.values())
 
     def _ensure_pipeline_worker(self, analysis_id: str) -> None:
@@ -4609,6 +4633,7 @@ class AnalysisOrchestrator:
         }
 
     async def _drain_pipeline_queue(self, analysis_id: str) -> None:
+        from app.orchestration.pipeline_state_store import pipeline_state_store
         try:
             while True:
                 queue = self._pipeline_queue.get(analysis_id) or []
@@ -4616,6 +4641,14 @@ class AnalysisOrchestrator:
                     break
                 kind, target_id = queue.pop(0)
                 label = self._pipeline_job_label(kind, target_id)
+                # Cross-worker lock: only one process runs manual steps for an audit at a time.
+                if not pipeline_state_store.acquire_lease(analysis_id):
+                    self._record_job_result(analysis_id, label, {
+                        "success": False,
+                        "error": "Another server is already running steps for this audit. Try again when it finishes.",
+                    })
+                    self._pipeline_queue.pop(analysis_id, None)
+                    break
                 self._pipeline_active[analysis_id] = label
                 try:
                     if kind == "section":
@@ -4630,6 +4663,8 @@ class AnalysisOrchestrator:
                     if self._pipeline_active.get(analysis_id) == label:
                         self._pipeline_active.pop(analysis_id, None)
         finally:
+            if not self._pipeline_queue.get(analysis_id):
+                pipeline_state_store.release_lease(analysis_id)
             current = self._pipeline_worker.get(analysis_id)
             if current is asyncio.current_task():
                 self._pipeline_worker.pop(analysis_id, None)
@@ -4642,6 +4677,9 @@ class AnalysisOrchestrator:
         active = self._pipeline_active.get(analysis_id)
         queued = [self._pipeline_job_label(item_kind, item_id) for item_kind, item_id in self._pipeline_queue.get(analysis_id, [])]
         if label == active or label in queued:
+            return "already_running"
+        from app.orchestration.pipeline_state_store import pipeline_state_store
+        if pipeline_state_store.lease_held_elsewhere(analysis_id):
             return "already_running"
         # The main audit owns the blackboard while one of its nodes is running.
         # A second AEO execution on that same run is what the gateway was killing at 180s.

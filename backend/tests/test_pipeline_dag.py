@@ -3,6 +3,7 @@ Tests for Modular DAG Execution Engine, dependency prerequisites, pause/resume, 
 """
 import pytest
 from app.orchestration.pipeline_dag import (
+    remove_pipeline_controller,
     get_pipeline_controller,
     GraphNodeStatus,
     NODES_REGISTRY,
@@ -23,6 +24,7 @@ def test_dag_registry_structure():
 
 def test_controller_dependency_resolution():
     analysis_id = "test_dag_analysis_001"
+    remove_pipeline_controller(analysis_id)  # step state persists in the shared store
     ctrl = get_pipeline_controller(analysis_id)
 
     # Initially, node_crawl has no dependencies -> can run
@@ -40,6 +42,7 @@ def test_controller_dependency_resolution():
 
 def test_controller_activity_logging():
     analysis_id = "test_dag_activity_002"
+    remove_pipeline_controller(analysis_id)  # step state persists in the shared store
     ctrl = get_pipeline_controller(analysis_id)
 
     event = ctrl.log_activity(
@@ -62,6 +65,7 @@ def test_controller_activity_logging():
 
 def test_pause_and_resume_controller():
     analysis_id = "test_dag_pause_003"
+    remove_pipeline_controller(analysis_id)  # step state persists in the shared store
     ctrl = get_pipeline_controller(analysis_id)
 
     assert ctrl.is_pause_requested() is False

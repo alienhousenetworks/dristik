@@ -43,6 +43,9 @@ from app.connectors.base.models import ConnectorCredentials
 
 
 def enrich_demo_data(password: str = "Password@123", reset: bool = False):
+    # Demo fixtures (fake connectors, ROI figures, a known admin password) must never reach a real deployment.
+    if str(getattr(settings, "ENVIRONMENT", "")).lower() in ("production", "prod") and os.environ.get("DRISTIK_ALLOW_DEMO_SEED") != "1":
+        raise SystemExit("Refusing to seed demo data: ENVIRONMENT is production.")
     print("=" * 72)
     print("🚀 DRISTIK AI — DEMO DATA ENRICHMENT")
     print("=" * 72)

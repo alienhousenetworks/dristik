@@ -9,13 +9,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from app.cognition.blackboard import CognitiveBlackboard
 
 logger = logging.getLogger("dristik.pipeline_dag")
+
+# A RUNNING step not updated for this long belongs to a worker that stopped (crash or restart).
+STALE_RUNNING_AFTER = timedelta(hours=2)
+
+
+def _store():
+    from app.orchestration.pipeline_state_store import pipeline_state_store
+    return pipeline_state_store
 
 
 class GraphNodeStatus(str, Enum):
@@ -56,6 +64,25 @@ class ActivityEvent:
         self.details = details or {}
         self.cost_delta_usd = cost_delta_usd
         self.evidence_count = evidence_count
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ActivityEvent":
+        ev = cls(
+            section_id=data.get("section_id", ""),
+            section_title=data.get("section_title", ""),
+            node_id=data.get("node_id", ""),
+            node_title=data.get("node_title", ""),
+            agent_name=data.get("agent_name", ""),
+            status=data.get("status", "info"),
+            action=data.get("action", ""),
+            summary=data.get("summary", ""),
+            details=data.get("details") or {},
+            cost_delta_usd=float(data.get("cost_delta_usd") or 0.0),
+            evidence_count=int(data.get("evidence_count") or 0),
+        )
+        ev.id = data.get("id") or ev.id
+        ev.timestamp = data.get("timestamp") or ev.timestamp
+        return ev
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -705,6 +732,7 @@ class NodeExecutionState:
         self.claims_count: int = 0
         self.findings_count: int = 0
         self.output_summary: Optional[str] = None
+        self.updated_at: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -733,22 +761,69 @@ class PipelineExecutionController:
         self._pause_requested = False
         self._stop_requested = False
         self._lock = asyncio.Lock()
+        # Hydrate from the shared store so any worker (or a restarted one) sees the true state.
+        self.refresh_from_store()
+        stored_activity = _store().load_activity(self.analysis_id)
+        if stored_activity:
+            self.activity_log = [ActivityEvent.from_dict(e) for e in stored_activity]
+
+    # ------------------------------------------------------------ shared-state sync
+    def refresh_from_store(self) -> None:
+        """Merge newer step state written by any worker; mark long-abandoned RUNNING steps as interrupted."""
+        stale_before = (datetime.now(timezone.utc) - STALE_RUNNING_AFTER).isoformat()
+        for row in _store().load_nodes(self.analysis_id):
+            nid = row["node_id"]
+            st = self.nodes_state.setdefault(nid, NodeExecutionState(nid))
+            if str(row.get("updated_at") or "") <= st.updated_at:
+                continue
+            try:
+                st.status = GraphNodeStatus(row["status"])
+            except ValueError:
+                continue
+            st.started_at = row.get("started_at")
+            st.completed_at = row.get("completed_at")
+            st.duration_ms = float(row.get("duration_ms") or 0.0)
+            st.error_message = row.get("error_message")
+            st.evidence_count = int(row.get("evidence_count") or 0)
+            st.claims_count = int(row.get("claims_count") or 0)
+            st.findings_count = int(row.get("findings_count") or 0)
+            st.output_summary = row.get("output_summary")
+            st.updated_at = str(row.get("updated_at") or "")
+            if st.status == GraphNodeStatus.RUNNING and st.updated_at and st.updated_at < stale_before:
+                # The worker that owned this step stopped without finishing it (crash or restart).
+                self.mark_node_status(nid, GraphNodeStatus.FAILED, error_message="Interrupted: the worker running this step stopped.")
+        controls = _store().get_controls(self.analysis_id)
+        if controls is not None:
+            self._pause_requested = controls["pause"]
+            self._stop_requested = controls["stop"]
+
+    def _persist_controls(self) -> None:
+        _store().set_controls(self.analysis_id, pause=self._pause_requested, stop=self._stop_requested)
 
     def request_pause(self) -> None:
         self._pause_requested = True
+        self._persist_controls()
 
     def request_stop(self) -> None:
         self._stop_requested = True
         self._pause_requested = True
+        self._persist_controls()
 
     def clear_pause(self) -> None:
         self._pause_requested = False
         self._stop_requested = False
+        self._persist_controls()
 
     def is_pause_requested(self) -> bool:
+        # A pause sent to another worker must reach the pipeline running here.
+        controls = _store().get_controls(self.analysis_id)
+        if controls is not None:
+            self._pause_requested = controls["pause"]
+            self._stop_requested = controls["stop"]
         return self._pause_requested
 
     def is_stop_requested(self) -> bool:
+        self.is_pause_requested()
         return self._stop_requested
 
     def log_activity(
@@ -781,6 +856,7 @@ class PipelineExecutionController:
             evidence_count=evidence_count,
         )
         self.activity_log.append(event)
+        _store().append_activity(self.analysis_id, event.to_dict())
         # Limit in-memory rolling buffer to 250 items
         if len(self.activity_log) > 250:
             self.activity_log = self.activity_log[-250:]
@@ -791,6 +867,8 @@ class PipelineExecutionController:
         self.nodes_state = {node_id: NodeExecutionState(node_id) for node_id in NODES_REGISTRY}
         self._pause_requested = False
         self._stop_requested = False
+        _store().clear_nodes(self.analysis_id)
+        self._persist_controls()
         if reason:
             self.log_activity("node_crawl", "info", "pipeline.reset", reason)
 
@@ -833,6 +911,19 @@ class PipelineExecutionController:
                 st.claims_count = claims_count
             if findings_count:
                 st.findings_count = findings_count
+        st.updated_at = now_iso
+        _store().save_node(self.analysis_id, {
+            "node_id": node_id,
+            "status": st.status.value,
+            "started_at": st.started_at,
+            "completed_at": st.completed_at,
+            "duration_ms": st.duration_ms,
+            "error_message": st.error_message,
+            "evidence_count": st.evidence_count,
+            "claims_count": st.claims_count,
+            "findings_count": st.findings_count,
+            "output_summary": st.output_summary,
+        })
 
     def are_dependencies_met(self, node_id: str) -> bool:
         """Returns True if every required dependency for node_id is in COMPLETED state."""
@@ -858,6 +949,10 @@ class PipelineExecutionController:
 
     def get_full_graph_state(self) -> Dict[str, Any]:
         """Returns complete serializable graph topology, statuses, and recent activity events."""
+        self.refresh_from_store()
+        stored_activity = _store().load_activity(self.analysis_id, limit=60)
+        if stored_activity:
+            self.activity_log = [ActivityEvent.from_dict(e) for e in stored_activity]
         nodes_dict: Dict[str, Any] = {}
         for nid, node in NODES_REGISTRY.items():
             st = self.nodes_state.get(nid, NodeExecutionState(nid))
@@ -916,3 +1011,4 @@ def get_pipeline_controller(analysis_id: str) -> PipelineExecutionController:
 
 def remove_pipeline_controller(analysis_id: str) -> None:
     _controllers.pop(analysis_id, None)
+    _store().forget(analysis_id)

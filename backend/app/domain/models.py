@@ -159,6 +159,21 @@ class RemediationPatch(BaseModel):
     due_date: Optional[str] = None
     retest_history: List[Dict[str, Any]] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _evidence_derived_confidence(self) -> "RemediationPatch":
+        # Confidence follows applicability and evidence; a typed-in value is only an upper bound.
+        from app.domain.evidence.confidence_policy import patch_confidence
+        derived = patch_confidence(
+            requested=self.confidence,
+            is_blocked=self.is_blocked,
+            after_snippet=self.after_snippet,
+            before_snippet=self.before_snippet,
+            verified=self.verification_status == VerificationStatus.VERIFIED,
+        )
+        if derived != self.confidence:
+            object.__setattr__(self, "confidence", derived)
+        return self
+
     @property
     def assigned_to(self) -> Optional[str]:
         return self.assignee_id
@@ -3204,6 +3219,22 @@ class DiagnosticRecord(BaseModel):
     confidence: float = 0.90
     remediation_requirement: Optional[str] = None
     validation_test: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _evidence_derived_confidence(self) -> "DiagnosticRecord":
+        # NOT_TESTED/UNAVAILABLE carry no confidence; INFERRED/SAMPLED are capped; a typed-in value is an upper bound.
+        from app.domain.evidence.confidence_policy import diagnostic_confidence
+        derived = diagnostic_confidence(
+            self.status,
+            requested=self.confidence,
+            evidence_references=self.evidence_references,
+            observed_value=self.observed_value,
+            response_status=self.response_status,
+            affected_count=self.affected_count,
+        )
+        if derived != self.confidence:
+            object.__setattr__(self, "confidence", derived)
+        return self
 
     @field_validator("status", mode="before")
     @classmethod

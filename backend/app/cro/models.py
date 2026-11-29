@@ -17,7 +17,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 CRO_METHODOLOGY_VERSION = "dristik_cro_v2.0"
@@ -433,6 +433,17 @@ class CROFinding(CROProvenanceMixin):
     acceptance_criteria: List[str] = Field(default_factory=list)
     limitations: List[str] = Field(default_factory=list)
     status: str = CROFindingStatus.OPEN.value
+
+    @model_validator(mode="after")
+    def _evidence_derived_confidence(self):
+        # Without linked evidence a finding is an assertion; its confidence is capped accordingly.
+        from app.domain.evidence.confidence_policy import evidence_linked_confidence
+        ids = list(getattr(self, "evidence_ids", None) or []) + list(getattr(self, "source_evidence_ids", None) or [])
+        capped = evidence_linked_confidence(self.confidence, ids)
+        if capped != self.confidence:
+            object.__setattr__(self, "confidence", capped)
+        return self
+
 
 
 class CROHypothesis(CROProvenanceMixin):
