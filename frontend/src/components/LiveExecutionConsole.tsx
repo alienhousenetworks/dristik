@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { AnalysisRun, PipelineGraphState, GraphNode, ActivityEvent } from '../types';
 import {
   getExecutionGraph,
+  getRunAllQuote,
+  runFullPipeline,
   getProgressiveReportCatalog,
   pauseAnalysis,
   resumeAnalysis,
@@ -508,6 +510,10 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
   const [workforceSearch, setWorkforceSearch] = useState<string>('');
 
   const terminalEndRef = useRef<HTMLDivElement>(null);
+  const seenJobResultRef = useRef<string | null | undefined>(undefined);
+  const jobsBusy = Boolean(
+    graphState?.jobs && (graphState.jobs.active || graphState.jobs.queued.length > 0 || graphState.jobs.full_run_active),
+  );
 
   // Poll graph state if active
   useEffect(() => {
@@ -525,7 +531,8 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
     };
 
     fetchGraph();
-    if (run.status === 'completed' || run.status === 'failed') {
+    const isTerminal = run.status === 'completed' || run.status === 'failed';
+    if (isTerminal && !jobsBusy) {
       return () => {
         isMounted = false;
       };
@@ -535,7 +542,21 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
       isMounted = false;
       if (interval) clearInterval(interval);
     };
-  }, [run.analysis_id, run.status]);
+  }, [run.analysis_id, run.status, jobsBusy]);
+
+  // Surface the outcome of queued step/section runs (the HTTP call returns 202 before they finish).
+  const lastJobResult = graphState?.jobs?.last_result ?? null;
+  const lastJobKey = lastJobResult ? `${lastJobResult.job}@${lastJobResult.finished_at}` : null;
+  useEffect(() => {
+    if (!lastJobResult || lastJobKey === seenJobResultRef.current) return;
+    const firstSighting = seenJobResultRef.current === undefined;
+    seenJobResultRef.current = lastJobKey;
+    if (firstSighting) return; // don't replay a result from before this view opened
+    if (!lastJobResult.success && lastJobResult.code !== 'FULL_PIPELINE_REQUIRED') {
+      setNodeActionError(lastJobResult.error || `${lastJobResult.job} failed`);
+    }
+    if (onRefreshRun) onRefreshRun();
+  }, [lastJobKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Use an embedded graph only until the first live poll arrives.
   useEffect(() => {
@@ -650,19 +671,34 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
     setIsRunningAll(true);
     setNodeActionError(null);
     try {
-      const activeSections =
-        graphState?.sections && graphState.sections.length > 0 ? graphState.sections : DEFAULT_SECTIONS;
-      for (const sec of activeSections) {
-        setRunningSectionId(sec.section_id);
-        await runGraphSection(run.analysis_id, sec.section_id);
-        const updated = await getExecutionGraph(run.analysis_id);
-        setGraphState(updated);
-        if (onRefreshRun) onRefreshRun();
+      // Run All re-executes the canonical pipeline end to end (fresh crawl, every phase, report,
+      // patches, validation gate and seal) with this audit's original tier, pages and pillars.
+      const quote = await getRunAllQuote(run.analysis_id);
+      if (quote.conflict) {
+        setNodeActionError(quote.conflict);
+        return;
       }
+      const pillars = quote.target_pillars?.length
+        ? quote.target_pillars.map((p) => p.toUpperCase()).join(', ')
+        : 'SEO, GEO, AEO, CRO';
+      const cost = quote.billable
+        ? `\n\nThis costs ${quote.required_credits} credits (balance: ${quote.available_credits ?? 'unknown'}). ` +
+          'Credits are refunded automatically if the run fails before the crawl completes.'
+        : '';
+      const confirmed = window.confirm(
+        `Re-run the full audit for ${quote.website_url}?\n\n` +
+          `${quote.tier_name} tier · ${quote.pages} page(s) · ${pillars}.\n` +
+          'The site is crawled again and the published report is replaced when the run completes.' +
+          cost,
+      );
+      if (!confirmed) return;
+      await runFullPipeline(run.analysis_id);
+      const updated = await getExecutionGraph(run.analysis_id);
+      setGraphState(updated);
+      if (onRefreshRun) onRefreshRun();
     } catch (err: any) {
-      setNodeActionError(err.message || 'Failed to complete full workflow execution');
+      setNodeActionError(err.message || 'Could not start a full re-run');
     } finally {
-      setRunningSectionId(null);
       setIsRunningAll(false);
     }
   };
@@ -852,14 +888,14 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
             <button
               type="button"
               onClick={handleRunAllWorkflow}
-              disabled={isRunningAll || runningSectionId !== null || runningPillar !== null}
+              disabled={isRunningAll || runningSectionId !== null || runningPillar !== null || jobsBusy || isRunning}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-pine hover:bg-pine/90 text-paper-50 flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs disabled:opacity-50"
-              title="Execute all 7 phases sequentially from Ingestion to Synthesis"
+              title="Re-run the full audit: fresh crawl, all 7 phases, report, patches and validation, with this audit's original settings"
             >
               <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
                 <path d="M8 5v14l11-7z" />
               </svg>
-              <span>{isRunningAll ? 'Executing...' : 'Run All (7 Phases)'}</span>
+              <span>{isRunningAll ? 'Starting...' : graphState?.jobs?.full_run_active ? 'Full run in progress' : 'Run All (7 Phases)'}</span>
             </button>
 
             {[
@@ -1260,7 +1296,11 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
                         const isNodeCompleted = isCompleted || node.status === 'completed';
                         const isNodeFailed = node.status === 'failed';
                         const isNodeSkipped = !isCompleted && node.status === 'skipped';
-                        const canRun = (node.can_run_separately || isNodeSkipped || isNodeCompleted) && !isNodeRunning;
+                        const canRun =
+                          !node.pipeline_only &&
+                          !graphState?.jobs?.full_run_active &&
+                          (node.can_run_separately || isNodeSkipped || isNodeCompleted) &&
+                          !isNodeRunning;
 
                         let subStatusBadge = (
                           <span className="text-[10px] font-mono text-ink-400 bg-paper-200/50 px-2 py-0.5 rounded">
@@ -1373,6 +1413,13 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
                                   <span className="w-1.5 h-1.5 rounded-full bg-pine animate-ping" />
                                   Active
                                 </span>
+                              ) : node.pipeline_only ? (
+                                <span
+                                  className="text-[10px] font-mono text-ink-500"
+                                  title="This step's output is validated, sealed and published to the report, so it only runs as part of Run All."
+                                >
+                                  Run All only
+                                </span>
                               ) : null}
                             </div>
                           </div>
@@ -1466,7 +1513,7 @@ export function LiveExecutionConsole({ run, onRefreshRun }: LiveExecutionConsole
           {/* Workforce Grid */}
           {isLoadingWorkforce && workforceData.length === 0 ? (
             <div className="py-12 text-center text-xs font-mono text-ink-400">
-              Loading 105 specialist agents telemetry...
+              Loading specialist agents telemetry...
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">

@@ -6,6 +6,7 @@ unified SQLite DB or PostgreSQL DATABASE_URL without overwriting existing rows.
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import logging
 import os
 import sqlite3
@@ -80,7 +81,7 @@ def migrate_legacy_sqlite_dbs(
                 src.close()
         return summary
 
-    target_sqlite = sqlite_path_from_url(resolved_url) or "data/dristik.db"
+    target_sqlite = sqlite_path_from_url(resolved_url) or data_path("dristik.db")
     target_abs = os.path.abspath(target_sqlite)
     dst = open_sqlite(target_sqlite)
     try:

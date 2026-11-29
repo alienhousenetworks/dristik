@@ -428,7 +428,7 @@ class Finding(BaseModel):
     reasoning: Optional[str] = None
     business_impact: Optional[str] = None
     business_impact_level: Optional[str] = None  # HIGH, MEDIUM, LOW, UNKNOWN (independent of technical severity)
-    verification_status: VerificationStatus = VerificationStatus.VERIFIED
+    verification_status: VerificationStatus = VerificationStatus.PROVISIONAL
     verification_notes: Optional[str] = None
     release_status: ReleaseStatus = ReleaseStatus.PENDING_APPROVAL
     approver: Optional[str] = None
@@ -556,7 +556,7 @@ class Finding(BaseModel):
         description="Connector verdict: {resolves_issue: YES|PARTIAL|CANNOT_CONFIRM, needs_connector: str|None, why: str}.",
     )
     verified_state: str = Field(
-        default="VERIFIED",
+        default="UNVERIFIED",
         description="Canonical verification state: VERIFIED | UNVERIFIED | UNMEASURED.",
     )
 
@@ -1004,7 +1004,7 @@ class Claim(BaseModel):
     supporting_agents: List[str] = Field(default_factory=list)
     contradicting_agents: List[str] = Field(default_factory=list)
     confidence: float = Field(default=0.85, ge=0.0, le=1.0)
-    verification_status: VerificationStatus = VerificationStatus.VERIFIED
+    verification_status: VerificationStatus = VerificationStatus.PROVISIONAL
     claim_state: ClaimState = ClaimState.CREATED
     evidence_level: EvidenceLevel = EvidenceLevel.E3_DETERMINISTIC
     observation_type: ObservationType = ObservationType.OBSERVED
@@ -1305,7 +1305,7 @@ class DynamicSandboxQuestionEvaluation(BaseModel):
     gap_analysis: Optional[str] = None  # KIE-generated gap explanation with answer risk label
     recommended_answer: Optional[str] = None  # authoritative post-remediation answer
     citability_score: int = 5           # 1–10 (= grounding_ratio × 10, floor 2)
-    projected_patch_gain: float = 0.30  # expected citation coverage gain post-remediation
+    projected_patch_gain: Optional[float] = None  # modelled gain from measured grounding; None when not modelled
     # KIE Phase 6 fields
     grounding_ratio: Optional[float] = None          # 0.0–1.0 from GroundedAnswerSimulator
     answer_risk: Optional[str] = None                # HIGH | MEDIUM | LOW
@@ -2090,6 +2090,7 @@ class PageEvidence(BaseModel):
     render_status: str = "static_ok"  # static_ok | playwright_ok | firecrawl_ok | embedded_cms_ok | js_render_failed
     render_error: Optional[str] = None
     extraction_status: str = "ok"  # ok | partial | failed
+    telemetry: Optional[Any] = None  # Canonical immutable PageTelemetry when available
 
 class CopyIssue(BaseModel):
     area: str
@@ -2158,9 +2159,16 @@ class PageCopyAudit(BaseModel):
     analysis: str = ""
     suggested: Optional[SuggestedCopy] = None
     specialist_insights: Dict[str, str] = Field(default_factory=dict)
-    llm_status: str = "pending"  # ok | failed | skipped
+    llm_status: str = "pending"  # ok | failed | skipped | not_available | not_included | failed_validation
     llm_failure_reason: Optional[str] = None
     llm_failure_code: Optional[str] = None
+    # Phase 6.4 explicit separation between deterministic Python extraction and AI copywriting
+    extracted_content: Dict[str, Any] = Field(default_factory=dict)
+    python_observations: List[str] = Field(default_factory=list)
+    ai_copy_analysis: Optional[str] = None
+    ai_rewritten_copy: Optional[SuggestedCopy] = None
+    ai_execution_status: Optional[Dict[str, Any]] = None
+    copy_validation_status: str = "not_run"  # not_run | passed | failed
 
 class PageUxSignals(BaseModel):
     cta_count: int = 0
@@ -2317,15 +2325,13 @@ class CrawlInventory(BaseModel):
     urls_with_verified_findings: int = 0
 
     def calculate_coverage(self) -> Optional[float]:
+        from app.seo.audit.discovery.coverage import calculate_crawl_coverage
+
         denom = self.eligible_total if self.eligible_total > 0 else self.discovered_total
         tested = self.analyzed_total if self.analyzed_total > 0 else self.tested_pages
         if denom <= 0:
             return None
-        if tested <= 0:
-            return 0.0
-        raw_pct = (tested / float(denom)) * 100.0
-        rounded = round(raw_pct, 1)
-        return max(0.1, rounded) if rounded == 0.0 else min(100.0, rounded)
+        return calculate_crawl_coverage(tested, denom)
 
 class ExternalDataSource(BaseModel):
     source_name: str
@@ -2842,7 +2848,7 @@ class PerEngineAiScore(BaseModel):
     score: float = 0.0
     grade: str = "C"
     readiness_band: str = "medium"  # "high" | "medium" | "low"
-    evaluation_type: str = "On-Page Structural Readiness (Simulated Extractability)"
+    evaluation_type: str = "Rule-based on-page readiness (no engine queried, no AI model used)"
     strengths: List[str] = Field(default_factory=list)
     critical_gaps: List[str] = Field(default_factory=list)
     recommended_fixes: List[str] = Field(default_factory=list)
@@ -2878,9 +2884,10 @@ class PerEngineAiMatrix(BaseModel):
     claude_gemini: PerEngineAiScore
     overall_engine_score: float = 0.0
     overall_engine_grade: str = "B"
-    measurement_mode: str = "SIMULATION_ONLY"
+    measurement_mode: str = "HEURISTIC_RULES"
     measurement_note: str = (
-        "On-page writing exercise. These scores are not live queries. "
+        "Rule-based on-page checks (keyword and structure rules). These scores are not live queries "
+        "and do not use an AI model. "
         "Google AI Overviews, Google AI Mode, and Bing Copilot were not queried."
     )
     information_gain: InformationGainReport

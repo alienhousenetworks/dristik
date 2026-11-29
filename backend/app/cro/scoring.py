@@ -280,12 +280,13 @@ class CroDimensionScoreCard(BaseModel):
 
 
 class TenDimensionCroScoreResult(BaseModel):
-    overall_cro_score: float = 75.0
-    cro_grade: str = "B"
+    overall_cro_score: Optional[float] = None
+    cro_grade: str = "NOT_MEASURED"
     dimensions: List[CroDimensionScoreCard] = Field(default_factory=list)
-    measured_dimensions_count: int = 9
-    unmeasured_dimensions_count: int = 1
-    total_weight_evaluated: float = 90.0
+    measured_dimensions_count: int = 0
+    unmeasured_dimensions_count: int = 10
+    total_weight_evaluated: float = 0.0
+    score_provenance: Dict[str, Any] = Field(default_factory=dict)
     evidence_class_disclosure: str = (
         "This enterprise CRO audit strictly distinguishes between three evidence classes: "
         "(1) Heuristic Inspection (semantic NLP and copywriting analysis), "
@@ -375,9 +376,34 @@ class CroScoringEngine:
             else:
                 unmeasured_cnt += 1
 
-        overall = round((weighted_sum / (measured_weight / 100.0)), 1) if measured_weight > 0 else 0.0
-        grade = "A" if overall >= 85 else ("B" if overall >= 75 else ("C" if overall >= 60 else "D"))
-        return TenDimensionCroScoreResult(
+        from app.domain.scoring.chapter_verification import build_score_provenance
+
+        overall: Optional[float] = round((weighted_sum / (measured_weight / 100.0)), 1) if measured_weight > 0 else None
+        if overall is None:
+            grade = "NOT_MEASURED"
+        elif overall >= 85:
+            grade = "A"
+        elif overall >= 75:
+            grade = "B"
+        elif overall >= 60:
+            grade = "C"
+        else:
+            grade = "D"
+
+        prov = build_score_provenance(
+            score_name="cro_overall_score",
+            score_value=overall,
+            formula="sum(measured_dimension_score * 0.10) / (measured_weight_pct / 100.0)",
+            metric_definition="Weighted average across measured CRO dimensions; unmeasured dimensions remain None.",
+            weights={d_id: 0.10 for d_id, _, _, _ in cls.DIMENSION_DEFINITIONS},
+            applicable_scope=f"{measured_cnt} measured / {len(cards)} total CRO dimensions",
+            missing_data_handling="unmeasured_dimensions_excluded_and_kept_none_never_zero",
+            status=(
+                "NOT_MEASURED" if overall is None
+                else ("PARTIALLY_MEASURED" if unmeasured_cnt > 0 else "MEASURED")
+            ),
+        )
+        res = TenDimensionCroScoreResult(
             overall_cro_score=overall,
             cro_grade=grade,
             dimensions=cards,
@@ -385,6 +411,8 @@ class CroScoringEngine:
             unmeasured_dimensions_count=unmeasured_cnt,
             total_weight_evaluated=measured_weight,
         )
+        res.score_provenance = {"cro_overall_score": prov.model_dump()}
+        return res
 
 
 cro_scoring_engine = CroScoringEngine()

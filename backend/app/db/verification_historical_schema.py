@@ -4,6 +4,7 @@ Shared unified database schema (SQLite + PostgreSQL compatible).
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import sqlite3
 from typing import Optional
 
@@ -201,7 +202,7 @@ CREATE TABLE IF NOT EXISTS metric_timeseries (
 
 
 def connect_verification_history_db(db_path: Optional[str] = None) -> sqlite3.Connection:
-    resolved = db_path or resolve_default_sqlite_path("data/dristik.db")
+    resolved = db_path or resolve_default_sqlite_path(data_path("dristik.db"))
     conn = open_sqlite(resolved)
     conn.executescript(VERIFICATION_AND_HISTORICAL_DDL)
     conn.commit()

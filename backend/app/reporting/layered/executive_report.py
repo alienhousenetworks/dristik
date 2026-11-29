@@ -30,8 +30,8 @@ class ExecutiveReportBuilder:
         domain: str,
         audit_id: str,
         client_name: Optional[str] = None,
-        industry: str = "Technology & Professional Services",
-        primary_audience: str = "B2B Decision Makers & Commercial Buyers",
+        industry: Optional[str] = None,
+        primary_audience: Optional[str] = None,
         scores: Optional[dict[str, float]] = None,
         crawl_stats: Optional[dict[str, Any]] = None,
         findings: Optional[list[dict[str, Any]]] = None,
@@ -43,19 +43,9 @@ class ExecutiveReportBuilder:
     ) -> ExecutiveReportData:
         now = _utcnow()
         client = client_name or domain.split(".")[0].capitalize()
-        scores = scores or {
-            "seo_score": 75.0,
-            "geo_score": 70.0,
-            "aeo_score": 68.0,
-            "cro_score": 72.0,
-            "tech_score": 80.0,
-        }
-        stats = crawl_stats or {
-            "total_urls_crawled": 120,
-            "sitemap_urls_discovered": 120,
-            "inspection_modes": ["Static HTML", "Dynamic Headless Render"],
-            "coverage_pct": 100.0,
-        }
+        # Only measured values. Missing inputs stay missing; nothing is filled with sample numbers.
+        scores = {k: float(v) for k, v in (scores or {}).items() if v is not None}
+        stats = dict(crawl_stats or {})
         all_findings = findings or []
 
         # 1. Cover and audit identity
@@ -71,7 +61,7 @@ class ExecutiveReportBuilder:
         }
 
         # 2. Executive summary
-        avg_score = sum(scores.values()) / float(max(len(scores), 1))
+        avg_score = sum(scores.values()) / float(len(scores)) if scores else 0.0
         status_label = (
             "Robust / Market Leader"
             if avg_score >= 85
@@ -79,27 +69,31 @@ class ExecutiveReportBuilder:
             if avg_score >= 70
             else "Vulnerable / Critical Remediation Mandated"
         )
-        executive_summary = (
-            f"Comprehensive multi-discipline audit of {domain} yields a composite health index of "
-            f"{avg_score:.1f}/100 ({status_label}). While foundational infrastructure is operational, "
-            f"targeted interventions in AI discoverability (GEO) and high-friction conversion pathways (CRO) "
-            f"represent immediate levers for market share expansion."
-        )
+        if scores:
+            weakest_key = min(scores, key=scores.get)
+            weakest = weakest_key.replace("_score", "").upper()
+            executive_summary = (
+                f"Multi-discipline audit of {domain} yields a composite health index of {avg_score:.1f}/100 "
+                f"({status_label}) across {len(scores)} measured pillar(s). The weakest measured pillar is "
+                f"{weakest} at {scores[weakest_key]:.0f}/100."
+            )
+        else:
+            executive_summary = f"No pillar scores were measured for {domain}, so no composite health index is reported."
 
         # 3. Business profile
         business_profile = {
-            "industry": industry,
-            "primary_audience": primary_audience,
-            "commercial_model": "Enterprise Subscription & High-Ticket Commercial Inquiries",
-            "competitive_tier": "Tier-1 Regional Benchmark Group",
+            "industry": industry or "Not resolved",
+            "primary_audience": primary_audience or "Not resolved",
+            "commercial_model": "Not assessed",
+            "competitive_tier": "Not assessed",
         }
 
         # 4. Scope and coverage
         scope_coverage = {
             "total_urls_crawled": stats.get("total_urls_crawled", 0),
             "sitemap_urls_discovered": stats.get("sitemap_urls_discovered", 0),
-            "inspection_modes": stats.get("inspection_modes", ["Headless DOM Inspection"]),
-            "coverage_pct": stats.get("coverage_pct", 100.0),
+            "inspection_modes": stats.get("inspection_modes", []),
+            "coverage_pct": stats.get("coverage_pct"),
             "crawl_depth_limit": stats.get("crawl_depth_limit", 5),
         }
 
@@ -108,9 +102,7 @@ class ExecutiveReportBuilder:
             "composite_score": round(avg_score, 1),
             "health_rating": "HEALTHY" if avg_score >= 80 else "ATTENTION_REQUIRED" if avg_score >= 65 else "CRITICAL",
             "primary_architectural_constraint": (
-                "Entity ambiguity and missing structured schema impeding AI search engine citations"
-                if scores.get("geo_score", 0) < scores.get("tech_score", 0)
-                else "Technical server latency under load"
+                f"Lowest measured pillar: {min(scores, key=scores.get).replace('_score', '').upper()}" if scores else "Not measured"
             ),
         }
 
@@ -134,74 +126,38 @@ class ExecutiveReportBuilder:
             })
 
         # 7. Top growth opportunities
-        growth_opps = opportunities or [
-            {
-                "title": "Direct-Answer Passage Optimization for AI Engine Visibility",
-                "discipline": "AEO",
-                "estimated_lift": "+24% AI answer appearance frequency",
-                "effort": "LOW",
-            },
-            {
-                "title": "Interactive CRO Friction Reduction on Primary Checkout / Lead Forms",
-                "discipline": "CRO",
-                "estimated_lift": "+18% conversion completion rate",
-                "effort": "MEDIUM",
-            },
-            {
-                "title": "Competitor Commercial Question Deficit Exploitation",
-                "discipline": "COMPETITIVE",
-                "estimated_lift": "+35% high-intent transactional search capture",
-                "effort": "MEDIUM",
-            },
-        ]
+        # Opportunities come only from this audit's findings; no canned items or invented lift figures.
+        growth_opps = list(opportunities or [])
 
         # 8. Five-pillar scorecard
         five_pillar_scorecard = {
-            "seo": scores.get("seo_score", 0.0),
-            "geo": scores.get("geo_score", 0.0),
-            "aeo": scores.get("aeo_score", 0.0),
-            "cro": scores.get("cro_score", 0.0),
-            "technical": scores.get("tech_score", 0.0),
+            "seo": scores.get("seo_score"),
+            "geo": scores.get("geo_score"),
+            "aeo": scores.get("aeo_score"),
+            "cro": scores.get("cro_score"),
+            "technical": scores.get("tech_score"),
         }
 
-        # 9. Cross-discipline analysis
+        # 9. Cross-discipline analysis (stated only from measured scores)
+        measured = ", ".join(f"{k.replace('_score', '').upper()} {v:.0f}" for k, v in sorted(scores.items()))
         cross_discipline_analysis = (
-            f"Technical crawling health ({scores.get('tech_score', 0):.0f}) directly governs AI engine indexation; "
-            f"unresolved schema errors impair GEO visibility ({scores.get('geo_score', 0):.0f}), while unstructured "
-            f"headings prevent AEO extraction ({scores.get('aeo_score', 0):.0f}). Aligning metadata with conversion "
-            f"pathways ({scores.get('cro_score', 0):.0f}) is required to translate search traffic into qualified pipeline."
+            f"Measured pillar scores: {measured}. Cross-pillar causes are listed in the findings and root-cause chains."
+            if scores else "No pillar scores were measured."
         )
 
         # 10. Strategic priorities
-        strat_priorities = priorities or [
-            "Deploy verified JSON-LD Organization and Product schema across commercial landing templates.",
-            "Eliminate all 4xx broken internal links and redirect hops on key navigation routes.",
-            "Restructure top 20 transactional pages to embed explicit 25-40 word direct answer passages.",
-            "Implement accessible form labels and remove extraneous input friction on lead capture workflows.",
-        ]
+        # Priorities, roadmap and limitations come from the audit; no generic boilerplate.
+        strat_priorities = list(priorities or [])
 
         # 11. 30/60/90-day roadmap
-        roadmap_30_60_90 = roadmap or {
-            "30_day": [
-                "Deploy universal patch for critical schema and broken link defects.",
-                "Implement AI crawler allow directives in robots.txt for GPTBot and Perplexity.",
-            ],
-            "60_day": [
-                "Restructure top category pages with direct answer Q&A sections.",
-                "Streamline mobile checkout / inquiry forms to under 4 required fields.",
-            ],
-            "90_day": [
-                "Establish automated regression monitoring on weekly deployment pipeline.",
-                "Execute competitor content deficit campaign targeting unaddressed commercial queries.",
-            ],
-        }
+        roadmap_30_60_90 = roadmap or {"30_day": [], "60_day": [], "90_day": []}
 
         # 12. Data limitations
-        limitations = data_limitations or [
-            "Crawl scope bounded to publicly crawlable HTTP/HTTPS pages; gated intranets excluded.",
-            "AI search engine answer visibility evaluated across current major models (Perplexity, ChatGPT Search, Gemini).",
-            "Checkout CRO analysis evaluated through staging test harnesses without executing live financial charges.",
-        ]
+        limitations = list(data_limitations or [])
+        if not scores:
+            limitations.append("No pillar scores were supplied to this report.")
+        if not stats:
+            limitations.append("Crawl statistics were not supplied; coverage is unknown.")
 
         return ExecutiveReportData(
             cover_and_identity=cover_identity,

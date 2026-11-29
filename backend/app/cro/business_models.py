@@ -141,72 +141,15 @@ def detect_business_model(
     explicit_type: Optional[str] = None,
     existing_profile: Optional[Any] = None,
 ) -> Tuple[CROBusinessModelType, str]:
-    """Infer business model cleanly from explicit input, profile hints, and crawled content."""
-    if explicit_type:
-        norm = explicit_type.strip().lower().replace("-", "_").replace(" ", "_")
-        for member in CROBusinessModelType:
-            if member.value == norm:
-                return member, "Explicitly configured by user."
+    """Delegate business-model classification to the single canonical classifier."""
+    from app.domain.business_model import classify_business_model, to_cro_business_model
 
-    corpus_parts: List[str] = []
-    urls: List[str] = []
-    if existing_profile is not None:
-        for attr in ("business_model", "industry", "niche", "value_proposition"):
-            val = getattr(existing_profile, attr, None) if not isinstance(existing_profile, dict) else existing_profile.get(attr)
-            if val:
-                corpus_parts.append(str(val))
-    for p in pages:
-        u = p.get("url", "") if isinstance(p, dict) else getattr(p, "url", "")
-        t = p.get("title", "") if isinstance(p, dict) else getattr(p, "title", "")
-        b = p.get("body_text", "") if isinstance(p, dict) else getattr(p, "body_text", "")
-        h = p.get("raw_html", "") if isinstance(p, dict) else getattr(p, "raw_html", "")
-        urls.append(str(u).lower())
-        corpus_parts.append(f"{u} {t} {str(b)[:1200]} {str(h)[:1500]}")
-
-    blob = " ".join(corpus_parts).lower()
-    url_blob = " ".join(urls)
-
-    # Ranked deterministic evidence scoring
-    signals: Dict[CROBusinessModelType, int] = {}
-    def _bump(model: CROBusinessModelType, weight: int) -> None:
-        signals[model] = signals.get(model, 0) + weight
-
-    if any(k in url_blob for k in ("/cart", "/checkout", "/product", "/shop", "/collections")):
-        _bump(CROBusinessModelType.ECOMMERCE, 4)
-    if any(k in blob for k in ("add to cart", "shopping cart", "checkout", "free shipping", "in stock")):
-        _bump(CROBusinessModelType.ECOMMERCE, 3)
-
-    if any(k in blob for k in ("saas", "free trial", "book a demo", "per month", "/mo", "api access", "soc 2")):
-        _bump(CROBusinessModelType.SAAS, 4)
-    if any(k in url_blob for k in ("/pricing", "/demo", "/signup", "/app")):
-        _bump(CROBusinessModelType.SAAS, 2)
-
-    if any(k in blob for k in ("request a quote", "contact sales", "enterprise solutions", "case studies", "b2b")):
-        _bump(CROBusinessModelType.B2B_LEAD_GEN, 3)
-    if any(k in blob for k in ("book an appointment", "opening hours", "get directions", "near me", "service area")):
-        _bump(CROBusinessModelType.LOCAL_SERVICES, 4)
-    if any(k in blob for k in ("enroll now", "curriculum", "syllabus", "online course", "tuition", "cohort")):
-        _bump(CROBusinessModelType.EDUCATION_COURSES, 4)
-    if any(k in blob for k in ("check availability", "book now", "reservation", "check-in", "nightly rate")):
-        _bump(CROBusinessModelType.BOOKING_RESERVATION, 4)
-    if any(k in blob for k in ("apr", "fdic", "loan", "mortgage", "wealth management", "brokerage", "credit card")):
-        _bump(CROBusinessModelType.FINANCIAL_SERVICES, 4)
-    if any(k in blob for k in ("marketplace", "become a seller", "verified sellers", "browse listings")):
-        _bump(CROBusinessModelType.MARKETPLACE, 4)
-    if any(k in blob for k in ("subscribe to our newsletter", "editorial", "magazine", "subscriber-only")):
-        _bump(CROBusinessModelType.PUBLISHER_CONTENT, 3)
-    if any(k in blob for k in ("monthly box", "cancel anytime", "recurring delivery", "membership plan")):
-        _bump(CROBusinessModelType.SUBSCRIPTION, 3)
-    if any(k in blob for k in ("consulting", "advisory", "law firm", "accounting firm", "agency")):
-        _bump(CROBusinessModelType.PROFESSIONAL_SERVICES, 3)
-
-    if not signals:
-        return CROBusinessModelType.UNKNOWN, "Insufficient site signals to classify business model; marked unknown."
-
-    winner = max(signals.items(), key=lambda item: item[1])
-    if winner[1] < 2:
-        return CROBusinessModelType.UNKNOWN, "Weak page signals; business model requires user confirmation."
-    return winner[0], f"Inferred from observed page URLs and copy ({winner[1]} matched domain signals)."
+    res = classify_business_model(
+        pages=pages,
+        user_confirmed_type=explicit_type,
+        business_profile=existing_profile,
+    )
+    return to_cro_business_model(res.primary_model), res.basis
 
 
 class BusinessUnderstandingEngine:
@@ -228,11 +171,15 @@ class BusinessUnderstandingEngine:
         domain = (parsed.netloc or parsed.path).replace("www.", "").strip("/")
         website_url = target_url if "://" in target_url else f"https://{domain}/"
 
-        model_type, basis = detect_business_model(
+        from app.domain.business_model import classify_business_model, to_cro_business_model
+
+        canonical_cls = classify_business_model(
             pages=pages,
-            explicit_type=cfg.get("business_type"),
-            existing_profile=existing_profile,
+            user_confirmed_type=cfg.get("business_type"),
+            business_profile=existing_profile,
         )
+        model_type = to_cro_business_model(canonical_cls.primary_model)
+        basis = canonical_cls.basis
         blueprint = MODEL_CONVERSION_BLUEPRINTS[model_type]
 
         # Track every unspecified optional input explicitly as unknown rather than fabricating
@@ -391,6 +338,7 @@ class BusinessUnderstandingEngine:
 
         scope = {
             "business_model": model_type.value,
+            "canonical_classification": canonical_cls.model_dump(mode="json"),
             "applicable_modules": list(blueprint["applicable_modules"]),
             "ecommerce_applicable": model_type in (
                 CROBusinessModelType.ECOMMERCE,

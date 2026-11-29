@@ -20,42 +20,39 @@ def generate_character_safe_copy(bp: Optional[BusinessProfile], website_url: str
     biz_name = clean_domain
     if bp and bp.business_name and bp.business_name not in ["Unknown", "Unknown Business", "Identified Platform"]:
         biz_name = bp.business_name.strip()
-    niche = (bp.niche or "").strip() if bp and bp.niche else "Enterprise Platform"
+    # Only facts the site or the user stated. No invented category, superlatives or promised documentation.
+    niche = (bp.niche or "").strip() if bp and bp.niche else ""
     val_prop = (bp.value_proposition or "").strip() if bp and bp.value_proposition else ""
 
     # 1. Title Tag (50-60 chars target)
-    raw_title = f"{biz_name} | {niche}"
+    raw_title = f"{biz_name} | {niche}" if niche else biz_name
     if len(raw_title) > 60:
         title = raw_title[:57].rsplit(" ", 1)[0] + "..."
     else:
         title = raw_title
 
-    # 2. Meta Description (140-160 chars target)
-    if val_prop:
-        base_meta = f"{val_prop}. Explore {biz_name} capabilities, technical specifications, and enterprise documentation."
-    else:
-        base_meta = f"Discover {biz_name}: leading {niche} solutions engineered for scale, reliability, and enterprise performance."
+    # 2. Meta Description (140-160 chars target) — composed only from stated facts
+    audience = (bp.target_audience or "").strip() if bp and getattr(bp, "target_audience", None) else ""
+    meta_parts = [val_prop.rstrip(".") + "." if val_prop else ""]
+    if audience:
+        meta_parts.append(f"Built for {audience}.")
+    if niche and niche.lower() not in val_prop.lower():
+        meta_parts.append(f"{biz_name}: {niche}.")
+    base_meta = " ".join(p for p in meta_parts if p).strip()
     if len(base_meta) > 160:
         meta_description = base_meta[:157].rsplit(" ", 1)[0] + "..."
     else:
         meta_description = base_meta
 
-    # 3. Hero Headline (Actionable & Value-Driven from crawled facts)
+    # 3. Hero Headline (from crawled facts)
     if val_prop:
         headline = val_prop.split(".")[0].split(",")[0].strip()
-    elif h1_candidates := [bp.business_name, niche]:
-        valid_parts = [p.strip() for p in h1_candidates if p and p not in ("Unknown", "Enterprise Platform")]
-        headline = " — ".join(valid_parts) if valid_parts else f"{biz_name} Platform"
     else:
-        headline = biz_name
+        parts = [p.strip() for p in (bp.business_name if bp else None, niche) if p and p.strip() not in ("Unknown", "Unknown Business")]
+        headline = " — ".join(parts) if parts else biz_name
 
-    # 4. Hero Subhead (ICP & Value Proof from crawled facts)
-    if val_prop:
-        subhead = val_prop
-    elif niche and niche != "Enterprise Platform":
-        subhead = f"Specialized {niche} solutions."
-    else:
-        subhead = ""
+    # 4. Hero Subhead (from crawled facts)
+    subhead = val_prop if val_prop else ""
     total_words = len(f"{headline} {subhead}".split()) if (headline or subhead) else 0
 
     cta = (bp.primary_cta or "").strip() if bp and bp.primary_cta else ""

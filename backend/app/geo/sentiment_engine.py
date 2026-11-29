@@ -47,6 +47,14 @@ class HallucinationAuditReport(BaseModel):
     detected_distortions: List[HallucinationItem] = Field(default_factory=list)
     overall_sentiment_distribution: Dict[str, int] = Field(default_factory=dict)
     top_attributed_traits: Dict[str, int] = Field(default_factory=dict)
+    # How distortions were detected. The rate covers only these patterns, not every possible hallucination.
+    detection_method: str = "pattern_rules_v1"
+    detection_coverage_note: str = (
+        "Detects three known distortion patterns (deployment model, pricing visibility, API availability) "
+        "against verified site facts. Other incorrect statements are not detected by this check; use the "
+        "geo.brand_hallucination specialist for a full claim-by-claim review."
+    )
+    sentiment_method: str = "lexicon_with_negation_v2"
 
 
 # Lexical sentiment indicators tailored to B2B/B2C software and services
@@ -121,14 +129,33 @@ class GeoSentimentEngine:
 
         combined_mentions = " ".join(mention_sentences).lower()
 
-        # Score positive and negative hits
+        # Score positive and negative hits. A term preceded by a negator within three words
+        # ("not expensive", "isn't the best", "no longer legacy") counts toward the opposite pole.
+        negators = r"(?:not|no|never|isn't|isnt|aren't|arent|wasn't|without|hardly|less)"
+
+        def _polar_hits(term: str) -> tuple:
+            plain = negated = 0
+            for m in re.finditer(r"\b" + re.escape(term) + r"\b", combined_mentions):
+                window = combined_mentions[max(0, m.start() - 40):m.start()]
+                if re.search(r"\b" + negators + r"\b(?:\W+\w+){0,2}\W*$", window):
+                    negated += 1
+                else:
+                    plain += 1
+            return plain, negated
+
         for pos_word in POSITIVE_LEXICON:
-            if re.search(r"\b" + re.escape(pos_word) + r"\b", combined_mentions):
+            plain, negated = _polar_hits(pos_word)
+            if plain:
                 pos_hits.append(pos_word)
+            if negated:
+                neg_hits.append(f"not {pos_word}")
 
         for neg_word in NEGATIVE_LEXICON:
-            if re.search(r"\b" + re.escape(neg_word) + r"\b", combined_mentions):
+            plain, negated = _polar_hits(neg_word)
+            if plain:
                 neg_hits.append(neg_word)
+            if negated:
+                pos_hits.append(f"not {neg_word}")
 
         # Detect traits
         for trait_name, keywords in TRAIT_DICTIONARY.items():

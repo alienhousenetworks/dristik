@@ -553,3 +553,104 @@ def specialist_allowed_for_tier(tier_id: Optional[str], agent_id: str, index_in_
     if limit <= 20:
         return aid in GROWTH_SPECIALIST_IDS or index_in_pool < limit
     return index_in_pool < limit
+
+
+def resolve_tier_ai_operation_status(
+    tier_id: Optional[str],
+    operation_id: str,
+    *,
+    requires_verifier: bool = False,
+    requires_critic: bool = False,
+    provider_available: bool = True,
+    provider_name: Optional[str] = None,
+    model_name: Optional[str] = None,
+    failure_code: Optional[Any] = None,
+    failure_reason: Optional[str] = None,
+    attempted: bool = False,
+    validation_passed: Optional[bool] = None,
+    output_id: Optional[str] = None,
+):
+    """
+    Resolve honest AI operation status from tier entitlements + execution state (Phase 6.9).
+
+    Distinguishes:
+    - NOT_INCLUDED: plan does not include the AI operation (e.g. Basic Scan)
+    - NOT_AVAILABLE: plan includes AI, but provider/config is unavailable (never silently downgraded)
+    - FAILED: AI was attempted and failed
+    - FAILED_VALIDATION: AI responded but failed deterministic validation
+    - COMPLETED: AI completed and passed validation
+    """
+    from app.domain.ai.execution_contract import AIFailureCode, AIOperationResult
+
+    spec = get_tier_spec(tier_id)
+    feats = spec.features
+
+    # 1. Plan entitlement check (Basic Scan stays deterministic_only -> NOT_INCLUDED)
+    if feats.ai_depth_mode == "deterministic_only" or feats.specialist_limit <= 0:
+        return AIOperationResult.not_included(
+            operation_id,
+            reason=f"Plan '{spec.name}' ({spec.id}) is deterministic-only and does not include AI execution.",
+        )
+    if requires_verifier and not feats.enable_ai_verifier:
+        return AIOperationResult.not_included(
+            operation_id,
+            reason=f"Plan '{spec.name}' ({spec.id}) does not include AI verification.",
+        )
+    if requires_critic and feats.critic_mode == "none":
+        return AIOperationResult.not_included(
+            operation_id,
+            reason=f"Plan '{spec.name}' ({spec.id}) does not include independent AI critic review.",
+        )
+
+    # 2. AI-enabled tier: never silently downgrade when provider is unavailable
+    if not provider_available:
+        fc = (
+            failure_code
+            if isinstance(failure_code, AIFailureCode)
+            else AIFailureCode.MISSING_API_KEY
+        )
+        return AIOperationResult.not_available(
+            operation_id,
+            failure_code=fc,
+            reason=failure_reason or "AI is included in this plan, but no configured provider is available.",
+            provider=provider_name,
+            model=model_name,
+        )
+
+    # 3. Attempted execution outcome
+    if attempted and failure_code is not None and validation_passed is not False:
+        fc = (
+            failure_code
+            if isinstance(failure_code, AIFailureCode)
+            else AIFailureCode.UNKNOWN_ERROR
+        )
+        return AIOperationResult.failed(
+            operation_id,
+            failure_code=fc,
+            reason=failure_reason or "AI provider execution failed.",
+            provider=provider_name,
+            model=model_name,
+        )
+
+    if attempted and validation_passed is False:
+        fc = (
+            failure_code
+            if isinstance(failure_code, AIFailureCode)
+            else AIFailureCode.EVIDENCE_VALIDATION_FAILED
+        )
+        return AIOperationResult.failed_validation(
+            operation_id,
+            failure_code=fc,
+            reason=failure_reason or "AI output failed deterministic evidence validation.",
+            provider=provider_name,
+            model=model_name,
+            output_id=output_id,
+        )
+
+    return AIOperationResult.completed(
+        operation_id,
+        provider=provider_name,
+        model=model_name,
+        output_id=output_id,
+        validation_status="passed" if validation_passed is not False else "failed",
+    )

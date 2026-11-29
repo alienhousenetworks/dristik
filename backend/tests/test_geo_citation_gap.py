@@ -111,21 +111,26 @@ def test_causal_citation_gap_analysis_and_layer4_remediations():
     assert len(report.evidence_hash) == 64  # Valid SHA-256 hash
     assert report.authority_distribution[AuthorityCategory.PEER_REVIEW.value] >= 1
 
-    # Check Layer 4 Actionable Fixes on each gap
+    # Check Layer 4 Evidence-Bound Fixes on each gap
     for gap in report.gaps:
-        # 1. Exact copy snippet quality: 35 to 75 words, explicit brand subject
-        words = gap.actionable_copy_snippet.split()
-        assert 30 <= len(words) <= 85, f"Copy snippet length {len(words)} out of expected range for {gap.gap_id}"
+        # 1. Grounded copy snippet only uses observed page facts (no fabricated boilerplate)
+        assert gap.actionable_copy_snippet is not None
         assert "FluffCorp" in gap.actionable_copy_snippet
+        assert "$49/month" not in gap.actionable_copy_snippet
+        assert "SOC 2" not in gap.actionable_copy_snippet
+        assert len(gap.evidence_ids) >= 1
 
-        # 2. Drop-in Schema patch
+        # 2. Drop-in Schema patch (no fabricated sameAs directory URLs)
+        assert gap.actionable_schema_patch is not None
         assert gap.actionable_schema_patch.get("@context") == "https://schema.org"
         assert gap.actionable_schema_patch.get("name") == "FluffCorp"
-        assert len(gap.actionable_schema_patch.get("sameAs", [])) >= 2
+        assert "sameAs" not in gap.actionable_schema_patch
 
         # 3. llms.txt entry
+        assert gap.actionable_llms_txt_entry is not None
         assert gap.actionable_llms_txt_entry.startswith("# FluffCorp (fluffcorp.com)")
         assert "FluffCorp" in gap.actionable_llms_txt_entry
+        assert "SOC 2" not in gap.actionable_llms_txt_entry
 
         # 4. Third-party acquisition steps
         assert len(gap.third_party_acquisition_actions) >= 1

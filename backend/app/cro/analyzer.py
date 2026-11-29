@@ -463,33 +463,35 @@ class CroAnalyzer:
                         quant_claims.append(rm)
 
                 # Trust seals & badges
+                # Labels say what the page states; a mention is not proof of certification.
                 for badge_term, badge_label in [
-                    ("soc 2", "SOC 2 Type II Certified"),
-                    ("iso 27001", "ISO 27001 Certified"),
-                    ("hipaa", "HIPAA Compliant"),
-                    ("gdpr", "GDPR Compliant"),
-                    ("ssl", "256-Bit SSL Encryption"),
-                    ("30-day", "30-Day Money-Back Guarantee"),
-                    ("cancel anytime", "Cancel Anytime Guarantee"),
-                    ("no credit card", "No Credit Card Required"),
+                    ("soc 2", "SOC 2 mentioned"),
+                    ("iso 27001", "ISO 27001 mentioned"),
+                    ("hipaa", "HIPAA mentioned"),
+                    ("gdpr", "GDPR mentioned"),
+                    ("money-back guarantee", "Money-back guarantee stated"),
+                    ("money back guarantee", "Money-back guarantee stated"),
+                    ("cancel anytime", "Cancel-anytime stated"),
+                    ("no credit card", "No credit card required stated"),
                 ]:
                     if badge_term in page_text.lower() and badge_label not in trust_badges:
                         trust_badges.append(badge_label)
 
         # Compute Trust Score
-        trust_score = 50.0
+        # Built only from observed signals (weights sum to 100); nothing is granted before it is seen.
+        trust_score = 0.0
         if has_privacy:
-            trust_score += 10.0
+            trust_score += 15.0
         if has_terms:
             trust_score += 10.0
         if testimonials_found > 0:
-            trust_score += 15.0
+            trust_score += 25.0
         if logos_found > 0:
-            trust_score += 10.0
-        if len(quant_claims) > 0:
-            trust_score += 10.0
-        if len(trust_badges) > 0:
             trust_score += 15.0
+        if len(quant_claims) > 0:
+            trust_score += 15.0
+        if len(trust_badges) > 0:
+            trust_score += 20.0
         trust_score = min(100.0, trust_score)
 
         trust_risk = "LOW" if trust_score >= 70 else ("MEDIUM" if trust_score >= 50 else "HIGH")
@@ -524,17 +526,20 @@ class CroAnalyzer:
                     tier_cards = soup.find_all(attrs={"class": re.compile(r"pricing-card|plan-card|tier|price-box", re.I)})
                     tiers_count = max(tiers_count, len(tier_cards))
                     # Billing toggle
-                    if soup.find(attrs={"class": re.compile(r"toggle|switch|billing-cycle|annual", re.I)}) or "annual" in soup.get_text().lower():
+                    if soup.find(attrs={"class": re.compile(r"billing-toggle|billing-cycle|billing-switch|pricing-toggle", re.I)}) or re.search(r"\b(monthly\s*/\s*annual|annual\s*/\s*monthly|billed annually|billed yearly)\b", soup.get_text(" ").lower()):
                         has_toggle = True
                 break
 
-        transparency_score = 60.0
+        # No pricing page means no observed pricing transparency.
+        transparency_score = 0.0
         if pricing_url:
-            transparency_score += 20.0
-        if has_toggle:
-            transparency_score += 10.0
+            transparency_score += 50.0
+            if tiers_count > 0:
+                transparency_score += 20.0
+            if has_toggle:
+                transparency_score += 15.0
         if has_guarantee or has_trial:
-            transparency_score += 10.0
+            transparency_score += 15.0
         transparency_score = min(100.0, transparency_score)
 
         pricing_audit = PricingPsychologyRollup(
@@ -555,7 +560,7 @@ class CroAnalyzer:
             + (trust_score * 0.25)
             + ((100.0 - (form_rep.friction_score if form_rep else 0.0)) * 0.20)
         )
-        overall_score = max(20.0, min(100.0, overall_score))
+        overall_score = max(0.0, min(100.0, overall_score))
 
         cro_grade = "A" if overall_score >= 85 else ("B" if overall_score >= 70 else ("C" if overall_score >= 55 else "D"))
 

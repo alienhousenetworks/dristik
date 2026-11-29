@@ -6,6 +6,7 @@ import {
   CreditBalanceResponse,
   PlansCatalog,
   PipelineGraphState,
+  RunAllQuote,
 } from '../types';
 import { api, readError } from './http';
 
@@ -159,6 +160,25 @@ export async function runGraphNode(
     `/api/v1/analyses/${analysisId}/nodes/${nodeId}/run`,
     { method: 'POST' },
     `Could not execute step '${nodeId}'`,
+  );
+}
+
+export async function getRunAllQuote(analysisId: string): Promise<RunAllQuote> {
+  return api<RunAllQuote>(
+    `/api/v1/analyses/${analysisId}/run-all/quote`,
+    {},
+    'Could not price a full re-run',
+  );
+}
+
+/** Re-run the complete audit pipeline (fresh crawl, all phases, report, patches) with the original settings. */
+export async function runFullPipeline(
+  analysisId: string
+): Promise<{ success: boolean; status: string; job_id: string; credits_charged: number }> {
+  return api(
+    `/api/v1/analyses/${analysisId}/run-all`,
+    { method: 'POST' },
+    'Could not start a full re-run',
   );
 }
 

@@ -98,7 +98,7 @@ const DEFAULT_ONBOARDING_GOAL = 'Connect this AI to Dristik and verify authorize
 const PROFILE_DETAILS: Record<string, { label: string; description: string; scopeSummary: string }> = {
   read_only: {
     label: 'Read only',
-    description: 'Read-only access: discover 105 specialist agents, DAG pipeline hierarchy, audit state, evidence graph, findings, and completed reports.',
+    description: 'Read-only access: discover specialist agents, DAG pipeline hierarchy, audit state, evidence graph, findings, and completed reports.',
     scopeSummary: 'capabilities.list, templates.list, agents.list, pipeline.inspect, audit.read, report.read, findings.read, evidence.read, blackboard.read, connector.read',
   },
   audit_operator: {
@@ -113,7 +113,7 @@ const PROFILE_DETAILS: Record<string, { label: string; description: string; scop
   },
   full_access: {
     label: 'Full Dristik access',
-    description: 'Complete sovereign control across 105 specialist agents, DAG execution graph, blackboard memory, live citation engine, and model providers.',
+    description: 'Complete sovereign control across specialist agents, DAG execution graph, blackboard memory, live citation engine, and model providers.',
     scopeSummary: '* (Complete organization-scoped access across all audit & intelligence capabilities)',
   },
 };
@@ -188,7 +188,7 @@ export function UniversalConnectView() {
       id: 'msg-init',
       role: 'assistant',
       content:
-        '👋 **Welcome to Dristik Connect Copilot.** I can guide your connection setup, automatically pair external AIs when you paste their response here, or test live bidirectional messaging across all 105 specialist agents.',
+        '👋 **Welcome to Dristik Connect Copilot.** I can guide your connection setup, automatically pair external AIs when you paste their response here, or test live bidirectional messaging across all specialist agents.',
       timestamp: Date.now(),
     },
   ]);
@@ -678,7 +678,7 @@ export function UniversalConnectView() {
     const snippets: Record<ClientTab, { title: string; desc: string; code: string; lang: string }> = {
       claude: {
         title: 'Claude Desktop / Claude Code',
-        desc: 'Add Dristik as a native MCP server in Claude Desktop or Claude Code to let Claude act as the sovereign Brain over all 105 specialist agents.',
+        desc: 'Add Dristik as a native MCP server in Claude Desktop or Claude Code to let Claude act as the sovereign Brain over all specialist agents.',
         lang: 'json',
         code: JSON.stringify(
           {
@@ -710,7 +710,7 @@ export function UniversalConnectView() {
       },
       gemini: {
         title: 'Google Gemini (AI Studio / CLI)',
-        desc: 'Connect Gemini to Dristik via MCP or Function Calling to orchestrate the 105 specialist agents and inspect the shared blackboard.',
+        desc: 'Connect Gemini to Dristik via MCP or Function Calling to orchestrate the specialist agents and inspect the shared blackboard.',
         lang: 'json',
         code: JSON.stringify(
           {
@@ -916,7 +916,7 @@ export function UniversalConnectView() {
             Tenant-scoped
           </span>
           <span className="rounded-full border border-line px-3 py-1">
-            105 Specialist Agents · 12 Domains · DAG Pipeline
+            Specialist Agent Workforce · DAG Pipeline
           </span>
           <span className="rounded-full border border-line px-3 py-1">
             Claude · ChatGPT · Gemini · Grok · DeepSeek · Kimi · OpenRouter
@@ -1305,7 +1305,7 @@ export function UniversalConnectView() {
                   'How do I connect Claude?',
                   'How do I connect Grok?',
                   'Clean up revoked connections',
-                  'Tell me about the 105 specialist agents',
+                  'Tell me about the specialist agents',
                 ].map((chip) => (
                   <button
                     key={chip}
@@ -1799,20 +1799,20 @@ export function UniversalConnectView() {
           )}
         </div>
 
-        {/* Capabilities & 105-Agent Fleet Drawer */}
+        {/* Capabilities & Agent Fleet Drawer */}
         <div className="border-t border-line pt-3">
           <button
             type="button"
             onClick={() => void loadCapabilities()}
             className="inline-flex items-center gap-2 text-xs font-semibold text-ink hover:text-emerald-600"
           >
-            <Layers size={14} /> Browse 105 specialist agents & registered MCP tools{' '}
+            <Layers size={14} /> Browse specialist agents & registered MCP tools{' '}
             {showCapabilities ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </button>
           {showCapabilities && (
             <div className="mt-3 space-y-3">
               <p className="text-xs text-ink-500">
-                Connected AI clients have full discoverability and orchestration access over the 105 specialist agents, DAG pipeline execution graph, intermediate blackboard memory, and live citation engine.
+                Connected AI clients have full discoverability and orchestration access over the specialist agents, DAG pipeline execution graph, intermediate blackboard memory, and live citation engine.
               </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {capabilities.map((cap) => (

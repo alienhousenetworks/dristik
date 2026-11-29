@@ -76,10 +76,13 @@ def _status_len(value: Optional[str], low: int, high: int, missing: str = "missi
 
 
 def audit_page_seo(page: PageEvidence) -> PageSeoAudit:
-    """Record what is on the page. Do not grade it or write a fix."""
-    title = (page.title or "").strip()
-    meta = (page.meta_description or "").strip()
-    h1_count = len(page.h1 or [])
+    """Record what is on the page from canonical PageTelemetry. Do not grade it or write a fix."""
+    from app.domain.telemetry import build_page_telemetry
+
+    tel = build_page_telemetry(page)
+    title = (tel.title or "").strip()
+    meta = (tel.meta_description or "").strip()
+    h1_count = tel.h1_count if tel.h1_count is not None else len(tel.h1_list)
     heading_bits = []
     if page.h2:
         heading_bits.append(f"{len(page.h2)} H2")
@@ -89,9 +92,9 @@ def audit_page_seo(page: PageEvidence) -> PageSeoAudit:
     if "noindex" in robots:
         robots_status = "noindex"
         indexability = "noindex"
-    elif page.status_code and page.status_code >= 400:
+    elif tel.http_status and tel.http_status >= 400:
         robots_status = "observed"
-        indexability = f"http_{page.status_code}"
+        indexability = f"http_{tel.http_status}"
     else:
         robots_status = "observed"
         indexability = "observed"
@@ -107,12 +110,12 @@ def audit_page_seo(page: PageEvidence) -> PageSeoAudit:
     return PageSeoAudit(
         score=None,
         title_status="present" if title else "absent",
-        title_length=len(title),
+        title_length=tel.title_char_count if tel.title_char_count is not None else len(title),
         meta_status="present" if meta else "absent",
-        meta_length=len(meta),
+        meta_length=tel.meta_char_count if tel.meta_char_count is not None else len(meta),
         h1_status="absent" if h1_count == 0 else ("multiple" if h1_count > 1 else "one"),
         heading_structure=", ".join(heading_bits) if heading_bits else "no subheadings stored",
-        canonical_status="present" if (page.canonical_url or "").strip() else "absent",
+        canonical_status="present" if (tel.canonical_url or "").strip() else "absent",
         robots_status=robots_status,
         og_status=og_status,
         schema_status="present" if page.schema_types else "absent",
@@ -124,14 +127,17 @@ def audit_page_seo(page: PageEvidence) -> PageSeoAudit:
 
 
 def audit_page_ux(page: PageEvidence) -> PageUxSignals:
+    from app.domain.telemetry import build_page_telemetry
+
+    tel = build_page_telemetry(page)
     return PageUxSignals(
         cta_count=len(page.ctas or []),
         ctas=list(page.ctas or [])[:8],
-        images_missing_alt=page.images_without_alt,
-        total_images=page.total_images,
-        internal_links=len(page.internal_links or []),
-        external_links=len(page.external_links or []),
-        ttfb_ms=page.ttfb_ms or 0.0,
+        images_missing_alt=tel.images_missing_alt if tel.images_missing_alt is not None else 0,
+        total_images=tel.images_total if tel.images_total is not None else 0,
+        internal_links=tel.internal_links if tel.internal_links is not None else 0,
+        external_links=tel.external_links if tel.external_links is not None else 0,
+        ttfb_ms=tel.ttfb_ms if tel.ttfb_ms is not None else 0.0,
         readability=page.readability_score or 0.0,
         word_count=page.word_count or 0,
         viewport=page.viewport,
@@ -474,6 +480,16 @@ def fallback_copy_audit(page: PageEvidence, profile: BusinessProfile, seo: PageS
     niche = (profile.niche or "").strip() or "Platform"
     val_prop = (profile.value_proposition or "").strip()
 
+    extracted = {
+        "url": page.url,
+        "title": (page.title or "").strip(),
+        "meta_description": (page.meta_description or "").strip(),
+        "h1": list(page.h1 or []),
+        "h2": list((page.h2 or [])[:10]),
+        "ctas": list((page.ctas or [])[:10]),
+        "word_count": int(page.word_count or 0),
+    }
+
     is_legal = page.page_type in ("legal", "terms", "privacy", "cookie") or any(
         k in (page.url or "").lower() for k in ("privacy", "terms", "legal", "cookie-policy")
     )
@@ -499,6 +515,12 @@ def fallback_copy_audit(page: PageEvidence, profile: BusinessProfile, seo: PageS
             llm_status="skipped",
             llm_failure_reason=None,
             llm_failure_code=None,
+            extracted_content=extracted,
+            python_observations=[analysis],
+            ai_copy_analysis=None,
+            ai_rewritten_copy=None,
+            ai_execution_status=None,
+            copy_validation_status="not_run",
         )
 
     issues: List[CopyIssue] = []
@@ -588,6 +610,13 @@ def fallback_copy_audit(page: PageEvidence, profile: BusinessProfile, seo: PageS
         f"Copywriting specialist LLM pass was skipped; no unverified scores or rewrites generated."
     )
 
+    python_observations = [
+        f"Title: {len((page.title or '').strip())} chars ({seo.title_status})",
+        f"Meta description: {len((page.meta_description or '').strip())} chars ({seo.meta_status})",
+        f"H1: '{h1 or 'absent'}'",
+        f"Word count: {page.word_count}; Observed CTAs: {ctas}",
+    ] + [iss.issue for iss in issues]
+
     return PageCopyAudit(
         score=None,
         voice="Not evaluated (LLM skipped)",
@@ -609,6 +638,12 @@ def fallback_copy_audit(page: PageEvidence, profile: BusinessProfile, seo: PageS
         llm_status="skipped",
         llm_failure_reason=None,
         llm_failure_code=None,
+        extracted_content=extracted,
+        python_observations=python_observations,
+        ai_copy_analysis=None,
+        ai_rewritten_copy=None,
+        ai_execution_status=None,
+        copy_validation_status="not_run",
     )
 
 
@@ -710,27 +745,24 @@ def _parse_copy_result(raw: Dict[str, Any], fallback: PageCopyAudit, brand_name:
                     target_engine=str(f.get("target_engine") or "ChatGPT / Perplexity / Google AI Overviews"),
                 )
             )
-    prior = fallback.suggested
-    if not faq_items and prior is not None:
-        faq_items = list(prior.faq_items)
-
-    geo_snippet = _first_text(suggested_raw, "geo_snippet", "snippet", "citation_snippet", "definition") or (prior.geo_snippet if prior else "") or ""
-    hook_3sec = _first_text(suggested_raw, "hook_3sec", "hook", "three_second_hook", "first_impression") or (prior.hook_3sec if prior else "") or ""
+    # Never blend deterministic fallback drafts into AI-rewritten copy.
+    geo_snippet = _first_text(suggested_raw, "geo_snippet", "snippet", "citation_snippet", "definition") or ""
+    hook_3sec = _first_text(suggested_raw, "hook_3sec", "hook", "three_second_hook", "first_impression") or ""
 
     sug = SuggestedCopy(
-        title=_first_text(suggested_raw, "title", "title_tag", "proposed_title", "recommended_title") or (prior.title if prior else ""),
-        meta_description=_first_text(suggested_raw, "meta_description", "proposed_meta_description", "meta", "description") or (prior.meta_description if prior else ""),
-        h1=_first_text(suggested_raw, "h1", "headline", "h1_headline", "proposed_h1") or (prior.h1 if prior else ""),
-        hero=_first_text(suggested_raw, "hero", "hero_subhead", "subheadline", "subhead") or (prior.hero if prior else ""),
-        primary_cta=_first_text(suggested_raw, "primary_cta", "cta", "primary_cta_text") or (prior.primary_cta if prior else ""),
-        secondary_cta=_first_text(suggested_raw, "secondary_cta", "secondary_cta_text") or (prior.secondary_cta if prior else None),
-        supporting_points=list(suggested_raw.get("supporting_points") or (prior.supporting_points if prior else [])),
-        body_rewrite=_first_text(suggested_raw, "body_rewrite", "full_rewrite", "body", collapse=False) or (prior.body_rewrite if prior else ""),
+        title=_first_text(suggested_raw, "title", "title_tag", "proposed_title", "recommended_title") or "",
+        meta_description=_first_text(suggested_raw, "meta_description", "proposed_meta_description", "meta", "description") or "",
+        h1=_first_text(suggested_raw, "h1", "headline", "h1_headline", "proposed_h1") or "",
+        hero=_first_text(suggested_raw, "hero", "hero_subhead", "subheadline", "subhead") or "",
+        primary_cta=_first_text(suggested_raw, "primary_cta", "cta", "primary_cta_text") or "",
+        secondary_cta=_first_text(suggested_raw, "secondary_cta", "secondary_cta_text") or None,
+        supporting_points=list(suggested_raw.get("supporting_points") or []),
+        body_rewrite=_first_text(suggested_raw, "body_rewrite", "full_rewrite", "body", collapse=False) or "",
         geo_snippet=geo_snippet,
         hook_3sec=hook_3sec,
         sections=sections,
         faq_items=faq_items,
-        notes=suggested_raw.get("notes") or (prior.notes if prior else None),
+        notes=suggested_raw.get("notes") or None,
     )
     sug = validate_and_clip_copy(sug, brand_name=brand_name)
 
@@ -752,6 +784,14 @@ def _parse_copy_result(raw: Dict[str, Any], fallback: PageCopyAudit, brand_name:
         for k, v in specialist_insights_raw.items():
             insights[str(k)] = str(v)
 
+    from app.domain.ai.execution_contract import AIOperationResult
+
+    ai_analysis_text = str(raw.get("analysis") or "").strip()
+    op = AIOperationResult.completed(
+        "page_intelligence_copy_rewrite",
+        validation_status="passed",
+    )
+
     return PageCopyAudit(
         score=score_n,
         voice=str(raw.get("voice") or ""),
@@ -763,20 +803,57 @@ def _parse_copy_result(raw: Dict[str, Any], fallback: PageCopyAudit, brand_name:
         seo_score=float(seo_score_n or 0.0),
         issues=issues,
         what_works=list(raw.get("what_works") or []),
-        analysis=str(raw.get("analysis") or ""),
+        analysis=ai_analysis_text,
         suggested=sug,
         specialist_insights=insights,
         llm_status="ok",
         llm_failure_reason=None,
         llm_failure_code=None,
+        extracted_content=dict(fallback.extracted_content or {}),
+        python_observations=list(fallback.python_observations or []),
+        ai_copy_analysis=ai_analysis_text or None,
+        ai_rewritten_copy=sug,
+        ai_execution_status=op.model_dump(mode="json"),
+        copy_validation_status="passed",
     )
 
 
 def _fail_copy_audit(copy: PageCopyAudit, seo: PageSeoAudit, reason: str, code: str) -> PageCopyAudit:
-    """Fallback if LLM times out or errors: preserve grounded copy audit with verified issues."""
-    copy.llm_status = "failed"
-    copy.llm_failure_reason = reason
-    copy.llm_failure_code = code
+    """Preserve extracted content and Python observations; never substitute deterministic draft as AI rewrite."""
+    from app.domain.ai.execution_contract import (
+        AIFailureCode,
+        AIOperationResult,
+        sanitize_failure_reason,
+    )
+
+    safe_reason = sanitize_failure_reason(reason)
+    try:
+        fc = AIFailureCode(code)
+    except ValueError:
+        fc = AIFailureCode.UNKNOWN_ERROR
+
+    if fc in (AIFailureCode.MISSING_API_KEY, AIFailureCode.PROVIDER_NOT_CONFIGURED):
+        op = AIOperationResult.not_available(
+            "page_intelligence_copy_rewrite",
+            failure_code=fc,
+            reason=safe_reason,
+        )
+        copy.llm_status = "not_available"
+    else:
+        op = AIOperationResult.failed(
+            "page_intelligence_copy_rewrite",
+            failure_code=fc,
+            reason=safe_reason,
+        )
+        copy.llm_status = "failed"
+
+    copy.llm_failure_reason = safe_reason
+    copy.llm_failure_code = fc.value
+    copy.suggested = None
+    copy.ai_rewritten_copy = None
+    copy.ai_copy_analysis = None
+    copy.ai_execution_status = op.model_dump(mode="json")
+    copy.copy_validation_status = "not_run"
     return copy
 
 
@@ -965,8 +1042,11 @@ class PageIntelligenceAgent(BaseAgent):
             try:
                 copy = await self._llm_copy(page, profile, copy, blackboard, model_tier=model_tier)
             except Exception as exc:
-                logger.warning("LLM page copy failed for %s: %s", page.url, exc)
-                copy = _fail_copy_audit(copy, seo, str(exc), "llm_exception")
+                from app.domain.ai.execution_contract import classify_ai_exception
+
+                code, safe_reason = classify_ai_exception(exc)
+                logger.warning("LLM page copy failed for %s (%s): %s", page.url, code.value, safe_reason)
+                copy = _fail_copy_audit(copy, seo, safe_reason, code.value)
         overall = round(copy.score, 1) if copy.llm_status == "ok" and copy.score is not None else None
         findings = [i.issue for i in copy.issues[:6]] if copy.llm_status == "ok" else []
         return PageReport(

@@ -171,14 +171,12 @@ def test_citation_passage_detection_and_rewriter():
     assert res.total_passages_scanned >= 1
     assert len(res.passages) >= 1
 
-    # Check that a rewrite was recommended for the fluff passage
-    assert len(res.rewrite_recommendations) >= 1
-    rewrite = next(item for item in res.rewrite_recommendations if "cutting-edge" in item.current_passage.lower())
-    assert "AlienHouse" in rewrite.recommended_rewrite
-    assert "cutting-edge" not in rewrite.recommended_rewrite.lower()
-    assert not rewrite.recommended_rewrite.lower().startswith("we ")
-    assert rewrite.recommended_rewrite.strip() != rewrite.current_passage.strip()
-    assert "removed" in rewrite.why.lower() or "replaced" in rewrite.why.lower()
+    # Deterministic analyze() preserves original passages and flags fluff passages for AI rewrite
+    assert res.rewrite_recommendations == []
+    assert res.rewrite_status == "NOT_CONFIGURED"
+    fluff_passage = next(item for item in res.passages if "cutting-edge" in item.raw_text.lower())
+    assert fluff_passage.needs_rewrite is True
+    assert fluff_passage.rewrite_recommendation is None
     named = next(item for item in res.passages if item.raw_text.startswith("AlienHouse Networks develops"))
     assert named.rewrite_recommendation is None
 
@@ -302,30 +300,18 @@ def test_passage_analyzer_deduplication_and_grammar():
     analyzer = CitationPassageAnalyzer(brand_name="AlienHouse Networks")
     res = analyzer.analyze(pages, brand_name="AlienHouse Networks")
 
-    # 1. Deduplication check: dup_text appeared on 2 pages, but should only appear ONCE in rewrites
-    dup_rewrites = [r for r in res.rewrite_recommendations if "custom software solutions" in r.current_passage.lower()]
-    assert len(dup_rewrites) == 1, f"Expected 1 deduplicated rewrite, got {len(dup_rewrites)}"
-    assert len(dup_rewrites[0].all_source_urls) == 2
-
-    # 2. Grammar check: 'building robust, secure, and scalable' must NOT become 'building, secure'
-    fluff_rewrite = next((r for r in res.rewrite_recommendations if "ai engineering" in r.current_passage.lower()), None)
-    assert fluff_rewrite is not None
-    assert "building," not in fluff_rewrite.recommended_rewrite, "Dangling comma after verb was not cleaned up"
-    # Possessive should be AlienHouse Networks' rather than AlienHouse Networks's
-    assert "Networks's" not in fluff_rewrite.recommended_rewrite
-    assert "Networks'" in fluff_rewrite.recommended_rewrite
-
-    # 3. Indefinite article check: 'a e-commerce' should become 'an e-commerce'
-    ecom_rewrite = next((r for r in res.rewrite_recommendations if "e-commerce" in r.current_passage.lower()), None)
-    assert ecom_rewrite is not None
-    assert "a e-commerce" not in ecom_rewrite.recommended_rewrite.lower()
-    assert "an e-commerce" in ecom_rewrite.recommended_rewrite.lower()
+    # 1. Deduplication check: dup_text appeared on 2 pages, but should only appear ONCE in scanned passages
+    dup_passages = [p for p in res.passages if "custom software solutions" in p.raw_text.lower()]
+    assert len(dup_passages) == 1, f"Expected 1 deduplicated passage, got {len(dup_passages)}"
+    assert res.rewrite_recommendations == []
+    assert res.rewrite_status == "NOT_CONFIGURED"
 
 
 @pytest.mark.asyncio
 async def test_enrich_rewrites_with_llm():
     """
-    Verifies that enrich_rewrites_with_llm updates passage rewrites when model_router produces results.
+    Verifies that enrich_rewrites_with_llm generates factually-preserved passage rewrites
+    when model_router is configured and succeeds.
     """
     from unittest.mock import AsyncMock, MagicMock
     from app.core.config import settings
@@ -333,22 +319,23 @@ async def test_enrich_rewrites_with_llm():
     pages = [
         PageEvidence(
             url="https://alienhouse.ai/",
-            body_text="We provide cutting-edge revolutionary solutions to empower businesses to seamlessly scale into the future."
+            body_text="We provide cutting-edge revolutionary cloud solutions to empower businesses to seamlessly scale their operations."
         )
     ]
     analyzer = CitationPassageAnalyzer(brand_name="AlienHouse Networks")
     res = analyzer.analyze(pages, brand_name="AlienHouse Networks")
-    assert len(res.rewrite_recommendations) >= 1
+    assert res.rewrite_recommendations == []
+    assert len(res.passages) == 1
 
-    target_pid = res.rewrite_recommendations[0].passage_id
+    target_pid = res.passages[0].passage_id
 
     mock_router = MagicMock()
     mock_router.generate_structured = AsyncMock(return_value={
         "rewrites": [
             {
                 "passage_id": target_pid,
-                "recommended_rewrite": "AlienHouse Networks engineers high-throughput distributed cloud platforms and enterprise AI pipelines designed for 99.9% operational reliability.",
-                "why": "Replaces generic consulting superlatives with concrete technical deliverables and explicit brand authority.",
+                "recommended_rewrite": "AlienHouse Networks builds cloud solutions that help businesses scale their operations reliably.",
+                "why": "Replaces generic superlatives with clear brand attribution while preserving original meaning.",
                 "improvements": ["Entity Grounding", "Fluff Eliminated", "High Citation Density"]
             }
         ]
@@ -364,7 +351,9 @@ async def test_enrich_rewrites_with_llm():
             brand_name="AlienHouse Networks",
             domain="alienhouse.ai",
         )
-        assert enriched.rewrite_recommendations[0].recommended_rewrite.startswith("AlienHouse Networks engineers high-throughput")
+        assert enriched.rewrite_status == "GENERATED"
+        assert len(enriched.rewrite_recommendations) == 1
+        assert enriched.rewrite_recommendations[0].recommended_rewrite.startswith("AlienHouse Networks builds cloud solutions")
         assert "High Citation Density" in enriched.rewrite_recommendations[0].improvements
     finally:
         settings.ANTHROPIC_API_KEY = orig_key

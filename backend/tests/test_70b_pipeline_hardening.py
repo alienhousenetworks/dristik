@@ -95,9 +95,9 @@ def test_number_sanitizer():
 
     sanitized = strip_ungrounded_numbers(payload, evidence_text)
 
-    # Ungrounded metrics are stripped or nulled
+    # Ungrounded metrics are stripped or nulled without leaking [metric not in evidence]
     assert "28%" not in sanitized["summary"]
-    assert "[metric not in evidence]" in sanitized["summary"]
+    assert "[metric not in evidence]" not in sanitized["summary"]
     assert "$499" not in sanitized["summary"]
     assert sanitized["cac_impact"]["numeric_estimate"] is None
     assert "28%" not in sanitized["cac_impact"]["mechanism"]

@@ -17,6 +17,8 @@ from app.domain.models import (
     CategoryScore,
 )
 from app.domain.enums import Severity, Category, PublicationStatus
+import logging
+logger = logging.getLogger(__name__)
 try:
     from app.core.config import settings
 except Exception:

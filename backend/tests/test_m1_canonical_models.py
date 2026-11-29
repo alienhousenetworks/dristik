@@ -49,7 +49,7 @@ def test_crawl_inventory_coverage_never_truncates_nonzero_sample_to_zero():
         analyzed_total=1,
         tested_pages=1,
     )
-    assert small_inv.calculate_coverage() == 0.1
+    assert small_inv.calculate_coverage() == 0.02  # exact; no artificial floor
 
 
 def test_finding_backfills_affected_urls_and_counts_from_evidence():

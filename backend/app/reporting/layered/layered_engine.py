@@ -71,11 +71,9 @@ class LayeredReportingEngine:
 
         # 2. Executive Report (12 sections)
         scores = {
-            "seo_score": float(audit_data.get("seo_score", 75.0)),
-            "geo_score": float(audit_data.get("geo_score", 70.0)),
-            "aeo_score": float(audit_data.get("aeo_score", 68.0)),
-            "cro_score": float(audit_data.get("cro_score", 72.0)),
-            "tech_score": float(audit_data.get("tech_score", 80.0)),
+            k: float(audit_data[k])
+            for k in ("seo_score", "geo_score", "aeo_score", "cro_score", "tech_score")
+            if audit_data.get(k) is not None
         }
         executive_report: ExecutiveReportData = self.executive_builder.build_report(
             domain=domain,
@@ -88,7 +86,7 @@ class LayeredReportingEngine:
         # 3. Specialist Reports (All 7 disciplines)
         specialist_reports: list[SpecialistReportData] = []
         for disc in SpecialistDiscipline:
-            spec_score = scores.get(f"{disc.value.lower()}_score", 75.0)
+            spec_score = scores.get(f"{disc.value.lower()}_score")
             sr = self.specialist_builder.build_specialist_report(
                 discipline=disc,
                 domain=domain,

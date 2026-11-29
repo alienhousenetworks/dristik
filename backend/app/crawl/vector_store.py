@@ -10,7 +10,7 @@ import struct
 import sqlite3
 import logging
 from typing import List, Dict, Any, Optional, Tuple
-from app.core.config import settings
+from app.core.config import settings, data_path
 
 logger = logging.getLogger("dristik.vector_store")
 
@@ -44,7 +44,7 @@ def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
 
 class VectorStore:
     def __init__(self, db_path: Optional[str] = None):
-        self.db_path = db_path or settings.AUTH_DATABASE_PATH or "data/dristik.db"
+        self.db_path = db_path or settings.AUTH_DATABASE_PATH or data_path("dristik.db")
         self._ensure_db()
 
     def _get_connection(self) -> sqlite3.Connection:

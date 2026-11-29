@@ -19,7 +19,7 @@ refuses arbitrary server-side code execution or nginx modifications.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from app.remediation.models import (
     PatchType,
     PlatformCapability,

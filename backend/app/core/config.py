@@ -26,6 +26,15 @@ for _candidate in (_backend_root / ".env", Path(".env").resolve(), Path("backend
         load_dotenv(dotenv_path=_candidate, override=False)
         break
 
+# Single data root: backend/data (env DATA_DIR overrides, e.g. /app/data in Docker).
+# Never use cwd-relative "data/..." paths; they spawn a data folder per launch dir.
+DATA_DIR = Path(os.environ.get("DATA_DIR") or _backend_root / "data").resolve()
+
+
+def data_path(*parts: str) -> str:
+    return str(DATA_DIR.joinpath(*parts))
+
+
 # Live Anthropic IDs (Claude 3 Haiku / 3.5 Sonnet were retired in 2026).
 ANTHROPIC_DEFAULT_FAST = "claude-haiku-4-5-20251001"
 ANTHROPIC_DEFAULT_REASONING = "claude-sonnet-4-6"
@@ -311,11 +320,11 @@ class Settings(BaseSettings):
     SSRF_PROTECTION_ENABLED: bool = True
     ALLOWED_SCHEMES: List[str] = ["http", "https"]
     AUTH_SECRET: str = Field(default="dristik-dev-secret-change-me", description="Secret used to bind session tokens")
-    AUTH_DATABASE_PATH: str = Field(default="data/dristik.db")
-    AUDIT_DATABASE_PATH: str = Field(default="data/dristik_audits.db")
+    AUTH_DATABASE_PATH: str = Field(default=data_path("dristik.db"))
+    AUDIT_DATABASE_PATH: str = Field(default=data_path("dristik_audits.db"))
     # Database & Persistence Configuration
     DATABASE_URL: str = Field(
-        default="sqlite:///data/dristik.db",
+        default=f"sqlite:///{data_path('dristik.db')}",
         description="Unified PostgreSQL or SQLite connection string"
     )
     DB_POOL_SIZE: int = Field(
@@ -572,7 +581,7 @@ class Settings(BaseSettings):
     # Hard-disabled in code. Tokens are never written to logs.
     OAUTH_DEBUG_LOG_TOKENS: bool = False
 
-    EXTERNAL_AUTHORITY_DB_PATH: str = "data/external_authority.db"
+    EXTERNAL_AUTHORITY_DB_PATH: str = data_path("external_authority.db")
     EXTERNAL_COLLECTION_PLAN: str = "STANDARD"
     EXTERNAL_SYNC_ON_AUDIT: bool = False
     EXTERNAL_SYNC_REFRESH_HOURS_FREE: int = 24
@@ -649,7 +658,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_and_normalize_database_url(cls, v: Any) -> str:
         if not v or not isinstance(v, str) or not v.strip():
-            return "sqlite:///data/dristik.db"
+            return f"sqlite:///{data_path('dristik.db')}"
         url_str = v.strip()
         if url_str.startswith("postgres://"):
             url_str = "postgresql://" + url_str[len("postgres://"):]
@@ -950,6 +959,26 @@ def validate_production_configuration(settings_obj: Settings) -> None:
     Fails startup immediately if dangerous default secrets or mock configurations are active in production.
     """
     is_prod = settings_obj.ENVIRONMENT.lower() in ("production", "prod")
+
+    # Fail closed: default secrets are only acceptable when the operator explicitly declared a
+    # development environment. A server started with no ENVIRONMENT (e.g. a missing .env on a
+    # production box) must not silently fall back to "development" with dev credentials.
+    import os as _os
+    environment_declared = "ENVIRONMENT" in getattr(settings_obj, "model_fields_set", set())
+    uses_default_secrets = (
+        settings_obj.AUTH_SECRET == "dristik-dev-secret-change-me"
+        or settings_obj.SYSTEM_ADMIN_PASSWORD == "DristikAdmin1!"
+    )
+    if (
+        uses_default_secrets
+        and not environment_declared
+        and not _os.environ.get("PYTEST_CURRENT_TEST")
+        and _os.environ.get("DRISTIK_ALLOW_DEFAULT_SECRETS") != "1"
+    ):
+        raise RuntimeError(
+            "CRITICAL SECURITY ERROR: Default AUTH_SECRET or SYSTEM_ADMIN_PASSWORD is in use and ENVIRONMENT is not set. "
+            "Set ENVIRONMENT=development for local work, or configure real secrets."
+        )
 
     if is_prod:
         if settings_obj.DEBUG:

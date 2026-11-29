@@ -42,6 +42,7 @@ class TwoLayerGeoScorecardReport(BaseModel):
     is_visibility_measured: bool
     dimensions: List[GeoScoreDimension] = Field(default_factory=list)
     firewall_disclosure_statement: str
+    score_provenance: Dict[str, Any] = Field(default_factory=dict)
 
 
 class GeoScorecardEngine:
@@ -226,6 +227,29 @@ class GeoScorecardEngine:
                 "The two layers are never merged into an artificial score."
             )
 
+        from app.domain.scoring.chapter_verification import build_score_provenance
+
+        prov_l1 = build_score_provenance(
+            score_name="geo_layer_1_readiness",
+            score_value=l1_composite,
+            formula="sum(dimension_score * dimension_weight) / sum(active_weights) when all 4 Layer 1 dimensions are measured",
+            metric_definition="GEO Layer 1 Content Readiness from first-party crawled architecture.",
+            weights={k: meta["weight"] for k, meta in cls.LAYER_1_DIMENSIONS.items()},
+            applicable_scope="first_party_crawled_pages",
+            missing_data_handling="composite_withheld_as_none_when_any_layer1_dimension_unmeasured",
+            status="MEASURED" if l1_composite is not None else ("PARTIALLY_MEASURED" if l1_subset is not None else "NOT_MEASURED"),
+        )
+        prov_l2 = build_score_provenance(
+            score_name="geo_layer_2_visibility",
+            score_value=l2_composite,
+            formula="sum(dimension_score * dimension_weight) / sum(active_weights) when live connectors ran and all 4 Layer 2 dimensions are measured",
+            metric_definition="GEO Layer 2 Observed AI Visibility from live answer engine probing.",
+            weights={k: meta["weight"] for k, meta in cls.LAYER_2_DIMENSIONS.items()},
+            applicable_scope="live_ai_answer_benchmarks",
+            missing_data_handling="strict_firewall_not_measured_when_live_probing_absent",
+            status="MEASURED" if l2_composite is not None else ("PARTIALLY_MEASURED" if l2_status == "PARTIAL" else "NOT_MEASURED"),
+        )
+
         return TwoLayerGeoScorecardReport(
             layer_1_readiness_score=l1_composite,
             layer_1_measured_subset_score=l1_subset,
@@ -237,4 +261,8 @@ class GeoScorecardEngine:
             is_visibility_measured=(l2_status in ("MEASURED", "PARTIAL")),
             dimensions=dim_list,
             firewall_disclosure_statement=firewall_stmt,
+            score_provenance={
+                "geo_layer_1_readiness": prov_l1.model_dump(),
+                "geo_layer_2_visibility": prov_l2.model_dump(),
+            },
         )

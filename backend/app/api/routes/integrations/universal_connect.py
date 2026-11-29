@@ -15,9 +15,10 @@ import secrets
 import sqlite3
 import time
 import uuid
+from app.core.config import data_path
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Dict, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Header, HTTPException, Request, Response
@@ -31,7 +32,7 @@ from app.identity.deps import get_current_user, get_current_user_optional, requi
 router = APIRouter(tags=["Universal AI Connect"])
 MCP_VERSION = "2025-03-26"
 MAX_ARTIFACT_BYTES = int(os.getenv("DRISTIK_CONNECT_MAX_ARTIFACT_BYTES", str(25 * 1024 * 1024)))
-DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", str(Path(__file__).resolve().parents[4] / "data" / "universal_connect.sqlite3")))
+DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", data_path("universal_connect.sqlite3")))
 
 
 @contextmanager

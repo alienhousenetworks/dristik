@@ -430,8 +430,8 @@ class ModelRouter:
 
                 parsed = repair_and_parse_json(response["content"])
                 if parsed:
-                    # Sanitize ungrounded numbers
-                    sanitized = strip_ungrounded_numbers(parsed, ev_text)
+                    # Sanitize ungrounded numbers against structured evidence spans when available
+                    sanitized = strip_ungrounded_numbers(parsed, evidence_list or ev_text)
                     # Assign code-minted claim IDs if claims exist
                     if isinstance(sanitized, dict) and "claims" in sanitized and isinstance(sanitized["claims"], list):
                         for idx, cl in enumerate(sanitized["claims"], start=1):
@@ -643,8 +643,8 @@ class ModelRouter:
             logger.error("Error in run_reason_then_json serializer pass: %s", ex)
             parsed_dict = {}
 
-        # Strip ungrounded numbers
-        parsed_dict = strip_ungrounded_numbers(parsed_dict, ev_text)
+        # Strip ungrounded numbers against structured evidence spans when available
+        parsed_dict = strip_ungrounded_numbers(parsed_dict, evidence_list or ev_text)
 
         # Code-assign claim IDs
         if "claims" in parsed_dict and isinstance(parsed_dict["claims"], list):

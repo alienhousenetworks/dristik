@@ -22,7 +22,9 @@ def _pillars(**extra):
 
 
 def test_unproven_live_zero_is_excluded_from_the_composite():
-    assert displayed_composite(_pillars()) == 69.8
+    # Canonical scorecard: GEO 52.7 and CRO 76.6 are measured; SEO needs crawl evidence; the
+    # unproven live-citation zero is excluded.
+    assert displayed_composite(_pillars()) == 64.7
 
 
 def test_proven_live_zero_stays_in_the_composite():
@@ -34,7 +36,9 @@ def test_proven_live_zero_stays_in_the_composite():
         "citation_rate_pct": 0,
         "observatory_records": [{"engine_id": "claude", "brand_cited": False}],
     }))
-    assert composite == 52.4
+    # A proven zero stays in and pulls the composite below the unproven case.
+    assert composite == 37.2
+    assert composite < displayed_composite(_pillars())
 
 
 def test_story_sentence_uses_the_dossier_composite():

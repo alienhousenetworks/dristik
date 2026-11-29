@@ -16,6 +16,8 @@ from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, VerificationStatus
 from app.domain.evidence.retriever import EvidenceRetriever
 from app.core.inference.prompt_compiler import load_prompt
+import logging
+logger = logging.getLogger(__name__)
 
 
 def _category_for(defn: AgentDefinition) -> Category:
@@ -1660,10 +1662,12 @@ class SpecialistAgent(BaseAgent):
             else:
                 manifest_obj = getattr(blackboard, "crawl_manifest", None)
                 robots_txt = str(getattr(manifest_obj, "robots_txt_content", "") or "")
+                from app.crawl.robots import sitewide_disallow
                 blocked_ai_bots = [
                     bot for bot in ("GPTBot", "ClaudeBot", "PerplexityBot", "OAI-SearchBot", "Google-Extended")
-                    if f"user-agent: {bot.lower()}" in robots_txt.lower() and "disallow: /" in robots_txt.lower()
+                    if robots_txt.strip() and sitewide_disallow(robots_txt, bot)
                 ]
+                observations["robots_txt_fetched"] = bool(robots_txt.strip())
                 has_org_schema = any(
                     any("organization" in str(s).lower() or "corporation" in str(s).lower() for s in (getattr(p, "schema_types", None) or []))
                     for p in pages

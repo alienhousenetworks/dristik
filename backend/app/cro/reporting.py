@@ -9,10 +9,30 @@ import html
 from typing import Any, Dict, Optional
 
 from app.cro.engine import CroIntelligenceReport, build_from_executive_report
+from app.domain.evidence.serializer import (
+    contains_python_object_repr,
+    format_evidence_summary,
+    serialize_evidence_list,
+)
 
 
 def _esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
+
+
+def _safe_evidence_text(item: Any, *, max_items: int = 3) -> str:
+    ev_items = getattr(item, "evidence_items", None)
+    if ev_items:
+        return format_evidence_summary(ev_items, max_items=max_items)
+    raw_ev = getattr(item, "evidence", None)
+    if isinstance(raw_ev, (list, tuple)):
+        return format_evidence_summary(raw_ev, max_items=max_items)
+    if raw_ev is not None and not isinstance(raw_ev, str):
+        return format_evidence_summary([raw_ev], max_items=max_items)
+    text = str(raw_ev or "")
+    if contains_python_object_repr(text):
+        return "Structured evidence attached (see evidence_items)."
+    return text
 
 
 def _score_label(score: Optional[float], status: str) -> str:
@@ -39,8 +59,26 @@ class CroReportGenerator:
         payload["website_url"] = website_url
         payload["generated_at"] = generated_at
         payload["analysis_id"] = analysis_id
+        from app.report_finding_registry import canonicalize_report_findings
+
         payload["chapters"] = intel.chapters
-        payload["findings"] = findings or []
+        serialized_findings = []
+        for f in canonicalize_report_findings(list(findings or [])):
+            if isinstance(f, dict):
+                row = dict(f)
+                raw_ev = row.get("evidence_items") or row.get("evidence") or row.get("evidence_refs")
+                row["evidence_items"] = serialize_evidence_list(raw_ev, audit_id=analysis_id or None)
+                if not isinstance(row.get("evidence"), str) or contains_python_object_repr(row.get("evidence")):
+                    row["evidence"] = format_evidence_summary(row["evidence_items"])
+                serialized_findings.append(row)
+            else:
+                raw_ev = getattr(f, "evidence_items", None) or getattr(f, "evidence", None) or getattr(f, "evidence_refs", None)
+                row = f.model_dump() if hasattr(f, "model_dump") else {"finding": str(f)}
+                row["evidence_items"] = serialize_evidence_list(raw_ev, audit_id=analysis_id or None)
+                if not isinstance(row.get("evidence"), str) or contains_python_object_repr(row.get("evidence")):
+                    row["evidence"] = format_evidence_summary(row["evidence_items"])
+                serialized_findings.append(row)
+        payload["findings"] = serialized_findings
         payload.update(compute_cro_status(intel))
         payload["test_groups"] = {k: v for k, v in payload.items() if k in ("page_structure_dom", "mobile_viewport_ux", "desktop_layout_ux", "interactive_forms", "conversion_analytics")}
         return payload
@@ -123,7 +161,7 @@ class CroReportGenerator:
                 priority=_esc(item.priority),
                 status=_esc(item.status),
                 finding=_esc(item.finding),
-                evidence=_esc(item.evidence),
+                evidence=_esc(_safe_evidence_text(item)),
                 scope=_esc(item.observed_scope),
                 hypothesis=_esc(item.hypothesis),
                 action=_esc(item.recommended_action),
@@ -279,13 +317,13 @@ def _section_html(section: Any, findings: list) -> str:
     """Section block following the objective/observation/diagnosis/recommendation/verification/limitations framework."""
     rows = "".join(
         f"<tr><td>{_badge(c.evidence_state)}</td><td>{_esc(c.label)}</td><td>{_esc(c.outcome)}</td>"
-        f"<td>{_esc(c.summary)}</td><td class=\"mono\" style=\"font-size:6.5pt;\">{_esc(', '.join(c.evidence[:3]) or '—')}</td></tr>"
+        f"<td>{_esc(c.summary)}</td><td class=\"mono\" style=\"font-size:6.5pt;\">{_esc(_safe_evidence_text(c, max_items=3) or '—')}</td></tr>"
         for c in section.checks if c.outcome != "not_applicable"
     )
     open_ = sum(1 for c in section.checks if c.outcome in ("unmeasured", "not_tested"))
     diag = "".join(
         f'<div class="card" style="margin:6px 0;"><div class="card-kicker">{_esc(f.finding_id)} · {_esc(f.priority)} · {_esc(f.evidence_state)}</div>'
-        f"<p><strong>Observation:</strong> {_esc(f.finding)}</p><p><strong>Evidence:</strong> {_esc(f.evidence)} ({_esc(f.observed_scope)})</p>"
+        f"<p><strong>Observation:</strong> {_esc(f.finding)}</p><p><strong>Evidence:</strong> {_esc(_safe_evidence_text(f))} ({_esc(f.observed_scope)})</p>"
         f"<p><strong>Root cause:</strong> {_esc(f.root_cause)}</p><p><strong>Recommendation:</strong> {_esc(f.recommended_action)}</p>"
         f"<p><strong>Owner / effort:</strong> {_esc(f.owner)} · {_esc(f.effort)} · confidence {_esc(f.confidence)}</p>"
         f"<p><strong>Hypothesis (untested):</strong> {_esc(f.hypothesis)}</p>"
@@ -472,7 +510,7 @@ def build_cro_publication_document(report: Any, intel: Optional[CroIntelligenceR
         f'<td><span class="mono" style="font-size:7pt;font-weight:700;color:{_STATE_COLOR.get(f.evidence_state, "#334155")};">{_esc(f.priority).upper()}</span></td>'
         f'<td><strong>{_esc(f.finding)}</strong></td>'
         f'<td class="mono" style="font-size:7pt;">{_esc(f.observed_scope)}</td>'
-        f'<td class="mono" style="font-size:7pt;">{_esc(f.evidence[:60] if len(f.evidence) > 60 else f.evidence)}</td>'
+        f'<td class="mono" style="font-size:7pt;">{_esc(_safe_evidence_text(f)[:60])}</td>'
         f'<td style="font-size:7.5pt;">{_esc(f.recommended_action)}</td>'
         f'<td style="font-size:7.5pt;">{_esc(f.owner)}</td>'
         f'<td style="font-size:7.5pt;">{_esc(f.effort)}</td>'
@@ -487,7 +525,7 @@ def build_cro_publication_document(report: Any, intel: Optional[CroIntelligenceR
         f'</div>'
         f'<div style="font-size:10pt;font-weight:700;color:#0f172a;margin-bottom:6px;">{_esc(f.finding)}</div>'
         f'<p style="font-size:8pt;color:#334155;margin:3px 0;"><strong>Observed Scope:</strong> {_esc(f.observed_scope)}</p>'
-        f'<p style="font-size:8pt;color:#334155;margin:3px 0;"><strong>Evidence:</strong> {_esc(f.evidence)}</p>'
+        f'<p style="font-size:8pt;color:#334155;margin:3px 0;"><strong>Evidence:</strong> {_esc(_safe_evidence_text(f))}</p>'
         f'<p style="font-size:8pt;color:#334155;margin:3px 0;"><strong>Root Cause:</strong> {_esc(f.root_cause)}</p>'
         f'<div style="background:#f8fafc;padding:6px 10px;border-radius:4px;margin:6px 0;border:1px solid #e2e8f0;">'
         f'<strong style="font-size:7.5pt;color:#0f172a;text-transform:uppercase;">Recommended Remediation:</strong>'

@@ -1211,13 +1211,19 @@ def _build_ch_geo(report: Any, manifest: Dict[str, Any]) -> str:
             '<tr style="font-size:8pt;"><td colspan="4" style="padding:8px;color:#64748b;font-style:italic;">No commercial buyer question battery records were evaluated in this run.</td></tr>'
         )
 
-    # 3. Factual Attribution Rewrites (Before vs After)
+    # 3. Factual Attribution Rewrites (Before vs After — omitted if AI rewrite unavailable/failed)
     passages = getattr(geo, "citation_passages", {}) if geo else {}
     raw_rewrites = []
+    rewrite_status = ""
+    rewrite_status_detail = ""
     if isinstance(passages, dict):
         raw_rewrites = passages.get("rewrite_recommendations", []) or []
+        rewrite_status = str(passages.get("rewrite_status") or "")
+        rewrite_status_detail = str(passages.get("rewrite_status_detail") or "")
     elif hasattr(passages, "rewrite_recommendations"):
         raw_rewrites = getattr(passages, "rewrite_recommendations", []) or []
+        rewrite_status = str(getattr(passages, "rewrite_status", "") or "")
+        rewrite_status_detail = str(getattr(passages, "rewrite_status_detail", "") or "")
 
     rewrites_html = []
     if raw_rewrites:
@@ -1240,6 +1246,12 @@ def _build_ch_geo(report: Any, manifest: Dict[str, Any]) -> str:
                 f'  <div style="font-size:7.5pt;color:#64748b;margin-top:6px;"><strong>Extraction Benefit:</strong> {why}</div>'
                 f'</div>'
             )
+    elif rewrite_status:
+        rewrites_html.append(
+            f'<p style="font-size:8pt;color:#475569;font-style:italic;">'
+            f'<strong>Passage Rewrite Status ({_esc(rewrite_status)}):</strong> '
+            f'{_esc(rewrite_status_detail or "AI passage rewriting was not generated; original passages preserved.")}</p>'
+        )
 
     return f"""
     {callout}
@@ -2556,7 +2568,7 @@ def _build_ch_cro_cta(report: Any, manifest: Dict[str, Any]) -> str:
         <div class="card">
             <div class="card-kicker">02 // VERB SPECIFICITY &amp; FRICTION</div>
             <p style="font-size: 8pt; color: #334155; margin: 4px 0 0 0; line-height: 1.5;">
-                Action-oriented, value-conveying microcopy ("Get My Audit Book", "Start 14-Day Free Trial") delivers up to 28% higher click-through conversion than generic placeholders like "Submit" or "Click Here".
+                Action-oriented microcopy that names the outcome ("Get My Audit Book", "Start 14-Day Free Trial") tells visitors what happens next, which generic labels like "Submit" or "Click Here" do not.
             </p>
         </div>
     </div>

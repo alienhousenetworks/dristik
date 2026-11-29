@@ -15,7 +15,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to at least 32 characters}
       SYSTEM_ADMIN_PASSWORD: ${SYSTEM_ADMIN_PASSWORD:?Set a non-default SYSTEM_ADMIN_PASSWORD}
       SYSTEM_ADMIN_EMAIL: ${SYSTEM_ADMIN_EMAIL:-admin@dristik.ai}
-      AUTH_DATABASE_PATH: /app/data/dristik.db
+      DATA_DIR: /app/data
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
       PLAYWRIGHT_SKIP_FFMPEG_INSTALL: "1"
       DATAFORSEO_ENABLED: ${DATAFORSEO_ENABLED:-true}

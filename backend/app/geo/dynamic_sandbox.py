@@ -530,7 +530,11 @@ class DynamicQuestionSandboxEngine:
                 "timestamp": _elapsed(),
                 "phase": "RAG_EXECUTION",
                 "level": "INFO",
-                "message": "Executing AI RAG Answering Agent with Hybrid Retrieval and claim-level grounding verification...",
+                "message": (
+                    "Executing AI RAG Answering Agent with Hybrid Retrieval and claim-level grounding verification..."
+                    if kg.claims else
+                    "No atomic claims were extracted, so questions are checked by keyword matching against crawled pages (not AI)."
+                ),
             },
         ]
 
@@ -618,14 +622,15 @@ class DynamicQuestionSandboxEngine:
                     gap_analysis = eval_res["gap_analysis"]
                     recommended_answer = rag_answer
                     citability_score = eval_res["citability_score"]
-                    projected_patch_gain = eval_res["projected_patch_gain"]
-                    grounding_ratio = 0.85 if answerability_status == "ANSWERABLE" else (0.45 if answerability_status == "PARTIAL" else 0.0)
-                    answer_risk = "LOW" if answerability_status == "ANSWERABLE" else ("MEDIUM" if answerability_status == "PARTIAL" else "HIGH")
+                    # Keyword fallback: nothing was grounded claim-by-claim, so grounding, risk and gain stay unmeasured.
+                    projected_patch_gain = None
+                    grounding_ratio = None
+                    answer_risk = None
                     claim_decomposition = []
                     retrieval_evidence_count = 1 if is_answerable else 0
                     missing_aspects = [] if is_answerable else [q_text]
                     eval_trace = {
-                        "mode": "legacy_fallback",
+                        "mode": "keyword_fallback",
                         "answerability_status": answerability_status,
                         "grounding_ratio": grounding_ratio,
                     }
@@ -1425,7 +1430,7 @@ class DynamicQuestionSandboxEngine:
         if facet_id == "pricing":
             pricing_found = any(sym in page["text"] for sym in ["$", "€", "£", "₹", "/mo", "per month", "pricing tier"] for page in corpus_pages)
             if not pricing_found:
-                ans = f"Pricing for {brand} is not disclosed on any crawled URL. The site routes buyers to 'Contact Sales' or demo requests."
+                ans = f"No pricing was found on the crawled pages for {brand}."
                 return {
                     "is_answerable": False,
                     "answerability_status": "UNANSWERABLE",
@@ -1437,7 +1442,7 @@ class DynamicQuestionSandboxEngine:
                     "recommended_answer": ans,
                     "citability_score": 2,
                     "projected_patch_gain": 0.65,
-                    "source_page_title": f"{brand} Official",
+                    "source_page_title": None,
                     "source_section": "Pricing & Commercial Model",
                     "target_update_page": target_update_page,
                     "target_update_section": target_update_section,
@@ -1460,7 +1465,7 @@ class DynamicQuestionSandboxEngine:
                     "recommended_answer": ans,
                     "citability_score": 3,
                     "projected_patch_gain": 0.55,
-                    "source_page_title": f"{brand} Official",
+                    "source_page_title": None,
                     "source_section": "Trust & Security Compliance",
                     "target_update_page": target_update_page,
                     "target_update_section": target_update_section,

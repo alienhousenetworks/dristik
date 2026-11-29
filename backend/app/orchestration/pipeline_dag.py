@@ -150,6 +150,7 @@ SECTIONS_REGISTRY: List[GraphSectionDef] = [
         description="Technical crawlability, indexability, on-page architecture, schema AST, and page rewrites.",
         order=3,
         node_ids=[
+            "node_schema_ld_json",
             "node_seo_crawl_indexing",
             "node_seo_technical_health",
             "node_seo_onpage_content",
@@ -283,7 +284,7 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
         title="On-Page Hierarchy & Semantic Content",
         description="Audits title tags, meta descriptions, H1-H6 heading trees, word counts, and semantic landmarks.",
         agent_name="OnPageContentSpecialists",
-        dependencies=["node_seo_crawl_indexing"],
+        dependencies=["node_seo_crawl_indexing", "node_icp_offer_profile"],
     ),
     "node_seo_schema_ast": DAGNode(
         node_id="node_seo_schema_ast",
@@ -321,7 +322,7 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
         title="Local Grounding & Regional Authority",
         description="Audits multi-location NAP consistency, GBP signals, regional relevance, and geographic grounding.",
         agent_name="GeoLocalSpecialists",
-        dependencies=["node_geo_entity_grounding"],
+        dependencies=["node_geo_entity_grounding", "node_icp_offer_profile"],
     ),
     "node_geo_llm_footprint": DAGNode(
         node_id="node_geo_llm_footprint",
@@ -370,7 +371,7 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
         title="Primary CTA Hierarchy & Friction",
         description="Evaluates primary CTA visibility, above-the-fold prominence, layout distraction, and conversion pathways.",
         agent_name="CroCtaSpecialists",
-        dependencies=["node_dom_extraction"],
+        dependencies=["node_dom_extraction", "node_icp_offer_profile"],
     ),
     "node_cro_value_clarity": DAGNode(
         node_id="node_cro_value_clarity",
@@ -523,6 +524,175 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Standalone (manual) execution contract
+# ---------------------------------------------------------------------------
+
+# Steps whose output only becomes customer-visible through the full pipeline's
+# report assembly, validation gate and cryptographic seal. Running them in
+# isolation would mark them "completed" without changing the published report,
+# so they are refused outside a full pipeline run ("Run All").
+PIPELINE_ONLY_NODES: Set[str] = {
+    "node_executive_narrative",
+    "node_code_patch_pack",
+    "node_final_report_assembly",
+}
+
+# Every runtime specialist in SPECIALIST_AGENTS_V3 is owned by exactly one
+# section step, so running all seven sections exercises the whole workforce.
+# Within a step, agents execute in global dependency (topological) order.
+# Enforced by tests/test_pipeline_node_contract.py.
+NODE_AGENT_MAP: Dict[str, List[str]] = {
+    # 2. Business identity
+    "node_icp_offer_profile": [
+        "business.discovery.v3",
+        "business.icp.v3",
+        "business.intent.v3",
+        "business.commercial.v3",
+        "business.semantic_strategist.v3",
+    ],
+    # 3. SEO
+    "node_seo_crawl_indexing": [
+        "seo.crawl.v3",
+        "seo.indexability.v3",
+        "seo.drift.v3",
+        "crawl.rendering_hydration.v3",
+        "crawl.international_hreflang.v3",
+        "seo.specialized.programmatic.v3",
+    ],
+    "node_seo_technical_health": [
+        "seo.security.v3",
+        "seo.performance.v3",
+        "seo.assets.v3",
+        "seo.specialized.accessibility.v3",
+        "seo.specialized.policy_compliance.v3",
+        "seo.specialized.governance.v3",
+        "competitor.head_to_head_parity.v3",
+    ],
+    "node_seo_onpage_content": [
+        "seo.html.v3",
+        "seo.internal_links.v3",
+        "content.depth.v3",
+        "content.eeat.v3",
+        "content.quality.v3",
+        "content.topic_coverage.v3",
+        "content.cannibalization.v3",
+        "seo.cluster.v3",
+        "seo.sxo.v3",
+        "seo.specialized.news.v3",
+        "seo.specialized.video.v3",
+        "seo.specialized.saas_b2b.v3",
+        "seo.specialized.forecasting.v3",
+    ],
+    "node_seo_schema_ast": [
+        "schema.validation.v3",
+        "entity.graph.v3",
+        "seo.ecommerce.v3",
+        "seo.specialized.ecommerce.v3",
+        "seo.specialized.local.v3",
+        "seo.specialized.international.v3",
+        "seo.specialized.app.v3",
+    ],
+    # 4. GEO
+    "node_geo_entity_grounding": [
+        "entity.knowledge_graph.v3",
+        "geo.entity_consistency.v3",
+        "geo.brand_mention.v3",
+        "geo.brand_hallucination.v3",
+        "geo.offsite_evidence.v3",
+    ],
+    "node_geo_local_signals": [
+        "geo.extractability.v3",
+        "geo.information_gain.v3",
+        "seo.maps_intelligence.v3",
+        "geo.technical_auditor.v3",
+        "geo.crawler_diagnostics.v3",
+    ],
+    "node_geo_llm_footprint": [
+        "geo.structure.v3",
+        "seo.agentic_readiness.v3",
+        "geo.multimodal_citation.v3",
+        "geo.source_freshness.v3",
+        "geo.prompt_discovery.v3",
+        "geo.benchmark_orchestrator.v3",
+        "geo.recommendation_intelligence.v3",
+        "geo.measurement_analyst.v3",
+        "geo.competitive_analyst.v3",
+        "geo.citation_gap.v3",
+        "geo.referral_analyst.v3",
+    ],
+    # 5. AEO
+    "node_aeo_citability_matrix": [
+        "geo.citation_readiness.v3",
+        "aeo.direct_answer_box.v3",
+        "aeo.entity_consensus.v3",
+        "competitor.citation_gap.v3",
+        "aeo.answer_quality.v3",
+        "aeo.factual_verification.v3",
+        "aeo.passage_analysis.v3",
+        "aeo.technical_eligibility.v3",
+        "aeo.source_attribution.v3",
+        "aeo.citation_analysis.v3",
+        "aeo.brand_accuracy.v3",
+        "geo.citation_intelligence.v3",
+        "geo.remediation_planner.v3",
+    ],
+    "node_aeo_qa_readiness": [
+        "ai_search.discoverability.v3",
+        "ai_search.chatgpt.v3",
+        "ai_search.perplexity.v3",
+        "ai_search.google.v3",
+        "ai_search.cross_engine.v3",
+        "aeo.conversational_intent.v3",
+        "competitor.answer_bakeoff.v3",
+        "aeo.question_discovery.v3",
+        "aeo.intent_classification.v3",
+        "aeo.question_clustering.v3",
+        "aeo.live_benchmark.v3",
+        "aeo.competitive_intelligence.v3",
+        "aeo.business_attribution.v3",
+        "aeo.remediation_planner.v3",
+    ],
+    # 6. CRO
+    "node_cro_cta_visibility": [
+        "cro.three_second_hook.v3",
+        "cro.conversion.v3",
+        "ux.experience.v3",
+    ],
+    "node_cro_value_clarity": [
+        "cro.pricing_psychology.v3",
+        "competitor.feature_pricing_matrix.v3",
+    ],
+    "node_cro_trust_and_forms": [
+        "cro.form_friction.v3",
+        "cro.social_proof_depth.v3",
+        "trust.authority.v3",
+    ],
+    # 7. Synthesis
+    "node_adversarial_critic": ["verification.adversarial.v3", "geo.verification_engine.v3"],
+    "node_causal_bottlenecks": ["verification.contradiction.v3"],
+    # Copywriters depend on the executive strategy, so they share its step. Like the narrative,
+    # their output is only published through a full pipeline run.
+    "node_executive_narrative": [
+        "strategy.executive.v3",
+        "copywriting.seo.v3",
+        "copywriting.geo.v3",
+        "copywriting.cro.v3",
+        "copywriting.clarity.v3",
+        "copywriting.section.v3",
+    ],
+}
+
+# Legacy wave steps (not part of any section) run the real dependency waves
+# computed from SPECIALIST_AGENTS_V3: (first_wave_index, last_wave_index), 0-based inclusive.
+LEGACY_WAVE_NODE_RANGES: Dict[str, tuple] = {
+    "node_specialist_wave_1": (0, 0),
+    "node_specialist_wave_2": (1, 1),
+    "node_specialist_wave_3": (2, 5),
+    "node_specialist_wave_4": (6, None),
+}
+
+
 class NodeExecutionState:
     def __init__(self, node_id: str):
         self.node_id = node_id
@@ -616,6 +786,14 @@ class PipelineExecutionController:
             self.activity_log = self.activity_log[-250:]
         return event
 
+    def reset_all(self, reason: str = "") -> None:
+        """Return every step to PENDING ahead of a fresh full pipeline execution."""
+        self.nodes_state = {node_id: NodeExecutionState(node_id) for node_id in NODES_REGISTRY}
+        self._pause_requested = False
+        self._stop_requested = False
+        if reason:
+            self.log_activity("node_crawl", "info", "pipeline.reset", reason)
+
     def get_node_status(self, node_id: str) -> GraphNodeStatus:
         st = self.nodes_state.get(node_id)
         return st.status if st else GraphNodeStatus.PENDING
@@ -685,6 +863,7 @@ class PipelineExecutionController:
             st = self.nodes_state.get(nid, NodeExecutionState(nid))
             can_run = self.are_dependencies_met(nid)
             missing = self.get_missing_dependencies(nid)
+            pipeline_only = nid in PIPELINE_ONLY_NODES
             nodes_dict[nid] = {
                 "node_id": node.node_id,
                 "section_id": node.section_id,
@@ -694,7 +873,8 @@ class PipelineExecutionController:
                 "agent_name": node.agent_name,
                 "dependencies": node.dependencies,
                 "status": st.status.value,
-                "can_run_separately": can_run and st.status != GraphNodeStatus.RUNNING,
+                "can_run_separately": can_run and st.status != GraphNodeStatus.RUNNING and not pipeline_only,
+                "pipeline_only": pipeline_only,
                 "missing_dependencies": missing,
                 "started_at": st.started_at,
                 "completed_at": st.completed_at,

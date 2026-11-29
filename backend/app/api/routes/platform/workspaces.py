@@ -6,6 +6,7 @@ Implements:
 - Audit run historical timeline
 - Incremental regression diffing with fallback to stored analyses runs
 """
+from app.core.config import data_path
 import json
 import sqlite3
 import uuid
@@ -25,7 +26,7 @@ from app.api.routes.findings import _report_to_regression_dict
 
 router = APIRouter(prefix="/workspaces", tags=["Enterprise Workspaces"])
 
-_WORKSPACES_DB_PATH: str = "data/dristik_enterprise.db"
+_WORKSPACES_DB_PATH: str = data_path("dristik_enterprise.db")
 
 
 def set_workspaces_db_path(db_path: str) -> None:

@@ -439,8 +439,13 @@ class CanonicalScorecardEngine:
                             return v
             return None
 
+        honest = _get(report, "honest_scores")
         seo_tech = _cat_val("TECHNICAL_SEO", "SEO")
+        if seo_tech is None:
+            # Measured Google-perspective score from the honest scorer, when category scores are absent.
+            seo_tech = _valid_score(_get(honest, "google_score")) if honest is not None else None
         seo_onpage = _cat_val("ON_PAGE_SEO", "CONTENT")
+        seo_content = _cat_val("CONTENT", "ON_PAGE_SEO")
         seo_schema = _cat_val("SCHEMA", "STRUCTURED_DATA")
         seo_perf = _cat_val("PERFORMANCE")
 
@@ -455,6 +460,8 @@ class CanonicalScorecardEngine:
 
         geo_readiness = _get(report, "geo_readiness")
         geo_extract = _valid_score(_get(geo_readiness, "extractability_score"))
+        if geo_extract is None and _get(report, "honest_scores") is not None:
+            geo_extract = _valid_score(_get(_get(report, "honest_scores"), "ai_readiness_score"))
         ai_card = _get(report, "ai_visibility_scorecard")
         ai_runs = int(_get(ai_card, "successful_runs", 0) or 0) if ai_card else 0
         ai_cit_rate = _valid_score(_get(ai_card, "citation_rate_pct")) if ai_runs > 0 else None
@@ -462,6 +469,8 @@ class CanonicalScorecardEngine:
         answer_accuracy = _valid_score(_get(ai_card, "entity_accuracy_pct")) if ai_runs > 0 else None
 
         cro_score = _cat_val("UX_CONVERSION", "CRO", "EXPERIENCE")
+        if cro_score is None and honest is not None:
+            cro_score = _valid_score(_get(honest, "human_score"))
         ai_ref = _get(report, "ai_referral_analytics")
         ai_ref_connected = bool(ai_ref) and str(_get(ai_ref, "status", "")).upper() in {"MEASURED", "CONNECTED"}
         replay_data = _get(report, "session_replay_summary")
@@ -485,9 +494,9 @@ class CanonicalScorecardEngine:
                 capability_id="crawling_and_indexation", pillar="SEO", weight=15.0,
                 status="MEASURED" if funnel.coverage_pct >= 90.0 else ("PARTIAL" if crawled > 0 else "UNMEASURED"),
                 acceptance_passed=funnel.coverage_pct >= 90.0,
-                measured_score=funnel.coverage_pct if crawled > 0 else None,
+                measured_score=seo_tech if crawled > 0 else None,
                 evidence_count=crawled,
-                note=f"{crawled}/{funnel.discovered_urls} URLs crawled ({funnel.coverage_pct:.1f}%)",
+                note=f"{crawled}/{funnel.discovered_urls} URLs crawled ({funnel.coverage_pct:.1f}% coverage; coverage is reported separately, not as health)",
             ),
             CapabilityAssessment(
                 capability_id="on_page_seo", pillar="SEO", weight=10.0,
@@ -497,9 +506,9 @@ class CanonicalScorecardEngine:
             ),
             CapabilityAssessment(
                 capability_id="content_intelligence", pillar="SEO", weight=10.0,
-                status="MEASURED" if (seo_onpage is not None and crawled > 0) else "UNMEASURED",
-                acceptance_passed=bool(seo_onpage is not None and crawled > 0),
-                measured_score=seo_onpage, evidence_count=crawled,
+                status="MEASURED" if (seo_content is not None and crawled > 0) else "UNMEASURED",
+                acceptance_passed=bool(seo_content is not None and crawled > 0),
+                measured_score=seo_content, evidence_count=crawled,
             ),
             CapabilityAssessment(
                 capability_id="structured_data", pillar="SEO", weight=10.0,

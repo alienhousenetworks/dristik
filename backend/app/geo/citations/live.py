@@ -448,14 +448,10 @@ async def evaluate_dynamic_sandbox_100(
     if req.pages:
         for p in req.pages:
             page_objs.append(PageEvidence(**p) if isinstance(p, dict) else p)
-    else:
-        page_objs.append(PageEvidence(
-            url=req.website_url,
-            title=f"{req.website_url.replace('https://', '').replace('http://', '')} Platform",
-            body_text="Commercial enterprise solutions, services, and digital platform offerings.",
-            h1=["Enterprise Platform & Solutions"],
-            word_count=200
-        ))
+    if not page_objs:
+        # Questions are answered only from crawled evidence; never from an invented placeholder page.
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Provide crawled pages to evaluate. Run an audit first, then call this with its pages.")
 
     resolved_entity = UniversalEntityResolver.resolve_from_evidence(
         website_url=req.website_url,

@@ -6,6 +6,7 @@ idempotency keys, and full provenance across all 22 CRO entities + operational t
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import json
 import os
 import sqlite3
@@ -476,9 +477,9 @@ CRO_CANONICAL_TABLES = (
 def _default_cro_db_path() -> str:
     try:
         from app.db.connection import resolve_default_sqlite_path
-        return resolve_default_sqlite_path("data/dristik_enterprise.db")
+        return resolve_default_sqlite_path(data_path("dristik_enterprise.db"))
     except Exception:
-        return "data/dristik_enterprise.db"
+        return data_path("dristik_enterprise.db")
 
 
 def init_cro_schema(db_path: Optional[str] = None) -> None:

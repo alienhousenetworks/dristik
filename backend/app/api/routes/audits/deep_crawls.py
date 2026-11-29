@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.crawl_orchestration import DeepCrawlStore, is_public_http_target, is_same_origin, normalize_url
 from app.identity.deps import get_current_user, require_permission
 from app.identity.authorizer import UserIdentity
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/deep-crawls", tags=["Deep Crawls"])
 
 
 def _store() -> DeepCrawlStore:
-    path = settings.AUTH_DATABASE_PATH or "data/dristik.db"
+    path = settings.AUTH_DATABASE_PATH or data_path("dristik.db")
     return DeepCrawlStore(path)
 
 

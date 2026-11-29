@@ -183,6 +183,47 @@ def validate_final_report(report: Any, manifest: Any | None = None) -> dict[str,
         if hasattr(manifest, "findings") and pinned_ids != finding_ids:
             blockers.append("manifest finding pins do not match final report findings")
 
+    # Phase 5: Validate chapter check ledgers (block false VERIFIED_PASS with 0 executed checks or failures)
+    chapter_ledgers = list(getattr(report, "chapter_ledgers", None) or [])
+    for led in chapter_ledgers:
+        cid = str(led.get("chapter_id") if isinstance(led, dict) else getattr(led, "chapter_id", "chapter"))
+        c_status = str(_value(led.get("status") if isinstance(led, dict) else getattr(led, "status", "")) or "").upper()
+        exec_cnt = int((led.get("executed_checks") if isinstance(led, dict) else getattr(led, "executed_checks", 0)) or 0)
+        app_cnt = int((led.get("applicable_checks") if isinstance(led, dict) else getattr(led, "applicable_checks", 0)) or 0)
+        fail_cnt = int((led.get("failed_checks") if isinstance(led, dict) else getattr(led, "failed_checks", 0)) or 0)
+        if c_status == "VERIFIED_PASS":
+            if exec_cnt <= 0:
+                blockers.append(f"chapter {cid} marked VERIFIED_PASS with 0 executed checks")
+            elif fail_cnt > 0:
+                blockers.append(f"chapter {cid} marked VERIFIED_PASS despite {fail_cnt} failed check(s)")
+            elif exec_cnt < app_cnt:
+                blockers.append(f"chapter {cid} marked VERIFIED_PASS with only {exec_cnt}/{app_cnt} checks executed")
+
+    # Phase 5: Validate reproducible score provenance consistency
+    score_prov = getattr(report, "score_provenance", None)
+    if isinstance(score_prov, dict):
+        for s_name, prov in score_prov.items():
+            if not isinstance(prov, dict):
+                prov = prov.model_dump() if hasattr(prov, "model_dump") else {}
+            p_status = str(prov.get("status") or "").upper()
+            p_val = prov.get("score_value")
+            if p_status in ("NOT_MEASURED", "AI_NOT_AVAILABLE", "AI_FAILED_VALIDATION") and p_val is not None:
+                blockers.append(f"score {s_name} has status {p_status} but non-null numeric value {p_val}")
+            if p_val is not None and not (prov.get("formula") and prov.get("calculation_version") and prov.get("measured_at")):
+                blockers.append(f"score {s_name} missing required reproducibility metadata (formula/version/timestamp)")
+
+    # Phase 5: Reconcile report counts against canonical finding registry
+    from app.report_finding_registry import compute_canonical_report_counts
+
+    canonical_counts = compute_canonical_report_counts(report, chapter_ledgers=chapter_ledgers)
+    summary_counts = getattr(report, "summary_counts", None)
+    if isinstance(summary_counts, dict):
+        for key in ("critical", "high", "medium", "low", "total_findings"):
+            if key in summary_counts and summary_counts[key] is not None:
+                expected = getattr(canonical_counts, key)
+                if int(summary_counts[key]) != int(expected):
+                    blockers.append(f"summary_counts[{key}]={summary_counts[key]} disagrees with canonical registry ({expected})")
+
     if unsupported_findings:
         warnings.append(
             f"{len(unsupported_findings)} finding(s) have no linked evidence and must not be represented as verified."
@@ -198,6 +239,7 @@ def validate_final_report(report: Any, manifest: Any | None = None) -> dict[str,
         "status": "PASS" if fully_supported else "PASS_WITH_EVIDENCE_GAPS",
         "certified": fully_supported,
         "finding_count": len(findings),
+        "canonical_counts": canonical_counts.model_dump(),
         "evidence_id_count": len(evidence_ids),
         "unsupported_finding_ids": unsupported_findings,
         "warnings": warnings,

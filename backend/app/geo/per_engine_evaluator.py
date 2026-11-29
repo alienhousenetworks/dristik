@@ -177,10 +177,10 @@ class PerEngineAiEvaluator:
                     "No structured Markdown/HTML tables for direct retrieval" if not has_tables else None,
                     "Topical depth below 1,500 words across crawled footprint" if len(corpus.split()) <= 1500 else None,
                 ] if g
-            ] or ["No critical extractability gaps"],
+            ] or ["No gaps found by these rules"],
             recommended_fixes=[
                 "Deploy a 6-question buyer FAQ block matching conversational prompts ('How does X work', 'How much does X cost').",
-                "Format product feature specifications into HTML <table> elements for direct SearchGPT table synthesis."
+                "Format product feature specifications into HTML <table> elements so they can be extracted as structured data."
             ]
         )
 
@@ -211,10 +211,10 @@ class PerEngineAiEvaluator:
             ] or ["Standard crawl indexation"],
             critical_gaps=[
                 g for g in [
-                    "Lack of verifiable first-party statistics for numerical citation pills" if not has_prop_stats else None,
-                    "Information gain is low; content risks being filtered as commodity paraphrase" if info_gain_score < 65 else None,
+                    "No verifiable first-party statistics found on the crawled pages" if not has_prop_stats else None,
+                    "Few original-data signals found (rule-based check)" if info_gain_score < 65 else None,
                 ] if g
-            ] or ["Eligible for authoritative citations"],
+            ] or ["No gaps found by these rules"],
             recommended_fixes=[
                 "Add 3-5 quantified benchmark claims per product page with exact year and sample size.",
                 "Ensure every key claim is backed by an anchor-linked reference citation."
@@ -249,7 +249,7 @@ class PerEngineAiEvaluator:
                     "Missing Schema.org structured data (Organization, FAQPage, Product)" if not schemas_present else None,
                     "Lack of answer-first 40-60 word lead paragraphs under H2 question headings" if not has_direct_defs else None,
                 ] if g
-            ] or ["Strong AEO snippet eligibility"],
+            ] or ["No gaps found by these rules"],
             recommended_fixes=[
                 "Inject full JSON-LD schema for Organization, WebSite, and FAQPage.",
                 "Place concise, 40-60 word definitive answers directly under H2 questions before expanding."
@@ -282,10 +282,10 @@ class PerEngineAiEvaluator:
             ] or ["Logical topical structure"],
             critical_gaps=[
                 g for g in [
-                    f"Promotional fluff density is high ({len(fluff_hits)} occurrences); reduces synthesis weight" if fluff_ratio >= 25.0 else None,
-                    "Low conceptual density; lacks deep technical differentiation" if info_gain_score < 60.0 else None,
+                    f"Promotional fluff density is high ({len(fluff_hits)} occurrences)" if fluff_ratio >= 25.0 else None,
+                    "Few original-data or methodology signals found (rule-based check)" if info_gain_score < 60.0 else None,
                 ] if g
-            ] or ["High cognitive trust signals"],
+            ] or ["No gaps found by these rules"],
             recommended_fixes=[
                 "Strip unsubstantiated superlatives ('revolutionary', 'cutting-edge') in favor of architectural specifications.",
                 "Detail exact platform mechanisms and security/reliability guarantees."
@@ -300,33 +300,43 @@ class PerEngineAiEvaluator:
         robots_measured = bool(robots_txt.strip())
 
         def _bot_allowed(agent: str) -> bool:
+            # robots_measured carries the "not fetched" state; this answers only for fetched files.
             if not robots_measured:
                 return False
-            blocked = f"user-agent: {agent}\ndisallow: /" in robots_lower or "user-agent: *\ndisallow: /" in robots_lower
-            return not blocked
+            from app.crawl.robots import sitewide_disallow
+            return not sitewide_disallow(robots_txt, agent)
 
         gptbot_allowed = _bot_allowed("gptbot")
         perplexity_allowed = _bot_allowed("perplexitybot")
         claudebot_allowed = _bot_allowed("claudebot")
         google_ext_allowed = _bot_allowed("google-extended")
 
-        domain = urlparse(website_url).netloc or "example.com"
-        clean_url = f"https://{domain}"
+        domain = urlparse(website_url).netloc
+        clean_url = f"https://{domain}" if domain else ""
 
-        # Generate optimized llms.txt template
-        biz_name = profile.business_name or domain.split(".")[0].capitalize()
-        llms_txt_gen = (
-            f"# {biz_name}\n\n"
-            f"> {profile.value_proposition or f'{biz_name} provides enterprise solutions.'}\n\n"
-            f"## Core Capabilities\n"
-            f"- Website: {clean_url}\n"
-            f"- Industry: {profile.industry or 'Technology'}\n"
-            f"- Solutions: {', '.join(profile.products or profile.services or ['Enterprise Platform'])}\n\n"
-            f"## Canonical Links\n"
-            f"- [Homepage]({clean_url}/): Primary overview and value proposition\n"
-            f"- [Documentation]({clean_url}/docs): Technical guides and API specifications\n"
-            f"- [Pricing]({clean_url}/pricing): Subscription plans and enterprise licensing\n"
-        )
+        # Draft llms.txt only from resolved facts and URLs that were actually crawled.
+        biz_name = profile.business_name or (domain.split(".")[0].capitalize() if domain else "")
+        lines = [f"# {biz_name}", ""]
+        if profile.value_proposition:
+            lines += [f"> {profile.value_proposition}", ""]
+        facts = []
+        if clean_url:
+            facts.append(f"- Website: {clean_url}")
+        if profile.industry:
+            facts.append(f"- Industry: {profile.industry}")
+        offerings = profile.products or profile.services or []
+        if offerings:
+            facts.append(f"- Offerings: {', '.join(offerings)}")
+        if facts:
+            lines += ["## About"] + facts + [""]
+        crawled_links = []
+        for p in pages[:25]:
+            if p.url and (p.status_code or 200) < 400:
+                label = (p.title or urlparse(p.url).path or p.url).strip()
+                crawled_links.append(f"- [{label}]({p.url})")
+        if crawled_links:
+            lines += ["## Key pages (crawled)"] + crawled_links
+        llms_txt_gen = "\n".join(lines).strip() + "\n"
 
         if not robots_measured:
             robots_status = "NOT_MEASURED"
@@ -370,6 +380,8 @@ def evaluate_per_engine_ai(
     profile: Optional[BusinessProfile] = None,
     website_url: str = "",
 ) -> PerEngineAiMatrix:
+    """Rule-based on-page readiness per engine family. No engine is queried and no AI model is called;
+    live visibility comes only from the live citation tracker."""
     return PerEngineAiEvaluator.evaluate(
         pages=pages,
         manifest=manifest,

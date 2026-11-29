@@ -76,8 +76,8 @@ class CognitiveSimulatorWorker(BaseCognitiveWorker):
         )
         blackboard.resolved_entity = resolved_entity
         biz_name = resolved_entity.name
-        niche_str = resolved_entity.niche or "Digital Platform & Services"
-        val_prop = resolved_entity.value_proposition or "Core commercial offerings"
+        niche_str = resolved_entity.niche or "category not stated on the site"
+        val_prop = resolved_entity.value_proposition or "not stated on the crawled pages"
 
         # 1. AI Answer Engine Discoverability & Citation Simulation on 6 Commercial Inquiries
         contract = (

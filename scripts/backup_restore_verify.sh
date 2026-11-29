@@ -2,7 +2,7 @@
 # Automated Backup & Restore Verification Script for Dristik Unified Database
 set -euo pipefail
 
-DB_PATH="${1:-/Users/sayantande/dristik-main2/dristik/backend/data/dristik.db}"
+DB_PATH="${1:-$(cd "$(dirname "$0")/.." && pwd)/backend/data/dristik.db}"
 BACKUP_DIR="${2:-/tmp/dristik_backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"

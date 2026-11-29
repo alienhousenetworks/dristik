@@ -11,20 +11,10 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-
-def _data_dir() -> str:
-    cursor = os.path.dirname(os.path.abspath(__file__))
-    for _ in range(8):
-        if os.path.basename(cursor) == "app":
-            return os.path.join(os.path.dirname(cursor), "data")
-        parent = os.path.dirname(cursor)
-        if parent == cursor:
-            break
-        cursor = parent
-    raise RuntimeError("could not locate backend/app from AEO analytics history store")
+from app.core.config import data_path
 
 
-DB_PATH = os.path.join(_data_dir(), "aeo_analytics_history.db")
+DB_PATH = data_path("aeo_analytics_history.db")
 
 
 class AeoAnalyticsHistoryStore:

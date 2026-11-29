@@ -5,6 +5,7 @@ import os
 import sqlite3
 import time
 import uuid
+from app.core.config import data_path
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -17,7 +18,7 @@ from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_permission
 
 router = APIRouter(prefix="/connect/providers", tags=["Universal AI Connect Providers"])
-DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", str(Path(__file__).resolve().parents[4] / "data" / "universal_connect.sqlite3")))
+DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", data_path("universal_connect.sqlite3")))
 PROVIDERS = {
     "openai": ("https://api.openai.com/v1", "openai"),
     "grok": ("https://api.x.ai/v1", "openai"),

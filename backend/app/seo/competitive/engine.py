@@ -21,6 +21,7 @@ from app.seo.competitive.models import (
     CompetitiveEvidenceItem,
     CompetitiveEvidenceTableRow,
     CompetitiveGapDimension,
+    CompetitorEvidenceItem,
     CompetitorProfile,
     CompetitorType,
     DimensionScore,

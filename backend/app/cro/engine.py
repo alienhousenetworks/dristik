@@ -14,6 +14,11 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
 from app.cro.metrics import MEASUREMENT_RULES, METRIC_CATALOG, rate
+from app.domain.evidence.serializer import (
+    format_evidence_summary,
+    serialize_evidence_item,
+    serialize_evidence_list,
+)
 from app.cro.taxonomy import (
     APPENDICES,
     EVIDENCE_STATES,
@@ -91,15 +96,18 @@ class CroCheckRecord(BaseModel):
     outcome: str
     summary: str
     evidence: List[str] = Field(default_factory=list)
+    evidence_items: List[Dict[str, Any]] = Field(default_factory=list)
     page_url: Optional[str] = None
 
 
 class CroFindingRecord(BaseModel):
     finding_id: str
+    canonical_finding_id: Optional[str] = None
     priority: str
     status: str = "Needs validation"
     finding: str
     evidence: str
+    evidence_items: List[Dict[str, Any]] = Field(default_factory=list)
     observed_scope: str
     hypothesis: str
     recommended_action: str
@@ -109,6 +117,8 @@ class CroFindingRecord(BaseModel):
     impact_estimate: str = IMPACT_UNAVAILABLE
     owner: str
     evidence_state: str
+    verification_state: str = "UNVERIFIED"
+    source_agents: List[str] = Field(default_factory=list)
     section: int
     specialist: str
     effort: str
@@ -452,30 +462,27 @@ def _kind(url: str, schema_types: Iterable[str], text: str) -> str:
 
 
 def _parse_page(page: Any, raw_html_map: Optional[Dict[str, str]]) -> Dict[str, Any]:
+    from app.domain.telemetry import build_page_telemetry
+
     url = str(_get(page, "url", "") or "")
     html = ""
     if raw_html_map and url in raw_html_map:
         html = raw_html_map.get(url) or ""
     if not html:
         html = _get(page, "rendered_dom", "") or _get(page, "html", "") or _get(page, "raw_html", "") or ""
+    tel = build_page_telemetry(page, html=html or None)
     schema_types = [str(item) for item in (_get(page, "schema_types", []) or [])]
-    status_raw = _get(page, "status_code", None)
-    status = (
-        int(status_raw)
-        if isinstance(status_raw, (int, float)) and not isinstance(status_raw, bool)
-        and math.isfinite(float(status_raw)) and float(status_raw).is_integer()
-        else None
-    )
-    title = str(_get(page, "title", "") or "")
-    h1_values = [str(item) for item in (_get(page, "h1", []) or []) if str(item).strip()]
+    status = tel.http_status
+    title = str(tel.title or "")
+    h1_values = list(tel.h1_list)
     h2_values = [str(item) for item in (_get(page, "h2", []) or []) if str(item).strip()]
     word_count = int(_get(page, "word_count", 0) or 0)
     viewport = _get(page, "viewport", None)
-    ttfb = _get(page, "ttfb_ms", 0) or 0
-    ttfb_ms = float(ttfb) if isinstance(ttfb, (int, float)) and not isinstance(ttfb, bool) and float(ttfb) > 0 else None
+    ttfb_ms = tel.ttfb_ms
     internal_links = [str(item) for item in (_get(page, "internal_links", []) or [])]
-    images_missing_alt = int(_get(page, "images_without_alt", 0) or 0)
-    total_images = int(_get(page, "total_images", 0) or 0)
+    images_missing_alt = tel.images_missing_alt if tel.images_missing_alt is not None else 0
+    total_images = tel.images_total if tel.images_total is not None else 0
+    images_from_html = bool(html and tel.images_total is not None)
     field = _get(page, "field_performance", None)
     field_cwv = None
     if field is not None and getattr(field, "has_field_data", False):
@@ -501,7 +508,6 @@ def _parse_page(page: Any, raw_html_map: Optional[Dict[str, str]]) -> Dict[str, 
     replay_tags: List[str] = []
     consent = False
     third_party = 0
-    images_from_html = False
 
     if html:
         soup = BeautifulSoup(html, "html.parser")
@@ -656,8 +662,17 @@ def _parse_page(page: Any, raw_html_map: Optional[Dict[str, str]]) -> Dict[str, 
         "mailto": mailto,
         "broken_ctas": broken_ctas,
         "images_missing_alt": images_missing_alt,
+        "images_non_descriptive_alt": tel.images_non_descriptive_alt,
         "total_images": total_images,
         "images_from_html": images_from_html,
+        "canonical_url": tel.canonical_url,
+        "click_depth": tel.click_depth,
+        "title_char_count": tel.title_char_count,
+        "meta_char_count": tel.meta_char_count,
+        "h1_count": tel.h1_count,
+        "internal_links_count": tel.internal_links,
+        "external_links_count": tel.external_links,
+        "telemetry": tel,
         "analytics_tags": sorted(set(analytics_tags)),
         "replay_tags": sorted(set(replay_tags)),
         "consent": consent,
@@ -3139,15 +3154,42 @@ def _findings(failed: List[Dict[str, Any]], obs: _Obs) -> List[CroFindingRecord]
         affected = f"Not counted. The sample has {obs.sample_size} page(s). Visitor counts were not connected."
     records = []
     for index, item in enumerate(ordered, start=1):
+        raw_ev_list = list(item.get("evidence") or [])
+        structured_items: List[Dict[str, Any]] = []
+        for raw_ev in raw_ev_list:
+            if not raw_ev:
+                continue
+            if isinstance(raw_ev, str):
+                structured_items.append(
+                    serialize_evidence_item(
+                        {
+                            "url": item.get("page_url"),
+                            "observed_value": raw_ev,
+                            "collection_method": "cro_engine",
+                            "source_type": "dom",
+                        }
+                    )
+                )
+            else:
+                structured_items.append(serialize_evidence_item(raw_ev, default_source_type="dom"))
+        if not structured_items and (item.get("summary") or item.get("page_url")):
+            structured_items.append(
+                serialize_evidence_item(
+                    {
+                        "url": item.get("page_url"),
+                        "observed_value": item.get("summary"),
+                        "collection_method": "cro_engine",
+                        "source_type": "dom",
+                    }
+                )
+            )
+        evidence_summary = format_evidence_summary(structured_items, max_items=5)
         records.append(CroFindingRecord(
             finding_id=f"CRO-{index:03d}",
             priority=item.get("priority", "Medium"),
             finding=item["summary"],
-            evidence="; ".join(
-                [str(value) for value in (item.get("evidence") or []) if value]
-                + ([item["summary"]] if item.get("summary") else [])
-                + (["Evidence URL: " + item["page_url"]] if item.get("page_url") else [])
-            ),
+            evidence=evidence_summary,
+            evidence_items=structured_items,
             observed_scope=scope,
             hypothesis=item.get("action", "Change the observed defect.") + " This is a hypothesis. The inspected sample does not show that the change will raise conversions.",
             recommended_action=item.get("action", "Change the observed defect and keep the current experience as the control."),
@@ -3303,7 +3345,11 @@ def build_cro_intelligence(
     findings = _findings([item for item in resolved if item["outcome"] == "fail"], obs)
     sections: List[CroSectionRecord] = []
     for section in catalog():
-        owned = [CroCheckRecord(**{key: item[key] for key in CroCheckRecord.model_fields}) for item in resolved if item["section"] == section["number"]]
+        owned = [
+            CroCheckRecord(**{key: item[key] for key in CroCheckRecord.model_fields if key in item})
+            for item in resolved
+            if item["section"] == section["number"]
+        ]
         sections.append(CroSectionRecord(
             number=f"{section['number']:02d}",
             part=section["part"],
@@ -3453,30 +3499,31 @@ def build_from_executive_report(report: Any) -> CroIntelligenceReport:
         getattr(report, "audit_findings", []) or [],
         getattr(getattr(report, "cro_audit", None), "findings", []) or [],
     ]
-    all_source_findings = list(report_findings)
-    seen_keys = {
-        (
-            str(getattr(f, "title", None) or getattr(f, "finding", None) or getattr(f, "description", None) or "")
-            .strip()
-            .lower()
-        )
-        for f in all_source_findings
-    }
+    from app.report_finding_registry import (
+        canonicalize_report_findings,
+        compute_canonical_finding_identity,
+    )
+
+    all_raw_sources: List[Any] = list(report_findings)
     for src in extra_sources:
-        for f in src:
-            f_key = str(getattr(f, "title", None) or getattr(f, "finding", None) or getattr(f, "description", None) or "").strip().lower()
-            if f_key and f_key not in seen_keys:
-                all_source_findings.append(f)
-                seen_keys.add(f_key)
+        all_raw_sources.extend(list(src or []))
+
+    all_source_findings = canonicalize_report_findings(all_raw_sources)
 
     if all_source_findings:
-        existing_summaries = {f.finding.strip().lower() for f in intel.findings}
+        existing_cids = {
+            f.canonical_finding_id or compute_canonical_finding_identity(f).canonical_finding_id
+            for f in intel.findings
+        }
         existing_ids = {f.finding_id for f in intel.findings}
         extra_records: List[CroFindingRecord] = []
         idx_counter = len(intel.findings) + 1
         for rf in all_source_findings:
             title = getattr(rf, "title", "") or getattr(rf, "finding", "") or getattr(rf, "description", "") or ""
-            if not title or title.strip().lower() in existing_summaries:
+            if not title:
+                continue
+            cid = getattr(rf, "canonical_finding_id", None) or compute_canonical_finding_identity(rf).canonical_finding_id
+            if cid in existing_cids:
                 continue
             cat = str(getattr(rf, "category", "")).upper()
             fid = getattr(rf, "id", None) or getattr(rf, "finding_id", None)
@@ -3484,28 +3531,73 @@ def build_from_executive_report(report: Any) -> CroIntelligenceReport:
                 fid = f"CRO-{idx_counter:03d}"
                 idx_counter += 1
             existing_ids.add(fid)
-            existing_summaries.add(title.strip().lower())
+            existing_cids.add(cid)
             sev = str(getattr(rf, "severity", "MEDIUM")).upper()
             prio = "High" if ("HIGH" in sev or "CRITICAL" in sev) else ("Low" if "LOW" in sev else "Medium")
             rec = getattr(rf, "recommendation", None) or getattr(rf, "how_to_fix", None) or getattr(rf, "recommended_action", None) or "Review and remediate according to best practices."
-            ev = str(getattr(rf, "evidence", "") or getattr(rf, "evidence_refs", "") or getattr(rf, "description", "") or "Captured during comprehensive site audit.")
+            report_audit_id = getattr(report, "analysis_id", None) or getattr(report, "audit_id", None)
+            raw_ev = (
+                getattr(rf, "evidence", None)
+                or getattr(rf, "evidence_ref_objects", None)
+                or getattr(rf, "evidence_refs", None)
+                or getattr(rf, "evidence_ids", None)
+                or []
+            )
+            serialized_ev = serialize_evidence_list(
+                raw_ev,
+                audit_id=str(report_audit_id) if report_audit_id else None,
+                default_source_type="audit_finding",
+            )
+            has_resolvable_evidence = bool(serialized_ev)
+
+            # Preserve original evidence & verification state; NEVER fabricate "Observed" or "Verified defect."
+            orig_ev_state_raw = getattr(rf, "evidence_state", None) or getattr(rf, "evidence_class", None)
+            orig_ev_state = str(getattr(orig_ev_state_raw, "value", orig_ev_state_raw) or "").strip()
+            orig_ver_state = str(getattr(rf, "verified_state", None) or getattr(rf, "verification_state", None) or "").strip().upper()
+
+            if not has_resolvable_evidence:
+                resolved_ev_state = "UNSUPPORTED"
+                resolved_ver_state = "UNVERIFIED"
+                resolved_conf = "Unverified — supporting evidence could not be resolved."
+            else:
+                resolved_ev_state = orig_ev_state or "UNVERIFIED"
+                resolved_ver_state = orig_ver_state or "UNVERIFIED"
+                orig_conf = getattr(rf, "confidence", None)
+                resolved_conf = (
+                    f"{orig_conf}" if isinstance(orig_conf, str) and orig_conf.strip()
+                    else (f"Imported ({resolved_ver_state})." if orig_conf is None else f"Confidence {orig_conf} ({resolved_ver_state}).")
+                )
+
+            ev = (
+                format_evidence_summary(serialized_ev, max_items=5)
+                if has_resolvable_evidence
+                else "No resolvable evidence attached."
+            )
+            src_agents = list(getattr(rf, "source_agents", None) or [])
+            if not src_agents and getattr(rf, "agent_id", None):
+                src_agents = [str(getattr(rf, "agent_id"))]
+
             target_sec = _map_finding_to_cro_section(cat, title, ev)
             extra_records.append(
                 CroFindingRecord(
                     finding_id=fid,
+                    canonical_finding_id=cid,
                     priority=prio,
                     finding=title,
                     evidence=ev,
+                    evidence_items=serialized_ev,
                     observed_scope=f"Inspected sample of {len(pages)} page(s).",
                     hypothesis=f"{rec} Validated via post-remediation measurement.",
                     recommended_action=rec,
                     primary_metric="Completed conversions per eligible visitor",
                     owner="Product / CRO Lead",
-                    evidence_state="Observed",
+                    evidence_state=resolved_ev_state,
+                    verification_state=resolved_ver_state,
+                    source_agents=src_agents,
                     section=target_sec,
                     specialist="Conversion Rate Optimization",
                     effort="Medium",
-                    confidence="Medium. Verified defect.",
+                    confidence=resolved_conf,
                     funnel_stage="Conversion",
                     affected_scope=f"Sample size of {len(pages)} page(s).",
                     negative_risk="Test changes against a control before sitewide deployment.",

@@ -105,17 +105,17 @@ class UniversalEntityResolver:
         niche = (
             profile.niche
             if (profile and profile.niche)
-            else (schema_details.get("category") or "Digital Solutions & Services")
+            else (schema_details.get("category") or None)
         )
         category = (
             profile.industry
             if (profile and profile.industry)
-            else (schema_details.get("category") or "Enterprise Platform")
+            else (schema_details.get("category") or None)
         )
         val_prop = (
             profile.value_proposition
             if (profile and profile.value_proposition)
-            else (schema_details.get("description") or og_details.get("description") or "Core commercial offerings")
+            else (schema_details.get("description") or og_details.get("description") or None)
         )
         description = schema_details.get("description") or og_details.get("description") or (pages[0].meta_description if pages else None) or val_prop
         logo = schema_details.get("logo") or og_details.get("image")
@@ -124,7 +124,7 @@ class UniversalEntityResolver:
 
         entity = ResolvedEntity(
             name=resolved_name,
-            legal_name=legal_name or resolved_name,
+            legal_name=legal_name,  # only when Organization schema declares it
             domain=host,
             clean_host=host,
             description=description,

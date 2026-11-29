@@ -146,6 +146,42 @@ def _page_field(page: Any, name: str, default: Any = None) -> Any:
     return getattr(page, name, default)
 
 
+_SCHEMA_CONTRADICTION_RULES = {"entity_graph_contradiction", "schema_contradicts_visible"}
+
+
+def _is_noindex(page: Any) -> bool:
+    for field in ("robots_meta", "x_robots_tag"):
+        val = str(_page_field(page, field, "") or "").lower()
+        if "noindex" in val or "none" in [t.strip() for t in val.split(",")]:
+            return True
+    return False
+
+
+def _homepage(pages: List[Any]) -> Optional[Any]:
+    from urllib.parse import urlparse
+    best, best_depth = None, None
+    for page in pages:
+        path = urlparse(str(_page_field(page, "url", "") or "")).path or "/"
+        depth = len([seg for seg in path.split("/") if seg])
+        if best is None or depth < best_depth:
+            best, best_depth = page, depth
+    return best
+
+
+def _indexation_gate_facts(pages: List[Any], manifest: Any) -> Dict[str, bool]:
+    """Measured catastrophic-indexation facts: homepage 5xx, sitewide noindex, robots.txt Disallow: /."""
+    from app.crawl.robots import sitewide_disallow
+    home = _homepage(pages)
+    home_status = int(_page_field(home, "status_code", 0) or 0) if home is not None else 0
+    noindex_pages = [p for p in pages if _is_noindex(p)]
+    robots = str(getattr(manifest, "robots_txt_content", "") or "") if manifest is not None else ""
+    return {
+        "homepage_5xx": home_status >= 500,
+        "sitewide_noindex": bool(pages) and (len(noindex_pages) == len(pages) or (home is not None and _is_noindex(home))),
+        "disallow_all": bool(robots.strip()) and sitewide_disallow(robots, "Googlebot"),
+    }
+
+
 def _crawl_pages(pages: Any, manifest: Any) -> List[Any]:
     raw = pages
     if raw is None and manifest is not None:
@@ -325,21 +361,14 @@ class ScoringEngine:
         ttfb_val = float(cwv["ttfb"]) if "ttfb" in cwv else None
         pages_list = _crawl_pages(kwargs.get("pages"), manifest)
 
-        # Check for catastrophic gate conditions
-        has_sitewide_noindex = any(
-            "noindex" in f.title.lower() or "noindex" in (f.finding or "").lower()
-            for f in findings if f.category == Category.TECHNICAL_SEO and f.severity in (Severity.CRITICAL, Severity.HIGH)
-        )
-        has_disallow_all = any(
-            "disallow: /" in f.title.lower() or "disallow all" in f.title.lower() or "blocks all" in f.title.lower()
-            for f in findings if f.category == Category.TECHNICAL_SEO and f.severity in (Severity.CRITICAL, Severity.HIGH)
-        )
-        has_homepage_5xx = any(
-            "500" in f.title or "503" in f.title or "5xx" in f.title.lower() or "server error" in f.title.lower()
-            for f in findings if f.category == Category.TECHNICAL_SEO and f.severity == Severity.CRITICAL
-        )
+        # Catastrophic gate conditions come from measured crawl facts, never from finding-title text:
+        # a title such as "LCP 2500 ms" or "Disallow: /wp-admin/" must not cap a category at 20.
+        gate_facts = _indexation_gate_facts(pages_list, manifest)
+        has_sitewide_noindex = gate_facts["sitewide_noindex"]
+        has_disallow_all = gate_facts["disallow_all"]
+        has_homepage_5xx = gate_facts["homepage_5xx"]
         has_contradicting_schema = any(
-            "contradict" in f.title.lower() or "mismatch" in f.title.lower() or "false schema" in f.title.lower()
+            (getattr(f, "rule_id", None) in _SCHEMA_CONTRADICTION_RULES or "contradict" in f.title.lower())
             for f in findings if f.category == Category.SCHEMA and f.severity in (Severity.CRITICAL, Severity.HIGH)
         )
 

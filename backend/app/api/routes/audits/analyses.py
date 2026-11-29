@@ -18,6 +18,7 @@ from app.domain.models import (
     Finding,
     CommercialQueryEvaluation,
     CompetitorBakeoffResult,
+    PageEvidence,
 )
 from app.identity.access import require_analysis
 from app.identity.authorizer import Authorizer, UserIdentity
@@ -414,6 +415,7 @@ async def start_analysis(
         "excluded_paths": request.excluded_paths or [],
         "max_pagination_depth": request.max_pagination_depth or 25,
         "crawl_depth": request.crawl_depth or 5,
+        "competitors": [c.strip() for c in (request.competitors or []) if c and c.strip()][:10],
     }
     task_queue.enqueue_job(
         "audit.execute",
@@ -1243,6 +1245,131 @@ async def resume_analysis(analysis_id: str, user: UserIdentity = Depends(require
     return {"status": "resumed", "analysis_id": analysis_id}
 
 
+def _enqueue_error_status(res: Dict[str, Any]) -> int:
+    """409 for state conflicts (a full run owns the audit, or the step needs a full run); 400 otherwise."""
+    return status.HTTP_409_CONFLICT if res.get("code") in ("FULL_RUN_ACTIVE", "FULL_PIPELINE_REQUIRED") else status.HTTP_400_BAD_REQUEST
+
+
+def _rerun_quote(analysis_id: str, user: UserIdentity) -> Dict[str, Any]:
+    """Credits a full re-run costs: the original tier and page count, priced like a new audit."""
+    from app.domain.commercial.tiers import estimate_audit_quote, get_tier_spec, normalize_tier_id
+    try:
+        plan = orchestrator.full_rerun_plan(analysis_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    tier_id = normalize_tier_id(plan["audit_tier"], default="basic")
+    pages = max(1, int(plan["max_pages"] or 1))
+    required = int(estimate_audit_quote(tier_id, pages)["required_credits"])
+    role = getattr(getattr(user, "role", None), "value", getattr(user, "role", None))
+    is_admin = role == "system_admin" or bool(getattr(user, "is_system", False))
+    billable = bool(settings.ENFORCE_CREDITS) and not is_admin
+    return {
+        "analysis_id": analysis_id,
+        "website_url": plan["website_url"],
+        "tier_id": tier_id,
+        "tier_name": get_tier_spec(tier_id).name,
+        "pages": pages,
+        "target_pillars": plan["target_pillars"],
+        "required_credits": required if billable else 0,
+        "available_credits": get_store().get_credit_balance(user.org_id) if billable else None,
+        "billable": billable,
+        "conflict": orchestrator.full_rerun_conflict(analysis_id),
+    }
+
+
+@router.get("/{analysis_id}/run-all/quote")
+async def get_full_rerun_quote(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+    """Preview what Run All will execute and what it will cost before the user confirms."""
+    _get_org_run(analysis_id, user)
+    return _rerun_quote(analysis_id, user)
+
+
+@router.post("/{analysis_id}/run-all")
+async def run_full_pipeline_again(
+    analysis_id: str,
+    background_tasks: BackgroundTasks,
+    user: UserIdentity = Depends(require_permission("mission:create")),
+):
+    """
+    Re-executes the complete canonical audit pipeline for an existing analysis with its original
+    tier, page count, pillars and crawl options. Crawls afresh, runs every phase (including report
+    assembly, validation gate and seal) and replaces the published report on success.
+    Billed like a new audit when credits are enforced; refunded automatically if it fails before crawl.
+    """
+    from app.domain.commercial.tiers import recommend_pack_for_shortfall
+    import uuid as _uuid
+
+    _get_org_run(analysis_id, user)
+    quote = _rerun_quote(analysis_id, user)
+    if quote["conflict"]:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=quote["conflict"])
+
+    credits_charged = 0
+    credit_reference_id = f"{analysis_id}:rerun:{_uuid.uuid4().hex[:10]}"
+    if quote["billable"] and quote["required_credits"] > 0:
+        credits_charged = quote["required_credits"]
+        ok, _bal = get_store().debit_credits(
+            user.org_id,
+            credits_charged,
+            reference_id=credit_reference_id,
+            audit_tier=quote["tier_id"],
+            pages_count=quote["pages"],
+            note=f"{quote['tier_name']} audit re-run ({quote['pages']} pages) — {quote['website_url']}",
+        )
+        if not ok:
+            available = get_store().get_credit_balance(user.org_id)
+            shortfall = max(1, credits_charged - available)
+            raise HTTPException(
+                status_code=status.HTTP_402_PAYMENT_REQUIRED,
+                detail={
+                    "code": "INSUFFICIENT_CREDITS",
+                    "message": f"Insufficient credits to re-run this audit: requires {credits_charged}, available {available}.",
+                    "tier_id": quote["tier_id"],
+                    "required_credits": credits_charged,
+                    "available_credits": available,
+                    "shortfall_credits": shortfall,
+                    "recommended_pack": recommend_pack_for_shortfall(shortfall),
+                },
+            )
+
+    try:
+        job_id = orchestrator.start_full_rerun(
+            analysis_id,
+            credits_charged=credits_charged,
+            credit_reference_id=credit_reference_id,
+        )
+    except Exception as exc:
+        if credits_charged > 0:
+            get_store().add_credits(
+                user.org_id,
+                credits_charged,
+                entry_type="AUDIT_REFUND",
+                reference_id=credit_reference_id,
+                note=f"Refund: audit re-run could not be queued ({type(exc).__name__})",
+            )
+        if isinstance(exc, RuntimeError):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        if isinstance(exc, (LookupError, ValueError)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise
+
+    from app.workers.queue import task_queue
+    if not task_queue.is_running:
+        background_tasks.add_task(task_queue.process_one)
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "success": True,
+            "status": "queued",
+            "analysis_id": analysis_id,
+            "job_id": job_id,
+            "credits_charged": credits_charged,
+            "tier_id": quote["tier_id"],
+            "pages": quote["pages"],
+        },
+    )
+
+
 @router.post("/{analysis_id}/nodes/{node_id}/run")
 async def run_single_graph_node(analysis_id: str, node_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
@@ -1251,7 +1378,7 @@ async def run_single_graph_node(analysis_id: str, node_id: str, user: UserIdenti
     _get_org_run(analysis_id, user)
     res = orchestrator.enqueue_pipeline_node(analysis_id, node_id)
     if not res.get("success"):
-        raise HTTPException(status_code=400, detail=res.get("error", f"Node '{node_id}' could not be executed."))
+        raise HTTPException(status_code=_enqueue_error_status(res), detail=res.get("error", f"Node '{node_id}' could not be executed."))
     return JSONResponse(status_code=202, content=res)
 
 
@@ -1263,7 +1390,7 @@ async def run_pipeline_section_endpoint(analysis_id: str, section_id: str, user:
     _get_org_run(analysis_id, user)
     res = orchestrator.enqueue_pipeline_section(analysis_id, section_id)
     if not res.get("success"):
-        raise HTTPException(status_code=400, detail=res.get("error", f"Section '{section_id}' execution failed."))
+        raise HTTPException(status_code=_enqueue_error_status(res), detail=res.get("error", f"Section '{section_id}' execution failed."))
     return JSONResponse(status_code=202, content=res)
 
 
@@ -1282,7 +1409,7 @@ async def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: 
         )
     res = orchestrator.enqueue_pipeline_section(analysis_id, section_id)
     if not res.get("success"):
-        raise HTTPException(status_code=400, detail=res.get("error", f"Pillar '{pillar_key}' execution failed."))
+        raise HTTPException(status_code=_enqueue_error_status(res), detail=res.get("error", f"Pillar '{pillar_key}' execution failed."))
     return JSONResponse(status_code=202, content=res)
 
 

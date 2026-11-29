@@ -1413,7 +1413,10 @@ class CrawlerService:
         # even when every URL discovered before the cap was analyzed.
         samp_status = (
             "FULL_CRAWL"
-            if urls_crawled_cnt >= urls_discovered_cnt or (str(crawl_profile_used).upper() in ("FULL_SITE", "FULL") and not untested_urls)
+            if not discovery_truncated and (
+                urls_crawled_cnt >= urls_discovered_cnt
+                or (str(crawl_profile_used).upper() in ("FULL_SITE", "FULL") and not untested_urls)
+            )
             else "SAMPLED_AUDIT"
         )
 

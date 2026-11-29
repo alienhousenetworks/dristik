@@ -16,7 +16,7 @@ from typing import Dict, Any, List, Optional
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.domain.models import Integration
 from app.domain.enums import ConnectorType, ConnectorHealthStatus
 from app.connectors.base.models import ConnectorCredentials
@@ -67,7 +67,7 @@ class ConnectorStore:
         self._load()
 
     def _db_path(self) -> str:
-        return settings.AUTH_DATABASE_PATH or "data/dristik.db"
+        return settings.AUTH_DATABASE_PATH or data_path("dristik.db")
 
     def _connect(self) -> sqlite3.Connection:
         path = self._db_path()

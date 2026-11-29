@@ -466,7 +466,7 @@ export interface DynamicSandboxQuestionEvaluation {
   gap_analysis?: string | null;
   recommended_answer?: string | null;
   citability_score: number; // 1–10 (= grounding_ratio × 10)
-  projected_patch_gain: number;
+  projected_patch_gain: number | null;
   // KIE Phase 6 fields
   grounding_ratio?: number | null;          // 0.0–1.0
   answer_risk?: KieAnswerRisk | null;        // HIGH | MEDIUM | LOW
@@ -2431,6 +2431,8 @@ export interface GraphNode {
   status: GraphNodeStatus;
   can_run_separately: boolean;
   missing_dependencies: string[];
+  /** Runs only inside a full pipeline execution (Run All); cannot be run as a standalone step. */
+  pipeline_only?: boolean;
   started_at?: string;
   completed_at?: string;
   duration_ms?: number;
@@ -2458,6 +2460,37 @@ export interface PipelineGraphState {
   sections: GraphSection[];
   nodes: Record<string, GraphNode>;
   activity_events: ActivityEvent[];
+  jobs?: PipelineJobsState;
+}
+
+export interface PipelineJobResult {
+  job: string;
+  success: boolean;
+  error?: string | null;
+  code?: string | null;
+  failed_node?: string | null;
+  deferred_nodes: string[];
+  finished_at: string;
+}
+
+export interface PipelineJobsState {
+  active: string | null;
+  queued: string[];
+  last_result: PipelineJobResult | null;
+  full_run_active: boolean;
+}
+
+export interface RunAllQuote {
+  analysis_id: string;
+  website_url: string;
+  tier_id: string;
+  tier_name: string;
+  pages: number;
+  target_pillars: string[] | null;
+  required_credits: number;
+  available_credits: number | null;
+  billable: boolean;
+  conflict: string | null;
 }
 
 export interface AnalysisRun {

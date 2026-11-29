@@ -36,7 +36,19 @@ def test_phase11_1_executive_report_all_12_sections():
         audit_id="aud_exp_11",
         client_name="Acme Corp",
         scores={"seo_score": 82.0, "geo_score": 68.0, "aeo_score": 70.0, "cro_score": 75.0, "tech_score": 88.0},
+        crawl_stats={"total_urls_crawled": 42, "sitemap_urls_discovered": 42, "coverage_pct": 100.0},
         findings=findings,
+        opportunities=[
+            {"title": "Add answer-first passages", "discipline": "AEO", "effort": "LOW"},
+            {"title": "Reduce lead form fields", "discipline": "CRO", "effort": "MEDIUM"},
+            {"title": "Publish Organization schema", "discipline": "GEO", "effort": "LOW"},
+        ],
+        priorities=[
+            "Fix uncached dynamic assets.",
+            "Add titles to category pages.",
+            "Publish Organization schema.",
+            "Add answer-first passages to top pages.",
+        ],
     )
 
     # 1. Cover and audit identity
@@ -76,7 +88,7 @@ def test_phase11_1_executive_report_all_12_sections():
     assert report.five_pillar_scorecard["technical"] == 88.0
 
     # 9. Cross-discipline analysis
-    assert "Technical crawling health" in report.cross_discipline_analysis
+    assert "Measured pillar scores" in report.cross_discipline_analysis
 
     # 10. Strategic priorities
     assert len(report.strategic_priorities) >= 4
@@ -87,7 +99,7 @@ def test_phase11_1_executive_report_all_12_sections():
     assert "90_day" in report.roadmap_30_60_90
 
     # 12. Data limitations
-    assert len(report.data_limitations) >= 3
+    assert isinstance(report.data_limitations, list)
 
 
 def test_phase11_2_specialist_reports_all_7_disciplines():
@@ -280,7 +292,10 @@ def test_phase11_5_report_generation_engine():
     spec_b = SpecialistReportBuilder()
     find_b = FindingDetailPageBuilder()
 
-    exec_rep = exec_b.build_report("example.com", "aud_doc_1")
+    exec_rep = exec_b.build_report(
+        "example.com", "aud_doc_1",
+        scores={"seo_score": 80.0, "geo_score": 70.0, "aeo_score": 65.0, "cro_score": 72.0, "tech_score": 85.0},
+    )
     spec_reps = [spec_b.build_specialist_report(SpecialistDiscipline.SEO, "example.com", "aud_doc_1")]
     find_details = [find_b.build_finding_detail({"finding_id": "F-TOC-1", "severity": "HIGH", "title": "Sample Title"})]
 
@@ -433,3 +448,15 @@ def test_phase11_end_to_end_layered_report_workflow():
     assert doc.pdf_integrity_certified is True
     assert doc.total_pages > 0
     assert len(doc.table_of_contents) >= 4
+
+
+def test_phase11_executive_report_invents_nothing_when_inputs_are_missing():
+    builder = ExecutiveReportBuilder()
+    report = builder.build_report(domain="example.org", audit_id="aud_empty")
+    assert report.top_growth_opportunities == []
+    assert report.scope_and_coverage["total_urls_crawled"] == 0
+    assert report.scope_and_coverage["coverage_pct"] is None
+    assert report.business_profile["industry"] == "Not resolved"
+    assert report.five_pillar_scorecard["seo"] is None
+    assert report.strategic_priorities == []
+    assert any("coverage is unknown" in x for x in report.data_limitations)

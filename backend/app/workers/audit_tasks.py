@@ -29,6 +29,8 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
     excluded_paths = payload.get("excluded_paths")
     max_pagination_depth = payload.get("max_pagination_depth")
     crawl_depth = payload.get("crawl_depth")
+    credit_reference_id = payload.get("credit_reference_id") or None
+    competitors = list(payload.get("competitors") or [])
 
     if model_provider_id and org_id:
         with use_provider_override(str(model_provider_id), org_id):
@@ -48,6 +50,8 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
                 excluded_paths=excluded_paths,
                 max_pagination_depth=max_pagination_depth,
                 crawl_depth=crawl_depth,
+                credit_reference_id=credit_reference_id,
+                competitors=competitors,
             )
 
     with use_tenant_context(org_id or "__global__"):
@@ -67,6 +71,8 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
             excluded_paths=excluded_paths,
             max_pagination_depth=max_pagination_depth,
             crawl_depth=crawl_depth,
+            credit_reference_id=credit_reference_id,
+            competitors=competitors,
         )
 
 

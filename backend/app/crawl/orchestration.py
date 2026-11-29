@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.crawl.url_discovery import DiscoveredUrl
-from app.core.config import settings
+from app.core.config import settings, data_path
 
 
 class CrawlProfile(str, Enum):
@@ -132,7 +132,7 @@ class CrawlScheduler:
     def __init__(self, run_id: str, config: CrawlBudgetConfig, checkpoint_dir: Optional[Path] = None):
         self.run_id = run_id
         self.config = config
-        self.checkpoint_dir = checkpoint_dir or Path(f"data/runs/{run_id}")
+        self.checkpoint_dir = checkpoint_dir or Path(data_path("runs", run_id))
         self.queue = PriorityCrawlQueue()
         self.crawled_urls: Set[str] = set()
         self.failed_urls: Dict[str, str] = {}

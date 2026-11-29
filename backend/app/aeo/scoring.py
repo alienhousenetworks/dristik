@@ -121,6 +121,7 @@ class AeoFourPillarsScorecard:
     pillar_c_observed_visibility: ObservedAnswerVisibilityPillar
     pillar_d_business_outcomes: BusinessOutcomesPillar
     core_metrics: List[MetricScore] = field(default_factory=list)
+    score_provenance: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -129,6 +130,7 @@ class AeoFourPillarsScorecard:
             "pillar_c_observed_visibility": self.pillar_c_observed_visibility.to_dict(),
             "pillar_d_business_outcomes": self.pillar_d_business_outcomes.to_dict(),
             "core_metrics": [m.to_dict() for m in self.core_metrics],
+            "score_provenance": dict(self.score_provenance),
         }
 
 
@@ -211,27 +213,41 @@ class AeoMetricsCalculator:
         )
 
         # -------------------------------------------------------------
-        # Pillar B: Technical Eligibility
+        # Pillar B: Technical Eligibility (consumes canonical PageTelemetry)
         # -------------------------------------------------------------
+        from app.domain.telemetry import build_page_telemetry
+
         n_pages = len(page_reports)
         if n_pages > 0:
-            # Only calculate a dimension when its underlying observations are present.
+            # Project every page through canonical PageTelemetry so HTTP status,
+            # canonical URL, and link telemetry match SEO and CRO identically.
+            telemetries = [build_page_telemetry(p) for p in page_reports]
             known_crawlability = [
                 getattr(p, "crawlable", None) if getattr(p, "crawlable", None) is not None
                 else getattr(p, "is_crawlable", None)
                 for p in page_reports
             ]
-            known_statuses = [getattr(p, "status_code", None) for p in page_reports]
+            known_statuses = [t.http_status for t in telemetries]
             known_indexability = [getattr(p, "is_indexable", None) for p in page_reports]
             known_schema_validity = [getattr(p, "schema_valid", None) for p in page_reports]
             known_discovery = [getattr(p, "internal_discovery_verified", None) for p in page_reports]
             known_url_stability = [getattr(p, "url_stability_verified", None) for p in page_reports]
 
-            crawl_score = (
-                round(sum(1 for value in known_crawlability if value is True)
-                      / sum(1 for value in known_crawlability if isinstance(value, bool)) * 100.0, 1)
-                if any(isinstance(value, bool) for value in known_crawlability) else None
-            )
+            if any(isinstance(value, bool) for value in known_crawlability):
+                crawl_score = round(
+                    sum(1 for value in known_crawlability if value is True)
+                    / sum(1 for value in known_crawlability if isinstance(value, bool)) * 100.0,
+                    1,
+                )
+            elif any(isinstance(st, int) for st in known_statuses):
+                measured_statuses = [st for st in known_statuses if isinstance(st, int)]
+                crawl_score = round(
+                    sum(1 for st in measured_statuses if 200 <= st < 400)
+                    / len(measured_statuses) * 100.0,
+                    1,
+                )
+            else:
+                crawl_score = None
             index_score = (
                 round(sum(1 for value in known_indexability if value is True)
                       / sum(1 for value in known_indexability if isinstance(value, bool)) * 100.0, 1)
@@ -554,10 +570,54 @@ class AeoMetricsCalculator:
             ),
         ]
 
+        from app.domain.scoring.chapter_verification import build_score_provenance
+
+        f_ids = [
+            str(getattr(f, "finding_id", None) or (f.get("finding_id") if isinstance(f, dict) else "") or "")
+            for f in findings
+        ]
+        prov_a = build_score_provenance(
+            score_name="aeo_content_readiness",
+            score_value=pillar_a.composite_readiness_score,
+            formula="0.30*question_coverage_pct + 0.20*answer_completeness_pct + 0.30*clarity_extractability_score + 0.20*factual_support_pct",
+            metric_definition="Composite AEO Content Readiness published only when all 4 components are measured.",
+            weights={
+                "question_coverage_pct": 0.30,
+                "answer_completeness_pct": 0.20,
+                "clarity_extractability_score": 0.30,
+                "factual_support_pct": 0.20,
+            },
+            input_finding_ids=f_ids,
+            applicable_scope=f"{q_total} evaluated question(s)",
+            missing_data_handling="composite_withheld_as_none_when_any_component_unmeasured",
+            status="MEASURED" if pillar_a.composite_readiness_score is not None else "NOT_MEASURED",
+        )
+        prov_b = build_score_provenance(
+            score_name="aeo_technical_eligibility",
+            score_value=pillar_b.composite_eligibility_score,
+            formula="0.25*crawlability + 0.25*indexability + 0.20*structured_data_validity + 0.15*internal_discovery + 0.15*url_stability",
+            metric_definition="Composite AEO Technical Eligibility computed from canonical PageTelemetry observations.",
+            weights={
+                "crawlability_score": 0.25,
+                "indexability_score": 0.25,
+                "structured_data_validity_score": 0.20,
+                "internal_discovery_score": 0.15,
+                "url_stability_score": 0.15,
+            },
+            input_finding_ids=f_ids,
+            applicable_scope=f"{n_pages} audited page(s)",
+            missing_data_handling="composite_withheld_as_none_when_any_component_unmeasured",
+            status="MEASURED" if pillar_b.composite_eligibility_score is not None else "NOT_MEASURED",
+        )
+
         return AeoFourPillarsScorecard(
             pillar_a_content_readiness=pillar_a,
             pillar_b_technical_eligibility=pillar_b,
             pillar_c_observed_visibility=pillar_c,
             pillar_d_business_outcomes=pillar_d,
             core_metrics=core_metrics,
+            score_provenance={
+                "aeo_content_readiness": prov_a.model_dump(),
+                "aeo_technical_eligibility": prov_b.model_dump(),
+            },
         )

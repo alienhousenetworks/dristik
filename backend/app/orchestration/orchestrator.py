@@ -8,10 +8,11 @@ import json
 import logging
 import os
 import time
+import contextlib
 import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
-from typing import Dict, Any, Optional, AsyncGenerator, List
+from typing import Dict, Any, Optional, AsyncGenerator, List, Set
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +130,12 @@ from app.orchestration.pipeline_dag import (
     SECTIONS_REGISTRY,
     PILLAR_TO_SECTION,
     SECTION_TO_PILLAR,
+    PIPELINE_ONLY_NODES,
+    NODE_AGENT_MAP,
+    LEGACY_WAVE_NODE_RANGES,
 )
+from app.orchestration.agent_pool import topological_waves
+from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
 from app.reporting.contracts.subphase_contract import (
     ConfidenceLevel,
     EvidenceTokenReference,
@@ -173,6 +179,7 @@ class AnalysisOrchestrator:
         self._pipeline_queue: Dict[str, List[tuple]] = {}
         self._pipeline_active: Dict[str, str] = {}
         self._pipeline_worker: Dict[str, asyncio.Task] = {}
+        self._pipeline_last_result: Dict[str, Dict[str, Any]] = {}
         self.digital_twins: Dict[str, WebsiteDigitalTwin] = {}
         self.timelines: Dict[str, WebsiteIntelligenceTimeline] = {}
         from app.db.repository import get_audit_repository
@@ -490,6 +497,8 @@ class AnalysisOrchestrator:
         excluded_paths: Optional[List[str]] = None,
         max_pagination_depth: Optional[int] = None,
         crawl_depth: Optional[int] = None,
+        credit_reference_id: Optional[str] = None,
+        competitors: Optional[List[str]] = None,
     ):
         """
         Cognitive OS mission execution across all 4 cognitive levels.
@@ -525,6 +534,8 @@ class AnalysisOrchestrator:
                 excluded_paths=excluded_paths,
                 max_pagination_depth=max_pagination_depth,
                 crawl_depth=crawl_depth,
+                credit_reference_id=credit_reference_id,
+                competitors=competitors,
             )
 
     async def _enrich_findings_with_ai(
@@ -703,6 +714,54 @@ class AnalysisOrchestrator:
         logger.info("[FindingAI] Enriched %d/%d findings via AI (total=%d)", enriched_count, len(candidates), len(findings))
         return enriched_count
 
+    @staticmethod
+    def _normalize_competitors(competitors: Optional[List[str]], website_url: str) -> List[str]:
+        """Clean declared competitor domains: hostnames only, no duplicates, never the audited site itself."""
+        own = urlparse(website_url if "://" in (website_url or "") else f"https://{website_url}").netloc.lower().replace("www.", "")
+        seen: List[str] = []
+        for raw in competitors or []:
+            text = str(raw or "").strip().lower()
+            if not text:
+                continue
+            host = urlparse(text if "://" in text else f"https://{text}").netloc.replace("www.", "")
+            if host and "." in host and host != own and host not in seen:
+                seen.append(host)
+        return seen[:10]
+
+    @staticmethod
+    def _populate_evidence_graph(blackboard: CognitiveBlackboard, manifest: CrawlManifest, website_url: str) -> None:
+        """Populate Evidence Graph 2.0 with site, pages, H1 DOM elements and all stored observations."""
+        domain = manifest.domain
+        site_node_id = f"site_{domain.replace('.', '_')}"
+        blackboard.evidence_graph.add_node(
+            node_id=site_node_id,
+            node_type=GraphNodeType.WEBSITE,
+            label=domain,
+            url=website_url
+        )
+        for idx, p in enumerate(manifest.pages):
+            page_node_id = f"page_{idx}"
+            blackboard.evidence_graph.add_node(
+                node_id=page_node_id,
+                node_type=GraphNodeType.PAGE,
+                label=p.title or p.url,
+                url=p.url,
+                properties={"word_count": p.word_count, "status_code": p.status_code}
+            )
+            blackboard.evidence_graph.add_edge(site_node_id, page_node_id, GraphEdgeType.CONTAINS)
+            for h in (p.h1 or []):
+                h_node_id = f"h1_{idx}_{uuid.uuid4().hex[:4]}"
+                blackboard.evidence_graph.add_node(
+                    node_id=h_node_id,
+                    node_type=GraphNodeType.DOM_ELEMENT,
+                    label=f"H1: {h}",
+                    url=p.url,
+                    selector="h1"
+                )
+                blackboard.evidence_graph.add_edge(page_node_id, h_node_id, GraphEdgeType.CONTAINS)
+        # All deterministic observations, SHA-256 hashes, and DOM selectors
+        blackboard.evidence_graph.populate_from_evidence_store(blackboard.evidence_store, manifest)
+
     async def _run_deterministic_analyzers(
         self,
         *,
@@ -778,9 +837,13 @@ class AnalysisOrchestrator:
         if manifest:
             manifest.indexation_rollup = indexation_rollup_rep
 
+        declared = blackboard.blackboard_state.get("competitors") or list(
+            getattr(blackboard.business_profile, "competitors", None) or []
+        )
         competitor_seo_parity_rep = build_competitor_seo_parity_matrix(
             target_pages=eval_pages,
             target_domain=domain,
+            competitors=declared or None,
             manifest=manifest,
         )
 
@@ -1161,6 +1224,8 @@ class AnalysisOrchestrator:
         excluded_paths: Optional[List[str]] = None,
         max_pagination_depth: Optional[int] = None,
         crawl_depth: Optional[int] = None,
+        credit_reference_id: Optional[str] = None,
+        competitors: Optional[List[str]] = None,
     ):
         from app.domain.commercial.tiers import get_tier_spec, normalize_tier_id
         tier_id = normalize_tier_id(audit_tier, default="premium")
@@ -1204,6 +1269,12 @@ class AnalysisOrchestrator:
 
         blackboard.user_declared_site_type = site_type
         blackboard.user_declared_site_type_notes = declared_site_type_notes
+        # User-declared competitors feed the competitor specialists, the parity matrix and CRO comparisons.
+        declared_competitors = self._normalize_competitors(competitors, website_url)
+        if declared_competitors:
+            blackboard.blackboard_state["competitors"] = declared_competitors
+            if blackboard.business_profile is not None and not blackboard.business_profile.competitors:
+                blackboard.business_profile.competitors = list(declared_competitors)
         team_orchestrator = TeamOrchestrator(model_router)
 
         crawl_limit = max_pages or settings.MAX_CRAWL_PAGES
@@ -1302,39 +1373,7 @@ class AnalysisOrchestrator:
             controller.mark_node_status("node_dom_extraction", GraphNodeStatus.RUNNING)
             controller.log_activity("node_dom_extraction", "running", "dom.populate", f"Extracting DOM AST & headings for {domain}...")
 
-            # Populate Evidence Graph 2.0 with Pages & Elements
-            site_node_id = f"site_{domain.replace('.', '_')}"
-            blackboard.evidence_graph.add_node(
-                node_id=site_node_id,
-                node_type=GraphNodeType.WEBSITE,
-                label=domain,
-                url=website_url
-            )
-
-            for idx, p in enumerate(manifest.pages):
-                page_node_id = f"page_{idx}"
-                blackboard.evidence_graph.add_node(
-                    node_id=page_node_id,
-                    node_type=GraphNodeType.PAGE,
-                    label=p.title or p.url,
-                    url=p.url,
-                    properties={"word_count": p.word_count, "status_code": p.status_code}
-                )
-                blackboard.evidence_graph.add_edge(site_node_id, page_node_id, GraphEdgeType.CONTAINS)
-
-                for h in p.h1:
-                    h_node_id = f"h1_{idx}_{uuid.uuid4().hex[:4]}"
-                    blackboard.evidence_graph.add_node(
-                        node_id=h_node_id,
-                        node_type=GraphNodeType.DOM_ELEMENT,
-                        label=f"H1: {h}",
-                        url=p.url,
-                        selector="h1"
-                    )
-                    blackboard.evidence_graph.add_edge(page_node_id, h_node_id, GraphEdgeType.CONTAINS)
-
-            # Populate Evidence Graph 2.0 with all deterministic observations, SHA-256 hashes, and DOM selectors
-            blackboard.evidence_graph.populate_from_evidence_store(blackboard.evidence_store, manifest)
+            self._populate_evidence_graph(blackboard, manifest, website_url)
             model_router.set_active_stage("deterministic_analysis", "Deterministic Analysis & External Evidence")
 
             controller.mark_node_status("node_dom_extraction", GraphNodeStatus.COMPLETED, evidence_count=blackboard.evidence_store.count(), output_summary=f"{blackboard.evidence_store.count()} observations")
@@ -3941,7 +3980,9 @@ class AnalysisOrchestrator:
                         run.org_id,
                         credits_charged,
                         entry_type="AUDIT_REFUND",
-                        reference_id=analysis_id,
+                        # Re-runs carry their own reference so a refund is not deduplicated
+                        # against the refund of an earlier execution of the same analysis.
+                        reference_id=credit_reference_id or analysis_id,
                         note=f"Automatic refund: audit failed before crawl completed ({type(e).__name__})",
                     )
                     logger.info("Auto-refunded %d credits to org %s for failed run %s", credits_charged, run.org_id, analysis_id)
@@ -4067,357 +4108,478 @@ class AnalysisOrchestrator:
         return True
 
     def get_pipeline_graph(self, analysis_id: str) -> Dict[str, Any]:
-        """Returns the full DAG execution topology, statuses, and live activity events."""
+        """Returns the full DAG execution topology, statuses, live activity and job queue state."""
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
-        return controller.get_full_graph_state()
+        state = controller.get_full_graph_state()
+        state["jobs"] = {
+            "active": self._pipeline_active.get(analysis_id),
+            "queued": [self._pipeline_job_label(k, t) for k, t in self._pipeline_queue.get(analysis_id, [])],
+            "last_result": self._pipeline_last_result.get(analysis_id),
+            "full_run_active": self._full_run_active(analysis_id),
+        }
+        return state
+
+    # ------------------------------------------------------------------
+    # Standalone execution context (manual step / section / pillar runs)
+    # ------------------------------------------------------------------
+
+    def _full_run_active(self, analysis_id: str) -> bool:
+        """True while a full pipeline job for this analysis is queued or running on the durable queue."""
+        try:
+            from app.workers.queue import task_queue
+            return task_queue.has_active_job_for_analysis(analysis_id)
+        except Exception as exc:  # queue storage unavailable must not break graph reads
+            logger.debug("Full-run state lookup failed for %s: %s", analysis_id, exc)
+            return False
+
+    def _run_context(self, analysis_id: str) -> Dict[str, Any]:
+        """Resolve the original audit parameters (tier, pillars, crawl options, provider) for an analysis.
+
+        The durable job payload that started the audit is the source of truth; the run record
+        fills any gaps. Manual runs and full re-runs both execute under these parameters.
+        """
+        run = self.runs.get(analysis_id)
+        stored = self.repository.get_run(analysis_id) or {}
+        if run is None and stored:
+            run = self.get_run(analysis_id)
+        payload: Dict[str, Any] = {}
+        try:
+            from app.workers.queue import task_queue
+            job = task_queue.get_latest_job_for_analysis(analysis_id)
+            payload = dict((job or {}).get("payload") or {})
+        except Exception as exc:
+            logger.debug("Original job payload unavailable for %s: %s", analysis_id, exc)
+
+        target_pillars = payload.get("target_pillars") or getattr(run, "target_pillars", None)
+        active_pillars = (
+            {p.strip().lower() for p in target_pillars if p and p.strip().lower() in PILLAR_TO_SECTION}
+            if target_pillars else None
+        )
+        return {
+            "analysis_id": analysis_id,
+            "payload": payload,
+            "website_url": payload.get("website_url") or getattr(run, "website_url", None) or stored.get("website_url"),
+            "org_id": str(payload.get("org_id") or getattr(run, "org_id", None) or stored.get("org_id") or "").strip(),
+            "audit_tier": payload.get("audit_tier") or getattr(run, "audit_tier", None) or "premium",
+            "target_pillars": target_pillars,
+            "active_pillars": active_pillars or None,
+            "max_pages": payload.get("max_pages") or stored.get("max_pages") or settings.MAX_CRAWL_PAGES,
+            "site_type": payload.get("site_type"),
+            "declared_site_type_notes": payload.get("declared_site_type_notes"),
+            "crawl_profile": payload.get("crawl_profile"),
+            "js_render_mode": payload.get("js_render_mode") or "auto",
+            "excluded_paths": payload.get("excluded_paths") or [],
+            "max_pagination_depth": payload.get("max_pagination_depth") or 25,
+            "crawl_depth": payload.get("crawl_depth") or 5,
+            "model_provider_id": payload.get("model_provider_id"),
+            "credits_charged": int(payload.get("credits_charged") or getattr(run, "credits_charged", 0) or 0),
+        }
+
+    @contextlib.contextmanager
+    def _tenant_scope(self, ctx: Dict[str, Any]):
+        """Bind tenant isolation (and the tenant-selected model provider) exactly as the full pipeline does."""
+        from app.core.inference.llm_client import use_tenant_context
+        from app.core.inference.model_router import use_provider_override
+        with contextlib.ExitStack() as stack:
+            if ctx.get("model_provider_id"):
+                stack.enter_context(use_provider_override(str(ctx["model_provider_id"]), ctx["org_id"]))
+            else:
+                stack.enter_context(use_tenant_context(ctx["org_id"]))
+            yield
+
+    def _rehydrate_blackboard(self, analysis_id: str, website_url: str) -> CognitiveBlackboard:
+        """Return the in-memory blackboard, rebuilding it from persisted pages, evidence and claims if needed."""
+        blackboard = self.blackboards.get(analysis_id)
+        if blackboard is not None:
+            return blackboard
+        blackboard = CognitiveBlackboard(run_id=analysis_id, website_url=website_url)
+        persisted_pages = self.repository.get_persisted_crawl_pages(analysis_id)
+        if persisted_pages:
+            blackboard.pages = persisted_pages
+            domain = urlparse(website_url).netloc.replace("www.", "")
+            blackboard.crawl_manifest = CrawlManifest(domain=domain, pages=persisted_pages, total_pages=len(persisted_pages))
+        for ev in self.repository.get_persisted_evidence_items(analysis_id):
+            blackboard.evidence_store.add_observation(ev.analyzer, ev.text or ev.value, source=ev.source_type, url=ev.url, selector=ev.selector)
+        for c in self.repository.get_persisted_claims(analysis_id):
+            blackboard.claim_registry.add_claim(c)
+        self.blackboards[analysis_id] = blackboard
+        return blackboard
+
+    @staticmethod
+    def _require_manifest(blackboard: CognitiveBlackboard) -> CrawlManifest:
+        if not blackboard.crawl_manifest or not blackboard.pages:
+            raise RuntimeError("No crawled pages are available for this analysis. Run the crawl step first.")
+        return blackboard.crawl_manifest
+
+    # ------------------------------------------------------------------
+    # Standalone step execution
+    # ------------------------------------------------------------------
+
+    # Steps with bespoke executors. Steps in NODE_AGENT_MAP that are not listed here run
+    # their mapped specialists only. PIPELINE_ONLY_NODES are refused. Every registered
+    # step must resolve to one of these (enforced by tests/test_pipeline_node_contract.py).
+    _SPECIAL_NODE_HANDLERS: Dict[str, str] = {
+        "node_crawl": "_node_crawl",
+        "node_dom_extraction": "_node_dom_extraction",
+        "node_dns_ssl_headers": "_node_dns_ssl_headers",
+        "node_schema_ld_json": "_node_deterministic_analyzers",
+        "node_entity_resolution": "_node_entity_resolution",
+        "node_icp_offer_profile": "_node_business_understanding",
+        "node_seo_page_intelligence": "_node_page_intelligence",
+        "node_page_intelligence": "_node_page_intelligence",
+        "node_aeo_search_simulation": "_node_ai_search_simulation",
+        "node_ai_search_simulation": "_node_ai_search_simulation",
+        "node_adversarial_critic": "_node_adversarial_critic",
+        "node_integrity_gate": "_node_integrity_gate",
+        "node_causal_bottlenecks": "_node_causal_bottlenecks",
+        "node_honest_scoring": "_node_honest_scoring",
+    }
 
     async def run_pipeline_node(self, analysis_id: str, node_id: str) -> Dict[str, Any]:
-        """Executes an individual DAG node if its dependencies are completed."""
+        """Execute one DAG step standalone with the audit's tenant, tier, pillar and crawl settings.
+
+        Fails closed: unknown steps, unmet prerequisites, pipeline-only steps and executor errors
+        are reported as failures and never marked completed.
+        """
+        if node_id not in NODES_REGISTRY:
+            return {"success": False, "node_id": node_id, "error": f"Step '{node_id}' not found."}
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
+        node_title = NODES_REGISTRY[node_id].title
+
+        if node_id in PIPELINE_ONLY_NODES:
+            msg = (
+                f"'{node_title}' only runs inside a full pipeline execution, where its output is "
+                "validated, sealed and published to the report. Use Run All to regenerate it."
+            )
+            controller.log_activity(node_id, "info", "node.pipeline_only", msg)
+            return {"success": False, "node_id": node_id, "code": "FULL_PIPELINE_REQUIRED", "deferred": True, "error": msg}
+
         if not controller.are_dependencies_met(node_id):
             missing = controller.get_missing_dependencies(node_id)
-            return {
-                "success": False,
-                "error": f"Prerequisites not met for step '{node_id}'. Missing completed dependencies: {missing}",
-                "missing_dependencies": missing,
-            }
+            msg = f"Prerequisites not met for step '{node_id}'. Missing completed dependencies: {missing}"
+            controller.log_activity(node_id, "warning", "node.blocked", msg, details={"missing_dependencies": missing})
+            return {"success": False, "node_id": node_id, "error": msg, "missing_dependencies": missing}
 
-        blackboard = self.blackboards.get(analysis_id)
-        if not blackboard:
-            stored = self.repository.get_run(analysis_id)
-            if not stored:
-                return {"success": False, "error": f"Analysis run '{analysis_id}' not found."}
-            url = stored["website_url"]
-            blackboard = CognitiveBlackboard(run_id=analysis_id, website_url=url)
-            self.blackboards[analysis_id] = blackboard
-            persisted_pages = self.repository.get_persisted_crawl_pages(analysis_id)
-            if persisted_pages:
-                blackboard.pages = persisted_pages
-                domain = urlparse(url).netloc.replace("www.", "")
-                blackboard.crawl_manifest = CrawlManifest(domain=domain, pages=persisted_pages, total_pages=len(persisted_pages))
-            for ev in self.repository.get_persisted_evidence_items(analysis_id):
-                blackboard.evidence_store.add_observation(ev.analyzer, ev.text or ev.value, source=ev.source_type, url=ev.url, selector=ev.selector)
-            for c in self.repository.get_persisted_claims(analysis_id):
-                blackboard.claim_registry.add_claim(c)
+        ctx = self._run_context(analysis_id)
+        if not ctx["website_url"]:
+            return {"success": False, "node_id": node_id, "error": f"Analysis run '{analysis_id}' not found."}
+        if not ctx["org_id"] or ctx["org_id"].lower() in FORBIDDEN_TENANT_IDENTIFIERS:
+            return {"success": False, "node_id": node_id, "error": "A valid tenant is required to execute this step."}
 
+        section_pillar = SECTION_TO_PILLAR.get(NODES_REGISTRY[node_id].section_id)
+        if section_pillar and ctx["active_pillars"] and section_pillar not in ctx["active_pillars"]:
+            msg = f"{section_pillar.upper()} pillar is not part of this audit (selected: {', '.join(sorted(ctx['active_pillars'])).upper()})."
+            controller.mark_node_status(node_id, GraphNodeStatus.SKIPPED)
+            controller.log_activity(node_id, "info", "node.skipped", msg)
+            return {"success": True, "node_id": node_id, "status": "skipped", "summary": msg}
+
+        blackboard = self._rehydrate_blackboard(analysis_id, ctx["website_url"])
         controller.mark_node_status(node_id, GraphNodeStatus.RUNNING)
-        controller.log_activity(node_id, "running", "node.manual_run", f"Running step '{node_id}' independently...")
-        await self._emit_event(analysis_id, "specialist_execution", 50, f"Executing node: {node_id}")
+        controller.log_activity(node_id, "running", "node.manual_run", f"Running step '{node_title}' independently...")
+        await self._emit_event(analysis_id, "specialist_execution", 50, f"Executing step: {node_title}")
 
         try:
-            pool = AgentPool(ModelRouter())
-
-            if node_id == "node_crawl":
-                if not blackboard.crawl_manifest or not blackboard.pages:
-                    manifest = await self.crawler.crawl_site_and_analyze(
-                        target_url=blackboard.website_url,
-                        evidence_store=blackboard.evidence_store,
-                        max_pages=15,
-                    )
-                    blackboard.crawl_manifest = manifest
-                    blackboard.pages = manifest.pages
-                    try:
-                        self.repository.persist_crawl_pages(analysis_id, manifest.pages)
-                    except Exception as pe:
-                        logger.warning(f"Could not persist crawl pages: {pe}")
-
-            elif node_id == "node_dom_extraction":
-                # Ensure elements and headings are populated for crawled pages
-                for page in (blackboard.pages or []):
-                    if not getattr(page, "h1", None) and getattr(page, "title", None):
-                        page.h1 = [page.title]
-
-            elif node_id == "node_dns_ssl_headers":
-                # Inspect SSL, DNS, and HTTP security headers
-                domain = urlparse(blackboard.website_url).netloc.replace("www.", "")
-                for ev in blackboard.evidence_store.get_external():
-                    pass
-
-            elif node_id == "node_schema_ld_json":
-                # Validate structured data across pages
-                for page in (blackboard.pages or []):
-                    if not getattr(page, "schema_types", None):
-                        page.schema_types = ["WebSite"]
-
-            elif node_id == "node_entity_resolution":
-                domain = urlparse(blackboard.website_url).netloc.replace("www.", "")
-                if not getattr(blackboard, "resolved_entity", None):
-                    try:
-                        from app.seo.business.entity_resolver import UniversalEntityResolver
-                        blackboard.resolved_entity = UniversalEntityResolver.resolve_from_evidence(
-                            evidence_store=blackboard.evidence_store,
-                            website_url=blackboard.website_url,
-                            pages=blackboard.pages or [],
-                            profile=getattr(blackboard, "business_profile", None),
-                        )
-                    except Exception:
-                        pass
-                if not getattr(blackboard, "resolved_entity", None):
-                    from app.domain.models import ResolvedEntity
-                    brand = domain.split(".")[0].capitalize() or "Brand"
-                    blackboard.resolved_entity = ResolvedEntity(
-                        name=brand,
-                        brand_name=brand,
-                        domain=domain,
-                        confidence=0.9
-                    )
-
-            elif node_id == "node_icp_offer_profile":
-                if not getattr(blackboard, "business_profile", None):
-                    biz_orchestrator = BusinessUnderstandingOrchestrator(ModelRouter())
-                    blackboard.business_profile = await biz_orchestrator.understand_business(blackboard)
-
-            elif node_id == "node_specialist_wave_1":
-                wave_1_agents = ["seo.crawl.v3", "seo.indexability.v3", "seo.security.v3", "seo.performance.v3", "seo.assets.v3"]
-                for aid in wave_1_agents:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_specialist_wave_2":
-                wave_2_agents = ["schema.validation.v3", "entity.graph.v3", "seo.html.v3", "seo.internal_links.v3", "content.depth.v3", "content.topic_coverage.v3", "content.cannibalization.v3"]
-                for aid in wave_2_agents:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_specialist_wave_3":
-                wave_3_agents = [
-                    "cro.conversion.v3",
-                    "ux.experience.v3",
-                    "cro.form_friction.v3",
-                    "cro.pricing_psychology.v3",
-                    "cro.three_second_hook.v3",
-                    "cro.social_proof_depth.v3",
-                    "trust.authority.v3",
-                    "business.commercial.v3",
-                ]
-                for aid in wave_3_agents:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_specialist_wave_4":
-                wave_4_agents = ["geo.structure.v3", "geo.extractability.v3", "geo.citation_readiness.v3", "ai_search.discoverability.v3", "ai_search.cross_engine.v3", "competitor.answer_bakeoff.v3"]
-                for aid in wave_4_agents:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            # --- 3. SEO Pillar Nodes ---
-            elif node_id == "node_seo_crawl_indexing":
-                for aid in ["seo.crawl.v3", "seo.indexability.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_seo_technical_health":
-                for aid in ["seo.security.v3", "seo.performance.v3", "seo.assets.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_seo_onpage_content":
-                for aid in ["seo.html.v3", "seo.internal_links.v3", "content.depth.v3", "content.topic_coverage.v3", "content.cannibalization.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_seo_schema_ast":
-                for aid in ["schema.validation.v3", "entity.graph.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id in ("node_seo_page_intelligence", "node_page_intelligence"):
-                page_agent = PageIntelligenceAgent(ModelRouter())
-                await page_agent.run(blackboard)
-
-            # --- 4. GEO Pillar Nodes ---
-            elif node_id == "node_geo_entity_grounding":
-                for aid in ["entity.graph.v3", "entity.knowledge_graph.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_geo_local_signals":
-                for aid in ["geo.extractability.v3", "seo.maps_intelligence.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_geo_llm_footprint":
-                for aid in ["geo.structure.v3", "seo.agentic_readiness.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            # --- 5. AEO Pillar Nodes ---
-            elif node_id == "node_aeo_citability_matrix":
-                for aid in ["geo.citation_readiness.v3", "aeo.direct_answer_box.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_aeo_qa_readiness":
-                for aid in ["ai_search.discoverability.v3", "aeo.conversational_intent.v3", "competitor.answer_bakeoff.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id in ("node_aeo_search_simulation", "node_ai_search_simulation"):
-                telemetry_tracker = TelemetryTracker()
-                model_router = ModelRouter(telemetry_tracker=telemetry_tracker)
-                team_orchestrator = TeamOrchestrator(model_router)
-                await team_orchestrator.worker_simulator.execute_task("ai_search_simulation", blackboard)
-
-            # --- 6. CRO Pillar Nodes ---
-            elif node_id == "node_cro_cta_visibility":
-                for aid in ["cro.three_second_hook.v3", "cro.conversion.v3", "ux.experience.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_cro_value_clarity":
-                for aid in ["cro.pricing_psychology.v3", "business.commercial.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_cro_trust_and_forms":
-                for aid in ["cro.form_friction.v3", "cro.social_proof_depth.v3", "trust.authority.v3"]:
-                    ag = pool.get(aid)
-                    if ag:
-                        await ag.run(blackboard)
-
-            elif node_id == "node_adversarial_critic":
-                adv = pool.get("verification.adversarial.v3")
-                if adv:
-                    await adv.run(blackboard)
-
-            elif node_id == "node_integrity_gate":
-                current_claims = blackboard.claim_registry.get_all()
-                gate_res = integrity_gate.validate_claims_and_evidence(
-                    current_claims, blackboard.evidence_store, blackboard.claim_registry
-                )
-                blackboard.blackboard_state["integrity_gate"] = gate_res.model_dump()
-
-            elif node_id == "node_causal_bottlenecks":
-                current_claims = blackboard.claim_registry.get_all()
-                bottlenecks = self.causal_engine.analyze_root_causes(
-                    claims=current_claims,
-                    business_profile=blackboard.business_profile,
-                    crawl_summary=blackboard.crawl_manifest.crawl_health if blackboard.crawl_manifest else None,
-                )
-                blackboard.blackboard_state["root_causes"] = [b.model_dump() for b in bottlenecks]
-
-            elif node_id == "node_honest_scoring":
-                eval_pages = blackboard.pages or []
-                website_url = blackboard.website_url or ""
-                domain_val = blackboard.crawl_manifest.domain if blackboard.crawl_manifest else ""
-                if not domain_val and website_url:
-                    domain_val = urlparse(website_url).netloc.replace("www.", "")
-
-                # Detect external authority connection state
-                has_ext_authority = bool(blackboard.blackboard_state.get("external_authority_connected", False))
-                if not has_ext_authority:
-                    try:
-                        from app.connectors.authority.audit_bridge import build_audit_attachment
-                        run_rec = self.runs.get(analysis_id)
-                        tenant_id = getattr(run_rec, "org_id", None) or blackboard.blackboard_state.get("org_id")
-                        clean_tenant = tenant_id.strip().lower() if isinstance(tenant_id, str) else ""
-                        if clean_tenant and clean_tenant not in FORBIDDEN_TENANT_IDENTIFIERS and domain_val:
-
-                            att = build_audit_attachment(
-                                project_id=tenant_id,
-                                domain=domain_val,
-                                pages=eval_pages,
-                                evidence_store=getattr(blackboard, "evidence_store", None),
-                            )
-                            cov = att.get("report", {}).get("coverage", [])
-                            for c in cov:
-                                c_status = c.get("connection_status") if isinstance(c, dict) else getattr(c, "connection_status", None)
-                                c_data = c.get("data_state") if isinstance(c, dict) else getattr(c, "data_state", None)
-                                legacy_c_status = c.get("status") if isinstance(c, dict) else getattr(c, "status", None)
-                                if (c_status == "CONNECTED" or legacy_c_status == "CONNECTED") and c_data in ("MEASURED", "PARTIALLY_MEASURED", "OK", "FRESH", "STALE"):
-                                    has_ext_authority = True
-                                    break
-                                if c_data in ("MEASURED", "PARTIALLY_MEASURED"):
-                                    has_ext_authority = True
-                                    break
-                                if legacy_c_status == "CONNECTED" and c_data is None:
-                                    has_ext_authority = True
-                                    break
-                            if not has_ext_authority and len(att.get("domain_findings", [])) > 0:
-                                has_ext_authority = True
-                    except Exception as ea_err:
-                        logger.debug("External authority check in node_honest_scoring: %s", ea_err)
-
-                has_schema = any(len(getattr(p, "schema_types", []) or []) > 0 for p in eval_pages) if eval_pages else blackboard.blackboard_state.get("has_schema", False)
-                is_https = website_url.startswith("https://") if website_url else False
-                readability = blackboard.blackboard_state.get("readability_score")
-                live_citation = blackboard.blackboard_state.get("live_citation_score")
-                live_bench = blackboard.blackboard_state.get("live_bench")
-                geo_readiness = getattr(blackboard, "geo_readiness", None)
-
-                scores = self.scoring_engine.calculate_scores(
-                    manifest=blackboard.crawl_manifest,
-                    findings=blackboard.findings or [],
-                    claims=blackboard.claim_registry.get_all(),
-                    evidence_store=blackboard.evidence_store,
-                    pages=eval_pages,
-                    evaluations=blackboard.commercial_evaluations or blackboard.ai_search_evaluations or [],
-                    business_profile=blackboard.business_profile,
-                    has_schema=has_schema,
-                    is_https=is_https,
-                    readability=readability,
-                    external_authority_connected=has_ext_authority,
-                    live_citation_score=live_citation,
-                    live_benchmark_data=live_bench,
-                )
-                extractability = getattr(geo_readiness, "extractability_score", None) if geo_readiness is not None else None
-                if scores is not None and extractability is not None:
-                    self.scoring_engine.apply_measured_geo_score(scores, extractability)
-                blackboard.scores = scores
-
-                # Compute honest 3-perspective scores
-                honest_scores = self.scoring_engine.calculate_honest_scores(
-                    findings=blackboard.findings or [],
-                    business_profile=blackboard.business_profile,
-                    commercial_evals=blackboard.commercial_evaluations or blackboard.ai_search_evaluations or [],
-                    has_schema=has_schema,
-                    is_https=is_https,
-                    readability=readability,
-                    geo_readiness=geo_readiness,
-                    live_citation_score=live_citation,
-                    live_benchmark_data=live_bench,
-                    external_authority_connected=has_ext_authority,
-                    manifest=blackboard.crawl_manifest,
-                    pages=eval_pages,
-                )
-                blackboard.honest_scores = honest_scores
-
-            elif node_id == "node_executive_narrative":
-                pass
-
-            elif node_id == "node_code_patch_pack":
-                pass
-
-            elif node_id == "node_final_report_assembly":
-                pass
-
-            controller.mark_node_status(node_id, GraphNodeStatus.COMPLETED, claims_count=len(blackboard.claim_registry.get_all()))
-            controller.log_activity(node_id, "success", "node.manual_complete", f"Step '{node_id}' completed successfully")
-            await self._emit_event(analysis_id, "specialist_execution", 65, f"Step '{node_id}' finished successfully")
-            return {"success": True, "node_id": node_id, "status": "completed"}
+            with self._tenant_scope(ctx):
+                outcome = await self._execute_node(analysis_id, node_id, blackboard, ctx)
         except Exception as err:
-            logger.error(f"Error running node {node_id}: {err}", exc_info=True)
+            logger.error("Standalone step %s failed for %s: %s", node_id, analysis_id, err, exc_info=True)
             controller.mark_node_status(node_id, GraphNodeStatus.FAILED, error_message=str(err))
-            controller.log_activity(node_id, "error", "node.manual_failed", f"Step '{node_id}' failed: {str(err)}")
-            await self._emit_event(analysis_id, "failed", 0, f"Step '{node_id}' failed: {str(err)}")
+            controller.log_activity(node_id, "error", "node.manual_failed", f"Step '{node_title}' failed: {err}")
+            await self._emit_event(analysis_id, "specialist_execution", 0, f"Step '{node_title}' failed: {err}", {"node_id": node_id, "error": str(err)})
             return {"success": False, "node_id": node_id, "error": str(err)}
+
+        summary = outcome.get("summary") or ""
+        if outcome.get("status") == "skipped":
+            controller.mark_node_status(node_id, GraphNodeStatus.SKIPPED)
+            controller.log_activity(node_id, "info", "node.skipped", summary or f"Step '{node_title}' skipped")
+            return {"success": True, "node_id": node_id, "status": "skipped", "summary": summary}
+
+        claims = blackboard.claim_registry.get_all()
+        try:
+            self.repository.persist_claims(analysis_id, claims)
+        except Exception as pe:
+            logger.warning("Could not persist claims after step %s for %s: %s", node_id, analysis_id, pe)
+        controller.mark_node_status(node_id, GraphNodeStatus.COMPLETED, output_summary=summary or None, claims_count=len(claims))
+        controller.log_activity(node_id, "success", "node.manual_complete", f"Step '{node_title}' completed. {summary}".strip())
+        await self._emit_event(analysis_id, "specialist_execution", 65, f"Step '{node_title}' finished. {summary}".strip())
+        return {"success": True, "node_id": node_id, "status": "completed", "summary": summary}
+
+    async def _execute_node(
+        self, analysis_id: str, node_id: str, blackboard: CognitiveBlackboard, ctx: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        from app.domain.commercial.tiers import get_tier_spec, normalize_tier_id
+        tier_id = normalize_tier_id(ctx["audit_tier"], default="premium")
+        tier_features = get_tier_spec(tier_id).features
+        model_router = ModelRouter(telemetry_tracker=TelemetryTracker())
+        if blackboard.pages:
+            model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
+        env = {"tier_id": tier_id, "tier_features": tier_features, "model_router": model_router}
+
+        handler_name = self._SPECIAL_NODE_HANDLERS.get(node_id)
+        if handler_name:
+            return await getattr(self, handler_name)(analysis_id, node_id, blackboard, ctx, env)
+        if node_id in NODE_AGENT_MAP:
+            return await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
+        if node_id in LEGACY_WAVE_NODE_RANGES:
+            first, last = LEGACY_WAVE_NODE_RANGES[node_id]
+            waves = topological_waves(SPECIALIST_AGENTS_V3)
+            agent_ids = [aid for wave in waves[first:(last + 1 if last is not None else None)] for aid in wave]
+            return await self._run_node_agents(agent_ids, blackboard, ctx, env)
+        raise RuntimeError(f"No standalone executor is registered for step '{node_id}'.")
+
+    async def _run_node_agents(
+        self, agent_ids: List[str], blackboard: CognitiveBlackboard, ctx: Dict[str, Any], env: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        if not agent_ids:
+            return {"summary": "No specialists assigned to this step."}
+        pool = AgentPool(env["model_router"])
+        res = await pool.run_agents(
+            agent_ids, blackboard, active_pillars=ctx["active_pillars"], audit_tier=env["tier_id"]
+        )
+        attempted = res["requested"] - res["skipped"]
+        if attempted > 0 and res["errors"] == attempted:
+            reasons = "; ".join(
+                f"{aid}: {r.get('unavailable_reason')}" for aid, r in list(res["results"].items())[:3]
+            )
+            raise RuntimeError(f"All {attempted} specialist(s) failed ({reasons})")
+        return {
+            "summary": (
+                f"{res['requested']} specialists: {res['completed']} completed, {res['partial']} partial, "
+                f"{res['unavailable'] + res['unmeasured']} unavailable, {res['skipped']} skipped, {res['errors']} errors."
+            )
+        }
+
+    async def _node_crawl(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        if blackboard.crawl_manifest and blackboard.pages:
+            return {"summary": f"Reused {len(blackboard.pages)} persisted pages (Run All performs a fresh crawl)."}
+        manifest = await self.crawler.crawl_site_and_analyze(
+            target_url=ctx["website_url"],
+            evidence_store=blackboard.evidence_store,
+            max_pages=ctx["max_pages"],
+            profile=ctx["crawl_profile"],
+            js_render_mode=ctx["js_render_mode"],
+            crawl_depth=ctx["crawl_depth"],
+            max_pagination_depth=ctx["max_pagination_depth"],
+            excluded_path_regexes=ctx["excluded_paths"],
+            run_id=analysis_id,
+        )
+        if not manifest.pages:
+            raise RuntimeError(f"No pages could be crawled from {ctx['website_url']}.")
+        blackboard.crawl_manifest = manifest
+        blackboard.pages = manifest.pages
+        self.repository.persist_crawl_pages(analysis_id, manifest.pages)
+        self.repository.persist_evidence_items(analysis_id, blackboard.evidence_store.get_all())
+        return {"summary": f"Crawled {len(manifest.pages)} pages."}
+
+    async def _node_dom_extraction(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        manifest = self._require_manifest(blackboard)
+        self._populate_evidence_graph(blackboard, manifest, ctx["website_url"])
+        blackboard.site_facts = extract_site_facts(manifest, blackboard.evidence_store)
+        return {"summary": f"{blackboard.evidence_store.count()} observations in the evidence graph."}
+
+    async def _node_dns_ssl_headers(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        from app.domain.evidence.enrichment import ExternalEvidenceEnricher
+        domain = urlparse(ctx["website_url"]).netloc.replace("www.", "")
+        items = await ExternalEvidenceEnricher().enrich_domain(domain, blackboard.evidence_store)
+        self.repository.persist_evidence_items(analysis_id, blackboard.evidence_store.get_all())
+        return {"summary": f"{len(items)} external evidence items (DNS, TLS, headers, CrUX)."}
+
+    async def _node_deterministic_analyzers(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        manifest = self._require_manifest(blackboard)
+        bundle = await self._run_deterministic_analyzers(
+            eval_pages=manifest.pages,
+            manifest=manifest,
+            blackboard=blackboard,
+            domain=manifest.domain,
+            website_url=ctx["website_url"],
+        )
+        return {"summary": f"{len(bundle['deterministic_findings'])} deterministic findings."}
+
+    async def _node_entity_resolution(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        from app.seo.business.entity_resolver import UniversalEntityResolver
+        manifest = self._require_manifest(blackboard)
+        entity = UniversalEntityResolver.resolve_from_evidence(
+            website_url=ctx["website_url"],
+            pages=manifest.pages,
+            profile=blackboard.business_profile,
+        )
+        blackboard.resolved_entity = entity
+        if entity and entity.name:
+            blackboard.business_profile.business_name = entity.name
+            if entity.category and not blackboard.business_profile.industry:
+                blackboard.business_profile.industry = entity.category
+            blackboard.evidence_store.add_observation("business_name", entity.name, source="html", url=ctx["website_url"])
+        return {"summary": f"Canonical entity: {entity.name if entity and entity.name else 'unresolved'}."}
+
+    async def _node_business_understanding(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        if ctx.get("site_type") and not blackboard.user_declared_site_type:
+            blackboard.user_declared_site_type = ctx["site_type"]
+            blackboard.user_declared_site_type_notes = ctx.get("declared_site_type_notes")
+        await BusinessUnderstandingOrchestrator(env["model_router"]).execute_business_understanding(blackboard)
+        agents = await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
+        return {"summary": f"Business identity resolved. {agents['summary']}"}
+
+    async def _node_page_intelligence(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        if env["tier_features"].copywriting_page_cap == 0:
+            return {"status": "skipped", "summary": f"Page copywriting is not included in tier '{env['tier_id']}'."}
+        self._require_manifest(blackboard)
+        await PageIntelligenceAgent(env["model_router"]).run(blackboard)
+        return {"summary": f"Page-level SEO and copy reports for {len(blackboard.pages)} page(s)."}
+
+    async def _node_ai_search_simulation(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        team = TeamOrchestrator(env["model_router"])
+        await team.worker_simulator.execute_task("ai_search_simulation", blackboard)
+        return {"summary": "AI answer-engine simulation completed."}
+
+    async def _node_adversarial_critic(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        tier_features = env["tier_features"]
+        if tier_features.critic_mode != "none":
+            team = TeamOrchestrator(env["model_router"])
+            critic_res = await team.worker_critic.execute_task("34_adversarial_verification", blackboard)
+            blackboard.blackboard_state["critic_gate"] = {
+                "status": "completed",
+                "mode": tier_features.critic_mode,
+                "verified_count": len(critic_res.get("verified_claims") or []),
+                "rejected_count": len(critic_res.get("rejected_claims") or []),
+                "deflated_count": len(critic_res.get("deflated_claims") or []),
+                "contradictions_count": len(critic_res.get("contradictions") or []),
+                "batches_executed": critic_res.get("batches_executed", 1),
+                "total_audited": critic_res.get("total_audited", 0),
+            }
+            critic_note = f"critic audited {critic_res.get('total_audited', 0)} claim(s)"
+        else:
+            blackboard.blackboard_state["critic_gate"] = {
+                "status": "locked_by_tier",
+                "mode": "none",
+                "note": f"Adversarial AI critic is not included in tier '{env['tier_id']}'.",
+            }
+            critic_note = "AI critic locked by tier"
+        agents = await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
+        from app.orchestration.cognition.contradiction_engine import ContradictionEngine
+        conflicts = ContradictionEngine().detect_contradictions(blackboard.claim_registry.get_all()) or []
+        blackboard.blackboard_state["contradiction_report"] = {
+            "status": "completed",
+            "conflicts_detected": len(conflicts),
+            "conflicts": conflicts[:20],
+        }
+        return {"summary": f"{critic_note}; {len(conflicts)} contradiction(s). {agents['summary']}"}
+
+    async def _node_integrity_gate(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        from app.orchestration.cognition.finding_rubric import apply_rubric_to_claim
+        current_claims = blackboard.claim_registry.get_all()
+        gate_res = integrity_gate.validate_claims_and_evidence(
+            current_claims, blackboard.evidence_store, blackboard.claim_registry
+        )
+        blackboard.blackboard_state["integrity_gate"] = gate_res.model_dump()
+        for claim in current_claims:
+            apply_rubric_to_claim(claim, blackboard.evidence_store)
+        return {"summary": f"Integrity gate evaluated {len(current_claims)} claim(s)."}
+
+    async def _node_causal_bottlenecks(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        agents = await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
+        current_claims = blackboard.claim_registry.get_all()
+        gaps = self.gap_detector.detect_gaps(current_claims, blackboard.evidence_store, blackboard.pages)
+        blackboard.blackboard_state["evidence_gaps"] = [g.model_dump() for g in gaps]
+        bottlenecks = await self.causal_engine.analyze_root_causes_ai(
+            claims=current_claims,
+            business_profile=blackboard.business_profile,
+            crawl_summary=blackboard.crawl_manifest.crawl_health if blackboard.crawl_manifest else None,
+            model_router=env["model_router"],
+        )
+        blackboard.blackboard_state["root_causes"] = [b.model_dump() for b in bottlenecks]
+        return {"summary": f"{len(bottlenecks)} root-cause bottleneck(s), {len(gaps)} evidence gap(s). {agents['summary']}"}
+
+    async def _node_honest_scoring(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
+        from app.remediation.deduplicator import FindingDeduplicator
+        eval_pages = blackboard.pages or []
+        website_url = blackboard.website_url or ""
+        domain_val = blackboard.crawl_manifest.domain if blackboard.crawl_manifest else ""
+        if not domain_val and website_url:
+            domain_val = urlparse(website_url).netloc.replace("www.", "")
+
+        # Score over findings derived from the current claims and deterministic results, as the
+        # full pipeline does, rather than over whatever findings a previous execution left behind.
+        current_claims = blackboard.claim_registry.get_all()
+        raw_findings = self.decision_engine.synthesize_findings(current_claims, blackboard.evidence_store)
+        for det_f in blackboard.blackboard_state.get("deterministic_findings") or []:
+            if not any(x.finding_id == det_f.finding_id for x in raw_findings):
+                raw_findings.append(det_f)
+        blackboard.findings = FindingDeduplicator.deduplicate(raw_findings)
+
+        has_ext_authority = bool(blackboard.blackboard_state.get("external_authority_connected", False))
+        if not has_ext_authority and ctx["org_id"] and domain_val:
+            try:
+                from app.connectors.authority.audit_bridge import build_audit_attachment
+                att = build_audit_attachment(
+                    project_id=ctx["org_id"],
+                    domain=domain_val,
+                    pages=eval_pages,
+                    evidence_store=getattr(blackboard, "evidence_store", None),
+                )
+                for c in att.get("report", {}).get("coverage", []):
+                    c_status = c.get("connection_status") if isinstance(c, dict) else getattr(c, "connection_status", None)
+                    c_data = c.get("data_state") if isinstance(c, dict) else getattr(c, "data_state", None)
+                    legacy_status = c.get("status") if isinstance(c, dict) else getattr(c, "status", None)
+                    if (c_status == "CONNECTED" or legacy_status == "CONNECTED") and c_data in ("MEASURED", "PARTIALLY_MEASURED", "OK", "FRESH", "STALE"):
+                        has_ext_authority = True
+                        break
+                    if c_data in ("MEASURED", "PARTIALLY_MEASURED"):
+                        has_ext_authority = True
+                        break
+                    if legacy_status == "CONNECTED" and c_data is None:
+                        has_ext_authority = True
+                        break
+                if not has_ext_authority and len(att.get("domain_findings", [])) > 0:
+                    has_ext_authority = True
+            except Exception as ea_err:
+                logger.debug("External authority check in node_honest_scoring: %s", ea_err)
+
+        has_schema = any(len(getattr(p, "schema_types", []) or []) > 0 for p in eval_pages) if eval_pages else blackboard.blackboard_state.get("has_schema", False)
+        is_https = website_url.startswith("https://") if website_url else False
+        readability = blackboard.blackboard_state.get("readability_score")
+        live_citation = blackboard.blackboard_state.get("live_citation_score")
+        live_bench = blackboard.blackboard_state.get("live_bench")
+        geo_readiness = getattr(blackboard, "geo_readiness", None)
+        evaluations = blackboard.commercial_evaluations or blackboard.ai_search_evaluations or []
+
+        scores = self.scoring_engine.calculate_scores(
+            manifest=blackboard.crawl_manifest,
+            findings=blackboard.findings or [],
+            claims=current_claims,
+            evidence_store=blackboard.evidence_store,
+            pages=eval_pages,
+            evaluations=evaluations,
+            business_profile=blackboard.business_profile,
+            has_schema=has_schema,
+            is_https=is_https,
+            readability=readability,
+            external_authority_connected=has_ext_authority,
+            live_citation_score=live_citation,
+            live_benchmark_data=live_bench,
+        )
+        extractability = getattr(geo_readiness, "extractability_score", None) if geo_readiness is not None else None
+        if scores is not None and extractability is not None:
+            self.scoring_engine.apply_measured_geo_score(scores, extractability)
+        blackboard.scores = scores
+        blackboard.honest_scores = self.scoring_engine.calculate_honest_scores(
+            findings=blackboard.findings or [],
+            business_profile=blackboard.business_profile,
+            commercial_evals=evaluations,
+            has_schema=has_schema,
+            is_https=is_https,
+            readability=readability,
+            geo_readiness=geo_readiness,
+            live_citation_score=live_citation,
+            live_benchmark_data=live_bench,
+            external_authority_connected=has_ext_authority,
+            manifest=blackboard.crawl_manifest,
+            pages=eval_pages,
+        )
+        return {"summary": f"Scored {len(blackboard.findings or [])} finding(s). Preview only: Run All publishes scores to the report."}
+
+    # ------------------------------------------------------------------
+    # Manual run queue
+    # ------------------------------------------------------------------
 
     def _pipeline_job_label(self, kind: str, target_id: str) -> str:
         return f"{kind}:{target_id}"
@@ -4435,6 +4597,17 @@ class AnalysisOrchestrator:
             name=f"pipeline-queue:{analysis_id}",
         )
 
+    def _record_job_result(self, analysis_id: str, label: str, result: Dict[str, Any]) -> None:
+        self._pipeline_last_result[analysis_id] = {
+            "job": label,
+            "success": bool(result.get("success")),
+            "error": result.get("error"),
+            "code": result.get("code"),
+            "failed_node": result.get("failed_node"),
+            "deferred_nodes": result.get("deferred_nodes") or [],
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }
+
     async def _drain_pipeline_queue(self, analysis_id: str) -> None:
         try:
             while True:
@@ -4446,11 +4619,13 @@ class AnalysisOrchestrator:
                 self._pipeline_active[analysis_id] = label
                 try:
                     if kind == "section":
-                        await self.run_pipeline_section(analysis_id, target_id)
+                        result = await self.run_pipeline_section(analysis_id, target_id)
                     else:
-                        await self.run_pipeline_node(analysis_id, target_id)
-                except Exception:
+                        result = await self.run_pipeline_node(analysis_id, target_id)
+                    self._record_job_result(analysis_id, label, result or {"success": False, "error": "No result returned."})
+                except Exception as exc:
                     logger.exception("Queued %s failed for %s", label, analysis_id)
+                    self._record_job_result(analysis_id, label, {"success": False, "error": str(exc)})
                 finally:
                     if self._pipeline_active.get(analysis_id) == label:
                         self._pipeline_active.pop(analysis_id, None)
@@ -4462,7 +4637,7 @@ class AnalysisOrchestrator:
                 self._ensure_pipeline_worker(analysis_id)
 
     def _queue_pipeline_job(self, analysis_id: str, kind: str, target_id: str) -> str:
-        """Queue a section or node run. Returns 'started' or 'already_running'."""
+        """Queue a section or node run. Returns 'started', 'already_running' or 'full_run_active'."""
         label = self._pipeline_job_label(kind, target_id)
         active = self._pipeline_active.get(analysis_id)
         queued = [self._pipeline_job_label(item_kind, item_id) for item_kind, item_id in self._pipeline_queue.get(analysis_id, [])]
@@ -4472,9 +4647,13 @@ class AnalysisOrchestrator:
         # A second AEO execution on that same run is what the gateway was killing at 180s.
         if active is None and not queued and self._analysis_has_running_node(analysis_id):
             return "already_running"
+        if self._full_run_active(analysis_id):
+            return "full_run_active"
         self._pipeline_queue.setdefault(analysis_id, []).append((kind, target_id))
         self._ensure_pipeline_worker(analysis_id)
         return "started"
+
+    _FULL_RUN_ACTIVE_ERROR = "A full pipeline run is queued or in progress for this audit. Wait for it to finish."
 
     def enqueue_pipeline_section(self, analysis_id: str, section_id: str) -> Dict[str, Any]:
         """Accept a section run without waiting for its model calls."""
@@ -4483,6 +4662,8 @@ class AnalysisOrchestrator:
         if not sec_def:
             return {"success": False, "error": f"Section '{section_id}' not found in registry."}
         status = self._queue_pipeline_job(analysis_id, "section", section_id)
+        if status == "full_run_active":
+            return {"success": False, "code": "FULL_RUN_ACTIVE", "error": self._FULL_RUN_ACTIVE_ERROR}
         return {
             "success": True,
             "status": status,
@@ -4494,6 +4675,12 @@ class AnalysisOrchestrator:
         """Accept a single-step run without waiting for its model calls."""
         if node_id not in NODES_REGISTRY:
             return {"success": False, "error": f"Step '{node_id}' not found."}
+        if node_id in PIPELINE_ONLY_NODES:
+            return {
+                "success": False,
+                "code": "FULL_PIPELINE_REQUIRED",
+                "error": f"'{NODES_REGISTRY[node_id].title}' only runs inside a full pipeline execution. Use Run All.",
+            }
         controller = get_pipeline_controller(analysis_id)
         if not controller.are_dependencies_met(node_id):
             missing = controller.get_missing_dependencies(node_id)
@@ -4503,35 +4690,136 @@ class AnalysisOrchestrator:
                 "missing_dependencies": missing,
             }
         status = self._queue_pipeline_job(analysis_id, "node", node_id)
+        if status == "full_run_active":
+            return {"success": False, "code": "FULL_RUN_ACTIVE", "error": self._FULL_RUN_ACTIVE_ERROR}
         return {"success": True, "status": status, "node_id": node_id}
 
     async def run_pipeline_section(self, analysis_id: str, section_id: str) -> Dict[str, Any]:
-        """Executes all DAG nodes in a section sequentially, ensuring prerequisites are satisfied."""
+        """Execute a section's steps in order. Stops at the first failure; defers pipeline-only steps."""
         section_id = PILLAR_TO_SECTION.get(section_id.lower(), section_id)
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
         sec_def = next((s for s in SECTIONS_REGISTRY if s.section_id == section_id), None)
         if not sec_def:
             return {"success": False, "error": f"Section '{section_id}' not found in registry."}
 
         executed_nodes = []
+        deferred_nodes = [nid for nid in sec_def.node_ids if nid in PIPELINE_ONLY_NODES]
         for nid in sec_def.node_ids:
+            if nid in PIPELINE_ONLY_NODES:
+                continue
             res = await self.run_pipeline_node(analysis_id, nid)
             executed_nodes.append({"node_id": nid, "result": res})
             if not res.get("success"):
+                msg = f"{sec_def.title} stopped at '{NODES_REGISTRY[nid].title}': {res.get('error')}"
+                controller.log_activity(nid, "error", "section.failed", msg)
                 return {
                     "success": False,
                     "section_id": section_id,
                     "failed_node": nid,
                     "error": res.get("error"),
                     "executed_nodes": executed_nodes,
+                    "deferred_nodes": deferred_nodes,
                 }
 
+        if deferred_nodes:
+            controller.log_activity(
+                deferred_nodes[0],
+                "info",
+                "section.deferred",
+                f"{len(deferred_nodes)} step(s) in {sec_def.title} only run in a full pipeline execution (Run All): "
+                + ", ".join(NODES_REGISTRY[n].title for n in deferred_nodes),
+            )
         return {
             "success": True,
             "section_id": section_id,
             "title": sec_def.title,
             "executed_nodes": executed_nodes,
+            "deferred_nodes": deferred_nodes,
         }
+
+    # ------------------------------------------------------------------
+    # Full pipeline re-run ("Run All")
+    # ------------------------------------------------------------------
+
+    def full_rerun_conflict(self, analysis_id: str) -> Optional[str]:
+        """Return a human-readable reason a full re-run cannot start now, or None."""
+        if self._full_run_active(analysis_id):
+            return self._FULL_RUN_ACTIVE_ERROR
+        if self._pipeline_active.get(analysis_id) or self._pipeline_queue.get(analysis_id):
+            return "Individual steps are still running for this audit. Wait for them to finish."
+        if self._analysis_has_running_node(analysis_id):
+            return "A pipeline step is still running for this audit. Wait for it to finish or pause the audit."
+        return None
+
+    def full_rerun_plan(self, analysis_id: str) -> Dict[str, Any]:
+        """Parameters a full re-run will use: the original audit's tier, page count and options."""
+        ctx = self._run_context(analysis_id)
+        if not ctx["website_url"]:
+            raise LookupError(f"Analysis run '{analysis_id}' not found.")
+        return ctx
+
+    def start_full_rerun(
+        self,
+        analysis_id: str,
+        *,
+        credits_charged: int = 0,
+        credit_reference_id: Optional[str] = None,
+    ) -> str:
+        """Reset step state and enqueue the canonical pipeline on the durable job queue.
+
+        The re-run uses exactly the original audit's parameters, crawls afresh and, on success,
+        replaces the published report. Returns the durable job id.
+        """
+        conflict = self.full_rerun_conflict(analysis_id)
+        if conflict:
+            raise RuntimeError(conflict)
+        ctx = self.full_rerun_plan(analysis_id)
+        if not ctx["org_id"] or ctx["org_id"].lower() in FORBIDDEN_TENANT_IDENTIFIERS:
+            raise ValueError("A valid tenant is required to re-run this audit.")
+
+        payload = dict(ctx["payload"])
+        payload.update({
+            "analysis_id": analysis_id,
+            "website_url": ctx["website_url"],
+            "org_id": ctx["org_id"],
+            "max_pages": ctx["max_pages"],
+            "target_pillars": ctx["target_pillars"],
+            "audit_tier": ctx["audit_tier"],
+            "credits_charged": int(credits_charged or 0),
+            "credit_reference_id": credit_reference_id,
+            "crawl_profile": ctx["crawl_profile"] or "standard",
+            "js_render_mode": ctx["js_render_mode"],
+            "excluded_paths": ctx["excluded_paths"],
+            "max_pagination_depth": ctx["max_pagination_depth"],
+            "crawl_depth": ctx["crawl_depth"],
+            "rerun": True,
+        })
+
+        # Start from a clean slate: a stale blackboard would duplicate claims and evidence.
+        self.blackboards.pop(analysis_id, None)
+        self._pipeline_queue.pop(analysis_id, None)
+        self._pipeline_last_result.pop(analysis_id, None)
+        get_pipeline_controller(analysis_id).reset_all("Full pipeline re-run queued with the original audit settings.")
+
+        run = self.runs.get(analysis_id) or self.get_run(analysis_id)
+        if run is not None:
+            run.status = AnalysisStage.QUEUED
+            run.progress_percentage = 0
+            run.current_step = "Full re-run queued"
+            run.error = None
+            run.credits_charged = int(credits_charged or 0)
+            self.runs[analysis_id] = run
+            self.event_queues.setdefault(analysis_id, asyncio.Queue())
+            try:
+                self.repository.save_run(run)
+            except Exception as exc:
+                logger.warning("Could not persist queued state for re-run %s: %s", analysis_id, exc)
+
+        import app.workers.audit_tasks  # noqa: F401  ensure 'audit.execute' handler is registered
+        from app.workers.queue import task_queue
+        job_id = task_queue.enqueue_job("audit.execute", payload, org_id=ctx["org_id"], analysis_id=analysis_id)
+        logger.info("Queued full pipeline re-run %s for %s", job_id, analysis_id)
+        return job_id
+
 
 orchestrator = AnalysisOrchestrator()

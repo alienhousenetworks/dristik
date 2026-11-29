@@ -239,7 +239,9 @@ def test_p0_unified_scores_severity_counts_pages_claim_sanitization_and_retests(
     vars_map = build_scorecard_vars(rep)
     assert snap.score_for_section("seo") is not None
     assert vars_map["score.seo"] == f"{int(round(snap.score_for_section('seo')))}/100"
-    assert snap.score_for_section("seo") < 50.0  # Weighted across all 4 measured SEO categories, not 76.6 alone
+    # Weighted across the measured SEO categories (content 2.7 and schema 0 pull it down), not 76.6 alone.
+    # Crawl coverage is our sampling budget, so it is reported separately and never lowers site health.
+    assert snap.score_for_section("seo") < 60.0
 
     # P0-2 & P0-3: Severity enum HIGH counted accurately & pages_crawled derived from crawl_manifest (not 1)
     exp = generate_section_explanation("ch_brief", "Executive Brief", rep, rep.findings)

@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.domain.enums import AnalysisStage, MetricProvenanceState
 from app.domain.models import AnalysisRun, Claim, Finding, PageEvidence
 from app.evidence.models import Evidence
@@ -45,7 +45,7 @@ class AuditRepository:
             database_url is None and db_path is None and is_postgres_url()
         )
         self.db_path = db_path or resolve_default_sqlite_path(
-            getattr(settings, "AUDIT_DATABASE_PATH", "data/dristik_audits.db")
+            getattr(settings, "AUDIT_DATABASE_PATH", data_path("dristik_audits.db"))
         )
         self._lock = threading.RLock()
         if self._use_postgres:

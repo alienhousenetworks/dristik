@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable, Coroutine, Dict, List, Optional
 
 from sqlalchemy import text
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.db.connection import get_unified_engine, is_postgres_url, open_sqlite, resolve_default_sqlite_path
 
 logger = logging.getLogger("dristik.workers.queue")
@@ -72,7 +72,7 @@ class DurableJobQueue:
         self._use_postgres = bool(database_url and is_postgres_url(database_url)) or (
             database_url is None and db_path is None and is_postgres_url()
         )
-        self.db_path = db_path or resolve_default_sqlite_path("data/dristik_audits.db")
+        self.db_path = db_path or resolve_default_sqlite_path(data_path("dristik_audits.db"))
         self.redis_url = redis_url if redis_url is not None else getattr(settings, "REDIS_URL", None)
         self.lease_seconds = max(10, int(lease_seconds))
         self.poll_interval = max(0.05, float(poll_interval))
@@ -181,6 +181,36 @@ class DurableJobQueue:
             with open_sqlite(self.db_path) as conn:
                 row = conn.execute(sql, {"job_id": job_id}).fetchone()
                 return dict(row) if row else None
+
+    def get_latest_job_for_analysis(
+        self, analysis_id: str, job_type: str = "audit.execute"
+    ) -> Optional[Dict[str, Any]]:
+        """Return the most recent job row of ``job_type`` for an analysis, with payload decoded."""
+        sql = (
+            "SELECT * FROM background_jobs WHERE analysis_id = :aid AND job_type = :jt "
+            "ORDER BY created_at DESC LIMIT 1"
+        )
+        params = {"aid": analysis_id, "jt": job_type}
+        with self._lock:
+            if self._use_postgres:
+                with get_unified_engine(self.database_url).connect() as conn:
+                    row = conn.execute(text(sql), params).mappings().first()
+            else:
+                with open_sqlite(self.db_path) as conn:
+                    row = conn.execute(sql, params).fetchone()
+        if not row:
+            return None
+        job = dict(row)
+        try:
+            job["payload"] = json.loads(job.get("payload_json") or "{}")
+        except (TypeError, ValueError):
+            job["payload"] = {}
+        return job
+
+    def has_active_job_for_analysis(self, analysis_id: str, job_type: str = "audit.execute") -> bool:
+        """True while a job of ``job_type`` for this analysis is queued or running."""
+        job = self.get_latest_job_for_analysis(analysis_id, job_type)
+        return bool(job and job.get("status") in ("queued", "running"))
 
     def requeue_expired_leases(self, *, now: Optional[datetime] = None) -> Dict[str, int]:
         """Recover jobs stranded in 'running' after a crash or expired lease."""

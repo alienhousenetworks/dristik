@@ -11,23 +11,12 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
+from app.core.config import data_path
+
 logger = logging.getLogger(__name__)
 
-def _backend_data_dir() -> str:
-    """Return ``backend/data`` no matter how deep this module sits under ``app``."""
-    cursor = os.path.dirname(os.path.abspath(__file__))
-    for _ in range(8):
-        if os.path.basename(cursor) == "app":
-            return os.path.join(os.path.dirname(cursor), "data")
-        parent = os.path.dirname(cursor)
-        if parent == cursor:
-            break
-        cursor = parent
-    raise RuntimeError("could not locate backend/app from geo pipeline store")
-
-
-DB_DIR = _backend_data_dir()
-DB_PATH = os.path.join(DB_DIR, "geo_aeo_pipeline.db")
+DB_DIR = data_path()
+DB_PATH = data_path("geo_aeo_pipeline.db")
 
 
 class GeoQueryRecord(BaseModel):

@@ -216,7 +216,8 @@ class LayeredReportGenerationEngine:
             f"<ul>"
         )
         for pillar, score in executive.five_pillar_scorecard.items():
-            html_parts.append(f"<li><strong>{pillar.upper()}</strong>: {score:.1f}/100</li>")
+            score_text = f"{score:.1f}/100" if score is not None else "Not measured"
+            html_parts.append(f"<li><strong>{pillar.upper()}</strong>: {score_text}</li>")
         html_parts.append(f"</ul></section>")
 
         # Specialist sections

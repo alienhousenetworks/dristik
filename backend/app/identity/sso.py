@@ -2,6 +2,7 @@
 Enterprise IAM: SAML 2.0 / OIDC SSO & SCIM 2.0 Directory Sync.
 Implements RFC 7644 SCIM 2.0 User & Group Provisioning with SQLite persistence.
 """
+from app.core.config import data_path
 import json
 import sqlite3
 import uuid
@@ -14,10 +15,12 @@ from app.db.enterprise_schema import init_enterprise_schema
 from app.domain.enums import UserRole
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_permission
+import logging
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Enterprise IAM & SCIM 2.0"])
 
-_SSO_DB_PATH: str = "data/dristik_enterprise.db"
+_SSO_DB_PATH: str = data_path("dristik_enterprise.db")
 
 # Tenant-scoped SAML & SCIM stores (org_id -> {id -> resource})
 _SAML_CONFIGS: Dict[str, Dict[str, Any]] = {}
@@ -63,9 +66,7 @@ def _persist_saml_config(org_id: str, config_payload: Dict[str, Any]) -> None:
             )
         conn.close()
     except Exception:
-        pass
-
-
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
 def get_saml_config(org_id: str) -> Optional[Dict[str, Any]]:
     try:
         conn = _get_sso_conn()
@@ -95,7 +96,7 @@ def get_saml_config(org_id: str) -> Optional[Dict[str, Any]]:
             _SAML_CONFIGS[org_id] = cfg
             return cfg
     except Exception:
-        pass
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
     return _SAML_CONFIGS.get(org_id)
 
 
@@ -124,9 +125,7 @@ def _persist_scim_user(org_id: str, scim_obj: Dict[str, Any]) -> None:
             )
         conn.close()
     except Exception:
-        pass
-
-
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
 def _load_scim_users_for_org(org_id: str) -> Dict[str, Dict[str, Any]]:
     merged: Dict[str, Dict[str, Any]] = {}
     try:
@@ -140,9 +139,9 @@ def _load_scim_users_for_org(org_id: str) -> Dict[str, Dict[str, Any]]:
             try:
                 merged[r["id"]] = json.loads(r["payload"])
             except Exception:
-                pass
+                logger.warning("SSO/SCIM persistence step failed", exc_info=True)
     except Exception:
-        pass
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
     for uid, uobj in (_SCIM_USERS.get(org_id) or {}).items():
         merged[uid] = uobj
     if merged:
@@ -160,7 +159,9 @@ def _delete_scim_user_from_db(org_id: str, user_id: str) -> None:
             )
         conn.close()
     except Exception:
-        pass
+        # A failed deprovisioning must never be silent: the user would stay active.
+        logger.error("SCIM user delete failed for org=%s user=%s", org_id, user_id, exc_info=True)
+        raise
 
 
 def _persist_scim_group(org_id: str, group_obj: Dict[str, Any]) -> None:
@@ -186,9 +187,7 @@ def _persist_scim_group(org_id: str, group_obj: Dict[str, Any]) -> None:
             )
         conn.close()
     except Exception:
-        pass
-
-
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
 def _load_scim_groups_for_org(org_id: str) -> Dict[str, Dict[str, Any]]:
     merged: Dict[str, Dict[str, Any]] = {}
     try:
@@ -202,9 +201,9 @@ def _load_scim_groups_for_org(org_id: str) -> Dict[str, Dict[str, Any]]:
             try:
                 merged[r["id"]] = json.loads(r["payload"])
             except Exception:
-                pass
+                logger.warning("SSO/SCIM persistence step failed", exc_info=True)
     except Exception:
-        pass
+        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
     for gid, gobj in (_SCIM_GROUPS.get(org_id) or {}).items():
         merged[gid] = gobj
         _persist_scim_group(org_id, gobj)

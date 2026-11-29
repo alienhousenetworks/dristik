@@ -1662,6 +1662,16 @@ for _aid, _deps in DAG_DEPENDENCY_GRAPH.items():
     if _aid in DECK_AGENTS_V1:
         DECK_AGENTS_V1[_aid].dependencies = _deps
 
+# Promote the AEO and GEO specialists and the copywriting team into the runtime workforce.
+# All are fully specified: every dependency is a runtime specialist, AEO/GEO specialists have
+# deterministic checks in SpecialistAgent._deterministic_audit, and copywriters have dedicated
+# task cards (COPYWRITING_TASK_CARDS). They are appended after the original 68 so index-based
+# tier limits (starter/growth) keep their existing scope; tiers with specialist_limit >= 35 run them.
+# Copywriters depend on strategy.executive.v3, so they run in the final wave with the full
+# verified picture, and before the adversarial critic audits every claim.
+for _aid, _defn in {**AEO_SPECIALISTS_V3, **GEO_SPECIALISTS_V3, **COPYWRITING_AGENTS_V3}.items():
+    SPECIALIST_AGENTS_V3.setdefault(_aid, _defn)
+
 # Backward Compatibility Alias Map
 AGENT_REGISTRY: Dict[str, AgentDefinition] = {
     **SPECIALIST_AGENTS_V3,

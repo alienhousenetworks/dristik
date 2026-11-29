@@ -851,20 +851,17 @@ def is_chapter_applicable(chapter_meta: Dict[str, Any], report: Any) -> bool:
         return isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0
 
     if cond == "ecommerce":
-        biz_model = str(_get_val(profile, "business_model") or "").lower()
-        if biz_model and any(s in biz_model for s in ("b2b_service", "service", "consulting", "agency", "legal", "medical")):
-            ecom = _get_val(report, "ecommerce_seo")
-            return bool(ecom and _is_pos(_get_val(ecom, "product_pages_evaluated")))
+        from app.domain.applicability import resolve_rule_applicability
+        from app.domain.business_model import classify_business_model
 
-        if "ecommerce" in model_blob or "store" in model_blob or "shop" in model_blob or "retail" in model_blob:
+        manifest_pages = list(_get_val(_get_val(report, "crawl_manifest") or {}, "pages") or _get_val(report, "page_reports") or [])
+        cls_res = classify_business_model(manifest_pages, business_profile=profile)
+        decision = resolve_rule_applicability("ecommerce_catalog_facets", classification=cls_res)
+        if decision.applicable:
             return True
         ecom = _get_val(report, "ecommerce_seo")
         if ecom and _is_pos(_get_val(ecom, "product_pages_evaluated")):
             return True
-        findings = _get_val(report, "findings") or []
-        for f in findings:
-            if _matches_any_hint(f"{_get_val(f, 'title')} {_get_val(f, 'description')}", ["product catalog", "shopping cart", "checkout page", "purchasable sku"]):
-                return True
         return False
 
     if cond == "local_business":
@@ -961,30 +958,139 @@ PART_LABELS_BY_CHAPTER_ID: Dict[str, str] = {
 }
 
 
-def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List[Any]) -> List[Any]:
+def analyze_page_intents(
+    page: Any,
+    *,
+    search_query_data: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
+    """Separate the 5 intent concepts strictly without conflating URL words with search intent.
+
+    1. page_type: Observed from URL/schema/DOM structure.
+    2. content_intent: Inferred from actual page content/structure (explicitly labeled INFERRED).
+    3. search_query_intent: NOT_MEASURED unless actual search-query telemetry is supplied.
+    4. commercial_intent: OBSERVED only when pricing/cart/offer evidence exists; never from URL keywords alone.
+    5. conversion_intent: Observed from concrete CTA/form/checkout controls on the page.
     """
-    1. Reconciles findings against measured PageEvidence DOM attributes (drops false-positive
-       missing canonical, missing meta description, or missing html[lang] claims when all crawled
-       pages actually declare those attributes).
-    2. Consolidates duplicate findings into one canonical finding per root issue while preserving
-       all affected URLs and evidence records.
+    from app.domain.applicability import classify_page_type
+
+    url = str(_get_val(page, "url") or "")
+    schemas = list(_get_val(page, "schema_types") or [])
+    body = str(_get_val(page, "body_text") or _get_val(page, "text_content") or "")
+    ctas = [str(c).strip() for c in (_get_val(page, "ctas") or _get_val(page, "call_to_actions") or []) if str(c).strip()]
+    forms = list(_get_val(page, "forms") or [])
+    body_low = body[:3000].lower()
+
+    page_type = classify_page_type(url, schema_types=schemas, body_text=body)
+
+    # 2. Content intent (explicitly labeled INFERRED)
+    if page_type in ("product", "catalog", "cart", "checkout"):
+        content_intent = "INFERRED: Transactional / Product Evaluation"
+    elif page_type in ("pricing", "booking", "course"):
+        content_intent = "INFERRED: Commercial Evaluation"
+    elif page_type == "article":
+        content_intent = "INFERRED: Informational / Educational"
+    elif page_type in ("organization_about", "contact", "homepage"):
+        content_intent = "INFERRED: Navigational / Brand Overview"
+    elif page_type == "service":
+        content_intent = "INFERRED: Service Overview"
+    else:
+        content_intent = "INFERRED: General Informational"
+
+    # 3. Search-query intent — strictly NOT_MEASURED without actual query data
+    if search_query_data:
+        search_query_intent = "MEASURED (Search Console queries connected)"
+    else:
+        search_query_intent = "NOT_MEASURED"
+
+    # 4. Commercial intent — based on observed pricing/offer/cart evidence, NOT URL keywords like 'technology'/'solution'
+    has_price_or_offer = bool(
+        re.search(r"(?:[\$€£¥₹]\s*\d+|\b\d+\s*/\s*(?:mo|month|yr|year)\b)", body_low)
+        or any(s.lower() in ("product", "offer", "aggregateoffer") for s in schemas)
+        or any(tok in body_low for tok in ("add to cart", "buy now", "checkout", "start free trial"))
+    )
+    if has_price_or_offer:
+        commercial_intent = "OBSERVED (pricing/offer/cart evidence)"
+    elif page_type in ("pricing", "product", "checkout"):
+        commercial_intent = "INFERRED (page structure)"
+    else:
+        commercial_intent = "NOT_OBSERVED"
+
+    # 5. Conversion intent — observed from actual CTA/form controls
+    cta_low = " ".join(ctas).lower()
+    if any(tok in cta_low for tok in ("add to cart", "buy now", "checkout")):
+        conversion_intent = "OBSERVED: Direct Purchase / Cart CTA"
+    elif any(tok in cta_low for tok in ("book", "schedule", "appointment", "reserve")):
+        conversion_intent = "OBSERVED: Booking / Scheduling CTA"
+    elif any(tok in cta_low for tok in ("demo", "trial", "sign up", "get started")):
+        conversion_intent = "OBSERVED: Trial / Demo CTA"
+    elif forms or any(tok in cta_low for tok in ("contact", "quote", "inquiry", "submit")):
+        conversion_intent = "OBSERVED: Lead / Contact Form"
+    elif ctas:
+        conversion_intent = f"OBSERVED: CTA ({ctas[0][:30]})"
+    else:
+        conversion_intent = "NONE_OBSERVED"
+
+    return {
+        "page_type": page_type,
+        "content_intent": content_intent,
+        "search_query_intent": search_query_intent,
+        "commercial_intent": commercial_intent,
+        "conversion_intent": conversion_intent,
+    }
+
+
+def _reconcile_and_deduplicate_raw_findings(
+    raw_findings: List[Any],
+    pages: List[Any],
+    *,
+    business_profile: Optional[Any] = None,
+    classification: Optional[Any] = None,
+) -> List[Any]:
+    """Reconcile findings against business model, page type, and measured DOM evidence.
+
+    - Applies e-commerce/catalog and editorial filtering ONLY when the central
+      applicability resolver determines the rule is inapplicable for the business
+      model and page type (never discards valid e-commerce findings globally).
+    - Emits page-type-aware schema recommendations (Product/Offer on product pages,
+      Service only on service pages, Organization/Article/LocalBusiness where appropriate).
+    - Never mechanically downgrades finding severity.
     """
     if not raw_findings:
         return []
 
-    all_have_canonical = bool(pages) and all(bool(_get_val(p, "canonical_url")) for p in pages)
-    all_have_meta = bool(pages) and all(bool(str(_get_val(p, "meta_description") or "").strip()) for p in pages)
-    all_have_lang = bool(pages) and all(
-        bool(_get_val(p, "has_html_lang") or _get_val(p, "html_lang"))
-        for p in pages
-    )
+    from app.domain.applicability import classify_page_type, resolve_rule_applicability
+    from app.domain.business_model import classify_business_model
+
+    cls_res = classification or classify_business_model(pages, business_profile=business_profile)
+    page_type_by_url: Dict[str, str] = {}
+    for p in (pages or []):
+        pu = str(_get_val(p, "url") or "").strip()
+        if pu:
+            page_type_by_url[pu.lower()] = classify_page_type(
+                pu,
+                schema_types=_get_val(p, "schema_types") or [],
+                body_text=str(_get_val(p, "body_text") or ""),
+            )
+
+    def _finding_page_type(f_obj: Any) -> Optional[str]:
+        aff = [str(u).strip() for u in (_get_val(f_obj, "affected_urls") or []) if u]
+        for u in aff:
+            if u.lower() in page_type_by_url:
+                return page_type_by_url[u.lower()]
+            pt = classify_page_type(u)
+            if pt != "general":
+                return pt
+        return None
 
     reconciled: List[Any] = []
     for f in raw_findings:
         t_low = str(_get_val(f, "title") or _get_val(f, "finding_title") or "").lower()
         d_low = str(_get_val(f, "description") or _get_val(f, "observed_result") or "").lower()
         blob = f"{t_low} {d_low}"
-        # Issue 6 & 7: Drop non-applicable e-commerce / catalog checks on service sites
+        f_pt = _finding_page_type(f)
+
+        # Conditional e-commerce/catalog filtering: preserve on e-commerce/product pages;
+        # filter ONLY when business model and page type make the finding inapplicable.
         if (
             "faceted navigation" in blob
             or "product variant" in blob
@@ -993,13 +1099,24 @@ def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List
             or "itemavailability" in blob
             or "variant page" in blob
         ):
-            continue
-        # Issue 8: Drop author bylines on corporate service landing pages
-        if any(k in blob for k in ["author byline", "editorial masthead", "author transparency", "editorial author"]):
-            aff = [str(u).lower() for u in (_get_val(f, "affected_urls") or [])]
-            if not aff or any("service" in u or u.endswith("/") for u in aff):
+            decision = resolve_rule_applicability(
+                "ecommerce_catalog_facets",
+                classification=cls_res,
+                page_type=f_pt,
+            )
+            if not decision.applicable:
                 continue
-        # Issue 9: Soften unsupported doorway-page penalty claims
+
+        # Conditional editorial author-byline filtering via central applicability resolver
+        if any(k in blob for k in ["author byline", "editorial masthead", "author transparency", "editorial author"]):
+            decision = resolve_rule_applicability(
+                "author_byline_editorial",
+                classification=cls_res,
+                page_type=f_pt,
+            )
+            if not decision.applicable:
+                continue
+
         if "doorway" in blob:
             if isinstance(f, dict):
                 f["title"] = str(f.get("title", "")).replace("doorway-page penalty", "geographic proof points").replace("Doorway", "Content Differentiation")
@@ -1012,7 +1129,7 @@ def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List
                     pass
         reconciled.append(f)
 
-    # Issue 1 & 2: Ensure canonical missing alt finding exists if crawled pages show missing alt text
+    # Ensure canonical missing alt finding exists if crawled pages show missing alt text
     total_missing_alt = sum(int(_get_val(p, "images_without_alt") or 0) for p in pages)
     has_alt_finding = any(
         "alt" in str(_get_val(f, "title") or "").lower() and ("image" in str(_get_val(f, "title") or "").lower() or "img" in str(_get_val(f, "title") or "").lower())
@@ -1035,15 +1152,58 @@ def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List
             "acceptance_criteria": "All informative <img> elements have descriptive alt text; decorative images declare alt=\"\"."
         })
 
+    def _schema_bucket(item: Any, txt: str) -> Optional[str]:
+        if "schema" not in txt and "json-ld" not in txt and "structured data" not in txt:
+            return None
+        pt = _finding_page_type(item)
+        if pt in ("product", "catalog") or "product" in txt or "offer" in txt:
+            return "canonical::missing_product_schema"
+        if pt == "article" or "article" in txt or "blogposting" in txt:
+            return "canonical::missing_article_schema"
+        if pt == "local_location" or "localbusiness" in txt:
+            return "canonical::missing_local_business_schema"
+        if pt == "service":
+            return "canonical::missing_service_schema"
+        if pt in ("organization_about", "homepage") or "organization" in txt:
+            return "canonical::missing_organization_schema"
+        return None
+
+    _SCHEMA_RECS: Dict[str, Tuple[str, str, str]] = {
+        "canonical::missing_product_schema": (
+            "Declare schema.org/Product with nested schema.org/Offer (price, priceCurrency, availability) JSON-LD on product pages.",
+            "Add a valid <script type=\"application/ld+json\"> Product + Offer block reflecting observed page pricing and stock status.",
+            "Rich Results Test confirms valid schema.org/Product and Offer markup on product pages.",
+        ),
+        "canonical::missing_service_schema": (
+            "Declare schema.org/Service JSON-LD on dedicated service pages with provider, serviceType, and description.",
+            "Add a valid <script type=\"application/ld+json\"> schema.org/Service block to applicable service pages.",
+            "Structured data validator confirms valid schema.org/Service markup on service pages.",
+        ),
+        "canonical::missing_organization_schema": (
+            "Declare schema.org/Organization JSON-LD on the homepage/about page with verified name, url, and official profile links.",
+            "Add a valid <script type=\"application/ld+json\"> schema.org/Organization block using observed entity facts.",
+            "Structured data validator confirms valid schema.org/Organization markup.",
+        ),
+        "canonical::missing_article_schema": (
+            "Declare schema.org/Article or BlogPosting JSON-LD on editorial article pages with headline, datePublished, and author.",
+            "Add a valid <script type=\"application/ld+json\"> schema.org/Article block to article templates.",
+            "Rich Results Test confirms valid Article/BlogPosting structured data.",
+        ),
+        "canonical::missing_local_business_schema": (
+            "Declare the appropriate schema.org/LocalBusiness subtype JSON-LD on location pages with verified address and hours.",
+            "Add a valid <script type=\"application/ld+json\"> LocalBusiness subtype block matching observed location details.",
+            "Structured data validator confirms valid LocalBusiness subtype markup.",
+        ),
+    }
+
     def _canonical_key(item: Any) -> str:
         t_str = str(_get_val(item, "title") or _get_val(item, "finding_title") or "").strip()
         d_str = str(_get_val(item, "description") or _get_val(item, "observed_result") or "").strip()
         txt = f"{t_str} {d_str}".lower()
 
-        # Issue 4: Missing Service/Product Schema deduplication
-        if ("schema" in txt and any(k in txt for k in ["organization", "service", "product", "offer"])) or ("organization" in txt and "service" in txt and "schema" in txt):
-            return "canonical::missing_service_schema"
-        # Issue 10: Generic / repeated CTA deduplication
+        schema_key = _schema_bucket(item, txt)
+        if schema_key:
+            return schema_key
         if ("cta" in txt or "call to action" in txt or "custom build" in txt) and any(k in txt for k in ["generic", "vague", "identical", "repeated", "request custom build"]):
             return "canonical::generic_cta"
         if "alt" in txt and ("image" in txt or "img" in txt) and ("missing" in txt or "lack" in txt):
@@ -1078,29 +1238,26 @@ def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List
     for item in reconciled:
         key = _canonical_key(item)
 
-        # Issue 3 & 5: Schema severity & remediation realignment
-        if key == "canonical::missing_service_schema":
+        # Page-type-aware schema recommendation enrichment (NO mechanical severity downgrade)
+        if key in _SCHEMA_RECS:
+            rec_text, rem_text, ac_text = _SCHEMA_RECS[key]
             if isinstance(item, dict):
-                sev_val = str(item.get("severity", "")).upper()
-                if sev_val == "CRITICAL" or int(item.get("priority", 0) or 0) >= 9:
-                    item["severity"] = "Medium"
-                    item["priority"] = 6
                 rec_val = str(item.get("recommendation", "")).lower()
-                if "breadcrumb" in rec_val or "breadcrumblist" in rec_val or not item.get("recommendation"):
-                    item["recommendation"] = "Declare schema.org/Service or schema.org/ProfessionalService JSON-LD entities on commercial service pages declaring provider, serviceType, and description."
-                    item["remediation"] = "Add a valid <script type=\"application/ld+json\"> block containing schema.org/Service to each primary service landing page."
-                    item["acceptance_criteria"] = "Google Rich Results Test confirms valid schema.org/Service JSON-LD markup on primary service endpoints."
+                if "breadcrumb" in rec_val or "breadcrumblist" in rec_val or not item.get("recommendation") or (
+                    key == "canonical::missing_product_schema" and "schema.org/service" in rec_val
+                ):
+                    item["recommendation"] = rec_text
+                    item["remediation"] = rem_text
+                    item["acceptance_criteria"] = ac_text
             else:
                 try:
-                    sev_val = str(getattr(item, "severity", "")).upper()
-                    if sev_val == "CRITICAL" or int(getattr(item, "priority", 0) or 0) >= 9:
-                        item.severity = "Medium"
-                        item.priority = 6
-                    rec_val = str(getattr(item, "recommendation", "")).lower()
-                    if "breadcrumb" in rec_val or "breadcrumblist" in rec_val or not getattr(item, "recommendation", None):
-                        item.recommendation = "Declare schema.org/Service or schema.org/ProfessionalService JSON-LD entities on commercial service pages declaring provider, serviceType, and description."
-                        item.remediation = "Add a valid <script type=\"application/ld+json\"> block containing schema.org/Service to each primary service landing page."
-                        item.acceptance_criteria = "Google Rich Results Test confirms valid schema.org/Service JSON-LD markup on primary service endpoints."
+                    rec_val = str(getattr(item, "recommendation", "") or "").lower()
+                    if "breadcrumb" in rec_val or "breadcrumblist" in rec_val or not getattr(item, "recommendation", None) or (
+                        key == "canonical::missing_product_schema" and "schema.org/service" in rec_val
+                    ):
+                        item.recommendation = rec_text
+                        item.remediation = rem_text
+                        item.acceptance_criteria = ac_text
                 except Exception:
                     pass
 
@@ -1124,7 +1281,9 @@ def _reconcile_and_deduplicate_raw_findings(raw_findings: List[Any], pages: List
                     existing.evidence = (ex_ev + new_ev)[:10]
                 except Exception:
                     pass
-    return list(deduped_map.values())
+    from app.report_finding_registry import canonicalize_report_findings
+
+    return canonicalize_report_findings(list(deduped_map.values()))
 
 
 AGENT_ROUTING_MAP: Dict[str, str] = {
@@ -1484,45 +1643,54 @@ def validate_chapter_discipline_contract(chapter_key: str, text: str) -> Dict[st
 
 def _compute_ttfb_outlier_diagnostics(report: Any, pages_list: Sequence[Any]) -> Dict[str, Any]:
     """
-    Computes Mean, Median, and Maximum TTFB across crawled pages and detects
-    whether a single outlier page skews the mean.
+    Computes Mean, Median, Minimum, and Maximum TTFB strictly from actual per-page
+    canonical PageTelemetry observations. Never fabricates median/min/max from an
+    aggregate fallback when per-page measurements are absent.
     """
+    from app.domain.telemetry import build_page_telemetry
+
     manifest = _get_val(report, "crawl_manifest") or {}
     crawl_health = _get_val(manifest, "crawl_health")
     timed_pairs: List[Tuple[str, float]] = []
     for idx, p in enumerate(pages_list or []):
-        raw_t = _get_val(p, "ttfb_ms")
-        try:
-            t_val = float(raw_t or 0.0)
-        except (ValueError, TypeError):
-            t_val = 0.0
-        if t_val > 0:
-            u = str(_get_val(p, "url") or f"/page-{idx + 1}")
-            timed_pairs.append((u, t_val))
+        tel = build_page_telemetry(p)
+        if tel.ttfb_ms is not None and tel.ttfb_ms > 0:
+            u = tel.url or str(_get_val(p, "url") or f"/page-{idx + 1}")
+            timed_pairs.append((u, float(tel.ttfb_ms)))
 
     if not timed_pairs:
-        avg_fallback = 0.0
+        avg_fallback: Optional[float] = None
         if isinstance(crawl_health, dict):
             try:
-                avg_fallback = float(crawl_health.get("avg_ttfb_ms", 0.0) or 0.0)
+                raw_avg = float(crawl_health.get("avg_ttfb_ms") or 0.0)
+                if raw_avg > 0:
+                    avg_fallback = raw_avg
             except (ValueError, TypeError):
-                avg_fallback = 0.0
+                avg_fallback = None
         elif getattr(report, "site_speed_audit", None):
             try:
-                avg_fallback = float(getattr(report.site_speed_audit, "avg_ttfb_ms", 0.0) or 0.0)
+                raw_avg = float(getattr(report.site_speed_audit, "avg_ttfb_ms", 0.0) or 0.0)
+                if raw_avg > 0:
+                    avg_fallback = raw_avg
             except (ValueError, TypeError):
-                avg_fallback = 0.0
+                avg_fallback = None
         return {
             "count": 0,
-            "mean_ms": avg_fallback,
-            "median_ms": avg_fallback,
-            "max_ms": avg_fallback,
-            "min_ms": avg_fallback,
-            "second_max_ms": avg_fallback,
+            "aggregate_ttfb_ms": avg_fallback,
+            "mean_ms": None,
+            "median_ms": None,
+            "max_ms": None,
+            "min_ms": None,
+            "second_max_ms": None,
             "is_single_outlier": False,
             "outlier_url": None,
             "outlier_narrative": "",
-            "stats_summary": f"Mean: {int(round(avg_fallback)):,} ms | Median: {int(round(avg_fallback)):,} ms | Max: {int(round(avg_fallback)):,} ms" if avg_fallback > 0 else "",
+            "stats_summary": (
+                f"Aggregate TTFB: {int(round(avg_fallback)):,} ms | "
+                "Median: Not measured | Minimum: Not measured | Maximum: Not measured"
+                if avg_fallback is not None
+                else "TTFB: Not measured"
+            ),
         }
 
     sorted_pairs = sorted(timed_pairs, key=lambda x: x[1])
@@ -1626,6 +1794,7 @@ def _resolve_dedicated_metric(
     if "ttfb" in check_lower or "server response time" in check_lower:
         ttfb_diag = _compute_ttfb_outlier_diagnostics(report, pages_list)
         avg_ttfb = ttfb_diag["mean_ms"]
+        agg_ttfb = ttfb_diag.get("aggregate_ttfb_ms")
         med_ttfb = ttfb_diag["median_ms"]
         max_ttfb = ttfb_diag["max_ms"]
         stats_str = ttfb_diag["stats_summary"]
@@ -1636,17 +1805,24 @@ def _resolve_dedicated_metric(
                 f"{stats_str}. {ttfb_diag['outlier_narrative']}",
                 sample_scope,
             )
-        if avg_ttfb > 800:
+        effective_ttfb = avg_ttfb if avg_ttfb is not None else agg_ttfb
+        if effective_ttfb is not None and effective_ttfb > 800:
             return (
                 DiagnosticStatus.FAILED.value,
                 f"{stats_str} (exceeds 800ms threshold)",
                 sample_scope,
             )
-        elif avg_ttfb > 0:
+        elif avg_ttfb is not None and med_ttfb is not None and max_ttfb is not None:
             status_val = DiagnosticStatus.WARNING.value if max_ttfb > 800 else DiagnosticStatus.PASSED.value
             return (
                 status_val,
                 f"{stats_str} (median {int(round(med_ttfb)):,} ms < 800ms target)",
+                sample_scope,
+            )
+        elif agg_ttfb is not None:
+            return (
+                DiagnosticStatus.SAMPLED.value,
+                f"{stats_str} (per-page distribution not measured)",
                 sample_scope,
             )
         else:
@@ -1656,8 +1832,15 @@ def _resolve_dedicated_metric(
             return (DiagnosticStatus.NOT_TESTED.value, "TTFB latency not recorded during crawl", "Uninspected")
 
     if "slow loading" in check_lower:
+        from app.domain.telemetry import build_page_telemetry
+
         ttfb_diag = _compute_ttfb_outlier_diagnostics(report, pages_list)
-        slow_pages = [p for p in pages_list if float(_get_val(p, "ttfb_ms") or 0) > 800]
+        if ttfb_diag["count"] == 0:
+            return (DiagnosticStatus.NOT_TESTED.value, "Per-page TTFB was not measured during crawl", "Uninspected")
+        slow_pages = [
+            p for p in pages_list
+            if (build_page_telemetry(p).ttfb_ms or 0.0) > 800.0
+        ]
         if ttfb_diag["is_single_outlier"]:
             return (
                 DiagnosticStatus.WARNING.value,
@@ -1666,9 +1849,9 @@ def _resolve_dedicated_metric(
             )
         if slow_pages:
             return (DiagnosticStatus.FAILED.value, f"{len(slow_pages)} of {pages_crawled} page(s) exceeded 800ms TTFB ({ttfb_diag['stats_summary']})", sample_scope)
-        if ttfb_diag["mean_ms"] > 800 and ttfb_diag["median_ms"] > 800:
+        if (ttfb_diag["mean_ms"] or 0.0) > 800 and (ttfb_diag["median_ms"] or 0.0) > 800:
             return (DiagnosticStatus.FAILED.value, f"Median TTFB ({int(round(ttfb_diag['median_ms'])):,} ms) exceeds 800ms threshold ({ttfb_diag['stats_summary']})", sample_scope)
-        return (DiagnosticStatus.PASSED.value, "0 slow loading URLs (>800ms TTFB) detected in inspected sample", sample_scope)
+        return (DiagnosticStatus.PASSED.value, f"0 slow loading URLs (>800ms TTFB) detected across {ttfb_diag['count']} measured page(s)", sample_scope)
 
     if any(k in check_lower for k in ("lcp", "inp", "cls", "core web vital")):
         field_rows = []
@@ -2089,8 +2272,10 @@ def _build_chapter_empirical_table(
         if demand_table is not None:
             return demand_table
 
-    # 2b. Content Quality, Headings & Topical Clusters
+    # 2b. Content Quality, Headings & Topical Clusters (5 separated intent concepts)
     if ch_id in ("sec-content-quality", "sec-topical-authority", "sec-keyword-intent", "sec-seo-strategy"):
+        gsc_perf = (_get_val(report, "google_performance") or {}).get("search_console") if isinstance(_get_val(report, "google_performance"), dict) else None
+        has_query_data = bool(isinstance(gsc_perf, dict) and str(gsc_perf.get("state") or "").upper() == "MEASURED" and gsc_perf.get("queries"))
         rows = []
         for p in pages:
             u = _short_url(_get_val(p, "url"))
@@ -2098,19 +2283,34 @@ def _build_chapter_empirical_table(
             h2s = _get_val(p, "h2") or []
             h3s = _get_val(p, "h3") or []
             wc = int(_get_val(p, "word_count") or 0)
-            intent = "Commercial / Brand" if u == "/" else ("Commercial Service" if any(k in u for k in ("market", "tech", "game", "service", "solution")) else "Informational / Corporate")
+            intents = analyze_page_intents(p, search_query_data=(gsc_perf.get("queries") if has_query_data else None))
             h2_preview = ", ".join(str(x)[:28] for x in h2s[:2]) if h2s else "None (0 H2s)"
             rows.append([
                 u,
-                intent,
+                intents["page_type"],
+                intents["content_intent"],
+                intents["search_query_intent"],
+                f"Commercial: {intents['commercial_intent']} | Conversion: {intents['conversion_intent']}",
                 str(h1s[0])[:38] if h1s else "Missing H1",
                 f"{len(h2s)} H2 / {len(h3s)} H3 ({h2_preview})",
                 f"{wc} words",
             ])
         return {
-            "title": "Page-by-Page Search Intent, Heading Hierarchy (H1–H3) & Content Depth",
-            "note": "Empirical content structure and word volume extracted from rendered page DOM.",
-            "columns": ["URL Path", "Mapped Intent", "Primary H1", "H2 / H3 Outline", "Word Count"],
+            "title": "Page Type, Content Intent (Inferred), Search-Query Intent & Heading Hierarchy",
+            "note": (
+                "Page type and conversion controls are observed from DOM; content intent is labeled INFERRED; "
+                "search-query intent is NOT_MEASURED unless connected Search Console query telemetry is present."
+            ),
+            "columns": [
+                "URL Path",
+                "Page Type",
+                "Content Intent",
+                "Search-Query Intent",
+                "Commercial / Conversion Signal",
+                "Primary H1",
+                "H2 / H3 Outline",
+                "Word Count",
+            ],
             "rows": rows,
         }
 
@@ -2346,7 +2546,8 @@ def _build_chapter_analysis(
     pages: List[Any],
     ch_findings: List[Dict[str, Any]],
     has_failed_metrics: bool,
-) -> Dict[str, str]:
+    metric_rows: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     """
     Synthesizes deep consultative commentary for a chapter via the authoritative
     AgenticChapterSynthesizer specialist agent.
@@ -2419,28 +2620,66 @@ def _build_chapter_analysis(
                 "evidence_citations": narrative.get("evidence_citations") or [],
             }
 
-    if ch_findings:
-        data_class = "MEASURED (DEFECTS VERIFIED)"
-    elif has_failed_metrics:
-        data_class = "MEASURED (THRESHOLD WARNING)"
-    else:
-        data_class = "MEASURED (SAMPLE COMPLIANT)"
+    from app.domain.scoring.chapter_verification import evaluate_chapter_status
+
+    passed_checks = 0
+    failed_checks = len(ch_findings)
+    unmeasured_checks = 0
+    skipped_checks = 0
+    exec_failed_checks = 0
+    applicable_checks = 0
+    for row in (metric_rows or []):
+        st = str((row.get("status") if isinstance(row, dict) else "") or "").strip().upper()
+        if st == "NOT_APPLICABLE":
+            skipped_checks += 1
+            continue
+        applicable_checks += 1
+        if st in ("PASSED", "VERIFIED_PASS"):
+            passed_checks += 1
+        elif st in ("FAILED", "WARNING", "VERIFIED_FAIL"):
+            failed_checks += 1
+        elif st == "EXECUTION_FAILED":
+            exec_failed_checks += 1
+        else:
+            unmeasured_checks += 1
+
+    if ch_findings and applicable_checks == 0:
+        applicable_checks = len(ch_findings)
+    executed_checks = passed_checks + failed_checks
+    ev_ids = [
+        str(eid)
+        for f in ch_findings
+        for eid in ((f.get("evidence_ids") or []) + (f.get("evidence_refs") or []))
+        if eid
+    ]
+    ledger = evaluate_chapter_status(
+        chapter_id=str(ch.get("id") or ""),
+        applicable_checks=applicable_checks,
+        executed_checks=executed_checks,
+        passed_checks=passed_checks,
+        failed_checks=failed_checks,
+        skipped_checks=skipped_checks,
+        unmeasured_checks=unmeasured_checks,
+        execution_failed_checks=exec_failed_checks,
+        evidence_ids=ev_ids,
+    )
+    data_class = ledger.status.value
 
     exec_interp = validate_chapter_discipline_contract(
         ch["id"],
-        narrative.get("executive_summary") or f"Evaluation across {scope_phrase} completed for {ch['title']}.",
+        narrative.get("executive_summary") or f"Evaluation across {scope_phrase}: {ledger.reason}",
     )["cleaned_text"]
     tech_mech = validate_chapter_discipline_contract(
         ch["id"],
-        narrative.get("technical_mechanics") or "Automated inspection completed against target thresholds.",
+        narrative.get("technical_mechanics") or ledger.reason,
     )["cleaned_text"]
     risk_impact = validate_chapter_discipline_contract(
         ch["id"],
-        narrative.get("business_risk") or "Documented Technical Risk: Evaluated on sampled pages.",
+        narrative.get("business_risk") or f"Chapter verification status: {ledger.status.value}. {ledger.reason}",
     )["cleaned_text"]
     strat_action = validate_chapter_discipline_contract(
         ch["id"],
-        narrative.get("recommended_action") or (ch_findings[0].get("recommended_action") if ch_findings else "Maintain current configuration."),
+        narrative.get("recommended_action") or (ch_findings[0].get("recommended_action") if ch_findings else "Review chapter check coverage and remediate any failed checks."),
     )["cleaned_text"]
 
     return {
@@ -2450,6 +2689,8 @@ def _build_chapter_analysis(
         "risk_vs_measured_impact": risk_impact,
         "strategic_action": strat_action,
         "data_classification": data_class,
+        "chapter_status": ledger.status.value,
+        "check_ledger": ledger.model_dump(),
         "evidence_basis": narrative.get("evidence_basis") or f"Evaluated across {scope_phrase}.",
         "evidence_citations": narrative.get("evidence_citations") or [],
     }
@@ -2471,7 +2712,12 @@ def build_seo_book_context(report: Any, page_numbers: Optional[Dict[str, int]] =
     run_id = snap.report_ref
     audit_date = snap.execution_timestamp
 
-    # Crawl metrics (Sample Coverage & Discovery Coverage, never 0% when pages_crawled > 0)
+    # Crawl metrics (exact reproducible coverage, never applying an artificial 0.1% floor)
+    from app.seo.audit.discovery.coverage import (
+        compute_crawl_coverage_metric,
+        format_coverage_pct,
+    )
+
     manifest = _get_val(report, "crawl_manifest") or {}
     pages = list(_get_val(manifest, "pages") or _get_val(report, "page_reports") or [])
     pages_crawled = len(pages)
@@ -2481,33 +2727,37 @@ def build_seo_book_context(report: Any, page_numbers: Optional[Dict[str, int]] =
         _get_val(canon_inv, "eligible_total")
         or _get_val(manifest, "eligible_pages_count")
         or urls_discovered
-        or pages_crawled
+        or (pages_crawled if pages_crawled > 0 else None)
     )
-    discovered_total = urls_discovered if (urls_discovered is not None and isinstance(urls_discovered, (int, float)) and urls_discovered > 0) else pages_crawled
+    discovered_total = (
+        int(urls_discovered)
+        if (urls_discovered is not None and isinstance(urls_discovered, (int, float)) and urls_discovered > 0)
+        else (pages_crawled if pages_crawled > 0 else None)
+    )
 
-    if discovered_total and discovered_total > 0 and pages_crawled > 0:
-        disc_pct_val = min(100.0, max(0.1, round((pages_crawled / float(discovered_total)) * 100.0, 1)))
-        discovery_coverage_pct = f"{disc_pct_val:.1f}%"
-    elif pages_crawled == 0:
-        discovery_coverage_pct = "0.0%"
-    else:
-        discovery_coverage_pct = "Representative sample"
-
-    if eligible_total and eligible_total > 0 and pages_crawled > 0:
-        samp_pct_val = min(100.0, max(0.1, round((pages_crawled / float(eligible_total)) * 100.0, 1)))
-        sample_coverage_pct = f"{samp_pct_val:.1f}%"
-    elif pages_crawled == 0:
-        sample_coverage_pct = "0.0%"
-    else:
-        sample_coverage_pct = discovery_coverage_pct
-
+    discovery_cov_metric = compute_crawl_coverage_metric(
+        pages_crawled,
+        discovered_total,
+        denominator_type="discovered_urls",
+    )
+    sample_cov_metric = compute_crawl_coverage_metric(
+        pages_crawled,
+        int(eligible_total) if isinstance(eligible_total, (int, float)) and eligible_total > 0 else None,
+        denominator_type="eligible_urls",
+    )
+    discovery_coverage_pct = format_coverage_pct(discovery_cov_metric.coverage_pct)
+    sample_coverage_pct = format_coverage_pct(sample_cov_metric.coverage_pct)
     coverage_percent = discovery_coverage_pct
-    sample_coverage_display = f"{pages_crawled} / {int(eligible_total or pages_crawled)} ({sample_coverage_pct})"
-    discovery_coverage_display = f"{pages_crawled} / {int(discovered_total or pages_crawled)} ({discovery_coverage_pct})"
+    sample_coverage_display = sample_cov_metric.display
+    discovery_coverage_display = discovery_cov_metric.display
 
     # Reconcile against measured DOM evidence & deduplicate into canonical findings
     raw_findings_all = list(_get_val(report, "findings") or [])
-    reconciled_raw_findings = _reconcile_and_deduplicate_raw_findings(raw_findings_all, pages)
+    reconciled_raw_findings = _reconcile_and_deduplicate_raw_findings(
+        raw_findings_all,
+        pages,
+        business_profile=_get_val(report, "business_profile"),
+    )
     normalized_findings = [normalize_finding(f, idx + 1) for idx, f in enumerate(reconciled_raw_findings)]
     ttfb_diag_all = _compute_ttfb_outlier_diagnostics(report, pages)
     for idx, nf in enumerate(normalized_findings, 1):
@@ -2875,20 +3125,33 @@ def build_seo_book_context(report: Any, page_numbers: Optional[Dict[str, int]] =
                 "metrics": sub_metrics,
             })
 
-        has_failed_metrics = any(
-            m.get("status") in (DiagnosticStatus.FAILED.value, "FAILED", "FAIL")
+        all_metric_rows = [
+            m
             for sub in subsections
             for m in sub.get("metrics", [])
+        ]
+        has_failed_metrics = any(
+            m.get("status") in (DiagnosticStatus.FAILED.value, "FAILED", "FAIL")
+            for m in all_metric_rows
         )
-        if ch_findings:
-            ch_conclusion = f"Review and implement the {len(ch_findings)} prioritized recommendation(s) for {ch['title'].lower()} to restore organic search compliance."
-        elif has_failed_metrics:
-            ch_conclusion = f"Diagnostic testing identified threshold failures in {ch['title'].lower()} (see metrics matrix above). Remediation is required to meet technical benchmarks."
-        else:
-            ch_conclusion = f"All executed diagnostic checks for {ch['title'].lower()} conformed to target standards across the inspected sample."
 
         empirical_table = _build_chapter_empirical_table(ch["id"], report, pages, ch_findings)
-        analysis = _build_chapter_analysis(ch, ch_num, report, pages, ch_findings, has_failed_metrics)
+        analysis = _build_chapter_analysis(
+            ch, ch_num, report, pages, ch_findings, has_failed_metrics, metric_rows=all_metric_rows
+        )
+        ch_status = analysis.get("chapter_status", "NOT_MEASURED")
+        if ch_findings:
+            ch_conclusion = f"Review and implement the {len(ch_findings)} prioritized recommendation(s) for {ch['title'].lower()} to restore organic search compliance."
+        elif has_failed_metrics or ch_status == "VERIFIED_FAIL":
+            ch_conclusion = f"Diagnostic testing identified threshold failures in {ch['title'].lower()} (see metrics matrix above). Remediation is required to meet technical benchmarks."
+        elif ch_status == "VERIFIED_PASS":
+            ch_conclusion = f"All executed diagnostic checks for {ch['title'].lower()} passed target standards across the inspected sample."
+        elif ch_status == "PARTIALLY_MEASURED":
+            ch_conclusion = f"Some diagnostic checks for {ch['title'].lower()} were measured without failures, but unmeasured checks remain; full compliance is not verified."
+        elif ch_status == "NOT_APPLICABLE":
+            ch_conclusion = f"Diagnostic checks for {ch['title'].lower()} are not applicable to this site profile."
+        else:
+            ch_conclusion = f"Diagnostic coverage for {ch['title'].lower()} is {ch_status.replace('_', ' ').lower()}; compliance cannot be asserted without executed checks."
         part_label = analysis["part_label"]
         show_part_banner = part_label != last_part_label
         last_part_label = part_label

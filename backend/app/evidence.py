@@ -17,6 +17,7 @@ from app.domain.evidence import (
     models,
     provenance,
     retriever,
+    serializer,
     site_facts,
     store,
     taxonomy,
@@ -37,6 +38,7 @@ sys.modules["app.evidence.graph"] = graph
 sys.modules["app.evidence.models"] = models
 sys.modules["app.evidence.provenance"] = provenance
 sys.modules["app.evidence.retriever"] = retriever
+sys.modules["app.evidence.serializer"] = serializer
 sys.modules["app.evidence.site_facts"] = site_facts
 sys.modules["app.evidence.store"] = store
 sys.modules["app.evidence.taxonomy"] = taxonomy

@@ -5,6 +5,7 @@ immutable timestamps, idempotent column migrations, and performance indexes.
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import os
 import sqlite3
 from typing import Dict, List, Optional, Tuple
@@ -15,10 +16,10 @@ def default_seo_db_path() -> str:
         from app.db.connection import resolve_default_sqlite_path
         from app.core.config import settings
         return resolve_default_sqlite_path(
-            getattr(settings, "AUDIT_DATABASE_PATH", None) or "data/dristik_audits.db"
+            getattr(settings, "AUDIT_DATABASE_PATH", None) or data_path("dristik_audits.db")
         )
     except Exception:
-        return "data/dristik.db"
+        return data_path("dristik.db")
 
 
 SEO_ORCHESTRATOR_SQLITE_SCHEMA = """

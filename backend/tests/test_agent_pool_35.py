@@ -60,8 +60,11 @@ def test_registry_has_exactly_50_specialists():
     assert count >= 50
     assert specialist_count() == count
     assert len(list_all_specialists()) == count
-    assert len(TASK_CARDS) == count
-    assert set(TASK_CARDS) == set(SPECIALIST_AGENTS_V3)
+    # Every runtime specialist has a dedicated task card. Copywriters keep theirs in
+    # COPYWRITING_TASK_CARDS (they also receive COPYWRITING_SHARED_POLICY).
+    from app.orchestration.runtime.task_cards import COPYWRITING_TASK_CARDS
+    assert set(TASK_CARDS) | set(COPYWRITING_TASK_CARDS) == set(SPECIALIST_AGENTS_V3)
+    assert not set(TASK_CARDS) & set(COPYWRITING_TASK_CARDS)
 
 
 def test_pool_instantiates_all_50():

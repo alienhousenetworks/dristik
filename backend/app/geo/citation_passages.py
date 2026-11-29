@@ -1,38 +1,43 @@
 """
-Citation-Ready Passage Detector & Rewriter.
-Layer 1 Extractability: What Dristik can prove deterministically from the website itself,
-augmented with optional LLM Generative Engine Optimization (GEO) synthesis.
+Citation-Ready Passage Detector & AI-Only Factual Rewriter.
+Layer 1 Extractability: Evaluates crawled paragraphs deterministically while
+preserving original passages untouched.
 
-Scans content paragraphs across all crawled pages and evaluates whether they are
-ready for external AI retrieval citation (Perplexity, ChatGPT Search, Gemini, Claude).
-
-Evaluates 4 core criteria (25 pts each = 100 max):
-1. Length & Standalone Clarity: 35–75 words; self-contained without dangling pronouns.
-2. Explicit Subject Attribution: Explicitly names the entity rather than vague pronouns ("We build...").
-3. Informational Gain & Density: Contains concrete facts, named technologies, or quantifiable metrics.
-4. Factuality vs Fluff: Deducts for empty marketing adjectives ("cutting-edge", "game-changing").
-
-Produces drop-in rewrite recommendations for partially citable or weak blocks,
-strictly avoiding repetitive prefixes and broken syntax.
+Rewritten passages are generated ONLY when an AI transformation is configured,
+succeeds, and passes deterministic factual-preservation validation. Unconditional
+brand-name prefixing (e.g. ``f"{brand_name} provides {body}"``) is prohibited,
+and FAQ answers or customer reviews are never converted into company claims.
 """
 from __future__ import annotations
 
 import logging
 import re
 from typing import Any, Dict, List, Literal, Optional, Tuple
+
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.core.inference.schemas.shared import extract_numeric_claim_spans
 from app.domain.models import PageEvidence
 
 logger = logging.getLogger(__name__)
 
 PassageTier = Literal["HIGHLY_CITABLE", "PARTIALLY_CITABLE", "WEAK"]
+PassageKind = Literal["standard", "faq_answer", "review_or_testimonial"]
+RewriteStatus = Literal[
+    "NOT_NEEDED",
+    "NOT_CONFIGURED",
+    "PENDING_AI",
+    "GENERATED",
+    "FAILED",
+    "REJECTED_DRIFT",
+    "EXCLUDED_NON_CLAIM",
+]
 
 DANGLING_ANAPHORA = [
     "as mentioned above", "as discussed", "in addition to these",
     "these features", "furthermore we", "additionally we also",
-    "our team also does", "as a result of this", "like we said"
+    "our team also does", "as a result of this", "like we said",
 ]
 
 FLUFF_TERMS = [
@@ -46,7 +51,7 @@ FLUFF_TERMS = [
 FACTUAL_INDICATORS = [
     "api", "fastapi", "python", "react", "aws", "cloud", "soc 2", "iso 27001",
     "gdpr", "hipaa", "postgres", "docker", "kubernetes", "%", "$", "sla",
-    "b2b", "saas", "enterprise", "startups", "uptime", "latency", "sdk"
+    "b2b", "saas", "enterprise", "startups", "uptime", "latency", "sdk",
 ]
 
 BOILERPLATE_PATTERNS = [
@@ -56,19 +61,39 @@ BOILERPLATE_PATTERNS = [
     re.compile(r"^(?:skip\s+to\s+content|menu|navigation|home\s+about\s+services)", re.I),
 ]
 
+_FAQ_PATTERN = re.compile(
+    r"^(?:q:|a:|faq\b|frequently asked|yes,|no,|you can\b|to\s+\w+,\s+go\s+to\b|how\s+(?:do|can|to)\b|what\s+is\b|why\s+(?:do|should)\b)",
+    re.I,
+)
+_REVIEW_PATTERN = re.compile(
+    r"(?:^[\"“].+[\"”]\s*(?:—|-|~|by\b)?|\b(?:5/5|five stars|4\.9/5|verified buyer|verified customer|review by|testimonial)\b|"
+    r"\b(?:i\s+loved|i\s+was\s+impressed|best\s+decision\s+we\s+made|highly\s+recommend\s+them|their\s+team\s+helped\s+us)\b)",
+    re.I,
+)
+_FORBIDDEN_NEW_CLAIM_RE = re.compile(
+    r"\b(?:soc\s*2(?:\s*type\s*ii?)?|iso\s*27001|gdpr|hipaa|pci\s*dss|tls\s*1\.[23]|aes[- ]?256|99\.\d+%|sla|14[- ]?day\s+trial)\b",
+    re.I,
+)
+_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "by", "from", "and", "or",
+    "is", "are", "was", "were", "be", "been", "has", "have", "had", "that", "this", "these",
+    "those", "it", "its", "as", "we", "our", "they", "their", "you", "your", "can", "will",
+})
+
 
 class CitationPassage(BaseModel):
     passage_id: str
     source_url: str
     raw_text: str
     word_count: int
+    passage_kind: PassageKind = "standard"
     standalone_clarity_score: float      # 0 to 25
     subject_attribution_score: float     # 0 to 25
     informational_gain_score: float      # 0 to 25
     factuality_score: float              # 0 to 25
     total_score: float                   # 0 to 100
     readiness_tier: PassageTier
-    detected_subject: str = "generic_we" # "canonical_brand", "generic_we", "unnamed"
+    detected_subject: str = "generic_we"  # "canonical_brand", "generic_we", "unnamed"
     fluff_detected: List[str] = Field(default_factory=list)
     factual_anchors: List[str] = Field(default_factory=list)
     keyword_stuffing_detected: bool = False
@@ -77,6 +102,8 @@ class CitationPassage(BaseModel):
     quotation_density_score: float = 0.0
     citation_anchor_score: float = 0.0
     needs_rewrite: bool = False
+    rewrite_status: RewriteStatus = "NOT_NEEDED"
+    rewrite_status_detail: Optional[str] = None
     rewrite_recommendation: Optional[str] = None
     rewrite_rationale: Optional[str] = None
 
@@ -89,10 +116,10 @@ class CitationRewriteItem(BaseModel):
     why: str
     estimated_score_improvement: str
     category: Optional[str] = "Core Offerings"
-    primary_geo_lever: str = "FLUENCY_OPTIMIZATION"  # STATISTICS_ADDITION | QUOTATION_ADDITION | CITE_SOURCES | FLUENCY_OPTIMIZATION | SIMPLIFICATION
-    provenance_tag: str = "SITE_EXTRACTED"           # CLIENT_SUPPLIED | SITE_EXTRACTED | VERIFIED_THIRD_PARTY | UNVERIFIED_PLACEHOLDER
+    primary_geo_lever: str = "FLUENCY_OPTIMIZATION"
+    provenance_tag: str = "AI_REWRITE_GROUNDED"
     provenance_source: Optional[str] = None
-    approval_status: str = "DRAFT_PENDING_APPROVAL"  # DRAFT_PENDING_APPROVAL | APPROVED | REJECTED
+    approval_status: str = "DRAFT_PENDING_APPROVAL"
     keyword_stuffing_detected: bool = False
     keyword_stuffing_penalty: float = 0.0
     improvements: List[str] = Field(default_factory=list)
@@ -107,19 +134,11 @@ class CitationPassageAnalysisResult(BaseModel):
     partially_citable_count: int
     weak_count: int
     citation_readiness_score: float  # 0 to 100
+    rewrite_status: RewriteStatus = "NOT_CONFIGURED"
+    rewrite_status_detail: str = "AI passage rewriting not configured; original passages preserved."
     passages: List[CitationPassage] = Field(default_factory=list)
     rewrite_recommendations: List[CitationRewriteItem] = Field(default_factory=list)
     summary: str = ""
-
-
-def _brand_possessive(brand: str) -> str:
-    """Proper English possessive: 'Networks'' vs 'Google's'."""
-    b = (brand or "").strip()
-    if not b:
-        return "The Company's"
-    if b.endswith(("s", "S", "z", "Z")):
-        return f"{b}'"
-    return f"{b}'s"
 
 
 def _normalize_passage_key(text: str) -> str:
@@ -128,22 +147,81 @@ def _normalize_passage_key(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def classify_passage_kind(text: str, source_url: str = "") -> PassageKind:
+    """Distinguish FAQ answers and customer reviews/testimonials from first-party company copy."""
+    t = (text or "").strip()
+    url_low = (source_url or "").lower()
+    if _REVIEW_PATTERN.search(t) or any(tok in url_low for tok in ("/reviews", "/testimonials")):
+        return "review_or_testimonial"
+    if _FAQ_PATTERN.search(t) or "?" in t[:80] or "/faq" in url_low:
+        return "faq_answer"
+    return "standard"
+
+
+def validate_factual_preservation(original: str, rewritten: str, brand_name: str = "") -> Tuple[bool, str]:
+    """Deterministically verify that an AI rewrite preserves original factual meaning.
+
+    Rejects:
+    - Empty or unchanged text.
+    - Blind prefixing such as ``"{brand_name} provides {original}"``.
+    - Newly introduced numbers, currencies, percentages, durations, dates, or security certifications.
+    - Release-blocking placeholders.
+    - Severe lexical drift indicating invented claims unrelated to the original passage.
+    """
+    orig = re.sub(r"\s+", " ", (original or "").strip())
+    rew = re.sub(r"\s+", " ", (rewritten or "").strip())
+    if not rew:
+        return False, "empty_rewrite"
+
+    def _norm(s: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", s.lower()).strip()
+
+    if _norm(orig) == _norm(rew):
+        return False, "unchanged_rewrite"
+
+    if re.search(r"\[(?:metric not in evidence|ADD VERIFIED|INSERT|TBD|TODO|PLACEHOLDER)|\{\{", rew, re.I):
+        return False, "placeholder_in_rewrite"
+
+    # Reject unconditional brand-name prefixing (e.g. "Brand provides <original>")
+    b_low = (brand_name or "").strip().lower()
+    if b_low:
+        orig_norm = _norm(orig)
+        rew_norm = _norm(rew)
+        for verb in ("provides", "offers", "delivers", "engineers"):
+            prefix = _norm(f"{b_low} {verb}")
+            if rew_norm.startswith(prefix) and orig_norm and rew_norm[len(prefix):].strip() == orig_norm:
+                return False, "blind_brand_prefixing"
+
+    # Reject any numeric/currency/percent/duration/date claim not present in original
+    orig_nums = {(c.unit_kind, c.numeric_value, c.currency_symbol, c.unit_token) for c in extract_numeric_claim_spans(orig)}
+    rew_nums = {(c.unit_kind, c.numeric_value, c.currency_symbol, c.unit_token) for c in extract_numeric_claim_spans(rew)}
+    if rew_nums - orig_nums:
+        return False, "introduced_ungrounded_numeric_claim"
+
+    # Reject newly introduced compliance/security/trial claims absent from original
+    orig_certs = {m.lower() for m in _FORBIDDEN_NEW_CLAIM_RE.findall(orig)}
+    rew_certs = {m.lower() for m in _FORBIDDEN_NEW_CLAIM_RE.findall(rew)}
+    if rew_certs - orig_certs:
+        return False, "introduced_ungrounded_compliance_or_trial_claim"
+
+    # Preserve core factual vocabulary (content word recall >= 0.35)
+    orig_tokens = {w for w in re.findall(r"[a-zA-Z0-9]{3,}", orig.lower()) if w not in _STOPWORDS and w not in FLUFF_TERMS}
+    rew_tokens = {w for w in re.findall(r"[a-zA-Z0-9]{3,}", rew.lower()) if w not in _STOPWORDS}
+    if orig_tokens:
+        overlap = len(orig_tokens & rew_tokens) / float(len(orig_tokens))
+        if overlap < 0.35:
+            return False, f"semantic_drift_low_overlap:{overlap:.2f}"
+
+    return True, "ok"
+
+
 class CitationPassageAnalyzer:
-    """
-    Scans paragraphs across crawled pages and detects citation suitability.
-    Features cross-page deduplication, grammar-aware fluff removal,
-    and LLM-assisted citation enhancement.
-    """
+    """Scans paragraphs across crawled pages, scores extractability, and supports AI-only validated rewrites."""
 
     def __init__(self, brand_name: str = ""):
         self.brand_name = brand_name
 
     def _extract_paragraphs(self, pages: List[PageEvidence]) -> List[Tuple[str, str, List[str]]]:
-        """
-        Extracts candidate paragraphs (primary_url, text, all_source_urls) from page body text.
-        Deduplicates identical text blocks across pages and discards boilerplate.
-        """
-        # Map: normalized_key -> (primary_url, text, [all_urls])
         seen: Dict[str, Tuple[str, str, List[str]]] = {}
 
         for p in pages:
@@ -153,26 +231,20 @@ class CitationPassageAnalyzer:
             for b in blocks:
                 cleaned = re.sub(r"\s+", " ", b).strip()
                 words = cleaned.split()
-                # Candidate passage should have between 12 and 120 words
                 if not (12 <= len(words) <= 120):
                     continue
-
-                # Filter boilerplate
                 if any(bp.search(cleaned) for bp in BOILERPLATE_PATTERNS):
                     continue
-
                 key = _normalize_passage_key(cleaned)
                 if not key or len(key) < 25:
                     continue
-
                 if key in seen:
-                    prev_url, prev_text, urls = seen[key]
+                    _, _, urls = seen[key]
                     if url and url not in urls:
                         urls.append(url)
                 else:
                     seen[key] = (url, cleaned, [url] if url else [])
 
-        # Priority sort: passages discussing core services/products/capabilities first
         def passage_priority(item: Tuple[str, str, List[str]]) -> int:
             txt = item[1].lower()
             score = 0
@@ -187,23 +259,15 @@ class CitationPassageAnalyzer:
         return candidates
 
     def _detect_keyword_stuffing(self, text: str, brand: str) -> Tuple[bool, float]:
-        """
-        Detects repetitive keyword/brand stuffing in passages.
-        Aggarwal et al. (KDD 2024) demonstrated keyword stuffing harms visibility (-8% to -10%).
-        Emits a 10.0 point penalty deduction if detected.
-        """
         words = text.lower().split()
         if len(words) < 8:
             return False, 0.0
-
         brand_tokens = [t for t in re.findall(r"\b[a-z0-9]+\b", brand.lower()) if len(t) > 2]
         if not brand_tokens:
             return False, 0.0
-
         for tok in brand_tokens:
             count = sum(1 for w in words if tok in w)
             density = float(count) / float(len(words))
-            # Flag if keyword occurs > 3 times in < 45 words or density > 6%
             if (count >= 3 and len(words) <= 45) or density > 0.06:
                 return True, 10.0
         return False, 0.0
@@ -211,30 +275,24 @@ class CitationPassageAnalyzer:
     def _score_passage(
         self,
         text: str,
-        brand: str
+        brand: str,
     ) -> Tuple[float, float, float, float, PassageTier, str, List[str], List[str], float, float, float, bool, float]:
         words = text.split()
         word_count = len(words)
         low = text.lower()
         first_15_words = " ".join(words[:15]).lower()
 
-        # 1. Standalone Clarity (0 - 25)
         clarity = 15.0
         if 35 <= word_count <= 75:
             clarity += 10.0
         elif 25 <= word_count <= 95:
             clarity += 5.0
-
         for dang in DANGLING_ANAPHORA:
             if dang in low:
                 clarity = max(5.0, clarity - 10.0)
                 break
 
-        # 2. Explicit Subject Attribution (0 - 25)
-        attribution = 8.0
-        detected_subj = "unnamed"
         brand_clean = brand.lower().strip()
-
         if brand_clean and brand_clean in first_15_words:
             attribution = 25.0
             detected_subj = "canonical_brand"
@@ -248,45 +306,27 @@ class CitationPassageAnalyzer:
             attribution = 5.0
             detected_subj = "unnamed"
 
-        # 3. Informational Gain & Density (0 - 25)
         info_gain = 8.0
         factual_anchors = []
         for fact in FACTUAL_INDICATORS:
             if re.search(rf"\b{re.escape(fact)}\b", low):
                 factual_anchors.append(fact)
-
         metrics = re.findall(r"(?:\$|€|£|₹|\b\d+[\.,]?\d*%?|\b\d+\+\b)", text)
         factual_anchors.extend(metrics[:2])
-
         info_gain += min(17.0, len(factual_anchors) * 5.0)
 
-        # 4. Factuality vs Fluff (0 - 25)
         factuality = 22.0
-        fluff_found = []
-        for fl in FLUFF_TERMS:
-            if fl in low:
-                fluff_found.append(fl)
+        fluff_found = [fl for fl in FLUFF_TERMS if fl in low]
+        factuality = max(5.0, factuality - min(17.0, len(fluff_found) * 7.0))
 
-        factuality -= min(17.0, len(fluff_found) * 7.0)
-        factuality = max(5.0, factuality)
-
-        # Keyword stuffing penalty check (Aggarwal et al., KDD 2024 negative impact finding: -8% to -10%)
         kw_stuffed, kw_penalty = self._detect_keyword_stuffing(text, brand)
-
-        # Statistics density score (0 - 25)
         stat_score = min(25.0, len(metrics) * 10.0 + (5.0 if any(c in text for c in ["%", "$", "€", "₹", "ms", "SLA"]) else 0.0))
-
-        # Quotation density score (0 - 25)
         quotes = re.findall(r'"([^"]{8,})"', text) or re.findall(r"'([^']{8,})'", text)
         quote_score = min(25.0, len(quotes) * 12.5)
-
-        # Citation anchor score (0 - 25)
         anchors = [f for f in factual_anchors if any(t in f.lower() for t in ["soc 2", "iso", "api", "gdpr", "hipaa", "aws", "docker"])]
         anchor_score = min(25.0, len(anchors) * 8.0)
 
-        total = clarity + attribution + info_gain + factuality - kw_penalty
-        total = max(10.0, min(100.0, total))
-
+        total = max(10.0, min(100.0, clarity + attribution + info_gain + factuality - kw_penalty))
         if total >= 75.0:
             tier: PassageTier = "HIGHLY_CITABLE"
         elif total >= 50.0:
@@ -294,29 +334,9 @@ class CitationPassageAnalyzer:
         else:
             tier = "WEAK"
 
-        return clarity, attribution, info_gain, factuality, tier, detected_subj, fluff_found, factual_anchors, stat_score, quote_score, anchor_score, kw_stuffed, kw_penalty
-
-    def _to_third_person(self, verb: str) -> str:
-        word = verb.lower()
-        irregular = {
-            "are": "is", "is": "is", "have": "has", "has": "has",
-            "do": "does", "focus": "focuses", "deliver": "delivers",
-            "build": "builds", "provide": "provides", "offer": "offers",
-            "help": "helps", "ensure": "ensures", "enable": "enables",
-        }
-        if word in irregular:
-            return irregular[word]
-        if word.endswith("y") and len(word) > 2 and word[-2] not in "aeiou":
-            return word[:-1] + "ies"
-        if word.endswith(("s", "sh", "ch", "x", "z", "o")):
-            return word + "es"
-        return word + "s"
-
-    def _conjugate_phrase(self, phrase: str) -> str:
-        parts = re.split(r"(\s+and\s+|,\s*)", phrase.strip())
-        return "".join(
-            self._to_third_person(part) if re.fullmatch(r"[A-Za-z]+", part) else part
-            for part in parts
+        return (
+            clarity, attribution, info_gain, factuality, tier, detected_subj,
+            fluff_found, factual_anchors, stat_score, quote_score, anchor_score, kw_stuffed, kw_penalty,
         )
 
     def _same_text(self, left: str, right: str) -> bool:
@@ -324,228 +344,59 @@ class CitationPassageAnalyzer:
             return re.sub(r"[^a-z0-9]+", " ", (value or "").lower()).strip()
         return norm(left) == norm(right)
 
-    def _clean_syntax_and_grammar(self, text: str) -> str:
-        """
-        Cleans syntax defects after word removals:
-        - Commas following verbs ('building, secure' -> 'building secure')
-        - Double commas
-        - Proper 'a' vs 'an' indefinite articles
-        - Punctuation spacing
-        """
-        cleaned = text
-
-        # 1. Clean dangling commas right after verbs or prepositions
-        cleaned = re.sub(
-            r"\b(building|delivering|creating|offering|providing|developing|engineering|using|with|for|to)\s*,\s*",
-            r"\1 ",
-            cleaned,
-            flags=re.I
-        )
-
-        # 2. Fix multiple commas and spaces before punctuation
-        cleaned = re.sub(r",\s*,+", ", ", cleaned)
-        cleaned = re.sub(r"\s+([,.;?!])", r"\1", cleaned)
-        cleaned = re.sub(r"\s{2,}", " ", cleaned)
-
-        # 3. Fix coordinate commas (e.g. 'building secure, and scalable' -> 'building secure and scalable')
-        cleaned = re.sub(r",\s*and\b", " and", cleaned)
-
-        # 4. Fix indefinite articles: 'a' before vowel sounds (e-commerce, AI, enterprise, electric, intelligent)
-        vowel_sound_pattern = r"\b([Aa])\s+((?:[aeioAEIO]|un|ev|ai|api)\b|[a-z0-9-]*e-commerce)"
-        cleaned = re.sub(vowel_sound_pattern, r"\1n \2", cleaned, flags=re.I)
-
-        # 5. Fix 'an' before consonant sounds (e.g. 'an cloud' -> 'a cloud', 'an software' -> 'a software')
-        cleaned = re.sub(
-            r"\b([Aa])n\s+([bcdfghjklmnpqrstvwxyzBCDFGHJKLMNPQRSTVWXYZ][a-z]+)",
-            r"\1 \2",
-            cleaned
-        )
-
-        return cleaned.strip()
-
-    def _generate_rewrite(
-        self,
-        text: str,
-        brand: str,
-        fluff_found: List[str],
-        detected_subj: str
-    ) -> Tuple[Optional[str], Optional[str], List[str]]:
-        """
-        Generates an authoritative, grammatically sound rewrite for a citable passage.
-        Returns: (rewritten_text, rationale, improvements_list)
-        """
-        brand_name = (brand or "").strip()
-        if not brand_name:
-            return None, None, []
-
-        possessive_brand = _brand_possessive(brand_name)
-        rewritten = re.sub(r"\s+", " ", text).strip()
-        changes: List[str] = []
-        improvements: List[str] = []
-
-        # 1. Clean fluff terms gracefully
-        for fl in fluff_found:
-            # Pattern matches fluff term with optional trailing comma/conjunction
-            cleaned = re.sub(rf"\b{re.escape(fl)}\b", "", rewritten, flags=re.I)
-            cleaned = self._clean_syntax_and_grammar(cleaned)
-            if not self._same_text(cleaned, rewritten):
-                rewritten = cleaned
-                changes.append(f"removed empty adjective \"{fl}\"")
-
-        if fluff_found:
-            improvements.append("Fluff Elimination")
-
-        # 2. Transform Opening Pronouns ("We", "Our")
-        opening = re.match(
-            r"^We\s+((?:[A-Za-z]+(?:,\s*|\s+and\s+))*[A-Za-z]+)\b(.*)$",
-            rewritten,
-            flags=re.I,
-        )
-        if opening and opening.group(1).lower() not in {"are", "is"}:
-            rewritten = f"{brand_name} {self._conjugate_phrase(opening.group(1))}{opening.group(2)}"
-            changes.append("established explicit brand attribution in the primary clause")
-            improvements.append("Entity Grounding")
-        else:
-            are_match = re.match(r"^We\s+are\s+(?:an?\s+)?(.*)$", rewritten, flags=re.I)
-            if are_match:
-                rewritten = f"{brand_name} is {are_match.group(1).strip()}"
-                changes.append("anchored entity definition with brand name")
-                improvements.append("Entity Grounding")
-
-        # 3. Replace ambiguous possessive "Our"
-        without_our = re.sub(r"\b[Oo]ur\b", possessive_brand, rewritten)
-        if not self._same_text(without_our, rewritten):
-            rewritten = without_our
-            changes.append("replaced ambiguous \"our\" with explicit brand ownership")
-            if "Entity Grounding" not in improvements:
-                improvements.append("Entity Grounding")
-
-        # 4. Replace remaining "we <verb>"
-        def _we_verb(match: re.Match) -> str:
-            return f"{brand_name} {self._to_third_person(match.group(1))}"
-
-        without_we = re.sub(r"\b[Ww]e\s+([A-Za-z]+)\b", _we_verb, rewritten)
-        if not self._same_text(without_we, rewritten):
-            rewritten = without_we
-            changes.append("converted remaining first-person verbs to third-person attribution")
-
-        # 5. Transform second-person slogans into declarative capabilities
-        slogan = re.match(
-            r"^(?:Boost|Grow|Discover|Unlock|Transform)\b.+?\bwith\s+(.+?)\.?$",
-            rewritten,
-            flags=re.I,
-        )
-        if slogan:
-            offer = re.sub(r"\b(your|you)\b", "", slogan.group(1), flags=re.I)
-            offer = re.sub(r"\s{2,}", " ", offer).strip(" .")
-            if offer:
-                rewritten = f"{brand_name} delivers {offer} designed for enterprise scalability and performance."
-                changes.append("restructured second-person promotional hook into an authoritative capability statement")
-                improvements.append("Declarative Structure")
-
-        # 6. Transform standalone noun phrases (Services, Infrastructure, Architecture)
-        if brand_name.lower() not in rewritten.lower() and "?" not in rewritten and not re.match(r"^[\d(]", rewritten):
-            rewritten_clean = self._clean_syntax_and_grammar(rewritten)
-            low_text = rewritten_clean.lower()
-            if low_text.startswith(("custom software", "software development", "web and mobile")):
-                rewritten = f"{brand_name} engineers {rewritten_clean[0].lower() + rewritten_clean[1:]}"
-            elif low_text.startswith(("secure,", "cloud infrastructure", "cloud solutions")):
-                rewritten = f"{brand_name} provides {rewritten_clean[0].lower() + rewritten_clean[1:]}"
-            elif low_text.startswith(("design, development", "design and development", "ai engineering", "scalable ai")):
-                rewritten = f"{brand_name} delivers end-to-end {rewritten_clean[0].lower() + rewritten_clean[1:]}"
-            elif low_text.startswith(("strategic business", "consulting", "hiring", "recruitment", "staffing")):
-                rewritten = f"{brand_name} provides {rewritten_clean[0].lower() + rewritten_clean[1:]}"
-            else:
-                body = rewritten_clean[0].lower() + rewritten_clean[1:] if rewritten_clean else rewritten_clean
-                rewritten = f"{brand_name} provides {body}"
-            changes.append("anchored standalone service definition with explicit company attribution")
-            improvements.append("Entity Grounding")
-
-        # 7. Final syntax and grammar cleanup
-        rewritten = self._clean_syntax_and_grammar(rewritten)
-        if not rewritten.endswith((".", "!", "?")):
-            rewritten += "."
-
-        if not changes or self._same_text(rewritten, text):
-            return None, None, []
-
-        rationale = "Transformed crawled copy: " + "; ".join(changes) + "."
-        if not improvements:
-            improvements.append("Citation Optimization")
-
-        return rewritten, rationale, improvements
-
     def analyze(
         self,
         pages: List[PageEvidence],
-        brand_name: str = ""
+        brand_name: str = "",
     ) -> CitationPassageAnalysisResult:
+        """Deterministically scan and score passages while preserving original text.
+
+        Does NOT fabricate deterministic brand-prefixed rewrites. Rewrites are only
+        populated when ``enrich_rewrites_with_llm()`` is configured and succeeds.
+        """
         brand = brand_name or self.brand_name or "The Company"
         paragraphs = self._extract_paragraphs(pages)
 
         passages: List[CitationPassage] = []
-        raw_rewrites: List[CitationRewriteItem] = []
-
         passage_idx = 1
-        for primary_url, raw_text, all_urls in paragraphs:
-            clarity, attribution, info_gain, factuality, tier, detected_subj, fluff_found, factual_anchors, stat_score, quote_score, anchor_score, kw_stuffed, kw_penalty = self._score_passage(raw_text, brand)
-            total = clarity + attribution + info_gain + factuality - kw_penalty
-
+        for primary_url, raw_text, _all_urls in paragraphs:
+            (
+                clarity, attribution, info_gain, factuality, tier, detected_subj,
+                fluff_found, factual_anchors, stat_score, quote_score, anchor_score, kw_stuffed, kw_penalty,
+            ) = self._score_passage(raw_text, brand)
+            total = max(10.0, min(100.0, clarity + attribution + info_gain + factuality - kw_penalty))
             pid = f"PASS-{passage_idx:03d}"
             passage_idx += 1
 
-            needs_rewrite = (tier in ["PARTIALLY_CITABLE", "WEAK"]) or (detected_subj == "generic_we") or (len(fluff_found) > 0) or kw_stuffed
-            rec_text = None
-            rec_why = None
-
-            if needs_rewrite:
-                rec_text, rec_why, improvements = self._generate_rewrite(raw_text, brand, fluff_found, detected_subj)
-                if rec_text and rec_why:
-                    rescored = sum(self._score_passage(rec_text, brand)[:4])
-
-                    # Determine primary GEO lever
-                    primary_lever = "FLUENCY_OPTIMIZATION"
-                    if "Fluff Elimination" in improvements:
-                        primary_lever = "SIMPLIFICATION"
-                    elif stat_score > 10.0:
-                        primary_lever = "STATISTICS_ADDITION"
-                    elif quote_score > 10.0:
-                        primary_lever = "QUOTATION_ADDITION"
-                    elif anchor_score > 10.0:
-                        primary_lever = "CITE_SOURCES"
-                    elif "Entity Grounding" in improvements:
-                        primary_lever = "FLUENCY_OPTIMIZATION"
-
-                    # Provenance and zero-hallucination guard
-                    prov_tag = "UNVERIFIED_PLACEHOLDER" if "[ADD VERIFIED" in rec_text else "SITE_EXTRACTED"
-
-                    raw_rewrites.append(CitationRewriteItem(
-                        passage_id=pid,
-                        source_url=primary_url,
-                        current_passage=raw_text[:280],
-                        recommended_rewrite=rec_text[:280],
-                        why=rec_why,
-                        estimated_score_improvement=f"{total:.0f} → {min(100, round(rescored)):.0f}/100",
-                        improvements=improvements,
-                        primary_geo_lever=primary_lever,
-                        provenance_tag=prov_tag,
-                        provenance_source=primary_url,
-                        approval_status="DRAFT_PENDING_APPROVAL",
-                        keyword_stuffing_detected=kw_stuffed,
-                        keyword_stuffing_penalty=kw_penalty,
-                        score_before=round(total, 1),
-                        score_after=round(min(100.0, rescored), 1),
-                        all_source_urls=all_urls,
-                    ))
-                else:
-                    rec_text, rec_why = None, None
-                    needs_rewrite = False
+            p_kind = classify_passage_kind(raw_text, primary_url)
+            if p_kind in ("faq_answer", "review_or_testimonial"):
+                needs_rewrite = False
+                r_status: RewriteStatus = "EXCLUDED_NON_CLAIM"
+                r_detail = (
+                    "Customer review/testimonial preserved verbatim; never converted into a company claim."
+                    if p_kind == "review_or_testimonial"
+                    else "FAQ passage preserved verbatim; never prefixed into a company claim."
+                )
+            else:
+                needs_rewrite = (
+                    (tier in ("PARTIALLY_CITABLE", "WEAK"))
+                    or (detected_subj == "generic_we")
+                    or (len(fluff_found) > 0)
+                    or kw_stuffed
+                )
+                r_status = "NOT_CONFIGURED" if needs_rewrite else "NOT_NEEDED"
+                r_detail = (
+                    "Eligible for AI rewrite when an LLM transformation is configured."
+                    if needs_rewrite
+                    else None
+                )
 
             passages.append(CitationPassage(
                 passage_id=pid,
                 source_url=primary_url,
                 raw_text=raw_text,
                 word_count=len(raw_text.split()),
+                passage_kind=p_kind,
                 standalone_clarity_score=round(clarity, 1),
                 subject_attribution_score=round(attribution, 1),
                 informational_gain_score=round(info_gain, 1),
@@ -561,8 +412,10 @@ class CitationPassageAnalyzer:
                 quotation_density_score=round(quote_score, 1),
                 citation_anchor_score=round(anchor_score, 1),
                 needs_rewrite=needs_rewrite,
-                rewrite_recommendation=rec_text,
-                rewrite_rationale=rec_why,
+                rewrite_status=r_status,
+                rewrite_status_detail=r_detail,
+                rewrite_recommendation=None,
+                rewrite_rationale=None,
             ))
 
         if not passages:
@@ -572,6 +425,8 @@ class CitationPassageAnalyzer:
                 partially_citable_count=0,
                 weak_count=0,
                 citation_readiness_score=40.0,
+                rewrite_status="NOT_NEEDED",
+                rewrite_status_detail="No multi-sentence narrative passages detected across crawled pages.",
                 passages=[],
                 rewrite_recommendations=[],
                 summary="No multi-sentence narrative passages detected across crawled pages.",
@@ -581,23 +436,13 @@ class CitationPassageAnalyzer:
         partially_citable = sum(1 for p in passages if p.readiness_tier == "PARTIALLY_CITABLE")
         weak = sum(1 for p in passages if p.readiness_tier == "WEAK")
         avg_score = sum(p.total_score for p in passages) / len(passages)
-
-        # Prioritize top 8 highest-impact distinct recommendations
-        # Sorted by greatest score delta and informational importance
-        raw_rewrites.sort(
-            key=lambda r: (
-                (r.score_after or 0) - (r.score_before or 0),
-                len(r.improvements)
-            ),
-            reverse=True
-        )
-        selected_rewrites = raw_rewrites[:8]
+        eligible_count = sum(1 for p in passages if p.needs_rewrite)
 
         summary = (
             f"Scanned {len(passages)} unique passages across crawled pages. "
             f"{highly_citable} are highly citation-ready ({round(highly_citable/len(passages)*100)}%), "
             f"{partially_citable} partially citation-ready, and {weak} weak or fluff-heavy. "
-            f"Generated {len(selected_rewrites)} prioritized high-impact passage rewrites to boost AI search quotation."
+            f"{eligible_count} passage(s) eligible for AI rewriting; original passages preserved."
         )
 
         return CitationPassageAnalysisResult(
@@ -606,8 +451,14 @@ class CitationPassageAnalyzer:
             partially_citable_count=partially_citable,
             weak_count=weak,
             citation_readiness_score=round(avg_score, 1),
+            rewrite_status="NOT_CONFIGURED" if eligible_count else "NOT_NEEDED",
+            rewrite_status_detail=(
+                "AI passage rewriting is not configured; rewrite cards omitted and original passages preserved."
+                if eligible_count
+                else "All scanned passages are either citation-ready or non-claim blocks (FAQ/reviews)."
+            ),
             passages=passages,
-            rewrite_recommendations=selected_rewrites,
+            rewrite_recommendations=[],
             summary=summary,
         )
 
@@ -619,99 +470,168 @@ class CitationPassageAnalyzer:
         domain: str,
         profile: Optional[Any] = None,
     ) -> CitationPassageAnalysisResult:
-        """
-        Uses ModelRouter to elevate the top passage rewrites into publication-grade,
-        authoritative GEO citation snippets grounded in verified on-page evidence.
-        """
+        """Generate AI passage rewrites ONLY when configured, succeeding, and factually preserved."""
+        eligible_passages = [
+            p for p in result.passages
+            if p.needs_rewrite and p.passage_kind == "standard"
+        ]
+        if not eligible_passages:
+            result.rewrite_status = "NOT_NEEDED"
+            result.rewrite_status_detail = "No eligible standard passages require rewriting."
+            result.rewrite_recommendations = []
+            return result
+
         if not model_router or not getattr(settings, "has_active_llm_key", False):
+            result.rewrite_status = "NOT_CONFIGURED"
+            result.rewrite_status_detail = "AI passage rewriting is not configured; rewrite cards omitted and original passages preserved."
+            result.rewrite_recommendations = []
+            for p in eligible_passages:
+                p.rewrite_status = "NOT_CONFIGURED"
+                p.rewrite_recommendation = None
             return result
 
-        if not result.rewrite_recommendations:
-            return result
-
-        # Select top 5 candidate rewrites to enhance with LLM
-        targets = result.rewrite_recommendations[:5]
+        targets = sorted(eligible_passages, key=lambda p: p.total_score)[:5]
         brand = brand_name or self.brand_name or domain or "The Company"
 
-        industry = getattr(profile, "industry", "") or getattr(profile, "niche", "") or "Technology"
+        industry = getattr(profile, "industry", "") or getattr(profile, "niche", "") or ""
         services = list(getattr(profile, "services", None) or []) or list(getattr(profile, "products", None) or [])
-        service_context = ", ".join(services[:5]) if services else "Enterprise software and digital solutions"
+        service_context = ", ".join(services[:5]) if services else "only facts explicitly present in each passage"
 
         candidates_payload = [
             {
-                "passage_id": t.passage_id,
-                "current_passage": t.current_passage,
-                "context": t.why
+                "passage_id": p.passage_id,
+                "current_passage": p.raw_text,
+                "source_url": p.source_url,
             }
-            for t in targets
+            for p in targets
+        ]
+        evidence_records = [
+            {
+                "evidence_id": p.passage_id,
+                "url": p.source_url,
+                "observed_value": p.raw_text,
+                "source_type": "crawled_passage",
+            }
+            for p in targets
         ]
 
         task_contract = (
-            f"You are a Generative Engine Optimization (GEO) copywriter for '{brand}' ({domain}).\n"
-            f"Business Industry: {industry}. Core Services: {service_context}.\n\n"
-            "Task: Rewrite the provided weak or fluff-heavy website passages into citation-grade, authoritative paragraphs (35-65 words each).\n"
-            "AI search engines (Perplexity, SearchGPT, Gemini, Claude) will directly quote these to answer buyer questions.\n\n"
-            "Strict Quality Rules:\n"
-            f"1. Name '{brand}' as the authoritative subject with active third-person verbs.\n"
-            "2. Ground all claims strictly in facts provided in the current passage and business profile. DO NOT invent fake clients, awards, statistics, or SOC2/ISO certifications unless explicitly stated.\n"
-            "3. Eliminate empty consulting buzzwords ('cutting-edge', 'seamless', 'revolutionary', 'game-changing', 'next-gen', 'world-class'). Replace them with concrete operational or technical capabilities.\n"
-            "4. Ensure flawless English grammar, natural syntax, and complete standalone clarity.\n"
-            "5. The rewrite MUST substantively improve the sentence. Do not just paste the company name on the front of an unchanged sentence.\n"
+            f"You are a Generative Engine Optimization (GEO) editor for '{brand}' ({domain}).\n"
+            f"Observed Industry: {industry or 'Not specified'}. Observed Offerings: {service_context}.\n\n"
+            "Task: Rewrite each provided passage into a clear, standalone, grammatically sound paragraph (35-65 words).\n"
+            "Strict Factual-Preservation Rules:\n"
+            "1. Preserve the exact factual meaning of the original passage. DO NOT add any numbers, prices, trials, certifications (SOC 2/ISO/GDPR/HIPAA), SLAs, or capabilities not present in the original passage.\n"
+            "2. Remove empty marketing fluff while keeping every concrete fact.\n"
+            f"3. Do NOT blindly prefix '{brand} provides' onto the original sentence.\n"
+            "4. Never convert an FAQ answer or customer review into a company claim.\n"
         )
-
         rubric = (
-            "1. ENTITY CLARITY: Passage explicitly names the brand and defines what it delivers.\n"
-            "2. QUOTATION READINESS: Self-contained statement that an AI answer engine can quote verbatim as a factual source.\n"
-            "3. ZERO FLUFF: Professional, dense, executive tone without vague marketing superlatives."
+            "1. FACTUAL FIDELITY: Zero invented facts, metrics, prices, or certifications.\n"
+            "2. STANDALONE CLARITY: Natural grammar without dangling pronouns.\n"
+            "3. ZERO FLUFF: Concise, objective phrasing."
         )
-
         output_schema_desc = (
             "{\n"
             '  "rewrites": [\n'
-            '    {\n'
+            "    {\n"
             '      "passage_id": "string",\n'
-            '      "recommended_rewrite": "string (35-65 words, authoritative, citable)",\n'
-            '      "why": "string (concise explanation of why this rewrite boosts AI search citation)",\n'
-            '      "improvements": ["Entity Grounding", "Fluff Eliminated", "High Citation Density"]\n'
-            '    }\n'
-            '  ]\n'
+            '      "recommended_rewrite": "string",\n'
+            '      "why": "string",\n'
+            '      "improvements": ["string"]\n'
+            "    }\n"
+            "  ]\n"
             "}"
         )
 
+        validated_rewrites: List[CitationRewriteItem] = []
+        rejected_count = 0
         try:
             llm_res = await model_router.generate_structured(
                 capability="content_intelligence",
-                agent_role="GEO Citation Copywriter. Precision evidence-grounded copy.",
+                agent_role="GEO Citation Editor. Strict factual preservation.",
                 task_contract=task_contract,
-                evidence_list=[],
+                evidence_list=evidence_records,
                 rubric=rubric,
                 output_schema_desc=output_schema_desc,
                 additional_context=f"Candidates to rewrite:\n{candidates_payload}",
                 allow_fallback=False,
             )
 
-            if isinstance(llm_res, dict) and "rewrites" in llm_res and isinstance(llm_res["rewrites"], list):
-                llm_map = {item.get("passage_id"): item for item in llm_res["rewrites"] if isinstance(item, dict)}
+            if not (isinstance(llm_res, dict) and isinstance(llm_res.get("rewrites"), list)):
+                result.rewrite_status = "FAILED"
+                result.rewrite_status_detail = "AI passage rewrite returned no structured rewrites; rewrite cards omitted."
+                result.rewrite_recommendations = []
+                for p in targets:
+                    p.rewrite_status = "FAILED"
+                    p.rewrite_recommendation = None
+                return result
 
-                for rec in result.rewrite_recommendations:
-                    pid = rec.passage_id
-                    if pid in llm_map:
-                        item = llm_map[pid]
-                        new_text = (item.get("recommended_rewrite") or "").strip()
-                        new_why = (item.get("why") or "").strip()
-                        new_improvements = item.get("improvements") or ["Entity Grounding", "Fluff Eliminated", "Citation Optimized"]
+            llm_map = {item.get("passage_id"): item for item in llm_res["rewrites"] if isinstance(item, dict)}
 
-                        if new_text and not self._same_text(new_text, rec.current_passage):
-                            rescored = sum(self._score_passage(new_text, brand)[:4])
-                            rec.recommended_rewrite = new_text
-                            rec.why = new_why or rec.why
-                            rec.improvements = new_improvements
-                            rec.score_after = round(min(100.0, rescored), 1)
-                            rec.estimated_score_improvement = f"{rec.score_before:.0f} → {min(100, round(rescored)):.0f}/100"
+            for p in targets:
+                item = llm_map.get(p.passage_id)
+                if not item:
+                    p.rewrite_status = "FAILED"
+                    p.rewrite_status_detail = "No rewrite returned by AI."
+                    p.rewrite_recommendation = None
+                    continue
 
-                logger.info("[CitationPassages] Successfully enriched %d passage rewrites with LLM", len(llm_map))
+                new_text = (item.get("recommended_rewrite") or "").strip()
+                new_why = (item.get("why") or "Improved standalone clarity while preserving original facts.").strip()
+                new_improvements = item.get("improvements") or ["Standalone Clarity", "Factual Preservation"]
+
+                ok, reason = validate_factual_preservation(p.raw_text, new_text, brand)
+                if not ok:
+                    rejected_count += 1
+                    p.rewrite_status = "REJECTED_DRIFT"
+                    p.rewrite_status_detail = f"Rewrite rejected by factual-preservation validator ({reason}); original passage preserved."
+                    p.rewrite_recommendation = None
+                    continue
+
+                rescored = sum(self._score_passage(new_text, brand)[:4])
+                p.rewrite_status = "GENERATED"
+                p.rewrite_status_detail = "AI rewrite passed factual-preservation validation."
+                p.rewrite_recommendation = new_text
+                p.rewrite_rationale = new_why
+
+                validated_rewrites.append(CitationRewriteItem(
+                    passage_id=p.passage_id,
+                    source_url=p.source_url,
+                    current_passage=p.raw_text,
+                    recommended_rewrite=new_text,
+                    why=new_why,
+                    estimated_score_improvement=f"{p.total_score:.0f} → {min(100, round(rescored)):.0f}/100",
+                    improvements=new_improvements,
+                    primary_geo_lever="FLUENCY_OPTIMIZATION",
+                    provenance_tag="AI_REWRITE_GROUNDED",
+                    provenance_source=p.source_url,
+                    approval_status="DRAFT_PENDING_APPROVAL",
+                    keyword_stuffing_detected=p.keyword_stuffing_detected,
+                    keyword_stuffing_penalty=p.keyword_stuffing_penalty,
+                    score_before=round(p.total_score, 1),
+                    score_after=round(min(100.0, rescored), 1),
+                    all_source_urls=[p.source_url] if p.source_url else [],
+                ))
+
+            result.rewrite_recommendations = validated_rewrites
+            if validated_rewrites:
+                result.rewrite_status = "GENERATED"
+                result.rewrite_status_detail = f"Generated {len(validated_rewrites)} factually-validated AI passage rewrite(s)."
+            elif rejected_count > 0:
+                result.rewrite_status = "REJECTED_DRIFT"
+                result.rewrite_status_detail = f"All {rejected_count} AI rewrite candidate(s) failed factual-preservation validation; rewrite cards omitted."
+            else:
+                result.rewrite_status = "FAILED"
+                result.rewrite_status_detail = "AI passage rewrite produced no valid output; rewrite cards omitted."
+
         except Exception as exc:
-            logger.warning("[CitationPassages] LLM enrichment encountered exception, preserving deterministic rewrites: %s", exc)
+            logger.warning("[CitationPassages] AI passage rewriting failed; omitting rewrite cards: %s", exc)
+            result.rewrite_status = "FAILED"
+            result.rewrite_status_detail = f"AI passage rewriting failed ({type(exc).__name__}); rewrite cards omitted and original passages preserved."
+            result.rewrite_recommendations = []
+            for p in targets:
+                p.rewrite_status = "FAILED"
+                p.rewrite_recommendation = None
 
         return result
 

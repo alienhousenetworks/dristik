@@ -20,6 +20,10 @@ from app.cro.reports.section_registry import (
     CRO_REPORT_PROFILES,
 )
 from app.db.cro_schema import CROStore, get_cro_store
+from app.domain.evidence.serializer import (
+    format_evidence_summary,
+    serialize_evidence_list,
+)
 
 
 def _fmt_enum(val: Any) -> str:
@@ -32,6 +36,19 @@ def _fmt_enum(val: Any) -> str:
 
 def _esc(val: Any) -> str:
     return html.escape("" if val is None else str(val), quote=True)
+
+
+def _normalize_limitations(val: Any) -> List[str]:
+    """Normalize limitations from None, str, or sequence into a clean list of strings."""
+    if val is None:
+        return []
+    if isinstance(val, str):
+        s = val.strip()
+        return [s] if s else []
+    if isinstance(val, (list, tuple, set)):
+        return [str(x).strip() for x in val if x is not None and str(x).strip()]
+    s = str(val).strip()
+    return [s] if s else []
 
 
 def render_weighted_scorecard_svg(dimensions: List[Dict[str, Any]]) -> str:
@@ -200,14 +217,31 @@ class CROReportBuilder:
             "analytics": {"analytics_intelligence", "funnel_optimization"},
             "remediation": {f.get("category", "") for f in findings},
         }
+        from app.report_finding_registry import canonicalize_report_findings
+
+        canonical_findings = canonicalize_report_findings(findings)
         cats = domain_to_cats.get(domain_tag, set())
-        matched_findings = [f for f in findings if f.get("category") in cats]
+        matched_findings = [f for f in canonical_findings if f.get("category") in cats]
         pages = dataset.get("pages") or []
         tests = dataset.get("interaction_tests") or []
         verifications = dataset.get("verifications") or []
         audit = dataset.get("audit") or {}
 
-        ev_ids = list(dict.fromkeys(eid for f in matched_findings for eid in (f.get("evidence_ids") or [])))[:8]
+        # Strictly separate page_refs from evidence_refs — never substitute page IDs for evidence IDs
+        page_refs = [str(p.get("page_id")) for p in pages[:3] if p.get("page_id")]
+        evidence_refs = list(dict.fromkeys(
+            eid
+            for f in matched_findings
+            for eid in ((f.get("evidence_ids") or []) + (f.get("evidence_refs") or []))
+            if eid
+        ))[:8]
+        ev_items = serialize_evidence_list(
+            evidence_refs,
+            audit_id=str(audit.get("audit_id") or "") or None,
+            default_source_type="cro_audit",
+        )
+        finding_limitations = _normalize_limitations(matched_findings[0].get("limitations") if matched_findings else None)
+        audit_limitations = _normalize_limitations(audit.get("limitations"))
         return {
             "number": sec["num"],
             "part": sec["part"],
@@ -217,10 +251,13 @@ class CROReportBuilder:
             "what_was_tested": f"{len(pages)} audited page(s), {len(tests)} browser/DOM interaction test(s), and connected telemetry where authorized.",
             "scope": f"Domain {audit.get('domain', '')} · Audit {audit.get('audit_id', '')} · Mode {audit.get('mode', 'standard')}",
             "observations": [
-                f"{f.get('finding_id')}: {f.get('title')} [{f.get('source_type')}] — {f.get('description')}"
+                f"{f.get('canonical_finding_id') or f.get('finding_id')}: {f.get('title')} [{f.get('source_type')}] — {f.get('description')}"
                 for f in matched_findings[:6]
             ] or [f"No material defects flagged specifically under {sec['title']} in the audited sample."],
-            "evidence": ev_ids or [p.get("page_id") for p in pages[:3]],
+            "page_refs": page_refs,
+            "evidence_refs": evidence_refs,
+            "evidence": evidence_refs,
+            "evidence_items": ev_items,
             "business_relevance": (
                 matched_findings[0].get("claim_boundary")
                 if matched_findings
@@ -241,7 +278,7 @@ class CROReportBuilder:
                 if verifications
                 else "Pending deployment and independent post-fix retest."
             ),
-            "limitations": list(dict.fromkeys((matched_findings[0].get("limitations") if matched_findings else []) + (audit.get("limitations") or [])))[:4],
+            "limitations": list(dict.fromkeys(finding_limitations + audit_limitations))[:4],
         }
 
     def render_json(self, tenant_id: str, audit_id: str, profile: str = "complete_audit_book") -> Dict[str, Any]:
@@ -308,7 +345,8 @@ class CROReportBuilder:
                 f'<tr><th>Objective</th><td>{_esc(c["objective"])}</td></tr>'
                 f'<tr><th>What was tested</th><td>{_esc(c["what_was_tested"])}</td></tr>'
                 f'<tr><th>Scope</th><td>{_esc(c["scope"])}</td></tr>'
-                f'<tr><th>Evidence IDs</th><td class="mono">{_esc(", ".join(str(x) for x in c["evidence"]))}</td></tr>'
+                f'<tr><th>Evidence IDs</th><td class="mono">{_esc(format_evidence_summary(c.get("evidence_items") or c.get("evidence_refs"), max_items=8) or "None recorded")}</td></tr>'
+                f'<tr><th>Inspected Page Refs</th><td class="mono">{_esc(", ".join(str(x) for x in (c.get("page_refs") or [])) or "None")}</td></tr>'
                 f'<tr><th>Business relevance</th><td>{_esc(c["business_relevance"])}</td></tr>'
                 f'<tr><th>Root cause</th><td>{_esc(c["root_cause"])}</td></tr>'
                 f'<tr><th>Severity &amp; confidence</th><td class="mono">{_esc(c["severity_and_confidence"])}</td></tr>'

@@ -2,6 +2,7 @@
 Content-Addressable Storage (CAS) Service for DOM Snapshots, HAR files, and Evidence Artifacts.
 Supports local filesystem CAS with SHA-256 addressing and S3/R2 cloud storage abstraction.
 """
+from app.core.config import data_path
 import hashlib
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from typing import Optional, Union, Tuple
 
 
 class ContentAddressableStorage:
-    def __init__(self, base_dir: str = "data/cas"):
+    def __init__(self, base_dir: str = data_path("cas")):
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         # S3 / R2 configuration

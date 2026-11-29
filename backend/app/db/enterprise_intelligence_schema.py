@@ -13,6 +13,7 @@ Uses the unified database path from `app.db.connection.resolve_default_sqlite_pa
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import sqlite3
 from typing import Optional
 
@@ -465,7 +466,7 @@ CREATE TABLE IF NOT EXISTS dead_letter_jobs (
 
 
 def get_enterprise_db_path(db_path: Optional[str] = None) -> str:
-    return db_path or resolve_default_sqlite_path("data/dristik.db")
+    return db_path or resolve_default_sqlite_path(data_path("dristik.db"))
 
 
 def init_enterprise_intelligence_schema(db_path: Optional[str] = None) -> str:

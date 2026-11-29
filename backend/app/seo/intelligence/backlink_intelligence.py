@@ -21,7 +21,7 @@ import hashlib
 import json
 import re
 import uuid
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError
 

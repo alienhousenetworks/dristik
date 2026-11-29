@@ -212,9 +212,11 @@ async def chat_with_connect(body: ConnectChatRequest, user: UserIdentity = Depen
             "- Once revoked, click **Delete** (trash icon) to permanently purge it from your tenant database.\n"
             "- Use **Clean up revoked** at the top of the connections list to remove all revoked credentials in 1 click."
         )
-    elif "agent" in lower or "105" in lower or "specialist" in lower:
+    elif "agent" in lower or "specialist" in lower:
+        from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
+        _domains = len({d.domain for d in SPECIALIST_AGENTS_V3.values()})
         guidance = (
-            "Dristik operates **105 Specialist Agents** across 12 intelligence domains, including:\n\n"
+            f"Dristik operates **{len(SPECIALIST_AGENTS_V3)} Specialist Agents** across {_domains} intelligence domains, including:\n\n"
             "- **Technical SEO & Canonical Crawl:** Crawl budget, robots, redirect loop analyzers.\n"
             "- **GEO (Generative Engine Optimization):** Citation visibility across ChatGPT, Perplexity, Claude & Gemini.\n"
             "- **AEO (Answer Engine Optimization):** 40–60 word extractability, schema authority, direct answers.\n"
@@ -227,7 +229,7 @@ async def chat_with_connect(body: ConnectChatRequest, user: UserIdentity = Depen
             "I can help you:\n"
             "1. **Pair an External AI:** Generate credentials, copy the specialized prompt to Claude/Grok/ChatGPT, and paste their reply directly here.\n"
             "2. **Auto-Verify Handshakes:** I automatically extract webhook URLs and test live two-way pings.\n"
-            "3. **Orchestrate Audits:** Ask questions about Dristik's 105 specialist agents, DAG pipeline, or MCP tool suite."
+            "3. **Orchestrate Audits:** Ask questions about Dristik's specialist agents, DAG pipeline, or MCP tool suite."
         )
 
     return {

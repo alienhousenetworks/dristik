@@ -2,6 +2,7 @@
 SOC 2 Type II Immutable Enterprise Audit Logging Service.
 Captures forensic trails of all administrative, configuration, and data export events.
 """
+from app.core.config import data_path
 import json
 import sqlite3
 import uuid
@@ -33,7 +34,7 @@ class AuditLogRecord(BaseModel):
 
 
 class EnterpriseAuditLogger:
-    def __init__(self, db_path: str = "data/dristik_enterprise.db"):
+    def __init__(self, db_path: str = data_path("dristik_enterprise.db")):
         self.db_path = db_path
         self._ensure_schema()
 

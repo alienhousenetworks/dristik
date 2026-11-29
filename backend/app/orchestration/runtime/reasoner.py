@@ -440,7 +440,7 @@ class GeoAeoReasonerAgent:
                     source_id=primary_gap.gap_id,
                     evidence_hash=_compute_hash({"gap_id": primary_gap.gap_id}),
                     url=f"https://{manifest.domain}",
-                    snippet=primary_gap.actionable_copy_snippet[:180],
+                    snippet=(primary_gap.actionable_copy_snippet or primary_gap.root_cause_explanation)[:180],
                     observed_value=primary_gap.root_cause_explanation,
                     collector_or_analyzer="GeoCitationGapEngine",
                     parent_evidence_refs=["geo_missing_entity_schema"] if not has_entity_schema else []

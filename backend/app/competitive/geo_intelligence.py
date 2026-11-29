@@ -58,16 +58,9 @@ class CompetitiveGeoIntelligenceEngine:
 
         # 2. AI Crawler Accessibility
         def parse_ai_bots(robots_txt: str) -> Dict[str, bool]:
+            from app.crawl.robots import sitewide_disallow
             bots = ["gptbot", "claudebot", "perplexitybot", "oai-searchbot"]
-            lower_r = robots_txt.lower()
-            allowed = {}
-            for b in bots:
-                # If explicitly disallowed
-                if f"user-agent: {b}" in lower_r and "disallow: /" in lower_r.split(f"user-agent: {b}")[1].split("user-agent:")[0]:
-                    allowed[b] = False
-                else:
-                    allowed[b] = True
-            return allowed
+            return {b: not sitewide_disallow(robots_txt or "", b) for b in bots}
 
         t_bots = parse_ai_bots(target_robots_txt)
         c_bots = parse_ai_bots(competitor_robots_txt)

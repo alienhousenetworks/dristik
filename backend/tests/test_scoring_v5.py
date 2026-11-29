@@ -152,7 +152,7 @@ def test_clean_site_scores_near_100_and_weights_sum_to_one():
 # 4. Declarative Dynamic Gates
 # -------------------------------------------------------------
 def test_gate_sitewide_noindex_caps_technical_seo_at_20():
-    """Sitewide noindex triggers gate_critical_indexation and hard-caps Technical SEO at 20.0."""
+    """Measured sitewide noindex (meta robots on crawled pages) caps Technical SEO at 20.0."""
     engine = ScoringEngine()
     disallow = _finding(
         "noindex_test",
@@ -167,7 +167,8 @@ def test_gate_sitewide_noindex_caps_technical_seo_at_20():
             meta_description="Autonomous edge security for buyers.",
             h1=["Acme Systems"],
             viewport="width=device-width",
-            is_indexable=True,
+            is_indexable=False,
+            robots_meta="noindex, nofollow",
             canonical_status="self",
         ),
         PageEvidence(
@@ -176,7 +177,8 @@ def test_gate_sitewide_noindex_caps_technical_seo_at_20():
             meta_description="Plans and packaging.",
             h1=["Pricing"],
             viewport="width=device-width",
-            is_indexable=True,
+            is_indexable=False,
+            robots_meta="noindex, nofollow",
             canonical_status="self",
         ),
     ]
@@ -191,6 +193,17 @@ def test_gate_sitewide_noindex_caps_technical_seo_at_20():
     tech_score = res.category_scores[Category.TECHNICAL_SEO.value]
     assert tech_score.score == 20.0
     assert any("capped at 20" in w.lower() for w in tech_score.weaknesses)
+
+
+def test_gate_ignores_finding_titles_without_measured_noindex():
+    """A finding title mentioning noindex must not cap the score when the crawled pages are indexable."""
+    engine = ScoringEngine()
+    title_only = _finding("noindex_title", Category.TECHNICAL_SEO, Severity.CRITICAL, "One legacy page carries a noindex tag")
+    pages = [PageEvidence(url="https://acme.com/", title="Acme", meta_description="Edge security.", h1=["Acme"],
+                          viewport="width=device-width", is_indexable=True, canonical_status="self")]
+    res = engine.calculate_scores(findings=[title_only], business_profile=_profile(), has_schema=True, is_https=True, pages=pages)
+    tech_score = res.category_scores[Category.TECHNICAL_SEO.value]
+    assert not any("capped at 20" in w.lower() for w in tech_score.weaknesses)
 
 
 def test_gate_schema_contradiction_caps_schema_at_60():

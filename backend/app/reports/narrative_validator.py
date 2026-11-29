@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.domain.evidence.serializer import contains_python_object_repr
 from app.domain.scoring.displayed_score import displayed_composite, rating_for_displayed
 
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}")
@@ -41,9 +42,27 @@ _ALLOWED_DOMAIN_TOKENS = re.compile(
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
 _REQUIRED_LABELS = ("UNKNOWN (Requires GA4)", "NOT_MEASURED", "AI_INTERPRETATION")
 _LEAKED_TOKEN_RE = re.compile(
-    r"\[\[chapter_ref:[^\]]*\]\]|\[\s*\]|yourdomain\.com|Verified Brand Name|Epistemic Basis:\s*UNKNOWN",
+    r"\[\[chapter_ref:[^\]]*\]\]|\[\s*\]|yourdomain\.com|Verified Brand Name|Epistemic Basis:\s*UNKNOWN|"
+    r"\[metric not in evidence\]|\[ADD VERIFIED[^\]]*\]|\[INSERT[^\]]*\]|\[TBD\]|\[TODO[^\]]*\]|\[PLACEHOLDER[^\]]*\]",
     re.IGNORECASE,
 )
+_RELEASE_BLOCKING_RE = re.compile(
+    r"\[metric not in evidence\]|\[\[chapter_ref:[^\]]*\]\]|\{\{[^}]*\}\}|\[\s*\]|"
+    r"\[ADD VERIFIED[^\]]*\]|\[INSERT[^\]]*\]|\[TBD\]|\[TODO[^\]]*\]|\[PLACEHOLDER[^\]]*\]|"
+    r"yourdomain\.com|Verified Brand Name|Epistemic Basis:\s*UNKNOWN",
+    re.IGNORECASE,
+)
+
+
+def detect_release_blocking_tokens(text: Any) -> List[str]:
+    """Detect release-blocking placeholders, unresolved tokens, empty citations, and Python object reprs."""
+    if not text:
+        return []
+    raw = str(text)
+    hits = [m.group(0) for m in _RELEASE_BLOCKING_RE.finditer(raw)]
+    if contains_python_object_repr(raw):
+        hits.append("PYTHON_OBJECT_REPR")
+    return hits
 
 # Universal site-wide over-generalization patterns rewritten when crawl is sampled
 # or when a finding affects only a subset of inspected pages.
@@ -116,12 +135,14 @@ def verify_finding_ai_blocks(
     finding: Any,
     valid_evidence_ids: Optional[Set[str]] = None,
     *,
+    expected_audit_id: Optional[str] = None,
     crawled_count: Optional[int] = None,
     discovered_count: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Verify a finding's AI blocks (understanding, analysis, fix_prompt, connector_effect) against evidence.
 
     - Ensures at least one valid evidence ID backs the finding.
+    - Enforces audit ownership when expected_audit_id is provided.
     - Strips leaked tokens/placeholders and enforces fix_prompt <= 60 words.
     - Enforces connector-off honesty: when needs_connector is set, removes ungrounded 'impact confirmed' claims.
     - Qualifies site-wide/universal claims when crawl is sampled or finding only affects a subset of pages.
@@ -156,6 +177,11 @@ def verify_finding_ai_blocks(
             except Exception:
                 pass
 
+    if expected_audit_id:
+        f_audit = _get_f("audit_id") or _get_f("audit_run_id")
+        if f_audit and str(f_audit).strip() != str(expected_audit_id).strip():
+            issues.append(f"cross_audit_ownership_mismatch:{f_audit}")
+
     affected_urls = _get_f("affected_urls")
     affected_count = len(affected_urls) if isinstance(affected_urls, (list, tuple, set)) and affected_urls else None
 
@@ -164,6 +190,8 @@ def verify_finding_ai_blocks(
         if not raw:
             issues.append(f"empty_{field}")
             continue
+        if contains_python_object_repr(raw):
+            issues.append(f"python_object_repr:{field}")
         cleaned = strip_leaked_tokens(raw)
         if field in ("ai_understanding", "ai_analysis"):
             cleaned, scope_fixes = enforce_scope_grounding(
@@ -189,7 +217,13 @@ def verify_finding_ai_blocks(
             _set_f("ai_analysis", ana)
             issues.append("connector_off_impact_claim_softened")
 
-    verified_state = "VERIFIED" if not any(i.startswith(("missing_evidence", "unknown_evidence")) for i in issues) else "UNVERIFIED"
+    blocking_prefixes = (
+        "missing_evidence",
+        "unknown_evidence",
+        "cross_audit_ownership",
+        "python_object_repr",
+    )
+    verified_state = "VERIFIED" if not any(i.startswith(blocking_prefixes) for i in issues) else "UNVERIFIED"
     _set_f("verified_state", verified_state)
     return {"verified_state": verified_state, "evidence_ids": sorted(ev_ids), "issues": issues}
 
@@ -200,6 +234,7 @@ class NarrativeValidationReport(BaseModel):
     raw_digit_matches: List[str] = Field(default_factory=list)
     unknown_placeholders: List[str] = Field(default_factory=list)
     invalid_finding_ids: List[str] = Field(default_factory=list)
+    release_blocking_tokens: List[str] = Field(default_factory=list)
     sentences_removed: int = 0
     scope_overgeneralizations_fixed: int = 0
     chapters_dropped: int = 0
@@ -209,15 +244,152 @@ class NarrativeValidationReport(BaseModel):
     notes: List[str] = Field(default_factory=list)
 
 
+def _extract_report_audit_id(report: Any) -> Optional[str]:
+    for attr in ("audit_id", "analysis_id", "audit_run_id"):
+        val = report.get(attr) if isinstance(report, dict) else getattr(report, attr, None)
+        if val and str(val).strip():
+            return str(val).strip()
+    return None
+
+
+def _extract_report_evidence_registry(report: Any) -> Tuple[Optional[Set[str]], Dict[str, Optional[str]]]:
+    """Return (known_evidence_ids_or_None, evidence_id -> audit_id) when report carries a ledger/store."""
+    known: Set[str] = set()
+    ev_audit_map: Dict[str, Optional[str]] = {}
+    has_registry = False
+
+    ledger = report.get("evidence_ledger") if isinstance(report, dict) else getattr(report, "evidence_ledger", None)
+    if isinstance(ledger, dict) and ledger:
+        has_registry = True
+        for k, v in ledger.items():
+            eid = str(k).strip()
+            if eid:
+                known.add(eid)
+                if isinstance(v, dict):
+                    aid = v.get("audit_id") or v.get("audit_run_id")
+                    ev_audit_map[eid] = str(aid).strip() if aid else None
+
+    store = report.get("evidence_store") if isinstance(report, dict) else getattr(report, "evidence_store", None)
+    if store is not None and hasattr(store, "get_all"):
+        has_registry = True
+        for ev in (store.get_all() or []):
+            eid = str(getattr(ev, "id", None) or getattr(ev, "evidence_id", "") or "").strip()
+            if eid:
+                known.add(eid)
+                aid = getattr(ev, "audit_run_id", None) or getattr(ev, "audit_id", None)
+                ev_audit_map[eid] = str(aid).strip() if aid else None
+
+    return (known if has_registry else None), ev_audit_map
+
+
+def _finding_evidence_ids(f: Any) -> Tuple[Set[str], List[Any]]:
+    ev_ids: Set[str] = set()
+    for key in ("evidence_ids", "evidence_refs", "evidence_references"):
+        vals = f.get(key) if isinstance(f, dict) else getattr(f, key, None)
+        if isinstance(vals, (list, tuple, set)):
+            ev_ids.update(str(v).strip() for v in vals if v and str(v).strip())
+    ev_objs = list((f.get("evidence") if isinstance(f, dict) else getattr(f, "evidence", None)) or [])
+    ev_ref_objs = list((f.get("evidence_ref_objects") if isinstance(f, dict) else getattr(f, "evidence_ref_objects", None)) or [])
+    for ev in ev_objs + ev_ref_objs:
+        eid = (
+            ev.get("evidence_id") or ev.get("id") or ev.get("source_id")
+            if isinstance(ev, dict)
+            else getattr(ev, "evidence_id", None) or getattr(ev, "id", None) or getattr(ev, "source_id", None)
+        )
+        if eid and str(eid).strip():
+            ev_ids.add(str(eid).strip())
+    return ev_ids, ev_objs + ev_ref_objs
+
+
 def verified_findings_for_reporting(report: Any) -> List[Any]:
-    """Return strictly Critic-verified, non-held findings for reporting narratives."""
-    out = []
-    for f in (getattr(report, "findings", None) or []):
-        if getattr(f, "held_from_executive", False):
+    """Return findings eligible for publication ONLY after all 7 integrity gates pass:
+
+    1. Finding ID validation.
+    2. Evidence existence validation.
+    3. Audit ownership validation.
+    4. Evidence-reference validation (no dangling IDs against report ledger/store).
+    5. Required rule validation (rule_id, algo_trace, or explicit deterministic provenance).
+    6. Required critic review, where applicable (not held/rejected; critic-approved when required).
+    7. Explicit verification-state validation (never inferred merely from finding_id existence).
+    """
+    report_audit_id = _extract_report_audit_id(report)
+    known_ev_ids, ev_audit_map = _extract_report_evidence_registry(report)
+    critic_required = bool(
+        (report.get("critic_review_required") if isinstance(report, dict) else getattr(report, "critic_review_required", False))
+        or (report.get("critic_ran") if isinstance(report, dict) else getattr(report, "critic_ran", False))
+    )
+
+    from app.report_finding_registry import canonicalize_report_findings
+
+    raw_findings_seq = (report.get("findings") if isinstance(report, dict) else getattr(report, "findings", None)) or []
+    findings_seq = canonicalize_report_findings(list(raw_findings_seq))
+    out: List[Any] = []
+    for f in findings_seq:
+        def _gf(key: str, default: Any = None) -> Any:
+            return f.get(key, default) if isinstance(f, dict) else getattr(f, key, default)
+
+        # 1. Finding ID validation
+        fid = str(_gf("finding_id", "") or _gf("canonical_finding_id", "") or "").strip()
+        if not fid or detect_release_blocking_tokens(fid):
             continue
-        fid = getattr(f, "finding_id", None)
-        if not fid:
+
+        # 2. Evidence existence validation
+        ev_ids, ev_objs = _finding_evidence_ids(f)
+        if not ev_ids and not ev_objs:
             continue
+
+        # 3. Audit ownership validation (finding + attached evidence + ledger ownership)
+        if report_audit_id:
+            f_audit_id = _gf("audit_id") or _gf("audit_run_id")
+            if f_audit_id and str(f_audit_id).strip() != report_audit_id:
+                continue
+            cross_audit = False
+            for ev in ev_objs:
+                ev_aid = (
+                    ev.get("audit_id") or ev.get("audit_run_id")
+                    if isinstance(ev, dict)
+                    else getattr(ev, "audit_id", None) or getattr(ev, "audit_run_id", None)
+                )
+                if ev_aid and str(ev_aid).strip() != report_audit_id:
+                    cross_audit = True
+                    break
+            if cross_audit:
+                continue
+            if any(ev_audit_map.get(eid) and ev_audit_map[eid] != report_audit_id for eid in ev_ids):
+                continue
+
+        # 4. Evidence-reference validation (no dangling IDs when ledger/store is present)
+        if known_ev_ids is not None:
+            if not ev_ids or not ev_ids.issubset(known_ev_ids):
+                continue
+
+        # 5. Required rule validation
+        rule_id = str(_gf("rule_id", "") or "").strip()
+        algo_trace = _gf("algo_trace") or []
+        agent_id = str(_gf("agent_id", "") or "").strip()
+        if not (rule_id or algo_trace or agent_id):
+            continue
+        if isinstance(algo_trace, list) and any(
+            isinstance(t, dict) and str(t.get("status", "")).upper() in ("REJECTED", "INVALID", "ERROR")
+            for t in algo_trace
+        ):
+            continue
+
+        # 6. Required critic review, where applicable
+        if bool(_gf("held_from_executive", False)):
+            continue
+        ver_status_raw = _gf("verification_status", "")
+        ver_status = str(getattr(ver_status_raw, "value", ver_status_raw) or "").upper()
+        if ver_status in ("REJECTED", "FAILED", "UNVERIFIED"):
+            continue
+        if critic_required and not bool(_gf("adversarial_reviewed", False)):
+            continue
+
+        # 7. Explicit verification-state validation (never inferred from finding_id)
+        verified_state = str(_gf("verified_state", "") or "").strip().upper()
+        if verified_state != "VERIFIED":
+            continue
+
         out.append(f)
     return out
 
@@ -379,6 +551,13 @@ def _sanitize_and_hydrate_text(
         bad_ph = [m.group(1) for m in _PLACEHOLDER_RE.finditer(sent) if m.group(1) not in scorecard_vars]
         if bad_ph:
             report.unknown_placeholders.extend(bad_ph)
+            report.sentences_removed += 1
+            continue
+
+        # 1b. Check release-blocking placeholders, empty citations, or Python object reprs
+        blocking = detect_release_blocking_tokens(_PLACEHOLDER_RE.sub(" ", sent))
+        if blocking:
+            report.release_blocking_tokens.extend(blocking)
             report.sentences_removed += 1
             continue
 
@@ -544,6 +723,29 @@ def validate_and_hydrate_bundle(
         clean_slides.append(clean_sl)
 
     out["slides"] = clean_slides
-    val.passed = not (val.unknown_placeholders or val.invalid_finding_ids)
+    # Final post-hydration scan: fail validation if ANY release-blocking placeholder survived
+    for field_text in (
+        [out.get("executive_summary", "")]
+        + [
+            str(ch.get(k) or "")
+            for ch in clean_chapters
+            for k in ("title", "executive_takeaway", "body_md", "why_it_matters")
+        ]
+        + [
+            str(sl.get(k) or "")
+            for sl in clean_slides
+            for k in ("title", "speaker_notes")
+        ]
+        + [str(b or "") for sl in clean_slides for b in (sl.get("bullets") or [])]
+    ):
+        surviving = detect_release_blocking_tokens(field_text)
+        if surviving:
+            val.release_blocking_tokens.extend(surviving)
+
+    val.passed = not (
+        val.unknown_placeholders
+        or val.invalid_finding_ids
+        or val.release_blocking_tokens
+    )
     out["validation_summary"] = val.model_dump()
     return out, val

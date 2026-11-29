@@ -1301,20 +1301,109 @@ def generate_section_explanation(
             pages_affected=len(section_findings),
         )
 
-    # If no defects found (Clean sample pass)
+    # Reflect real chapter status rather than assuming clean pass from empty findings
+    chapter_status = str(ctx.get("chapter_status") or "").strip().upper()
+    executed_checks = int(ctx.get("executed_checks") or 0)
+    passed_checks = int(ctx.get("passed_checks") or 0)
+    applicable_checks = int(ctx.get("applicable_checks") or 0)
+
+    if chapter_status == "NOT_APPLICABLE":
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result="Not applicable for the audited business model and page scope.",
+            why_reader_should_care=meta["why_care"],
+            recommended_action="No action required unless this capability is added to the site.",
+            evidence_status="NOT_APPLICABLE",
+            evidence_status_note="Checks in this section were excluded by rule applicability.",
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+    if chapter_status in ("AI_NOT_AVAILABLE", "AI_FAILED_VALIDATION"):
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result=(
+                "AI-required analysis could not run for this section."
+                if chapter_status == "AI_NOT_AVAILABLE"
+                else "AI analysis failed output validation for this section."
+            ),
+            why_reader_should_care=meta["why_care"],
+            recommended_action="Configure or re-run the required AI analysis before treating this section as evaluated.",
+            evidence_status=chapter_status,
+            evidence_status_note=f"Section status is {chapter_status}; missing AI output is not treated as a pass.",
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+    if chapter_status == "EXECUTION_FAILED":
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result="Required checks in this section failed to execute.",
+            why_reader_should_care=meta["why_care"],
+            recommended_action="Investigate crawler/analyzer execution errors and re-run this section.",
+            evidence_status="EXECUTION_FAILED",
+            evidence_status_note="Execution failure prevents verification of this section.",
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+    if chapter_status == "PARTIALLY_MEASURED":
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result=f"Partially measured: {executed_checks} of {applicable_checks} applicable check(s) executed with 0 recorded defects.",
+            why_reader_should_care=meta["why_care"],
+            recommended_action="Complete remaining unmeasured checks before treating this section as fully verified.",
+            evidence_status="PARTIALLY_MEASURED",
+            evidence_status_note=f"Only {executed_checks} of {applicable_checks} applicable checks ran; unmeasured checks are not assumed to pass.",
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+    if chapter_status == "NOT_MEASURED" or (not chapter_status and executed_checks == 0 and pages_crawled == 0):
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result="Not measured: no applicable checks were executed with sufficient evidence.",
+            why_reader_should_care=meta["why_care"],
+            recommended_action="Run the required checks or connect missing telemetry before evaluating compliance.",
+            evidence_status="NOT_MEASURED",
+            evidence_status_note="Zero findings without executed checks does not establish a pass.",
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+
+    # Verified pass ONLY when checks actually ran and passed
+    if chapter_status == "VERIFIED_PASS" or (executed_checks > 0 and passed_checks >= executed_checks):
+        return SectionBusinessExplanation(
+            section_id=section_id,
+            section_title=section_title,
+            plain_english_subject=meta["description"],
+            key_result=f"All {passed_checks or executed_checks} executed check(s) passed across the inspected sample of {pages_crawled} page(s).",
+            why_reader_should_care=meta["why_care"],
+            recommended_action="Maintain current configurations and retest when page templates change.",
+            evidence_status="VERIFIED_PASS",
+            evidence_status_note=(
+                f"Verified across {pages_crawled} sampled URL(s) with {passed_checks or executed_checks} passed check(s). "
+                "Sampled verification does not guarantee uninspected pages are error-free."
+            ),
+            sample_size=pages_crawled,
+            pages_affected=0,
+        )
+
     return SectionBusinessExplanation(
         section_id=section_id,
         section_title=section_title,
         plain_english_subject=meta["description"],
-        key_result=f"No defects identified across the inspected sample of {pages_crawled} page(s).",
+        key_result=f"No defects recorded across {pages_crawled} inspected page(s), but explicit passed-check counts were not supplied.",
         why_reader_should_care=meta["why_care"],
-        recommended_action="Maintain current configurations. Periodically retest when new page templates are deployed.",
-        evidence_status="SAMPLE_TESTED_CLEAN",
-        evidence_status_note=(
-            f"What was tested on the {pages_crawled} sampled URL(s) passed target criteria without errors. "
-            "Important note: Because this audit evaluated a representative sample, this does not guarantee "
-            "that every uninspected page on the broader domain is completely error-free."
-        ),
+        recommended_action="Verify applicable checks executed before treating this section as compliant.",
+        evidence_status="NOT_MEASURED",
+        evidence_status_note="Absence of findings alone does not establish VERIFIED_PASS.",
         sample_size=pages_crawled,
         pages_affected=0,
     )

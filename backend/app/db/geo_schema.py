@@ -8,6 +8,7 @@ in plaintext to callers).
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import json
 import os
 import sqlite3
@@ -378,12 +379,9 @@ def _default_geo_db_path() -> str:
         return env_path
     try:
         from app.db.connection import resolve_default_sqlite_path
-        return resolve_default_sqlite_path("data/geo_enterprise.db")
+        return resolve_default_sqlite_path(data_path("geo_enterprise.db"))
     except Exception:
-        base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        data_dir = os.path.join(base, "data")
-        os.makedirs(data_dir, exist_ok=True)
-        return os.path.join(data_dir, "geo_enterprise.db")
+        return data_path("geo_enterprise.db")
 
 
 def _now_iso() -> str:

@@ -226,19 +226,27 @@ async def evaluate_agent_readiness(
 ) -> AgentReadinessReport:
     parsed = urlparse(website_url if "://" in website_url else f"https://{website_url}")
     page_path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    # llms.txt files are domain-level, so they are checked even without a crawl.
+    llms = await _llms_txt_signal(website_url)
+    llms_full = await _llms_full_txt_signal(website_url)
     signals = [
         _robots_signal(manifest, page_path=page_path),
         _faq_signal(pages),
         _definition_signal(pages),
-        await _llms_txt_signal(website_url),
-        await _llms_full_txt_signal(website_url),
+        llms,
+        llms_full,
     ]
-    score = _score(signals)
+    # Without crawled pages the page-level checks cannot run, so no readiness score is given.
+    score = _score(signals) if pages else None
     present = sum(1 for s in signals if s.status == "PRESENT")
     missing = sum(1 for s in signals if s.status == "MISSING")
     unknown = sum(1 for s in signals if s.status == "NOT_MEASURED")
     if score is None:
-        summary = "Agent readiness was not scored because none of the checks completed."
+        summary = (
+            "Agent readiness was not scored because no pages were crawled."
+            if not pages else
+            "Agent readiness was not scored because none of the checks completed."
+        )
     else:
         summary = (
             f"Agent readiness {score:.0f}/100 from {present} present and {missing} missing checks"

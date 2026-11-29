@@ -76,6 +76,9 @@ def _sample_report() -> ExecutiveReport:
             description="Canonical link absent on /pricing.",
             affected_urls=["https://acme.example/pricing"],
             recommendation="Add self-referencing canonical tag.",
+            evidence_ids=["EV_SEO_01"],
+            rule_id="seo_canonical_missing",
+            verified_state="VERIFIED",
             priority=9,
         ),
         Finding(
@@ -86,6 +89,9 @@ def _sample_report() -> ExecutiveReport:
             description="No 50-word factual summary for AI citation engines.",
             affected_urls=["https://acme.example/"],
             recommendation="Add concise definition block.",
+            evidence_ids=["EV_GEO_01"],
+            rule_id="geo_entity_definition",
+            verified_state="VERIFIED",
             priority=8,
         ),
         Finding(
@@ -96,6 +102,9 @@ def _sample_report() -> ExecutiveReport:
             description="Common buyer pricing questions unanswered.",
             affected_urls=["https://acme.example/pricing"],
             recommendation="Publish FAQPage Q&A block.",
+            evidence_ids=["EV_AEO_01"],
+            rule_id="aeo_faq_gap",
+            verified_state="VERIFIED",
             priority=8,
         ),
         Finding(
@@ -106,6 +115,9 @@ def _sample_report() -> ExecutiveReport:
             description="No trial or security reassurance adjacent to CTA.",
             affected_urls=["https://acme.example/"],
             recommendation="Add security reassurance beside primary CTA.",
+            evidence_ids=["EV_CRO_01"],
+            rule_id="cro_cta_reassurance",
+            verified_state="VERIFIED",
             priority=7,
         ),
         Finding(

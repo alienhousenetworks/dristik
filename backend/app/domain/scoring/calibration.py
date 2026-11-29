@@ -374,34 +374,90 @@ class AIFindingExplanation(BaseModel):
     )
 
 
-async def calibrate_and_explain_finding_ai(
+async def calibrate_finding_with_ai_status(
     finding: Finding,
+    *,
     domain: Optional[str] = None,
     client: Optional[Any] = None,
-) -> Finding:
+    tier_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """
-    Asynchronous AI-powered calibration and plain-language explanation for a finding.
-
-    Uses LLMClient / ModelRouter to generate:
-    - what_is_this: simple plain-English explanation of the issue
-    - why_to_change: commercial / UX / organic search consequence
-    - how_to_change: concrete, actionable remediation steps
-    while calibrating business impact, confidence, and blocking behavior.
-
-    Gracefully falls back to deterministic calibrate_finding if LLM is unavailable or fails.
+    Phase 6.3 separated calibration contract:
+    Always runs deterministic Python calibration into `python_result`, and runs
+    AI explanation/impact into a separate `ai_analysis` payload with explicit
+    AIOperationResult status. Never places deterministic text in `ai_analysis["analysis"]`.
     """
-    # 1. Deterministic baseline to establish fallback values & confidence band
+    from app.domain.ai.execution_contract import (
+        AIFailureCode,
+        AIOperationResult,
+        AIOperationStatus,
+        classify_ai_exception,
+        utc_iso_now,
+    )
+
+    # 1. Deterministic Python calibration (always preserved in python_result)
     calibrate_finding(finding)
     band = _band_from_rubric(finding)
+    python_result = {
+        "status": "completed",
+        "calibration": finding.calibrated_impact.model_dump() if finding.calibrated_impact else {},
+    }
 
-    try:
-        if client is None:
+    def _pack(op: AIOperationResult, analysis: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        envelope = {
+            "python_result": python_result,
+            "ai_analysis": {
+                "status": op.status.value,
+                "failure_code": op.failure_code.value if op.failure_code else None,
+                "failure_reason": op.failure_reason,
+                "operation": op.model_dump(mode="json"),
+                "analysis": analysis,
+            },
+        }
+        setattr(finding, "_ai_calibrated", op.status == AIOperationStatus.COMPLETED)
+        setattr(finding, "_ai_operation_result", op)
+        setattr(finding, "_ai_analysis_envelope", envelope)
+        return envelope
+
+    op_id = f"finding_calibration_ai:{finding.finding_id}"
+
+    # Check tier entitlement (Basic Scan is deterministic_only -> NOT_INCLUDED)
+    if tier_id:
+        from app.domain.commercial.tiers import get_tier_spec
+
+        spec = get_tier_spec(tier_id)
+        if spec.features.ai_depth_mode == "deterministic_only" or spec.features.specialist_limit == 0:
+            return _pack(
+                AIOperationResult.not_included(
+                    op_id,
+                    reason=f"Tier '{spec.id}' is deterministic-only and does not include AI finding calibration.",
+                )
+            )
+
+    if client is None:
+        try:
             from app.core.inference.llm_client import LLMClient
+
             client = LLMClient()
+        except Exception as exc:
+            code, reason = classify_ai_exception(exc)
+            return _pack(AIOperationResult.not_available(op_id, failure_code=code, reason=reason))
 
-        if not getattr(client, "available", True):
-            return finding
+    provider = getattr(client, "provider", None) or "configured_provider"
+    model = getattr(client, "model", None) or "gpt-4o-mini"
+    if not getattr(client, "available", True):
+        return _pack(
+            AIOperationResult.not_available(
+                op_id,
+                failure_code=AIFailureCode.MISSING_API_KEY,
+                reason="Required provider API key is not configured.",
+                provider=provider,
+                model=model,
+            )
+        )
 
+    started_at = utc_iso_now()
+    try:
         evidence_snippets: List[str] = []
         for ev in (finding.evidence or [])[:3]:
             snip = getattr(ev, "snippet", "") or getattr(ev, "observation", "") or ""
@@ -438,7 +494,6 @@ async def calibrate_and_explain_finding_ai(
             'Return JSON matching: {"what_is_this": "...", "why_to_change": "...", "how_to_change": "...", "business_impact": "...", "is_blocking": false, "blocks": [], "blocking_reason": null, "affected_outcomes": ["..."]}'
         )
 
-        model = getattr(client, "model", None) or "gpt-4o-mini"
         if hasattr(client, "generate_chat_completion"):
             response = await client.generate_chat_completion(
                 model=model,
@@ -452,12 +507,30 @@ async def calibrate_and_explain_finding_ai(
         elif hasattr(client, "complete"):
             raw_text = await client.complete(prompt=f"{system_prompt}\n\n{user_prompt}", max_tokens=600)
         else:
-            return finding
+            return _pack(
+                AIOperationResult.not_available(
+                    op_id,
+                    failure_code=AIFailureCode.PROVIDER_NOT_CONFIGURED,
+                    reason="Configured AI client does not support completion calls.",
+                    provider=provider,
+                    model=model,
+                )
+            )
 
         from app.core.inference.json_repair import repair_and_parse_json
+
         parsed = repair_and_parse_json(raw_text)
-        if not parsed:
-            return finding
+        if not parsed or not isinstance(parsed, dict):
+            return _pack(
+                AIOperationResult.failed_validation(
+                    op_id,
+                    failure_code=AIFailureCode.INVALID_MODEL_RESPONSE,
+                    reason="AI calibration returned non-JSON or unparseable output.",
+                    provider=provider,
+                    model=model,
+                    started_at=started_at,
+                )
+            )
 
         raw_impact = str(parsed.get("business_impact", "")).upper()
         impact_level = {
@@ -483,7 +556,6 @@ async def calibrate_and_explain_finding_ai(
         why_to_change = str(parsed.get("why_to_change", "")).strip()
         how_to_change = str(parsed.get("how_to_change", "")).strip()
 
-        # Sanitize outcome overclaims
         clean_replacement = "Resolving this defect improves technical compliance and organic search visibility."
         what_is_this, _ = rewrite_outcome_overclaims(what_is_this, "")
         why_to_change, _ = rewrite_outcome_overclaims(why_to_change, clean_replacement)
@@ -504,7 +576,11 @@ async def calibrate_and_explain_finding_ai(
                 finding.recommended_action = how_to_change
 
         affected = [str(o) for o in parsed.get("affected_outcomes", [])]
-        outcomes = [OutcomeImpact(outcome=o, level=impact_level) for o in affected] if affected else [OutcomeImpact(outcome="general_health", level=impact_level)]
+        outcomes = (
+            [OutcomeImpact(outcome=o, level=impact_level) for o in affected]
+            if affected
+            else [OutcomeImpact(outcome="general_health", level=impact_level)]
+        )
 
         label = _LEVEL_NAME.get(impact_level, "Medium")
         finding.calibrated_impact = FindingCalibratedImpact(
@@ -519,11 +595,54 @@ async def calibrate_and_explain_finding_ai(
             affected_outcomes=outcomes,
         )
         finding.impact = _IMPACT_POINTS.get(impact_level, 5)
-        setattr(finding, "_ai_calibrated", True)
 
+        op = AIOperationResult.completed(
+            op_id,
+            provider=provider,
+            model=model,
+            started_at=started_at,
+            output_id=f"cal_ai_{finding.finding_id}",
+            validation_status="passed",
+        )
+        return _pack(
+            op,
+            analysis={
+                "what_is_this": what_is_this,
+                "why_to_change": why_to_change,
+                "how_to_change": how_to_change,
+                "business_impact": label,
+                "is_blocking": is_blocking,
+                "blocks": blocks,
+                "blocking_reason": blocking_reason,
+                "affected_outcomes": affected,
+            },
+        )
     except Exception as exc:
-        logger.debug("[calibrate_and_explain_finding_ai] AI explanation fallback: %s", exc)
+        code, reason = classify_ai_exception(exc)
+        logger.debug("[calibrate_finding_with_ai_status] AI calibration failed (%s): %s", code.value, reason)
+        return _pack(
+            AIOperationResult.failed(
+                op_id,
+                failure_code=code,
+                reason=reason,
+                provider=provider,
+                model=model,
+                started_at=started_at,
+            )
+        )
 
+
+async def calibrate_and_explain_finding_ai(
+    finding: Finding,
+    domain: Optional[str] = None,
+    client: Optional[Any] = None,
+    tier_id: Optional[str] = None,
+) -> Finding:
+    """
+    Backward-compatible wrapper returning `Finding` with `_ai_operation_result`
+    and `_ai_analysis_envelope` attached (never disguising deterministic fallback as AI).
+    """
+    await calibrate_finding_with_ai_status(finding, domain=domain, client=client, tier_id=tier_id)
     return finding
 
 

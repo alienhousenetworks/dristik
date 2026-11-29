@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 from app.core.exceptions import DristikException
 import app.core.exceptions as _core_exceptions
 from app.db.base import Base
@@ -54,7 +54,7 @@ def mask_database_url(url: Any) -> str:
 
 def create_app_engine(url: Optional[Any] = None, **kwargs: Any):
     """Create and configure a production-grade SQLAlchemy engine."""
-    default_url = "sqlite:///data/dristik.db"
+    default_url = f"sqlite:///{data_path('dristik.db')}"
     raw_url = url or getattr(settings, "DATABASE_URL", default_url)
     url_str = str(raw_url)
     is_sqlite = url_str.startswith("sqlite")
@@ -99,7 +99,7 @@ def create_app_engine(url: Optional[Any] = None, **kwargs: Any):
 
 create_db_engine = create_app_engine
 
-DATABASE_URL = getattr(settings, "DATABASE_URL", "sqlite:///data/dristik.db")
+DATABASE_URL = getattr(settings, "DATABASE_URL", f"sqlite:///{data_path('dristik.db')}")
 engine = create_app_engine()
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

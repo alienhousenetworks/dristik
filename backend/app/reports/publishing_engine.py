@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.evidence_integrity import validate_score
+import logging
+logger = logging.getLogger(__name__)
 
 try:
     import pypdf

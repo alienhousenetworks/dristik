@@ -14,25 +14,25 @@ from typing import Dict, Optional
 
 from sqlalchemy.engine import Engine
 
-from app.core.config import settings
+from app.core.config import settings, data_path
 
 logger = logging.getLogger(__name__)
 
 _ENGINES: Dict[str, Engine] = {}
 
 LEGACY_SQLITE_FILES = (
-    "data/dristik_audits.db",
-    "data/dristik_enterprise.db",
-    "data/external_authority.db",
-    "data/geo_enterprise.db",
-    "data/geo_aeo_pipeline.db",
-    "data/aeo_analytics_history.db",
-    "data/competitor_registry.db",
+    data_path("dristik_audits.db"),
+    data_path("dristik_enterprise.db"),
+    data_path("external_authority.db"),
+    data_path("geo_enterprise.db"),
+    data_path("geo_aeo_pipeline.db"),
+    data_path("aeo_analytics_history.db"),
+    data_path("competitor_registry.db"),
 )
 
 
 def get_database_url(url_override: Optional[str] = None) -> str:
-    return str(url_override or getattr(settings, "DATABASE_URL", None) or "sqlite:///data/dristik.db").strip()
+    return str(url_override or getattr(settings, "DATABASE_URL", None) or f"sqlite:///{data_path('dristik.db')}").strip()
 
 
 def is_postgres_url(url: Optional[str] = None) -> bool:

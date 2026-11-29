@@ -27,6 +27,8 @@ from app.domain.enums import ConnectorType, ConnectorHealthStatus
 from app.domain.models import Ga4AttributionData, RemediationPatch
 from app.evidence.models import EvidenceRef
 import hashlib
+import logging
+logger = logging.getLogger(__name__)
 
 AI_REFERRAL_DOMAINS = {
     "chatgpt.com": "ChatGPT",

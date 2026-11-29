@@ -87,4 +87,5 @@ def test_displayed_composite_matches_the_dossier_cover():
         },
         "geo_readiness": {"extractability_score": 52.7},
     })
-    assert composite == 69.8
+    # Measured extractability (52.7), not the GEO category score (100), drives GEO in the canonical composite.
+    assert composite == 64.7

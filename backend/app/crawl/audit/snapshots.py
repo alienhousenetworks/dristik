@@ -23,10 +23,10 @@ def artifacts_root() -> Path:
         return Path(override)
     try:
         from app.core.config import settings
-        db = Path(settings.AUTH_DATABASE_PATH)
-        return (db.parent if db.parent.name else Path("data")) / "runs"
+        return Path(settings.AUTH_DATABASE_PATH).parent / "runs"
     except Exception:
-        return Path("data") / "runs"
+        from app.core.config import data_path
+        return Path(data_path("runs"))
 
 
 class SnapshotRecord(BaseModel):

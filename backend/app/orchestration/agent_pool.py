@@ -23,6 +23,7 @@ from app.orchestration.runtime.reasoners import (
     SynthesizerAgent,
 )
 from app.domain.evidence.coverage import EvidenceCoverageCalculator
+from app.domain.models import Finding
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.orchestration.agent_contracts import validate_agent_result
 
@@ -256,6 +257,93 @@ class AgentPool:
             "claims_generated": len(all_claims),
             "claims_held_for_review": sum(1 for c in all_claims if getattr(c, "held_from_executive", False)),
         }
+        return summary
+
+    async def run_agents(
+        self,
+        agent_ids: List[str],
+        blackboard: CognitiveBlackboard,
+        *,
+        active_pillars: Optional[Set[str]] = None,
+        audit_tier: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Run a subset of specialists in global dependency order with the same gates as execute_all.
+
+        Used by standalone step/section execution. Agents in the same dependency wave run
+        concurrently (bounded); later waves wait for earlier ones. Unknown IDs fail closed.
+        """
+        unknown = [aid for aid in agent_ids if aid not in self.agents]
+        if unknown:
+            raise KeyError(f"Unknown runtime specialist(s): {', '.join(unknown)}")
+
+        wave_of = {aid: idx for idx, wave in enumerate(self.waves) for aid in wave}
+        ordered_agent_ids = list(self.agents.keys())
+        index_map = {aid: idx for idx, aid in enumerate(ordered_agent_ids)}
+
+        normalized_pillars = {p.lower().strip() for p in (active_pillars or set()) if p}
+        allowed_domains: Optional[Set[str]] = None
+        if normalized_pillars and normalized_pillars != {"seo", "geo", "aeo", "cro"}:
+            allowed_domains = set(CORE_ALWAYS_DOMAINS)
+            for p in normalized_pillars:
+                allowed_domains.update(PILLAR_DOMAINS.get(p, set()))
+        tier_id = (audit_tier or "").strip().lower() or None
+
+        summary: Dict[str, Any] = {
+            "requested": len(agent_ids),
+            "completed": 0,
+            "partial": 0,
+            "unavailable": 0,
+            "unmeasured": 0,
+            "skipped": 0,
+            "errors": 0,
+            "results": {},
+        }
+        sem = asyncio.Semaphore(max(2, getattr(settings, "LLM_MAX_CONCURRENCY", 2) * 2))
+
+        async def _gated(aid: str) -> Dict[str, Any]:
+            if tier_id:
+                from app.domain.commercial.tiers import specialist_allowed_for_tier
+                if not specialist_allowed_for_tier(tier_id, aid, index_map.get(aid, 0)):
+                    return {
+                        "agent_id": aid,
+                        "status": "skipped",
+                        "unavailable_reason": f"Locked by audit tier '{tier_id}'. Upgrade tier to unlock this specialist.",
+                        "locked_by_tier": True,
+                        "claims": [],
+                    }
+            if allowed_domains is not None:
+                dom = SPECIALIST_AGENTS_V3[aid].domain
+                if dom not in allowed_domains:
+                    return {
+                        "agent_id": aid,
+                        "status": "skipped",
+                        "unavailable_reason": f"Pillar excluded (active pillars: {', '.join(sorted(normalized_pillars))})",
+                        "claims": [],
+                    }
+            async with sem:
+                return await self._run_one(aid, blackboard)
+
+        groups: Dict[int, List[str]] = defaultdict(list)
+        for aid in dict.fromkeys(agent_ids):
+            groups[wave_of[aid]].append(aid)
+
+        for wave_idx in sorted(groups):
+            wave = groups[wave_idx]
+            packed = await asyncio.gather(*[_gated(aid) for aid in wave], return_exceptions=True)
+            for aid, payload in zip(wave, packed):
+                if isinstance(payload, Exception):
+                    payload = {"agent_id": aid, "status": "error", "unavailable_reason": str(payload), "claims": []}
+                else:
+                    payload = validate_agent_result(aid, payload)
+                blackboard.blackboard_state.setdefault("agent_results", {})[aid] = payload
+                status = payload.get("status")
+                if status in {"error", "failed"}:
+                    summary["errors"] += 1
+                elif status in ("unavailable", "unmeasured", "skipped", "partial"):
+                    summary[status] += 1
+                else:
+                    summary["completed"] += 1
+                summary["results"][aid] = payload
         return summary
 
     async def _run_one(self, agent_id: str, blackboard: CognitiveBlackboard) -> Dict[str, Any]:

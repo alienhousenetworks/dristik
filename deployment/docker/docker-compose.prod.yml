@@ -9,6 +9,9 @@ services:
       - "8000:8000"
     env_file:
       - ../../backend/.env
+    environment:
+      # Always run production safety checks, even if .env omits ENVIRONMENT.
+      ENVIRONMENT: production
     restart: unless-stopped
 
   frontend:

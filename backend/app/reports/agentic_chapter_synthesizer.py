@@ -79,6 +79,41 @@ def _collect_chapter_evidence(defects: List[Any]) -> Tuple[List[str], List[Dict[
     return seen_ids, citations[:8]
 
 
+class ChapterSpecialistInput(BaseModel):
+    """Structured ground-truth context passed to every chapter AI specialist (Phase 6.5)."""
+
+    chapter_id: str = ""
+    chapter_title: str = ""
+    chapter_definition: str = ""
+    applicable_checks: int = 0
+    executed_checks: int = 0
+    passed_checks: int = 0
+    failed_checks: int = 0
+    evidence_records: List[Dict[str, Any]] = Field(default_factory=list)
+    affected_urls: List[str] = Field(default_factory=list)
+    business_model_context: Dict[str, Any] = Field(default_factory=dict)
+    page_telemetry: List[Dict[str, Any]] = Field(default_factory=list)
+    limitations: List[str] = Field(default_factory=list)
+
+
+class ChapterSpecialistOutput(BaseModel):
+    """Required 13-field structured output for a chapter AI specialist (Phase 6.5)."""
+
+    observed_condition: str
+    expected_condition: str
+    evidence_references: List[str] = Field(default_factory=list)
+    root_cause_diagnosis: str
+    technical_explanation: str
+    business_implication: str
+    severity_justification: str
+    affected_scope: str
+    remediation: str
+    implementation_instructions: str
+    acceptance_criteria: str
+    independent_verification_procedure: str
+    confidence_and_limitations: str
+
+
 class AIChapterExplanation(BaseModel):
     """
     Structured AI output for executive and technical chapter synthesis.
@@ -299,42 +334,125 @@ class AgenticChapterSynthesizer:
         findings: List[Any],
         is_geo: bool = False,
         client: Optional[Any] = None,
-    ) -> Dict[str, str]:
+        chapter_input: Optional[ChapterSpecialistInput] = None,
+        tier_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
-        Asynchronously synthesizes an AI-driven consultative review for a chapter.
-        Uses the assigned domain specialist agent persona and LLMClient to directly
-        answer non-technical questions for executive leadership while providing
-        concrete technical diagnostics for engineering.
-        Falls back to the deterministic agent synthesis when offline or on error.
+        Asynchronously synthesizes an AI-driven consultative review for a chapter (Phase 6.5).
+
+        Separates `python_result` (factual Python measurements/findings) from `ai_analysis`
+        (AIOperationResult + validated 13-field output). When AI is not included, unavailable,
+        fails, or fails validation, `ai_analysis["analysis"]` is None and no generic fallback
+        narrative is disguised as completed AI output.
         """
+        from app.domain.ai.execution_contract import (
+            AIFailureCode,
+            AIOperationResult,
+            classify_ai_exception,
+            utc_iso_now,
+        )
+
         agent_id, agent_name, agent_role = cls.get_geo_agent(number) if is_geo else cls.get_seo_agent(number)
         domain = str(_get(book, "domain", "audited domain"))
         pages = list(_get(book, "pages", []))
         crawled_count = len(pages)
         sec_title = section.get("title", f"Chapter {number}")
-
-        # Resolve LLM client
-        if client is None:
-            try:
-                from app.core.inference.llm_client import LLMClient
-                client = LLMClient()
-            except Exception as e:
-                logger.debug("LLMClient unavailable for chapter narrative: %s", e)
-                client = None
-
-        if client is None or not getattr(client, "available", True):
-            return cls.synthesize_narrative(book, number, section, findings, is_geo=is_geo)
+        op_id = f"chapter_specialist:{agent_id}:ch_{number}"
 
         defects = [
             f for f in (findings or [])
             if _sev_str(f) in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
             and str(_get(f, "confidence_rubric", "")).upper() != "GUESSING"
         ]
+        ev_ids, ev_citations = _collect_chapter_evidence(defects)
+        affected_urls = list(
+            dict.fromkeys(
+                str(u)
+                for f in defects
+                for u in (_get(f, "affected_urls", []) or [])
+                if u
+            )
+        )
+
+        python_result = {
+            "status": "completed",
+            "agent_id": agent_id,
+            "agent_name": agent_name,
+            "chapter_number": number,
+            "chapter_title": sec_title,
+            "crawled_pages": crawled_count,
+            "defect_count": len(defects),
+            "affected_urls": affected_urls,
+            "evidence_ids": ev_ids,
+            "evidence_citations": ev_citations,
+        }
+
+        def _pack(op: AIOperationResult, analysis: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            return {
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "agent_role": agent_role,
+                "python_result": python_result,
+                "ai_analysis": {
+                    "status": op.status.value,
+                    "failure_code": op.failure_code.value if op.failure_code else None,
+                    "failure_reason": op.failure_reason,
+                    "operation": op.model_dump(mode="json"),
+                    "analysis": analysis,
+                },
+                "evidence_ids": ev_ids,
+                "evidence_citations": ev_citations,
+            }
+
+        # Check tier entitlement (Basic Scan -> NOT_INCLUDED)
+        if tier_id:
+            from app.domain.commercial.tiers import get_tier_spec
+
+            spec = get_tier_spec(tier_id)
+            if spec.features.ai_depth_mode == "deterministic_only" or spec.features.specialist_limit <= 0:
+                return _pack(
+                    AIOperationResult.not_included(
+                        op_id,
+                        reason=f"Tier '{spec.id}' is deterministic-only and does not include AI chapter synthesis.",
+                    )
+                )
+
+        # Resolve LLM client
+        if client is None:
+            try:
+                from app.core.inference.llm_client import LLMClient
+
+                client = LLMClient()
+            except Exception as exc:
+                code, reason = classify_ai_exception(exc)
+                return _pack(AIOperationResult.not_available(op_id, failure_code=code, reason=reason))
+
+        provider = getattr(client, "provider", None) or "configured_provider"
+        model = getattr(client, "model", None) or "gpt-4o-mini"
+        if not getattr(client, "available", True):
+            return _pack(
+                AIOperationResult.not_available(
+                    op_id,
+                    failure_code=AIFailureCode.MISSING_API_KEY,
+                    reason="Required provider API key is not configured.",
+                    provider=provider,
+                    model=model,
+                )
+            )
+
+        ctx = chapter_input or ChapterSpecialistInput(
+            chapter_id=str(section.get("id") or f"ch_{number}"),
+            chapter_title=sec_title,
+            chapter_definition=str(section.get("introduction") or agent_role),
+            failed_checks=len(defects),
+            evidence_records=ev_citations,
+            affected_urls=affected_urls,
+        )
 
         defect_summaries = []
         for f in defects[:6]:
             t = str(_get(f, "title", "") or _get(f, "finding_title", "")).strip()
-            sev = str(_get(f, "severity", "MEDIUM")).upper()
+            sev = _sev_str(f) or "MEDIUM"
             why = str(_get(f, "why_it_matters", "") or _get(f, "description", "")).strip()
             refs = [str(r) for r in (_get(f, "evidence_refs", []) or _get(f, "evidence_ids", []) or []) if r][:3]
             urls = [str(u) for u in (_get(f, "affected_urls", []) or []) if u][:2]
@@ -343,110 +461,107 @@ class AgenticChapterSynthesizer:
             defect_summaries.append(f"- [{sev}] {t}{ref_tag}{url_tag}: {why[:150]}")
 
         discipline = "Generative Engine Optimization (GEO)" if is_geo else "Technical Search Engine Optimization (SEO)"
-
         system_prompt = (
             f"You are {agent_name} ({agent_id}), an authoritative domain specialist auditor in {discipline}.\n"
             f"Role: {agent_role}.\n"
-            "Deliver a consultative audit synthesis for this chapter that answers core questions for two distinct audiences:\n"
-            "1. Non-Technical Executive Leadership (CEO, Founder, CMO, VP):\n"
-            "   - executive_summary: 2-3 clear, jargon-free sentences explaining what was evaluated on this website and what was found.\n"
-            "   - business_risk: 1-2 plain-English sentences explaining the real commercial, user trust, or visibility risk.\n"
-            "   - commercial_opportunity: 1-2 plain-English sentences explaining the commercial growth upside unlocked by fixing this.\n"
-            "   - why_reader_should_care: 1 sentence summarizing why this matters to the company's bottom line.\n"
-            "   - recommended_action: 1-2 sentences giving high-level, strategic next steps for leadership.\n"
-            "2. Technical & Architecture Teams:\n"
-            "   - technical_mechanics: 1-2 sentences on crawler/browser and DOM behavior.\n"
-            "   - root_cause_analysis: 1-2 sentences identifying the likely code/template origin.\n"
-            "   - prescriptive_fix: Concrete technical or template fix instructions.\n"
-            "   - verification_protocol: Retest procedure to verify the fix.\n"
-            "   - priority_tier: Exactly one of 'P0 (CRITICAL BLOCKER)', 'P1 (HIGH BUSINESS IMPACT)', 'P2 (TACTICAL OPTIMIZATION)', 'P3 (MAINTAIN & MONITOR)'.\n\n"
-            "Zero-Fabrication Contract: Never invent competitor names, market percentages, or specific revenue numbers not in evidence. "
-            "Never guarantee rankings or traffic. Output MUST be valid JSON only matching the schema."
+            "Return valid JSON ONLY with all 13 required fields:\n"
+            '{"observed_condition", "expected_condition", "evidence_references", "root_cause_diagnosis", '
+            '"technical_explanation", "business_implication", "severity_justification", "affected_scope", '
+            '"remediation", "implementation_instructions", "acceptance_criteria", '
+            '"independent_verification_procedure", "confidence_and_limitations"}\n'
+            "Zero-Fabrication Contract: Never invent metrics, URLs, or evidence IDs not in the input. "
+            "Never claim compliance for unmeasured checks."
         )
-
-        profile = _get(book, "business_profile", None)
-        biz_name = str(_get(profile, "business_name", None) or domain)
-        niche = str(_get(profile, "niche", None) or _get(profile, "industry", None) or "Digital Products & Services")
-        audience = str(_get(profile, "target_audience", None) or "Target Audience & Prospective Buyers")
-        core_offer = str(_get(profile, "value_proposition", None) or _get(profile, "core_offer", None) or "Commercial Offerings")
 
         user_prompt = (
-            f"Business: {biz_name}\n"
             f"Website: {domain}\n"
-            f"Niche/Industry: {niche}\n"
-            f"Target Audience: {audience}\n"
-            f"Core Commercial Offering: {core_offer}\n"
-            f"Audit Chapter: {number} — {sec_title}\n"
-            f"Sampled Pages Crawled: {crawled_count}\n"
-            f"Total Defects Recorded: {len(defects)}\n"
-            f"Defect Details:\n{chr(10).join(defect_summaries) if defect_summaries else 'None (Clean evaluation)'}\n\n"
-            'Return a JSON object with keys: "executive_summary", "business_risk", "commercial_opportunity", "why_reader_should_care", "recommended_action", "priority_tier", "technical_mechanics", "root_cause_analysis", "prescriptive_fix", "verification_protocol".'
+            f"Chapter: {number} — {ctx.chapter_title}\n"
+            f"Definition: {ctx.chapter_definition}\n"
+            f"Checks: applicable={ctx.applicable_checks}, executed={ctx.executed_checks}, "
+            f"passed={ctx.passed_checks}, failed={ctx.failed_checks}\n"
+            f"Business Model Context: {ctx.business_model_context}\n"
+            f"Affected URLs: {', '.join(ctx.affected_urls[:8]) or 'None'}\n"
+            f"Evidence IDs: {', '.join(ev_ids[:12]) or 'None'}\n"
+            f"Limitations: {'; '.join(ctx.limitations) or 'None stated'}\n"
+            f"Defects:\n{chr(10).join(defect_summaries) if defect_summaries else 'None recorded'}\n"
         )
 
+        started_at = utc_iso_now()
         try:
-            model = getattr(client, "model", None) or "gpt-4o-mini"
             if hasattr(client, "generate_chat_completion"):
                 response = await client.generate_chat_completion(
                     model=model,
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
                     temperature=0.2,
-                    max_tokens=800,
+                    max_tokens=900,
                     response_format="DEFAULT",
                 )
                 raw_text = (response.get("content") or response.get("text") or "") if isinstance(response, dict) else str(response)
             elif hasattr(client, "complete"):
-                raw_text = await client.complete(prompt=f"{system_prompt}\n\n{user_prompt}", max_tokens=800)
+                raw_text = await client.complete(prompt=f"{system_prompt}\n\n{user_prompt}", max_tokens=900)
             else:
-                return cls.synthesize_narrative(book, number, section, findings, is_geo=is_geo)
+                return _pack(
+                    AIOperationResult.not_available(
+                        op_id,
+                        failure_code=AIFailureCode.PROVIDER_NOT_CONFIGURED,
+                        reason="Configured AI client does not support completion calls.",
+                        provider=provider,
+                        model=model,
+                    )
+                )
 
             from app.core.inference.json_repair import repair_and_parse_json
+
             parsed = repair_and_parse_json(raw_text)
             if not parsed or not isinstance(parsed, dict):
-                return cls.synthesize_narrative(book, number, section, findings, is_geo=is_geo)
+                return _pack(
+                    AIOperationResult.failed_validation(
+                        op_id,
+                        failure_code=AIFailureCode.INVALID_MODEL_RESPONSE,
+                        reason="Chapter specialist AI returned non-JSON or unparseable output.",
+                        provider=provider,
+                        model=model,
+                        started_at=started_at,
+                    )
+                )
 
             try:
-                from app.scoring.calibration import rewrite_outcome_overclaims
-            except ImportError:
-                from app.domain.scoring.calibration import rewrite_outcome_overclaims
+                validated = ChapterSpecialistOutput.model_validate(parsed)
+            except Exception as val_exc:
+                return _pack(
+                    AIOperationResult.failed_validation(
+                        op_id,
+                        failure_code=AIFailureCode.INVALID_OUTPUT_SCHEMA,
+                        reason=f"Chapter specialist output missing required 13-field schema: {val_exc}",
+                        provider=provider,
+                        model=model,
+                        started_at=started_at,
+                    )
+                )
 
-            exec_summary, _ = rewrite_outcome_overclaims(str(parsed.get("executive_summary", "")), "")
-            biz_risk, _ = rewrite_outcome_overclaims(str(parsed.get("business_risk", "")), "")
-            comm_opp, _ = rewrite_outcome_overclaims(str(parsed.get("commercial_opportunity", "")), "")
-            why_care, _ = rewrite_outcome_overclaims(str(parsed.get("why_reader_should_care", "")), "")
-            rec_action, _ = rewrite_outcome_overclaims(str(parsed.get("recommended_action", "")), "")
-
-            fallback_narrative = cls.synthesize_narrative(book, number, section, findings, is_geo=is_geo)
-
-            return {
-                "agent_id": agent_id,
-                "agent_name": agent_name,
-                "agent_role": agent_role,
-                "executive_summary": exec_summary or fallback_narrative["executive_summary"],
-                "diagnostic_overview": exec_summary or fallback_narrative["executive_summary"],
-                "overview": exec_summary or fallback_narrative["executive_summary"],
-                "business_risk": biz_risk or fallback_narrative["business_risk"],
-                "risk": biz_risk or fallback_narrative["business_risk"],
-                "commercial_opportunity": comm_opp or fallback_narrative["commercial_opportunity"],
-                "opp": comm_opp or fallback_narrative["commercial_opportunity"],
-                "why_reader_should_care": why_care or fallback_narrative.get("why_reader_should_care", ""),
-                "why_care": why_care or fallback_narrative.get("why_care", ""),
-                "recommended_action": rec_action or fallback_narrative.get("recommended_action", ""),
-                "priority_tier": str(parsed.get("priority_tier", fallback_narrative["priority_tier"])),
-                "technical_mechanics": str(parsed.get("technical_mechanics", fallback_narrative["technical_mechanics"])),
-                "mechanics": str(parsed.get("technical_mechanics", fallback_narrative["technical_mechanics"])),
-                "root_cause_analysis": str(parsed.get("root_cause_analysis", fallback_narrative["root_cause_analysis"])),
-                "root_cause": str(parsed.get("root_cause_analysis", fallback_narrative["root_cause_analysis"])),
-                "prescriptive_fix": str(parsed.get("prescriptive_fix", fallback_narrative["prescriptive_fix"])),
-                "remediation": str(parsed.get("prescriptive_fix", fallback_narrative["prescriptive_fix"])),
-                "verification_protocol": str(parsed.get("verification_protocol", fallback_narrative["verification_protocol"])),
-                "verification": str(parsed.get("verification_protocol", fallback_narrative["verification_protocol"])),
-                "evidence_basis": fallback_narrative.get("evidence_basis", ""),
-                "evidence_citations": fallback_narrative.get("evidence_citations", []),
-            }
-        except Exception as e:
-            logger.warning("Chapter AI synthesis failed for Chapter %s (%s): %s", number, sec_title, e)
-            return cls.synthesize_narrative(book, number, section, findings, is_geo=is_geo)
+            op = AIOperationResult.completed(
+                op_id,
+                provider=provider,
+                model=model,
+                started_at=started_at,
+                output_id=f"ch_ai_{number}",
+                validation_status="passed",
+            )
+            return _pack(op, analysis=validated.model_dump())
+        except Exception as exc:
+            code, reason = classify_ai_exception(exc)
+            logger.warning("Chapter AI synthesis failed for Chapter %s (%s): %s", number, sec_title, reason)
+            return _pack(
+                AIOperationResult.failed(
+                    op_id,
+                    failure_code=code,
+                    reason=reason,
+                    provider=provider,
+                    model=model,
+                    started_at=started_at,
+                )
+            )
 
     @classmethod
     def synthesize_narrative(
@@ -530,104 +645,56 @@ class AgenticChapterSynthesizer:
                 f"{sec_title} because 0 pages were crawled in this run."
             )
         else:
-            if any(k in agent_lower for k in ["crawl", "index", "robot", "sitemap", "redirect", "canonical", "status"]):
-                exec_summary = (
-                    f"The {agent_name} crawl inspection of {biz_name} ({domain}) verified HTTP response delivery, "
-                    f"crawler access rules, and indexation controls across {crawled_count} sampled routes without blocking errors."
-                )
-            elif any(k in agent_lower for k in ["security", "https", "ssl", "header"]):
-                exec_summary = (
-                    f"The {agent_name} TLS and transport evaluation on {domain} verified HTTPS protocol enforcement "
-                    f"and baseline security headers across sampled endpoints."
-                )
-            elif any(k in agent_lower for k in ["speed", "experience", "vital", "ttfb", "performance"]):
-                exec_summary = (
-                    f"The {agent_name} performance review of {biz_name} ({domain}) confirmed that server response "
-                    f"latency and layout stability meet target thresholds across sampled pages."
-                )
-            elif any(k in agent_lower for k in ["schema", "entity", "structured data", "json-ld"]):
-                exec_summary = (
-                    f"The {agent_name} structured data audit on {domain} validated that active JSON-LD nodes adhere "
-                    f"to Schema.org standards without syntax errors."
-                )
-            elif any(k in agent_lower for k in ["content", "heading", "outline", "copy", "intent"]):
-                exec_summary = (
-                    f"The {agent_name} content analysis of {biz_name} ({domain}) verified heading outline hierarchy (H1–H3) "
-                    f"and topical structure across {crawled_count} sampled templates."
-                )
-            elif any(k in agent_lower for k in ["cro", "conversion", "cta", "form"]):
-                exec_summary = (
-                    f"The {agent_name} conversion review on {domain} assessed call-to-action visibility and key "
-                    f"layout pathways across evaluated commercial surfaces."
-                )
-            else:
-                exec_summary = (
-                    f"The {agent_name} evaluation of {biz_name} ({domain}) confirmed that inspected parameters for "
-                    f"{sec_title} satisfy core requirements across {crawled_count} evaluated page(s)."
-                )
+            # Never emit generic compliance conclusions merely because defects is empty.
+            exec_summary = (
+                f"No defects were recorded by {agent_name} for {sec_title} on {biz_name} ({domain}) "
+                f"across {crawled_count} sampled page(s). Absence of findings does not by itself "
+                f"establish VERIFIED_PASS unless all applicable checks executed and passed."
+            )
 
         # 2. Business Risk (Grounded directly in verified defects & business context)
-        if "security" in agent_lower or "https" in agent_lower:
-            if defects:
-                risk = (
-                    f"Missing security directives do not prevent search robots from indexing your pages on {biz_name}, "
-                    f"but leave client connections vulnerable to transport downgrade attacks and risk triggering browser security badges that undermine buyer trust. "
-                    f"Primary defect: {top_defect_titles[0]}."
-                )
-            else:
-                risk = f"TLS transport integrity and protocol directives remain compliant on {biz_name}, safeguarding visitor sessions."
+        if not defects:
+            risk = (
+                f"No verified defects were recorded for {sec_title} on {biz_name} in the evaluated sample; "
+                f"unmeasured checks or uninspected routes remain outside verified coverage."
+            )
+        elif "security" in agent_lower or "https" in agent_lower:
+            risk = (
+                f"Missing security directives do not prevent search robots from indexing your pages on {biz_name}, "
+                f"but leave client connections vulnerable to transport downgrade attacks and risk triggering browser security badges that undermine buyer trust. "
+                f"Primary defect: {top_defect_titles[0]}."
+            )
         elif "speed" in agent_lower or "experience" in agent_lower or "vitals" in agent_lower:
-            if defects:
-                risk = (
-                    f"Elevated server response times or visual layout shifts on {biz_name} frustrate mobile visitors, increasing bounce rates and "
-                    f"dampening search visibility across Google mobile ranking algorithms. Affected: {top_defect_titles[0]}."
-                )
-            else:
-                risk = f"Server response and page stability metrics on {biz_name} adhere to optimal user experience thresholds."
+            risk = (
+                f"Elevated server response times or visual layout shifts on {biz_name} frustrate mobile visitors, increasing bounce rates and "
+                f"dampening search visibility across Google mobile ranking algorithms. Affected: {top_defect_titles[0]}."
+            )
         elif "cro" in agent_lower or "conversion" in agent_lower:
-            if defects:
-                risk = (
-                    f"Ambiguous calls-to-action or friction in layout ergonomics allow high-intent visitors to leave {biz_name} without taking action, "
-                    f"suppressing lead generation from current traffic. Identified: {top_defect_titles[0]}."
-                )
-            else:
-                risk = f"Conversion pathways and call-to-action hierarchy guide prospective customers effectively on {biz_name}."
-        elif defects:
+            risk = (
+                f"Ambiguous calls-to-action or friction in layout ergonomics allow high-intent visitors to leave {biz_name} without taking action, "
+                f"suppressing lead generation from current traffic. Identified: {top_defect_titles[0]}."
+            )
+        else:
             primary_why = top_whys[0] if top_whys else f"Defects in {sec_title} degrade technical health and crawl fidelity."
             risk = f"On {biz_name}, {top_defect_titles[0]}: {primary_why}"
-        else:
-            if any(k in agent_lower for k in ["crawl", "index", "robot", "sitemap", "redirect", "canonical"]):
-                risk = f"Crawler access directives and URL routing on {biz_name} remain compliant with search engine specifications, preserving crawl equity."
-            elif any(k in agent_lower for k in ["schema", "entity"]):
-                risk = f"Search engines can extract verified entity context from {biz_name} without syntax parsing failures."
-            elif any(k in agent_lower for k in ["content", "heading"]):
-                risk = f"Document outlines on {biz_name} maintain clear section discoverability for readers and search indexing models."
-            else:
-                risk = f"Baseline operational standards for {sec_title} are maintained on {biz_name}, avoiding negative algorithmic penalties."
 
         # 3. Commercial Opportunity (Grounded in domain & verified scope)
-        if "cro" in agent_lower or "conversion" in agent_lower:
-            if defects:
-                opp = (
-                    f"Clarifying value propositions and calls-to-action immediately lifts visitor conversion velocity, "
-                    f"generating more inquiries from existing organic and paid traffic across {biz_name}."
-                )
-            else:
-                opp = f"With baseline conversion ergonomics verified on {biz_name}, commercial focus can advance toward testing new offer hooks."
+        if not defects:
+            opp = (
+                f"Confirm that all applicable checks for {sec_title} executed with evidence on {biz_name} "
+                f"before prioritizing further expansion."
+            )
+        elif "cro" in agent_lower or "conversion" in agent_lower:
+            opp = (
+                f"Clarifying value propositions and calls-to-action immediately lifts visitor conversion velocity, "
+                f"generating more inquiries from existing organic and paid traffic across {biz_name}."
+            )
         elif "security" in agent_lower:
-            if defects:
-                opp = f"Enforcing strict transport encryption on {biz_name} builds corporate buyer confidence and satisfies enterprise security reviews."
-            else:
-                opp = f"Maintaining compliant encryption safeguards {biz_name} and prevents browser security warnings."
-        elif defects:
+            opp = f"Enforcing strict transport encryption on {biz_name} builds corporate buyer confidence and satisfies enterprise security reviews."
+        else:
             opp = (
                 f"Remediating the {len(defects)} recorded defect(s) in {sec_title} directly improves visibility and user experience "
                 f"for {biz_name}, protecting engagement across {audience}."
-            )
-        else:
-            opp = (
-                f"With baseline standards verified for {sec_title}, commercial focus for {biz_name} can advance toward "
-                f"expanding topical authority and conversion rate optimization."
             )
 
         # 4. Why Reader Should Care
@@ -638,8 +705,8 @@ class AgenticChapterSynthesizer:
             )
         else:
             why_care = (
-                f"Verified compliance in {sec_title} ensures digital investments for {biz_name} "
-                f"are supported by sound technical architecture."
+                f"Confirming executed check coverage in {sec_title} on {biz_name} ensures "
+                f"unmeasured areas are not mistaken for verified compliance."
             )
 
         # 5. Recommended Action
@@ -741,7 +808,10 @@ class AgenticChapterSynthesizer:
                     f"{', '.join(affected_url_samples[:3]) if affected_url_samples else 'template source files'}."
                 )
         else:
-            remediation = "No remedial code changes required. Maintain continuous monitoring against regression."
+            remediation = (
+                "No defect-driven remediation was triggered from recorded findings; "
+                "verify check execution ledger for any unmeasured checks."
+            )
 
         # Technical Lens: Verification Protocol
         if defects:

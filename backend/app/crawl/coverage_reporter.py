@@ -6,7 +6,7 @@ by page type, template family, URL status, and inspection method.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from app.crawl.orchestration import CrawlProfile

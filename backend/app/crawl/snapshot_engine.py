@@ -7,12 +7,13 @@ Each artifact is independently retrievable.
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import hashlib
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from app.domain.canonical_audit_model import PageSnapshot
@@ -46,7 +47,7 @@ class SnapshotEngine:
 
     def __init__(self, run_id: str, storage_root: Optional[Path] = None):
         self.run_id = run_id
-        self.storage_root = storage_root or Path(f"data/runs/{run_id}/snapshots")
+        self.storage_root = storage_root or Path(data_path("runs", run_id, "snapshots"))
         self._memory_index: Dict[str, FullPageSnapshotRecord] = {}
 
     def capture_and_store_snapshot(

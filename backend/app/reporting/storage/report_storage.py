@@ -5,6 +5,7 @@ and immutable rendered PDFs under `data/runs/{run_id}/`.
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import json
 import logging
 from pathlib import Path
@@ -19,7 +20,7 @@ logger = logging.getLogger("dristik.reporting.storage")
 
 
 class ReportStorage:
-    def __init__(self, base_dir: str = "data/runs"):
+    def __init__(self, base_dir: str = data_path("runs")):
         self.base_dir = Path(base_dir)
 
     def get_run_dir(self, run_id: str) -> Path:

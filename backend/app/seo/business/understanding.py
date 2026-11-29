@@ -485,7 +485,8 @@ class BusinessUnderstandingOrchestrator:
             raw_impact = data.get("business_impact") or ""
 
             title = " · ".join(str(x) for x in raw_title if x) if isinstance(raw_title, list) else str(raw_title)
-            evidence = " · ".join(str(x) for x in raw_evidence if x) if isinstance(raw_evidence, list) else str(raw_evidence)
+            from app.domain.evidence.serializer import format_evidence_summary
+            evidence = format_evidence_summary(raw_evidence, max_items=5)
             impact = " · ".join(str(x) for x in raw_impact if x) if isinstance(raw_impact, list) else str(raw_impact)
 
             reason = f"{title}: {evidence}" if evidence else str(title)
@@ -785,31 +786,32 @@ class BusinessUnderstandingOrchestrator:
             entity = UniversalEntityResolver.resolve_from_evidence(blackboard.website_url, pages, profile=blackboard.business_profile)
             brand = entity.name
 
-        # Determine architecture from structural signals
+        # Determine business model using the single canonical multi-signal classifier
+        # (never fails to identify e-commerce merely because a /contact page exists)
+        from app.domain.business_model import CanonicalBusinessModel, classify_business_model
+
         h1s = first_page.h1 if first_page else []
         ctas = first_page.ctas if first_page else []
-        cta_text = " ".join(ctas).lower()
+        cls_res = classify_business_model(pages, business_profile=blackboard.business_profile)
 
-        has_cart = any("cart" in l or "checkout" in l for p in pages for l in p.internal_links)
-        has_pricing = any("pricing" in l for p in pages for l in p.internal_links)
-        has_contact = any("contact" in l or "quote" in l for p in pages for l in p.internal_links)
-
-        if has_cart and not has_contact:
-            model = "E-Commerce / Direct-to-Consumer"
-            intent = "ecommerce"
-            website_type = "E-commerce"
-        elif has_pricing and any("app" in l or "login" in l for p in pages for l in p.internal_links):
-            model = "B2B SaaS"
-            intent = "saas"
-            website_type = "SaaS"
-        elif has_contact and any(k in cta_text or k in " ".join(h1s).lower() for k in ["consult", "service", "agency", "book", "quote", "talk to", "schedule"]):
-            model = "Professional Services & Consulting"
-            intent = "lead_generation"
-            website_type = "Agency / Services"
-        else:
-            model = "Unknown"
-            intent = "unknown"
-            website_type = "Unknown"
+        _MODEL_MAP = {
+            CanonicalBusinessModel.ECOMMERCE_D2C: ("E-Commerce / Direct-to-Consumer", "ecommerce", "E-commerce"),
+            CanonicalBusinessModel.B2B_SAAS: ("B2B SaaS", "saas", "SaaS"),
+            CanonicalBusinessModel.SUBSCRIPTION: ("Subscription Business", "subscription", "Subscription"),
+            CanonicalBusinessModel.MARKETPLACE: ("Marketplace", "ecommerce", "Marketplace"),
+            CanonicalBusinessModel.LOCAL_BUSINESS: ("Local Business", "lead_generation", "Local Business"),
+            CanonicalBusinessModel.PROFESSIONAL_SERVICES: ("Professional Services & Consulting", "lead_generation", "Agency / Services"),
+            CanonicalBusinessModel.LEAD_GENERATION: ("Lead Generation", "lead_generation", "Lead Generation"),
+            CanonicalBusinessModel.PUBLISHER_MEDIA: ("Publisher / Media", "content_publishing", "Publisher / Media"),
+            CanonicalBusinessModel.EDUCATION: ("Education", "education", "Education"),
+            CanonicalBusinessModel.BOOKING_APPOINTMENT: ("Booking / Appointment", "booking", "Booking"),
+            CanonicalBusinessModel.FINANCIAL_SERVICES: ("Financial Services", "lead_generation", "Financial Services"),
+            CanonicalBusinessModel.UNKNOWN_MIXED: ("Unknown", "unknown", "Unknown"),
+        }
+        model, intent, website_type = _MODEL_MAP.get(
+            cls_res.primary_model,
+            ("Unknown", "unknown", "Unknown"),
+        )
 
         evidence_items = [
             FindingEvidence(

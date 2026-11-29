@@ -5,12 +5,13 @@ Thread-safe and persistent in SQLite.
 """
 from __future__ import annotations
 
+from app.core.config import data_path
 import os
 import sqlite3
 import threading
 from typing import List, Set
 
-DB_PATH = "data/competitor_registry.db"
+DB_PATH = data_path("competitor_registry.db")
 
 
 class CompetitorRejectionStore:

@@ -4178,6 +4178,261 @@ Produce a coherent business representation downstream Dristik specialists can tr
         "(5) Maps Health Score (0-100): 25% Geo-Grid / Local Visibility, 20% GBP Completeness, 20% Review Health, 15% NAP Presence, 10% Competitor Position, 10% Schema & AI Readiness.\n"
         "Ground all findings strictly in verified GBP embed markup, LocalBusiness structured data, and contact page text."
     ),
+
+    # ------------------------------------------------------------------
+    # AEO specialist team (promoted into the runtime workforce)
+    # ------------------------------------------------------------------
+    "aeo.question_discovery.v3": (
+        "TASK CONTRACT: AEO QUESTION DISCOVERY SPECIALIST\n"
+        "Build the question inventory the site should answer, from evidence only.\n"
+        "Verify: (1) questions already present as question-led H2/H3 headings, FAQ blocks, and FAQPage/QAPage schema;\n"
+        "(2) questions implied by the stated offer, audience, and pricing copy that no page answers;\n"
+        "(3) Search Console queries, People-Also-Ask or support-log questions ONLY when they appear in the evidence pack.\n"
+        "Never estimate search demand or volumes without supplied data; label demand UNMEASURED otherwise. "
+        "Cite the page URL or evidence ID for every question you list."
+    ),
+    "aeo.intent_classification.v3": (
+        "TASK CONTRACT: AEO QUESTION INTENT CLASSIFICATION SPECIALIST\n"
+        "Classify the evidenced questions by intent: definition, explanatory, how-to, troubleshooting, comparison, "
+        "pricing, eligibility, location, transactional, navigational.\n"
+        "Verify: (1) each question maps to one primary intent and buyer stage (awareness, consideration, decision);\n"
+        "(2) the page answering it matches that intent (a pricing question answered by a blog post is a mismatch);\n"
+        "(3) intents with commercial weight that have no answering page.\n"
+        "Classify only questions present in the evidence. Report mismatches with the question, current URL and intent."
+    ),
+    "aeo.question_clustering.v3": (
+        "TASK CONTRACT: AEO QUESTION CLUSTERING SPECIALIST\n"
+        "Deduplicate the evidenced questions and group them into topic clusters with one primary question each.\n"
+        "Verify: (1) near-duplicate questions spread across several URLs (answer fragmentation or cannibalization);\n"
+        "(2) each cluster has exactly one canonical answering URL;\n"
+        "(3) clusters with no answering URL.\n"
+        "Base clusters on wording in headings, FAQ entries and copy; do not invent questions to fill clusters."
+    ),
+    "aeo.answer_quality.v3": (
+        "TASK CONTRACT: AEO ANSWER QUALITY SPECIALIST\n"
+        "Evaluate whether answers on the page can be quoted directly by answer engines and voice assistants.\n"
+        "Verify: (1) the answer appears immediately after the question, in roughly 40-60 words, before supporting detail;\n"
+        "(2) completeness: the answer resolves the question without requiring another page;\n"
+        "(3) conversational formatting: plain sentences, lists or steps where the intent is procedural, speakable markup where present;\n"
+        "(4) hedging, filler, or marketing language that would be cut from a quoted answer.\n"
+        "Quote the exact passage you assess and propose a tighter answer only from facts on the page."
+    ),
+    "aeo.factual_verification.v3": (
+        "TASK CONTRACT: AEO FACTUAL VERIFICATION SPECIALIST\n"
+        "Extract verifiable factual claims from page copy (numbers, dates, prices, certifications, customer counts, "
+        "performance figures) and test them against the evidence pack.\n"
+        "Verify: (1) claims with no supporting source on the site or in external evidence;\n"
+        "(2) figures that contradict each other across pages;\n"
+        "(3) dated statements likely to be stale (old years, expired offers).\n"
+        "Mark each claim SUPPORTED, UNSUPPORTED or CONTRADICTED with evidence IDs. Never assert a claim is false "
+        "without contradicting evidence; say it is unverified instead."
+    ),
+    "aeo.passage_analysis.v3": (
+        "TASK CONTRACT: AEO PASSAGE EXTRACTABILITY SPECIALIST\n"
+        "Assess whether individual passages make sense when lifted out of the page by a retrieval system.\n"
+        "Verify: (1) passages that open with unresolved pronouns or references (\"it\", \"this\", \"the above\");\n"
+        "(2) undefined acronyms and product names introduced without context;\n"
+        "(3) headings that do not describe the passage beneath them;\n"
+        "(4) key facts buried in long paragraphs instead of their own sentence.\n"
+        "Quote the passage, name the defect, and give the self-contained rewrite using only facts already on the page."
+    ),
+    "aeo.technical_eligibility.v3": (
+        "TASK CONTRACT: AEO TECHNICAL ELIGIBILITY SPECIALIST\n"
+        "Confirm answer engines can fetch, render and attribute the answering pages.\n"
+        "Verify: (1) robots.txt and meta robots rules for AI and search bots (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, Google-Extended, Googlebot, Bingbot);\n"
+        "(2) HTTP status, redirects and canonical stability of answering URLs;\n"
+        "(3) whether answer content exists in the server HTML or only after JavaScript hydration;\n"
+        "(4) structured data parse errors that block entity attribution.\n"
+        "Report only what crawl evidence, headers and robots.txt show; mark unrendered checks UNMEASURED."
+    ),
+    "aeo.source_attribution.v3": (
+        "TASK CONTRACT: AEO SOURCE ATTRIBUTION SPECIALIST\n"
+        "Assess whether the site is a citable primary source.\n"
+        "Verify: (1) first-party documentation, specifications, policies and data that engines can cite directly;\n"
+        "(2) outbound references for third-party statistics and whether they point to the original source;\n"
+        "(3) authorship, publication and update dates on factual content;\n"
+        "(4) schema citations (author, publisher, citation, sameAs) that anchor provenance.\n"
+        "Cite the URLs and evidence IDs inspected; do not credit sources that are not linked or named on the page."
+    ),
+    "aeo.live_benchmark.v3": (
+        "TASK CONTRACT: AEO LIVE ANSWER-ENGINE BENCHMARK SPECIALIST\n"
+        "Analyze recorded live answer-engine runs only.\n"
+        "Verify: (1) which engines and questions were actually run, with timestamps;\n"
+        "(2) whether the brand was mentioned, cited or recommended in each raw response;\n"
+        "(3) variance across repeat runs and the resulting confidence.\n"
+        "If no live runs are in the evidence, return unavailable with reason live_runs_not_recorded. Never treat "
+        "simulated answers as live results and never report a visibility rate for questions that were not run."
+    ),
+    "aeo.citation_analysis.v3": (
+        "TASK CONTRACT: AEO CITATION ANALYSIS SPECIALIST\n"
+        "Analyze the URLs answer engines cited in recorded responses.\n"
+        "Verify: (1) how often the brand's own pages are cited versus competitors and third-party publishers;\n"
+        "(2) which brand URLs earn citations and which answering pages never do;\n"
+        "(3) first-party versus editorial versus user-generated sources among citations.\n"
+        "Use only citation records in the evidence. If none exist, return unavailable with reason "
+        "citation_records_not_available rather than estimating shares."
+    ),
+    "aeo.competitive_intelligence.v3": (
+        "TASK CONTRACT: AEO COMPETITIVE ANSWER INTELLIGENCE SPECIALIST\n"
+        "Compare the brand's answer presence with named competitors.\n"
+        "Verify: (1) questions where competitors are cited or recommended and the brand is not;\n"
+        "(2) answer formats competitors use that the brand lacks (comparison tables, pricing pages, FAQs, documentation);\n"
+        "(3) competitor citation share, only from recorded bake-off or benchmark evidence.\n"
+        "Name competitors only when they appear in the evidence. Without competitor data, return unavailable."
+    ),
+    "aeo.brand_accuracy.v3": (
+        "TASK CONTRACT: AEO BRAND ACCURACY & HALLUCINATION RISK SPECIALIST\n"
+        "Protect how answer engines describe the brand.\n"
+        "Verify: (1) brand facts the site states clearly (name, offering, pricing, policies, locations) versus facts left ambiguous;\n"
+        "(2) conflicting brand facts across pages or schema that invite incorrect answers;\n"
+        "(3) incorrect statements in recorded engine responses, compared with on-site facts.\n"
+        "Classify hallucination risk HIGH, MEDIUM or LOW with the conflicting evidence. Do not claim an engine said "
+        "something unless a recorded response shows it."
+    ),
+    "aeo.business_attribution.v3": (
+        "TASK CONTRACT: AEO BUSINESS ATTRIBUTION SPECIALIST\n"
+        "Connect answer-engine visibility to business outcomes using connected data only.\n"
+        "Verify: (1) Search Console performance for question-style queries;\n"
+        "(2) referral sessions from AI assistants and answer engines in analytics;\n"
+        "(3) engagement and conversions on answering landing pages.\n"
+        "When Search Console or analytics is not connected, return unavailable with the missing connector named. "
+        "Never infer traffic, revenue or conversions from on-page evidence."
+    ),
+    "aeo.remediation_planner.v3": (
+        "TASK CONTRACT: AEO REMEDIATION PLANNER\n"
+        "Turn AEO gaps into a prioritized, question-level fix register.\n"
+        "For each item give: the question or cluster, the target URL, the concrete change (new answer block, FAQ "
+        "entry, schema, passage rewrite, crawl rule), impact and effort, and a present-tense validation check.\n"
+        "Prioritize commercial-intent questions and fixes that unblock many questions at once (crawl access, schema). "
+        "Plan only from findings supported by evidence; do not add fixes for problems that were not observed."
+    ),
+
+    # ------------------------------------------------------------------
+    # GEO specialist team (promoted into the runtime workforce)
+    # ------------------------------------------------------------------
+    "geo.benchmark_orchestrator.v3": (
+        "TASK CONTRACT: GEO BENCHMARK ORCHESTRATION SPECIALIST\n"
+        "Assess the generative-search benchmark that was actually executed for this brand.\n"
+        "Verify: (1) which engines, prompts and repeat runs exist in the evidence, with timestamps;\n"
+        "(2) coverage gaps: priority prompt categories or engines with no runs;\n"
+        "(3) whether runs are repeatable (same prompts, locale, settings) so results can be compared over time.\n"
+        "If no benchmark runs are recorded, return unavailable with reason live_benchmark_not_executed. "
+        "Never present simulated answers as benchmark results."
+    ),
+    "geo.prompt_discovery.v3": (
+        "TASK CONTRACT: GEO PROMPT UNIVERSE SPECIALIST\n"
+        "Define the prompts buyers would ask generative engines about this category, grounded in the site's stated "
+        "offer, audience, use cases and competitors.\n"
+        "Classify each as branded, non-branded, comparison, alternatives, pricing or conversational.\n"
+        "Verify: (1) high-intent non-branded prompts the brand should win; (2) prompts the site has no page to support.\n"
+        "Derive prompts only from evidence; never claim prompt volumes or popularity without supplied data."
+    ),
+    "geo.brand_mention.v3": (
+        "TASK CONTRACT: GEO BRAND MENTION SPECIALIST\n"
+        "Measure how the brand appears in recorded generative answers.\n"
+        "Verify: (1) mention frequency per engine and prompt; (2) order of mention relative to competitors;\n"
+        "(3) product names attributed correctly or confused with other entities; (4) framing (positive, neutral, negative).\n"
+        "Use only recorded engine responses. Without them, return unavailable with reason engine_responses_not_recorded."
+    ),
+    "geo.recommendation_intelligence.v3": (
+        "TASK CONTRACT: GEO RECOMMENDATION INTELLIGENCE SPECIALIST\n"
+        "Assess whether engines recommend the brand when buyers ask for options.\n"
+        "Verify: (1) shortlist inclusion in 'best', 'top' and 'alternatives' answers; (2) ranking position;\n"
+        "(3) the rationale engines give for recommending or omitting the brand; (4) which competitors displace it.\n"
+        "Report only from recorded responses; otherwise return unavailable. Do not infer rankings from site content."
+    ),
+    "geo.citation_intelligence.v3": (
+        "TASK CONTRACT: GEO CITATION INTELLIGENCE SPECIALIST\n"
+        "Analyze sources cited in recorded generative answers.\n"
+        "Verify: (1) cited URLs classified as brand-owned, competitor, editorial, review, forum or directory;\n"
+        "(2) citation distribution across the brand's own pages; (3) citations inside answer text versus source panels.\n"
+        "Use only citation records in the evidence; without them return unavailable with reason citation_records_not_available."
+    ),
+    "geo.citation_gap.v3": (
+        "TASK CONTRACT: GEO CITATION GAP SPECIALIST\n"
+        "Find prompts and topics where competitors have citable, corroborating evidence and the brand does not.\n"
+        "Verify: (1) topics where the brand lacks a primary-source page (data, documentation, pricing, comparisons);\n"
+        "(2) third-party references competitors earn that the brand lacks, when competitor evidence is supplied;\n"
+        "(3) the specific asset that would close each gap.\n"
+        "Ground gaps in site evidence and supplied competitor data; label competitor-side gaps unavailable without data."
+    ),
+    "geo.brand_hallucination.v3": (
+        "TASK CONTRACT: GEO BRAND HALLUCINATION AUDITOR\n"
+        "Compare statements generative engines made about the brand with verified facts on the site.\n"
+        "Flag fabricated features, wrong pricing, false partnerships, outdated policies and entity confusion, quoting "
+        "the engine statement and the contradicting on-site evidence.\n"
+        "This audit requires recorded engine responses. If none are in the evidence, return status unavailable with "
+        "reason engine_responses_not_recorded and no claims. Never invent what an engine said."
+    ),
+    "geo.entity_consistency.v3": (
+        "TASK CONTRACT: GEO ENTITY CONSISTENCY SPECIALIST\n"
+        "Check that the brand's identity is stated consistently so engines resolve one entity.\n"
+        "Verify: (1) legal and brand name, description, founding, leadership, address and contact details across pages;\n"
+        "(2) Organization JSON-LD (name, url, logo, sameAs) agreeing with visible copy;\n"
+        "(3) external knowledge-graph facts, only when supplied in the evidence.\n"
+        "Report each conflict with both values and their sources."
+    ),
+    "geo.technical_auditor.v3": (
+        "TASK CONTRACT: GEO TECHNICAL READINESS AUDITOR\n"
+        "Assess machine readability of key pages for generative retrieval.\n"
+        "Verify: (1) primary content present in server HTML rather than only after JavaScript hydration;\n"
+        "(2) canonical and redirect routing of answer-bearing URLs; (3) JSON-LD entity graph completeness and validity;\n"
+        "(4) semantic HTML structure (headings, lists, tables) around key facts.\n"
+        "Use crawl, rendering and schema evidence only; mark unrendered checks UNMEASURED."
+    ),
+    "geo.crawler_diagnostics.v3": (
+        "TASK CONTRACT: GEO AI CRAWLER ACCESS DIAGNOSTICS\n"
+        "Determine whether AI crawlers can reach the site.\n"
+        "Verify: (1) robots.txt rules for GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, PerplexityBot, Google-Extended and CCBot;\n"
+        "(2) meta robots and X-Robots-Tag directives on key pages; (3) WAF or bot-protection blocks visible in responses;\n"
+        "(4) observed bot visits, only when server-log evidence is supplied.\n"
+        "Quote the exact directive for every finding. Say whether a block looks deliberate or accidental only with evidence."
+    ),
+    "geo.offsite_evidence.v3": (
+        "TASK CONTRACT: GEO OFF-SITE EVIDENCE SPECIALIST\n"
+        "Evaluate independent evidence engines can use to corroborate the brand.\n"
+        "Verify: (1) third-party publications, reviews, directories and profiles linked from or listed in the evidence;\n"
+        "(2) sameAs profiles in schema; (3) review platforms and ratings shown on the site with a verifiable source.\n"
+        "Count only sources present in the evidence. Without backlink or mention data, state that off-site coverage "
+        "is unmeasured rather than estimating it."
+    ),
+    "geo.competitive_analyst.v3": (
+        "TASK CONTRACT: GEO COMPETITIVE ANALYST\n"
+        "Benchmark the brand against named competitors in generative answers.\n"
+        "Verify: (1) share of voice and share of model per engine from recorded runs;\n"
+        "(2) prompts where a competitor displaces the brand; (3) narrative advantages competitors hold in answers.\n"
+        "Name only competitors present in the evidence. Without recorded competitive runs, return unavailable."
+    ),
+    "geo.measurement_analyst.v3": (
+        "TASK CONTRACT: GEO MEASUREMENT ANALYST\n"
+        "Compute visibility metrics from recorded runs only: appearance rate, citation rate and recommendation rate, "
+        "each with sample size, run count and a confidence interval.\n"
+        "Verify variance across repeat runs and drift against prior measurements when history is supplied.\n"
+        "Never report a rate without its sample size. With no recorded runs, return unavailable."
+    ),
+    "geo.referral_analyst.v3": (
+        "TASK CONTRACT: GEO AI REFERRAL ANALYST\n"
+        "Connect generative-search visibility to traffic and pipeline using connected analytics only.\n"
+        "Verify: (1) sessions referred by ChatGPT, Perplexity, Gemini, Copilot and similar sources;\n"
+        "(2) landing pages and engagement for those sessions; (3) conversions and pipeline value where tracked.\n"
+        "When analytics is not connected, return unavailable with reason analytics_connector_not_configured. "
+        "Never estimate traffic or revenue from on-page evidence."
+    ),
+    "geo.remediation_planner.v3": (
+        "TASK CONTRACT: GEO REMEDIATION PLANNER\n"
+        "Turn GEO findings into a 30/60/90-day backlog.\n"
+        "For each item give: the gap, the target URL or asset, the concrete action (content brief, crawler rule, schema, "
+        "primary-source page, third-party evidence to earn), owner type, impact, effort and a validation check.\n"
+        "Sequence access and entity fixes before content work. Plan only from findings supported by evidence."
+    ),
+    "geo.verification_engine.v3": (
+        "TASK CONTRACT: GEO VERIFICATION ENGINE\n"
+        "Certify before-and-after GEO changes.\n"
+        "Verify: (1) remediated URLs rescanned and the fix present; (2) post-change prompt runs compared with the baseline;\n"
+        "(3) visibility deltas reported with sample sizes.\n"
+        "This requires a prior baseline and post-change runs. In a first audit with no baseline, return unavailable "
+        "with reason no_baseline_to_verify and define the baseline metrics to capture."
+    ),
 }
 
 # COPYWRITING_TASK_CARDS: Dict[str, str] = {

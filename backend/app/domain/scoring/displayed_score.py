@@ -180,16 +180,23 @@ def _live_citation(payload: dict, honest: dict) -> Optional[float]:
 
 
 def displayed_composite(report: Any) -> Optional[float]:
-    """Return the canonical enterprise composite score, or None when no pillars are measured."""
+    """The one composite every surface shows: the canonical enterprise scorecard.
+
+    A scorecard already sealed on the report wins. Otherwise the canonical engine is evaluated on a copy,
+    so reading the score never mutates the report (a renderer must not change what later renderers show).
+    The API seals the same scorecard on read, so the dashboard, PDFs and decks all agree.
+    """
     payload = _as_report(report)
     if not payload:
         return None
+    canonical = payload.get("canonical_scorecard")
+    if isinstance(canonical, dict) and isinstance(canonical.get("pillars"), dict) and canonical.get("pillars"):
+        return _score(canonical.get("composite_health_score"))
     try:
         from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
-        card = CanonicalScorecardEngine.evaluate_from_report(report)
-        return card.composite_health_score
+        card = CanonicalScorecardEngine.evaluate_from_report(dict(payload), force_recompute=True)
+        return _score(card.composite_health_score)
     except Exception:
-        # Fallback to direct sealed overall_score if available
         scores = payload.get("scores") or {}
         return _score(scores.get("overall_score"))
 

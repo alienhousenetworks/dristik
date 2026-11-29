@@ -112,7 +112,9 @@ async def test_no_duplicate_task_card_in_prompt():
 def test_prompt_budget_enforced_with_documented_exceptions():
     from app.orchestration.runtime.task_cards import get_task_card_budget_report
     report = get_task_card_budget_report()
-    assert len(report) == 68
+    # 68 original specialists + 14 promoted AEO + 16 promoted GEO specialists
+    # (copywriting cards are budgeted separately).
+    assert len(report) == 98
     over_budget = [aid for aid, info in report.items() if not info["within_budget"]]
     assert not over_budget, f"Task cards exceeded ceiling: {over_budget}"
 

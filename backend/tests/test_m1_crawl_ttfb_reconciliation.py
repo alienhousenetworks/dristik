@@ -46,7 +46,7 @@ from app.db.repository import AuditRepository
 def test_coverage_calculation_never_zero_for_positive_crawled_and_truncation():
     # 5 / 504 -> 1.0%, 1 / 2000 -> 0.1%, 0 / 504 -> 0.0%
     assert calculate_crawl_coverage(5, 504) == 1.0
-    assert calculate_crawl_coverage(1, 2000) == 0.1
+    assert calculate_crawl_coverage(1, 2000) == 0.05
     assert calculate_crawl_coverage(0, 504) == 0.0
     assert calculate_crawl_coverage(5, 0) == 0.0
 

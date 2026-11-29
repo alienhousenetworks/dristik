@@ -1256,8 +1256,8 @@ pre {
         <p style="margin: 8pt 0 2pt;"><strong>Copy for the sections on this URL</strong></p>
         {% endif %}
         {% for sec in pg.sections %}
-        <p style="margin: 6pt 0 2pt;"><strong>{{ sec.name }}</strong></p>
-        <p style="white-space: pre-wrap; margin: 0 0 4pt;">{{ sec.copy }}</p>
+        <p style="margin: 6pt 0 2pt;"><strong>{{ sec.get('name', '') }}</strong></p>
+        <p style="white-space: pre-wrap; margin: 0 0 4pt;">{{ sec.get('copy', '') }}</p>
         {% endfor %}
         {% for faq in pg.faqs %}
         <p style="margin: 4pt 0 0;"><strong>Q: {{ faq.question }}</strong></p>
