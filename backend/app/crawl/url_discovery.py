@@ -15,10 +15,26 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from pydantic import BaseModel, Field
 
 
+from enum import Enum
+
+
+class ParameterKind(str, Enum):
+    TRACKING = "TRACKING"
+    VARIANT = "VARIANT"
+    FACET = "FACET"
+    SORT = "SORT"
+    PAGINATION = "PAGINATION"
+    LOCALE_CURRENCY = "LOCALE_CURRENCY"
+    OTHER = "OTHER"
+
+
 class DiscoveredUrl(BaseModel):
     raw_url: str
     normalized_url: str
     url_hash: str
+    original_observed_url: str = ""
+    normalized_identity_url: str = ""
+    parameter_kinds: Dict[str, List[str]] = Field(default_factory=dict)
     discovery_source: str  # SITEMAP, SITEMAP_INDEX, ROBOTS_TXT, INTERNAL_LINK, CANONICAL, PAGINATION, PRODUCT, RSS_ATOM, JS_RENDERED, EXTERNAL
     is_internal: bool = True
     is_canonical: bool = True
@@ -36,22 +52,117 @@ class UrlNormalizer:
     """
     Standardizes raw URLs into canonical identities by removing tracking parameters,
     sorting remaining query parameters, lowercasing domain and path, and stripping hash fragments.
+
+    Preserves dual URL identity: never strips locale/currency or product variant
+    parameters before SEO indexability, canonical, and hreflang diagnostics run.
     """
 
     STRIP_PARAMS = {
         "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
         "fbclid", "gclid", "gclsrc", "dclid", "msclkid", "mc_cid", "mc_eid",
         "_ga", "_gl", "_hsenc", "_hsmi", "ref", "affiliate_id",
+        "srsltid", "pr_prod_strat", "pr_rec_id", "pr_rec_pid", "pr_ref_pid",
+        "pr_seq", "oseid", "shpxid", "_pos", "_sid", "_ss", "_v",
     }
 
+    VARIANT_PARAM_PATTERNS = (
+        "variant", "sku", "variation_id", "attribute_pa_", "super_attribute",
+        "option", "color_id", "size_id",
+    )
+
     FACETED_PARAM_PATTERNS = {
-        "color", "size", "filter", "sort", "order", "price_min", "price_max",
-        "brand", "category_id", "tag", "rating", "availability",
+        "color", "size", "filter", "filter.", "pf_", "price_min", "price_max",
+        "min_price", "max_price", "brand", "category_id", "tag", "rating",
+        "availability", "material", "style", "cat",
     }
+
+    SORT_PARAM_PATTERNS = (
+        "sort", "sort_by", "order", "orderby", "dir", "view", "limit",
+        "product_list_order", "product_list_dir", "product_list_limit", "mode",
+    )
 
     PAGINATION_PARAM_PATTERNS = {
         "page", "p", "pg", "page_number", "offset", "start",
     }
+
+    LOCALE_CURRENCY_PATTERNS = (
+        "currency", "lang", "locale", "country", "market", "region", "store_view",
+    )
+
+    @classmethod
+    def classify_query_params(cls, url: str) -> Dict[str, List[str]]:
+        """Classify every query parameter by SEO/commerce semantics."""
+        parsed = urllib.parse.urlsplit(url or "")
+        query_dict = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        grouped: Dict[str, List[str]] = {}
+
+        def _record(kind: ParameterKind, key: str) -> None:
+            grouped.setdefault(kind.value, [])
+            if key not in grouped[kind.value]:
+                grouped[kind.value].append(key)
+
+        for key in query_dict.keys():
+            kl = key.lower()
+            if kl in cls.STRIP_PARAMS or kl.startswith("utm_"):
+                _record(ParameterKind.TRACKING, kl)
+            elif any(kl == p or kl.startswith(p) for p in cls.LOCALE_CURRENCY_PATTERNS):
+                _record(ParameterKind.LOCALE_CURRENCY, kl)
+            elif any(kl == p or kl.startswith(p) for p in cls.VARIANT_PARAM_PATTERNS):
+                _record(ParameterKind.VARIANT, kl)
+            elif any(kl == p or kl.startswith(p) for p in cls.SORT_PARAM_PATTERNS):
+                _record(ParameterKind.SORT, kl)
+            elif kl in cls.PAGINATION_PARAM_PATTERNS:
+                _record(ParameterKind.PAGINATION, kl)
+            elif any(f in kl for f in cls.FACETED_PARAM_PATTERNS):
+                _record(ParameterKind.FACET, kl)
+            else:
+                _record(ParameterKind.OTHER, kl)
+
+        if re.search(r"/(?:page|p)/\d+", parsed.path or "", re.IGNORECASE):
+            _record(ParameterKind.PAGINATION, "path_page")
+
+        return grouped
+
+    @classmethod
+    def normalize_dual(cls, raw_url: str, base_domain: str = "") -> Dict[str, Any]:
+        """Return both `normalized_identity_url` and `original_observed_url` plus param kinds."""
+        normalized_url, url_hash, is_faceted, is_pagination = cls.normalize(raw_url, base_domain)
+        param_kinds = cls.classify_query_params(raw_url)
+        return {
+            "original_observed_url": (raw_url or "").strip(),
+            "normalized_identity_url": normalized_url,
+            "url_hash": url_hash,
+            "is_faceted": is_faceted or bool(param_kinds.get(ParameterKind.FACET.value)) or bool(param_kinds.get(ParameterKind.SORT.value)),
+            "is_pagination": is_pagination or bool(param_kinds.get(ParameterKind.PAGINATION.value)),
+            "has_variant_param": bool(param_kinds.get(ParameterKind.VARIANT.value)),
+            "has_locale_currency_param": bool(param_kinds.get(ParameterKind.LOCALE_CURRENCY.value)),
+            "parameter_kinds": param_kinds,
+        }
+
+    @classmethod
+    def should_admit_facet_url(
+        cls,
+        url: str,
+        *,
+        admitted_facet_samples: int = 0,
+        max_facet_samples: int = 3,
+        max_facets: int = 2,
+        max_pagination_depth: int = 10,
+    ) -> Tuple[bool, str]:
+        """Allow a bounded diagnostic sample of faceted/sort URLs while blocking traps."""
+        is_trap, trap_reason = cls.is_facet_trap(
+            url,
+            max_facets=max_facets,
+            max_pagination_depth=max_pagination_depth,
+        )
+        if is_trap:
+            return False, trap_reason
+
+        kinds = cls.classify_query_params(url)
+        is_facet_or_sort = bool(kinds.get(ParameterKind.FACET.value) or kinds.get(ParameterKind.SORT.value))
+        if is_facet_or_sort and admitted_facet_samples >= max_facet_samples:
+            return False, f"FACET_SAMPLE_BUDGET_REACHED ({admitted_facet_samples}/{max_facet_samples})"
+        return True, ""
 
     @classmethod
     def normalize(cls, raw_url: str, base_domain: str = "") -> Tuple[str, str, bool, bool]:

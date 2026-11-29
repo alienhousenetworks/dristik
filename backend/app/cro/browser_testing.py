@@ -710,3 +710,171 @@ class CROBrowserTestingEngine:
         page.device_coverage = list(viewports)
         page.functional_test_status = "failed" if any(t.result_status == "failed" for t in tests) else "partial"
         return tests, elements, snapshots
+
+    async def run_ecommerce_funnel_probe(
+        self,
+        *,
+        tenant_id: str,
+        audit_id: str,
+        pdp_page: CROPage,
+        raw_html: Optional[str] = None,
+        safe_mode: bool = True,
+        use_live_browser: bool = False,
+        timeout_ms: int = 15000,
+    ) -> CROInteractionTest:
+        """Layer 3 isolated e-commerce funnel probe (variant -> ATC -> cart -> checkout entry).
+
+        Safety guardrails:
+        - Always enforces SSRF check and `safe_mode=True` (aborts payment/order endpoints).
+        - Runs in an ephemeral isolated browser context so test carts never pollute real sessions.
+        - Never submits payment, never places orders, never alters customer accounts.
+        - When `use_live_browser=False` or Playwright is unavailable, runs truthful static DOM
+          inspection and stamps `execution_mode="static_dom_only"`.
+        """
+        if not safe_mode:
+            safe_mode = True  # Hard invariant: commerce funnel probe never disables payment abort guard
+
+        if use_live_browser:
+            safe, reason = is_safe_url(pdp_page.url)
+            if not safe:
+                return CROInteractionTest(
+                    tenant_id=tenant_id,
+                    audit_id=audit_id,
+                    page_id=pdp_page.page_id,
+                    url=pdp_page.url,
+                    scenario="ecommerce_funnel_probe",
+                    viewport_name="desktop",
+                    execution_mode="playwright_live",
+                    safe_mode=True,
+                    passed=False,
+                    result_status="blocked_safe_mode",
+                    observations=[f"E-commerce funnel probe blocked by SSRF guard: {reason}"],
+                )
+
+        if use_live_browser and BrowserRenderService.is_available() and not raw_html:
+            try:
+                from playwright.async_api import async_playwright
+
+                observations: List[str] = []
+                metrics: Dict[str, Any] = {
+                    "variant_selected": False,
+                    "add_to_cart_clicked": False,
+                    "cart_updated": False,
+                    "checkout_entry_reachable": False,
+                    "broken_product_images": 0,
+                    "mobile_sticky_atc_detected": False,
+                    "cart_cleaned_up": True,
+                }
+                async with async_playwright() as pw:
+                    browser = await pw.chromium.launch(headless=True)
+                    context = await browser.new_context(viewport={"width": 390, "height": 844})
+                    pw_page = await context.new_page()
+
+                    async def _guard_route(route: Any) -> None:
+                        req_url = route.request.url
+                        if PAYMENT_OR_IRREVERSIBLE_RE.search(req_url):
+                            await route.abort()
+                            return
+                        await route.continue_()
+
+                    await pw_page.route("**/*", _guard_route)
+                    await pw_page.goto(pdp_page.url, wait_until="domcontentloaded", timeout=timeout_ms)
+
+                    # 1. Broken images check
+                    metrics["broken_product_images"] = await pw_page.evaluate(
+                        "() => Array.from(document.images).filter(i => i.complete && i.naturalWidth === 0).length"
+                    )
+
+                    # 2. Try selecting a variant option if present
+                    variant_el = await pw_page.query_selector("select[name*='size' i], select[name*='color' i], button[class*='swatch' i]")
+                    if variant_el:
+                        try:
+                            tag = await variant_el.evaluate("e => e.tagName.toLowerCase()")
+                            if tag == "select":
+                                await variant_el.select_option(index=1)
+                            else:
+                                await variant_el.click(timeout=3000)
+                            metrics["variant_selected"] = True
+                            observations.append("Interactive product variant control responded.")
+                        except Exception as exc:
+                            observations.append(f"Variant interaction failed: {type(exc).__name__}")
+
+                    # 3. Try Add-to-Cart click (read-only cart mutation in ephemeral context)
+                    atc_btn = await pw_page.query_selector(
+                        "button[name='add'], button[class*='add-to-cart' i], button:has-text('Add to Cart'), button:has-text('Add to Bag')"
+                    )
+                    if atc_btn:
+                        try:
+                            pos = await atc_btn.evaluate("e => getComputedStyle(e).position")
+                            metrics["mobile_sticky_atc_detected"] = pos in ("fixed", "sticky")
+                            await atc_btn.click(timeout=4000)
+                            metrics["add_to_cart_clicked"] = True
+                            await pw_page.wait_for_timeout(1000)
+                            body_txt = (await pw_page.inner_text("body")).lower()
+                            if any(k in body_txt for k in ("checkout", "view cart", "your cart", "subtotal")):
+                                metrics["cart_updated"] = True
+                            chk_link = await pw_page.query_selector("a[href*='checkout'], button[name='checkout'], button:has-text('Checkout')")
+                            metrics["checkout_entry_reachable"] = chk_link is not None
+                        except Exception as exc:
+                            observations.append(f"Add-to-cart interaction failed: {type(exc).__name__}")
+
+                    await context.close()
+                    await browser.close()
+
+                return CROInteractionTest(
+                    tenant_id=tenant_id,
+                    audit_id=audit_id,
+                    page_id=pdp_page.page_id,
+                    url=pdp_page.url,
+                    scenario="ecommerce_funnel_probe",
+                    viewport_name="mobile",
+                    browser="chromium",
+                    execution_mode="playwright_live",
+                    safe_mode=True,
+                    passed=bool(metrics["add_to_cart_clicked"] and metrics["broken_product_images"] == 0),
+                    result_status="passed" if metrics["add_to_cart_clicked"] else "partial",
+                    metrics=metrics,
+                    observations=observations or ["Isolated Playwright commerce funnel probe completed safely."],
+                )
+            except Exception as exc:
+                logger.warning("Live ecommerce funnel probe failed for %s: %s", pdp_page.url, exc)
+
+        # Truthful static DOM fallback (never claims live interactive checkout verification)
+        soup = BeautifulSoup(raw_html or "", "html.parser") if raw_html else None
+        has_atc = bool(
+            soup
+            and (
+                soup.find(["button", "input"], attrs={"name": re.compile(r"add", re.I)})
+                or soup.find(["button", "a"], string=re.compile(r"add\s+to\s+(?:cart|bag)", re.I))
+            )
+        )
+        has_variant = bool(
+            soup
+            and (
+                soup.find("select", attrs={"name": re.compile(r"size|color|variant|option", re.I)})
+                or soup.find(class_=re.compile(r"swatch|variant", re.I))
+            )
+        )
+        empty_src_imgs = len([img for img in (soup.find_all("img") if soup else []) if not (img.get("src") or img.get("data-src"))])
+        return CROInteractionTest(
+            tenant_id=tenant_id,
+            audit_id=audit_id,
+            page_id=pdp_page.page_id,
+            url=pdp_page.url,
+            scenario="ecommerce_funnel_probe",
+            viewport_name="desktop",
+            browser="static_dom_parser",
+            execution_mode="static_dom_only",
+            safe_mode=True,
+            passed=bool(has_atc and empty_src_imgs == 0),
+            result_status="partial",
+            metrics={
+                "static_atc_control_present": has_atc,
+                "static_variant_control_present": has_variant,
+                "empty_src_images": empty_src_imgs,
+                "interactive_checkout_verified": False,
+            },
+            observations=[
+                "Static DOM inspection only; live Playwright interaction was not executed so interactive cart/checkout behavior is marked unverified."
+            ],
+        )

@@ -274,8 +274,9 @@ def test_connector_manager_encrypts_credentials_in_sqlite_and_isolates_orgs(tmp_
         org_id="org_enc_1",
         workspace_id="ws_enc_1",
     )
-    assert st.status == "CONNECTED"
-    assert st.last_sync_timestamp is not None
+    # Stored but unverified: no sync has happened, so no sync timestamp is claimed.
+    assert st.status == "PENDING_VERIFICATION"
+    assert st.last_sync_timestamp is None
 
     # Raw database row must NOT store plaintext secret
     conn = sqlite3.connect(db_file)

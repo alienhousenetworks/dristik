@@ -1,86 +1,162 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import { api } from '@/api/client';
+import { useMemo } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { ScoreRing } from '@/components/trust/ScoreRing';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { NotMeasured } from '@/components/trust/NotMeasured';
-import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
-import { extractHonestScoreCards, useAnalysesList, type ReportSummaryPayload } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import { API_BASE, api } from '@/api/client';
+import { GEO_SECTIONS, GEO_SECTION_BY_ID, resolveGeoSectionFromPath, type GeoSectionId } from './geoSections';
+import { useGeoAuditList, useGeoWorkspaceData } from './useGeoWorkspaceData';
+import { Pill, fmtDate } from './GeoSectionLayout';
+import {
+  CitationGapsSection,
+  CitationsSection,
+  CompetitorsSection,
+  ContentInfluenceSection,
+  PlatformComparisonSection,
+  PlatformsSection,
+  PromptsSection,
+  SentimentSection,
+  ShareOfVoiceSection,
+  SourceAuthoritySection,
+  VisibilitySection,
+  type GeoSectionProps,
+} from './GeoObservedSections';
+import {
+  ChangesSection,
+  CrawlerAccessSection,
+  EntitiesSection,
+  HistorySection,
+  KnowledgeGraphSection,
+  OverviewSection,
+  ReadinessSection,
+  RecommendationsSection,
+} from './GeoReadinessSections';
 
-type GeoTab = 'overview' | 'readiness' | 'visibility' | 'platforms' | 'prompts' | 'citations' | 'entities' | 'live-citations';
+const SECTION_COMPONENTS: Record<Exclude<GeoSectionId, 'history'>, (p: GeoSectionProps) => JSX.Element> = {
+  overview: OverviewSection,
+  readiness: ReadinessSection,
+  visibility: VisibilitySection,
+  platforms: PlatformsSection,
+  prompts: PromptsSection,
+  citations: CitationsSection,
+  'citation-gaps': CitationGapsSection,
+  entities: EntitiesSection,
+  'knowledge-graph': KnowledgeGraphSection,
+  competitors: CompetitorsSection,
+  'content-influence': ContentInfluenceSection,
+  'crawler-access': CrawlerAccessSection,
+  'source-authority': SourceAuthoritySection,
+  sentiment: SentimentSection,
+  'share-of-voice': ShareOfVoiceSection,
+  'platform-comparison': PlatformComparisonSection,
+  recommendations: RecommendationsSection,
+  changes: ChangesSection,
+};
 
-const GEO_TABS: Array<{ id: GeoTab; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'readiness', label: 'Readiness (On-Page)' },
-  { id: 'visibility', label: 'Observed Visibility' },
-  { id: 'platforms', label: 'Platforms' },
-  { id: 'prompts', label: 'Prompts' },
-  { id: 'citations', label: 'Citations & Gaps' },
-  { id: 'entities', label: 'Entities' },
-  { id: 'live-citations', label: 'Live Citations' },
-];
+const normalizeDomain = (d?: string | null) =>
+  String(d ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
 
-interface GeoReportPayload extends ReportSummaryPayload {
-  geo_readiness?: {
-    llms_txt_status?: string;
-    ai_crawler_access?: string;
-    extractability_score?: number | null;
-  } | null;
-}
-
-export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: GeoTab }) {
+export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: GeoSectionId }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<GeoTab>(initialTab);
-  const [liveMode, setLiveMode] = useState<'live' | 'simulated'>('live');
 
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
+  const activeSectionId = resolveGeoSectionFromPath(location.pathname, initialTab);
+  const activeSection = GEO_SECTION_BY_ID[activeSectionId];
+
+  const { auditId: activeCoreAuditId, audit: activeCoreAudit } = useActiveAudit(null, 50);
+  const activeDomain = activeCoreAudit?.domain ?? null;
+
+  const auditsQuery = useGeoAuditList();
+  const audits = useMemo(() => auditsQuery.data?.audits ?? [], [auditsQuery.data]);
+  const selectedAudit =
+    audits.find((a) => a.audit_id === params.get('geo_audit')) ??
+    (activeDomain
+      ? audits.find((a) => normalizeDomain(a.domain) === normalizeDomain(activeDomain))
+      : undefined) ??
+    audits.find((a) => ['completed', 'partial'].includes(String(a.status).toLowerCase())) ??
+    audits[0] ??
     null;
+  const domain = selectedAudit?.domain ?? activeDomain ?? null;
+  const coreAnalysisId = activeCoreAuditId;
 
-  const reportQuery = useQuery({
-    queryKey: ['geo', 'report', selectedAuditId],
-    queryFn: () => api.get<GeoReportPayload>(`/analyses/${selectedAuditId}/report`),
-    enabled: Boolean(selectedAuditId),
+  const queryClient = useQueryClient();
+  const launchGeo = useMutation({
+    mutationFn: (d: string) =>
+      api.post<{ audit?: { audit_id?: string } }>('/geo/audits', {
+        target_url: `https://${d}`,
+        brand_name: d.replace(/^www\./, '').split('.')[0],
+        mode: 'standard',
+        run_async: true,
+      }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['geo'] });
+      const id = res.audit?.audit_id;
+      if (id) {
+        const next = new URLSearchParams(params);
+        next.set('geo_audit', id);
+        setParams(next, { replace: true });
+      }
+    },
   });
 
-  if (analysesQuery.isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={5} />;
-  if (reportQuery.error) {
-    return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
+  const data = useGeoWorkspaceData({
+    auditId: selectedAudit?.audit_id ?? null,
+    domain,
+    coreAnalysisId,
+    section: activeSectionId,
+  });
+
+  const navigatePreservingAudit = (path: string) => {
+    const qs = params.toString();
+    navigate(qs ? `${path}?${qs}` : path);
+  };
+
+  const selectAudit = (id: string) => {
+    const next = new URLSearchParams(params);
+    next.set('geo_audit', id);
+    setParams(next, { replace: true });
+  };
+
+  if (auditsQuery.isLoading) return <LoadingSkeleton rows={6} />;
+  if (auditsQuery.error) {
+    return <ErrorState error={auditsQuery.error} onRetry={() => void auditsQuery.refetch()} />;
   }
 
-  const scores = extractHonestScoreCards(reportQuery.data);
-  const readiness = reportQuery.data?.geo_readiness;
+  const SectionBody = activeSectionId === 'history' ? null : SECTION_COMPONENTS[activeSectionId];
+  const simulated = selectedAudit?.data_quality_state === 'SIMULATION_ONLY';
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="GEO Intelligence Workspace"
-        description="Generative Engine Optimization — deterministic on-page Readiness is strictly separated from Observed Live AI Visibility."
+        description="Generative Engine Optimization: on-page readiness and observed AI visibility are measured by two separate systems."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <EngineChip engine="Core" />
             <EngineChip engine="GEO Enterprise" />
-            {analyses.length > 0 ? (
+            {coreAnalysisId ? (
+              <a
+                href={`${API_BASE}/reports/${coreAnalysisId}/geo-report?format=pdf&download=true`}
+                download
+                className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 text-[12px] font-medium text-accent hover:bg-elevated"
+              >
+                GEO PDF
+              </a>
+            ) : null}
+            {audits.length > 0 ? (
               <select
-                aria-label="Select audit for GEO"
-                value={selectedAuditId ?? ''}
-                onChange={(e) => {
-                  const next = new URLSearchParams(params);
-                  next.set('audit', e.target.value);
-                  setParams(next, { replace: true });
-                }}
+                aria-label="Select GEO audit"
+                value={selectedAudit?.audit_id ?? ''}
+                onChange={(e) => selectAudit(e.target.value)}
                 className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 font-mono text-[12px]"
               >
-                {analyses.map((a) => (
-                  <option key={a.analysis_id} value={a.analysis_id}>
-                    {a.domain}
+                {audits.map((a) => (
+                  <option key={a.audit_id} value={a.audit_id}>
+                    {a.domain} · {fmtDate(a.created_at)?.split(',')[0] ?? a.audit_id}
                   </option>
                 ))}
               </select>
@@ -89,107 +165,69 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
         }
       />
 
-      <div className="flex flex-wrap gap-1 border-b border-line-subtle pb-2" role="tablist">
-        {GEO_TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`rounded-control px-3 py-1.5 text-[12px] font-medium ${
-              tab === t.id
-                ? 'bg-accent-soft text-accent'
-                : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <nav aria-label="GEO Engine sections" className="flex flex-wrap gap-1 border-b border-line-subtle pb-3" role="tablist">
+        {GEO_SECTIONS.map((s) => {
+          const active = s.id === activeSectionId;
+          return (
+            <button
+              key={s.id}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              onClick={() => navigatePreservingAudit(s.path)}
+              className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                active ? 'bg-accent-soft text-accent' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
+              }`}
+            >
+              <span className="font-mono text-[10px] opacity-70">{s.number}</span>
+              <span>{s.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* Mandatory Readiness vs Observed Visibility separation */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-ink-primary">
-              On-Page GEO Readiness (Deterministic)
-            </span>
-            <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
-          </div>
-          <ScoreRing label="AI Readiness" value={scores.aiReadiness} />
-        </div>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold text-ink-primary">
-              Observed AI Visibility (Live Engines)
-            </span>
-            <ProvenanceBadge epistemicClass="EXTERNALLY_VERIFIED" />
-          </div>
-          <ScoreRing label="Live AI Citation Visibility" value={scores.aiVisibility} />
-        </div>
-      </div>
-
-      {tab === 'live-citations' ? (
-        <section className="space-y-4 rounded-card border border-line-subtle bg-surface p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold text-ink-primary">Live Citations & Sandbox</h2>
-            <div className="inline-flex rounded-control border border-line-subtle bg-elevated p-0.5 text-[12px]">
-              <button
-                type="button"
-                onClick={() => setLiveMode('live')}
-                className={`rounded-[6px] px-2.5 py-1 font-medium ${
-                  liveMode === 'live' ? 'bg-surface text-accent shadow-sm' : 'text-ink-secondary'
-                }`}
-              >
-                Live Observed
-              </button>
-              <button
-                type="button"
-                onClick={() => setLiveMode('simulated')}
-                className={`rounded-[6px] px-2.5 py-1 font-medium ${
-                  liveMode === 'simulated' ? 'bg-surface text-[var(--prov-ai)] shadow-sm' : 'text-ink-secondary'
-                }`}
-              >
-                Simulated (AI Sandbox)
-              </button>
-            </div>
-          </div>
+      {!selectedAudit ? (
+        <div className="space-y-3">
           <NotMeasured
-            status="NOT_MEASURED"
+            status="NOT_CONFIGURED"
             reason={
-              liveMode === 'live'
-                ? 'Live AI engine queries are cost-bearing and require explicit quote confirmation before running.'
-                : 'Simulated AI search responses are strictly separated from observed citations and require an active LLM provider.'
+              activeDomain
+                ? `No Enterprise GEO audit exists for ${activeDomain}. The core audit does not create one; launch it here to capture readiness and live AI answer observations.`
+                : 'No Enterprise GEO audit exists for this workspace yet, and no core audit is selected to launch one from.'
             }
+            actionLabel={
+              launchGeo.isPending ? 'Launching…' : activeDomain ? `Run GEO audit for ${activeDomain}` : 'Select an audit first'
+            }
+            onAction={() => {
+              if (activeDomain && !launchGeo.isPending) launchGeo.mutate(activeDomain);
+              else if (!activeDomain) navigate('/audits');
+            }}
           />
-        </section>
+          {launchGeo.error ? <ErrorState error={launchGeo.error} /> : null}
+        </div>
       ) : (
-        <section className="rounded-card border border-line-subtle bg-surface p-5">
-          <h2 className="text-[15px] font-semibold text-ink-primary">Readiness Signals</h2>
-          <dl className="mt-3 grid grid-cols-1 gap-3 text-[13px] sm:grid-cols-3">
-            <div className="rounded-control bg-elevated p-3">
-              <dt className="text-[11px] text-ink-muted">llms.txt</dt>
-              <dd className="mt-1 font-mono text-ink-primary">
-                {readiness?.llms_txt_status ?? 'NOT_MEASURED'}
-              </dd>
-            </div>
-            <div className="rounded-control bg-elevated p-3">
-              <dt className="text-[11px] text-ink-muted">AI Crawler Access</dt>
-              <dd className="mt-1 font-mono text-ink-primary">
-                {readiness?.ai_crawler_access ?? 'NOT_MEASURED'}
-              </dd>
-            </div>
-            <div className="rounded-control bg-elevated p-3">
-              <dt className="text-[11px] text-ink-muted">Extractability</dt>
-              <dd className="mt-1 tabular-nums font-mono text-ink-primary">
-                {typeof readiness?.extractability_score === 'number'
-                  ? Math.round(readiness.extractability_score)
-                  : 'NOT_MEASURED'}
-              </dd>
-            </div>
-          </dl>
-        </section>
+        <>
+          {/* Observation window strip */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-control border border-line-subtle bg-elevated/50 px-4 py-2 font-mono text-[11.5px] text-ink-secondary">
+            <span className="text-ink-primary">{selectedAudit.brand_name || selectedAudit.domain}</span>
+            <span>status: {selectedAudit.status ?? '—'}</span>
+            <span>mode: {selectedAudit.mode ?? '—'}</span>
+            <span>
+              prompts: {selectedAudit.prompts_succeeded ?? 0}/{selectedAudit.prompts_planned ?? 0}
+            </span>
+            <span>platforms: {(selectedAudit.platforms_tested ?? []).join(', ') || 'none tested'}</span>
+            <span>
+              window: {fmtDate(selectedAudit.started_at) ?? '—'} → {fmtDate(selectedAudit.completed_at) ?? '—'}
+            </span>
+            {simulated ? <Pill tone="ai">Simulated, not observed</Pill> : null}
+          </div>
+
+          {activeSectionId === 'history' ? (
+            <HistorySection section={activeSection} data={data} audit={selectedAudit} onSelectAudit={selectAudit} />
+          ) : SectionBody ? (
+            <SectionBody section={activeSection} data={data} audit={selectedAudit} />
+          ) : null}
+        </>
       )}
     </div>
   );

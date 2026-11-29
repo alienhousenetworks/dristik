@@ -18,7 +18,11 @@ router = APIRouter(prefix="/seo/connectors", tags=["SEO Connectors"])
 
 def _resolve_workspace(user: UserIdentity, workspace_id: Optional[str]) -> tuple[str, str]:
     org_id = require_org_context(user)
-    ws_id = (workspace_id or f"ws_{org_id}").strip()
+    # The workspace is derived on the server. A client-supplied id could name
+    # (or squat on) another organization's workspace.
+    ws_id = f"ws_{org_id}"
+    if workspace_id and workspace_id.strip() and workspace_id.strip() != ws_id:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
     return org_id, ws_id
 
 

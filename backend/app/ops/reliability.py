@@ -254,7 +254,9 @@ def get_connector_health_dashboard(org_id: str, db_path: Optional[str] = None) -
         connectors.append({
             "provider": pid,
             "configured_in_env": configured,
-            "status": (sync["status"] if sync else ("CONFIGURED_AWAITING_SYNC" if configured else "NOT_CONNECTED")),
+            # An env var is not a connection. Without a recorded sync the tenant is not connected.
+            "status": (sync["status"] if sync else "NOT_CONNECTED"),
+            "platform_key_configured": configured,
             "freshness_status": freshness,
             "last_sync_utc": sync.get("completed_at_utc") if sync else None,
             "required_env_vars": env_vars,

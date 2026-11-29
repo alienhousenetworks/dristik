@@ -1,15 +1,50 @@
-import { useMemo } from 'react';
-import { Activity, BookOpen, Plus, Search } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Activity, BookOpen, CheckCircle2, Plus, Search, Trash2 } from 'lucide-react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ConfirmDialog } from '@/components/states/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useAnalysesList } from '@/features/dashboard/api';
+import { useUiStore } from '@/stores/uiStore';
+
+const RUNNING_STATUSES = new Set([
+  'queued',
+  'ingesting',
+  'deterministic_analysis',
+  'planning',
+  'specialist_execution',
+  'adversarial_verification',
+  'scoring',
+  'executive_synthesis',
+  'running',
+]);
 
 export function AuditsListPage() {
+  const { pathname } = useLocation();
   const [params, setParams] = useSearchParams();
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; domain: string } | null>(null);
+  const queryClient = useQueryClient();
+  const activeAuditId = useUiStore((s) => s.context.auditId);
+  const selectAudit = useUiStore((s) => s.selectAudit);
+
   const q = params.get('q') ?? '';
-  const statusFilter = params.get('status') ?? 'all';
+  const defaultFilter = pathname.endsWith('/running')
+    ? 'running'
+    : pathname.endsWith('/history')
+      ? 'completed'
+      : 'all';
+  const statusFilter = params.get('status') ?? defaultFilter;
   const query = useAnalysesList(100);
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/analyses/${id}`),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['analyses', 'list'] });
+    },
+  });
 
   const rows = useMemo(() => {
     const list = query.data ?? [];
@@ -18,8 +53,10 @@ export function AuditsListPage() {
         !q ||
         item.domain.toLowerCase().includes(q.toLowerCase()) ||
         item.analysis_id.toLowerCase().includes(q.toLowerCase());
+      const st = String(item.status).toLowerCase();
       const matchesStatus =
-        statusFilter === 'all' || String(item.status).toLowerCase() === statusFilter;
+        statusFilter === 'all' ||
+        (statusFilter === 'running' ? RUNNING_STATUSES.has(st) : st === statusFilter);
       return matchesQ && matchesStatus;
     });
   }, [query.data, q, statusFilter]);
@@ -138,7 +175,26 @@ export function AuditsListPage() {
                     {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}
                   </td>
                   <td className="px-[var(--cell-px)] text-right">
-                    <div className="inline-flex items-center gap-2">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          selectAudit({
+                            analysis_id: run.analysis_id,
+                            domain: run.domain,
+                            status: String(run.status),
+                          })
+                        }
+                        title="Scope entire workspace to this audit"
+                        className={`inline-flex items-center gap-1 rounded-control border px-2 py-1 text-[12px] ${
+                          activeAuditId === run.analysis_id
+                            ? 'border-accent bg-accent-soft font-medium text-accent'
+                            : 'border-line-subtle text-ink-secondary hover:bg-elevated hover:text-accent'
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {activeAuditId === run.analysis_id ? 'Active' : 'Select'}
+                      </button>
                       <Link
                         to={`/execution/${run.analysis_id}`}
                         title="Live Audit Studio"
@@ -155,6 +211,15 @@ export function AuditsListPage() {
                         <BookOpen className="h-3.5 w-3.5" />
                         Report
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget({ id: run.analysis_id, domain: run.domain })}
+                        title="Delete audit"
+                        aria-label={`Delete audit ${run.analysis_id}`}
+                        className="inline-flex items-center rounded-control border border-line-subtle p-1 text-ink-muted hover:border-[var(--sev-critical)] hover:text-[var(--sev-critical)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -166,6 +231,23 @@ export function AuditsListPage() {
           </div>
         </div>
       )}
+
+      {deleteMutation.error ? <ErrorState error={deleteMutation.error} /> : null}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete audit run?"
+        description={
+          deleteTarget
+            ? `Permanently delete audit ${deleteTarget.id} (${deleteTarget.domain})? This cannot be undone.`
+            : ''
+        }
+        confirmLabel={deleteMutation.isPending ? 'Deleting…' : 'Delete Audit'}
+        destructive
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }

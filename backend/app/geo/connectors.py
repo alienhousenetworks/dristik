@@ -93,12 +93,14 @@ class GEOConnectorManager:
             tenant_id=tenant_id,
             platform_id=adapter.engine_id,
             display_name=adapter.display_name,
-            connected=True,
-            auth_status="CONNECTED",
+            # Storing a key is not a verified connection. Verification needs a
+            # successful provider call (see app.connectors.probes).
+            connected=False,
+            auth_status="NOT_VERIFIED",
             default_model=adapter.model,
             testing_mode=testing_mode or adapter.default_testing_mode,
             capabilities=caps,
-            last_successful_sync=datetime.now(timezone.utc).isoformat(),
+            last_successful_sync=None,
             rate_limit_rpm=caps.rate_limit_rpm,
             data_freshness="live_on_demand",
             permissions=["prompt_execution"],
@@ -140,18 +142,21 @@ class GEOConnectorManager:
             if pid in stored:
                 rec = stored[pid].model_dump()
                 rec["capabilities"] = caps.model_dump()
-                rec["connected"] = True
-                rec["auth_status"] = "CONNECTED"
+                verified = str(rec.get("auth_status") or "").upper() in ("VERIFIED", "OPERATIONAL")
+                rec["connected"] = verified
+                rec["auth_status"] = "VERIFIED" if verified else "NOT_VERIFIED"
                 out.append(rec)
             else:
-                env_connected = adapter.is_configured()
+                # A platform key is "built-in available", not a tenant connection.
+                builtin_available = adapter.is_configured()
+                env_connected = False
                 out.append(
                     GEOProviderConnection(
                         tenant_id=tenant_id,
                         platform_id=pid,
                         display_name=adapter.display_name,
                         connected=env_connected,
-                        auth_status="CONNECTED" if env_connected else "NOT_CONFIGURED",
+                        auth_status="BUILTIN_AVAILABLE" if builtin_available else "NOT_CONFIGURED",
                         default_model=adapter.model,
                         testing_mode=adapter.default_testing_mode,
                         capabilities=caps,

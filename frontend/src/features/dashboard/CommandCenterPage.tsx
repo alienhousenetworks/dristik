@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Activity, ArrowRight, Plus, Radio } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -8,8 +8,8 @@ import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { EmptyState, ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { ApiError } from '@/api/client';
-import { useUiStore } from '@/stores/uiStore';
-import { extractHonestScoreCards, useAnalysesList, useAnalysisReport } from './api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import { extractHonestScoreCards, useAnalysisReport } from './api';
 
 const ACTIVE_STATUSES = new Set([
   'queued',
@@ -25,30 +25,15 @@ const ACTIVE_STATUSES = new Set([
 
 export function CommandCenterPage() {
   const navigate = useNavigate();
-  const setContext = useUiStore((s) => s.setContext);
-  const analysesQuery = useAnalysesList(50);
+  const { audit: activeAudit, analyses, analysesQuery } = useActiveAudit(null, 50);
 
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
   const runningAudits = useMemo(
     () => analyses.filter((a) => ACTIVE_STATUSES.has(String(a.status).toLowerCase())),
     [analyses],
   );
-  const latestCompleted = useMemo(
-    () => analyses.find((a) => String(a.status).toLowerCase() === 'completed') ?? null,
-    [analyses],
-  );
+  const latestCompleted = activeAudit;
 
   const reportQuery = useAnalysisReport(latestCompleted?.analysis_id ?? null);
-
-  useEffect(() => {
-    if (latestCompleted) {
-      setContext({
-        domain: latestCompleted.domain,
-        auditId: latestCompleted.analysis_id,
-        auditStatus: String(latestCompleted.status),
-      });
-    }
-  }, [latestCompleted, setContext]);
 
   if (analysesQuery.isLoading) {
     return <LoadingSkeleton rows={5} />;

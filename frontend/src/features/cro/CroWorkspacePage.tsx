@@ -1,154 +1,192 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import { api } from '@/api/client';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { ScoreRing } from '@/components/trust/ScoreRing';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
-import { NotMeasured } from '@/components/trust/NotMeasured';
-import { VisualSectionPreview } from '@/components/visual/VisualSectionPreview';
+import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import {
+  CRO_SECTIONS,
+  CRO_SECTION_BY_ID,
+  resolveCroSectionFromPath,
+  type CroSectionId,
+} from './croSections';
+import { useCroWorkspaceData } from './useCroWorkspaceData';
+import { CroCoreSections } from './CroCoreSections';
+import { CroExtendedSections } from './CroExtendedSections';
 
-type CroTab = 'overview' | 'pages' | 'funnels' | 'elements' | 'friction' | 'experiments';
+const CORE_CRO_SECTION_IDS = new Set<CroSectionId>([
+  'overview',
+  'pages',
+  'funnels',
+  'elements',
+  'friction',
+  'wcag',
+  'behavioural',
+  'experiments',
+]);
 
-const CRO_TABS: Array<{ id: CroTab; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'pages', label: 'Pages & Copywriting' },
-  { id: 'funnels', label: 'Journeys & Funnels' },
-  { id: 'elements', label: 'CTAs & Forms' },
-  { id: 'friction', label: 'Friction & WCAG' },
-  { id: 'experiments', label: 'Experiments' },
-];
-
-export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: CroTab }) {
+export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: CroSectionId }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<CroTab>(initialTab);
+  const [engineMode, setEngineMode] = useState<'Core' | 'CRO Enterprise'>('CRO Enterprise');
+  const [selectedFinding, setSelectedFinding] = useState<ForensicFinding | null>(null);
 
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const activeSectionId = resolveCroSectionFromPath(location.pathname, initialTab);
+  const activeSection = CRO_SECTION_BY_ID[activeSectionId];
 
-  const selectedRun = analyses.find((a) => a.analysis_id === selectedAuditId);
+  const {
+    auditId: selectedAuditId,
+    audit: selectedRun,
+    analyses,
+    analysesQuery,
+    setActiveAuditId,
+  } = useActiveAudit(null, 50);
+  const selectedDomain = selectedRun?.domain ?? null;
 
-  const findingsQuery = useQuery({
-    queryKey: ['cro', 'findings', selectedAuditId],
-    queryFn: () => api.get<ForensicFinding[]>(`/analyses/${selectedAuditId}/findings`),
-    enabled: Boolean(selectedAuditId),
+  const data = useCroWorkspaceData({
+    auditId: selectedAuditId,
+    domain: selectedDomain,
+    section: activeSectionId,
   });
 
-  const croFindings = useMemo(
+  const croFindings = useMemo(() => {
+    const all = data.findingsQuery.data ?? [];
+    if (activeSection.findingKeywords.length === 0) return [];
+    return all.filter((f) => {
+      const hay = [f.pillar, f.category, f.title, f.rule_id, f.description]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return activeSection.findingKeywords.some((kw) => hay.includes(kw));
+    });
+  }, [data.findingsQuery.data, activeSection]);
+
+  const coreDomainRuns = useMemo(
     () =>
-      (findingsQuery.data ?? []).filter((f) => {
-        const p = String(f.pillar ?? f.category ?? '').toLowerCase();
-        return p.includes('cro') || p.includes('ux') || p.includes('conversion') || p.includes('copy');
-      }),
-    [findingsQuery.data],
+      selectedDomain
+        ? analyses.filter((a) => a.domain.toLowerCase() === selectedDomain.toLowerCase())
+        : [],
+    [analyses, selectedDomain],
   );
 
-  if (analysesQuery.isLoading || findingsQuery.isLoading) return <LoadingSkeleton rows={5} />;
-  if (findingsQuery.error) {
-    return <ErrorState error={findingsQuery.error} onRetry={() => void findingsQuery.refetch()} />;
+  const connectors =
+    data.connectorsQuery.data?.connectors ?? data.connectorsQuery.data?.items ?? [];
+
+  const navigatePreservingAudit = (targetPath: string) => {
+    const qs = params.toString();
+    navigate(qs ? `${targetPath}?${qs}` : targetPath);
+  };
+
+  const selectAuditId = (nextAuditId: string) => {
+    setActiveAuditId(nextAuditId);
+    const next = new URLSearchParams(params);
+    next.set('audit', nextAuditId);
+    setParams(next, { replace: true });
+  };
+
+  if (analysesQuery.isLoading || data.reportQuery.isLoading) {
+    return <LoadingSkeleton rows={6} />;
+  }
+  if (data.reportQuery.error) {
+    return (
+      <ErrorState
+        error={data.reportQuery.error}
+        onRetry={() => void data.reportQuery.refetch()}
+      />
+    );
   }
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="CRO & Conversion Intelligence"
-        description="Conversion friction, WCAG accessibility, copywriting rewrites, and experiments. Observed analytics and static inference are kept strictly separate."
+        description="Conversion Rate Optimization & Behavioural Intelligence — static inspection, WCAG accessibility, experiments, and observed behaviour remain strictly separate."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <EngineChip engine="Core" />
-            <EngineChip engine="CRO Enterprise" />
+            <div className="inline-flex rounded-control border border-line-subtle bg-surface p-0.5 text-[12px]">
+              {(['Core', 'CRO Enterprise'] as const).map((eng) => (
+                <button
+                  key={eng}
+                  type="button"
+                  onClick={() => setEngineMode(eng)}
+                  className={`rounded-[6px] px-2.5 py-1 font-medium ${
+                    engineMode === eng ? 'bg-accent-soft text-accent' : 'text-ink-secondary'
+                  }`}
+                >
+                  {eng}
+                </button>
+              ))}
+            </div>
+            <EngineChip engine={engineMode} />
             <EngineChip engine="Behavioural" />
-            {analyses.length > 0 ? (
-              <select
-                aria-label="Select audit for CRO"
-                value={selectedAuditId ?? ''}
-                onChange={(e) => {
-                  const next = new URLSearchParams(params);
-                  next.set('audit', e.target.value);
-                  setParams(next, { replace: true });
-                }}
-                className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 font-mono text-[12px]"
-              >
-                {analyses.map((a) => (
-                  <option key={a.analysis_id} value={a.analysis_id}>
-                    {a.domain}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-          </div>
+                      </div>
         }
       />
 
-      <div className="flex flex-wrap gap-1 border-b border-line-subtle pb-2" role="tablist">
-        {CRO_TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`rounded-control px-3 py-1.5 text-[12px] font-medium ${
-              tab === t.id
-                ? 'bg-accent-soft text-accent'
-                : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* 16-Section + Exports Navigation Architecture */}
+      <nav
+        aria-label="CRO Enterprise sections"
+        className="flex flex-wrap gap-1 border-b border-line-subtle pb-3"
+        role="tablist"
+      >
+        {CRO_SECTIONS.map((s) => {
+          const active = s.id === activeSectionId;
+          return (
+            <button
+              key={s.id}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              onClick={() => navigatePreservingAudit(s.path)}
+              className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                active
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
+              }`}
+            >
+              {s.number ? <span className="font-mono text-[10px] opacity-70">{s.number}</span> : null}
+              <span>{s.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <ScoreRing
-          label="CRO Conversion Score"
-          value={{
-            score: typeof selectedRun?.score_cro === 'number' ? selectedRun.score_cro : null,
-            reason: selectedRun?.cro_score_status === 'UNAVAILABLE' ? 'CRO score unavailable' : 'Not measured',
-          }}
+      {CORE_CRO_SECTION_IDS.has(activeSectionId) ? (
+        <CroCoreSections
+          section={activeSection}
+          engineMode={engineMode}
+          croScore={typeof selectedRun?.score_cro === 'number' ? selectedRun.score_cro : null}
+          croScoreStatus={selectedRun?.cro_score_status}
+          report={data.reportQuery.data}
+          findings={croFindings}
+          onSelectFinding={setSelectedFinding}
+          connectors={connectors}
+          funnels={data.funnelsQuery.data?.items ?? []}
+          events={data.eventsQuery.data?.items ?? []}
+          experiments={data.experimentsQuery.data?.items ?? []}
+          onNavigate={navigatePreservingAudit}
         />
-        <div className="rounded-card border border-line-subtle bg-surface p-5 md:col-span-2">
-          <h2 className="text-[15px] font-semibold text-ink-primary">
-            Conversion & Copywriting Findings ({croFindings.length})
-          </h2>
-          <p className="mt-1 text-[12px] text-ink-secondary">
-            Heatmaps and observed funnel drop-offs render only when real behavioral event telemetry is connected.
-          </p>
-        </div>
-      </div>
-
-      {tab === 'pages' ? (
-        <div className="space-y-4">
-          {croFindings.length === 0 ? (
-            <NotMeasured reason="No page conversion or copywriting rewrite records returned for this audit." />
-          ) : (
-            croFindings.slice(0, 6).map((f, idx) => (
-              <VisualSectionPreview
-                key={f.finding_id ?? idx}
-                title={f.title}
-                url={f.url}
-                selector={f.selector}
-                currentCopy={f.observed_value}
-                suggestedRewrite={f.recommended_solution}
-                rewriteReason={f.why_it_matters}
-              />
-            ))
-          )}
-        </div>
       ) : (
-        <NotMeasured
-          status="NOT_MEASURED"
-          reason="Connect analytics/event ingestion or run a CRO Enterprise audit to populate live funnels, heatmaps, and experiment results."
+        <CroExtendedSections
+          section={activeSection}
+          engineMode={engineMode}
+          auditId={selectedAuditId}
+          domain={selectedDomain}
+          report={data.reportQuery.data}
+          findings={croFindings}
+          onSelectFinding={setSelectedFinding}
+          tasks={data.tasksQuery.data?.items ?? []}
+          croAudits={data.croAuditsQuery.data?.items ?? []}
+          coreDomainRuns={coreDomainRuns}
+          onNavigate={navigatePreservingAudit}
+          onSelectAudit={selectAuditId}
         />
       )}
+
+      <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>
   );
 }

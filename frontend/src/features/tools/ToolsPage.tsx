@@ -4,9 +4,11 @@ import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState } from '@/components/states/DataStates';
 
+type ToolSlug = 'ai-crawler-checker' | 'llms-txt-validator';
+
 export function ToolsPage() {
   const [url, setUrl] = useState('');
-  const [tool, setTool] = useState<'ai-crawler-check' | 'llms-txt'>('ai-crawler-check');
+  const [tool, setTool] = useState<ToolSlug>('ai-crawler-checker');
 
   const runTool = useMutation({
     mutationFn: () =>
@@ -17,6 +19,8 @@ export function ToolsPage() {
     e.preventDefault();
     if (url.trim()) runTool.mutate();
   };
+
+  const resultEntries = runTool.data ? Object.entries(runTool.data) : [];
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -49,11 +53,11 @@ export function ToolsPage() {
           <select
             id="tool-select"
             value={tool}
-            onChange={(e) => setTool(e.target.value as 'ai-crawler-check' | 'llms-txt')}
+            onChange={(e) => setTool(e.target.value as ToolSlug)}
             className="mt-1 rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
           >
-            <option value="ai-crawler-check">AI Crawler Access Checker</option>
-            <option value="llms-txt">llms.txt Validator</option>
+            <option value="ai-crawler-checker">AI Crawler Access Checker</option>
+            <option value="llms-txt-validator">llms.txt Validator</option>
           </select>
         </div>
         <button
@@ -66,10 +70,29 @@ export function ToolsPage() {
       </form>
 
       {runTool.error ? <ErrorState error={runTool.error} /> : null}
-      {runTool.data ? (
-        <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-          {JSON.stringify(runTool.data, null, 2)}
-        </pre>
+      {resultEntries.length > 0 ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {resultEntries
+              .filter(([, v]) => v === null || typeof v !== 'object')
+              .map(([k, v]) => (
+                <div key={k} className="rounded-card border border-line-subtle bg-surface p-3.5">
+                  <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{k}</div>
+                  <div className="mt-1 font-mono text-[13px] font-medium text-ink-primary">
+                    {v === null || v === undefined ? '—' : String(v)}
+                  </div>
+                </div>
+              ))}
+          </div>
+          <details open className="rounded-card border border-line-subtle bg-surface p-4">
+            <summary className="cursor-pointer font-mono text-[12px] font-medium text-ink-secondary">
+              Detailed Tool Output
+            </summary>
+            <pre className="mt-2 overflow-auto font-mono text-[11px] text-ink-secondary">
+              {JSON.stringify(runTool.data, null, 2)}
+            </pre>
+          </details>
+        </div>
       ) : null}
     </div>
   );

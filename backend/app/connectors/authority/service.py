@@ -172,13 +172,12 @@ class ExternalAuthorityService:
         if provider.current_auth_mode() == "oauth" and provider.provider_id not in {"ahrefs", "semrush"}:
             raise ValueError(f"{provider.display_name} uses OAuth. Use the Connect button.")
         requested_mode = str(secret.get("credential_mode") or "byok").lower().strip()
-        if requested_mode == "env":
-            app_creds = provider.application_credentials()
-            if not app_creds:
-                raise ValueError(f"Server .env credentials are not configured for {provider.display_name}. Switch to BYOK or configure .env.")
-            stored = provider.authenticate(app_creds, self.transport)
-            cred_source = "application"
-            saved_secret = None
+        if requested_mode in ("env", "builtin"):
+            # Platform keys are never handed to a tenant here: built-in usage is
+            # offered only through the integration catalog, where it is metered.
+            raise ValueError(
+                f"{provider.display_name} does not offer Dristik's built-in key here. Connect your own API key."
+            )
         else:
             clean_secret = {k: v for k, v in secret.items() if k != "credential_mode"}
             stored = provider.authenticate(clean_secret, self.transport)

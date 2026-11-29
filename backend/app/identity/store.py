@@ -235,6 +235,7 @@ class IdentityStore:
         audit_tier: str,
         pages_count: int,
         note: str = "",
+        entry_type: str = "AUDIT_DEBIT",
     ) -> tuple[bool, int]:
         """Atomically deduct credits if balance >= amount. Returns (success, balance_after)."""
         req = int(amount or 0)
@@ -258,12 +259,13 @@ class IdentityStore:
             self._conn.execute(
                 """INSERT INTO credit_ledger
                    (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, audit_tier, pages_count, note, created_at)
-                   VALUES (?, ?, ?, ?, 'AUDIT_DEBIT', ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     f"crd_{uuid.uuid4().hex[:12]}",
                     org_id,
                     -req,
                     new_bal,
+                    entry_type,
                     reference_id,
                     audit_tier,
                     int(pages_count or 1),
@@ -416,6 +418,18 @@ class IdentityStore:
                SET auth_provider = ?, oauth_id = ?, avatar_url = COALESCE(?, avatar_url), last_login_at = ?
                WHERE user_id = ? AND deleted_at IS NULL""",
             (provider, str(oauth_id), avatar_url, _now(), user_id),
+        )
+        return self.get_user(user_id)
+
+    def has_password(self, user_id: str) -> bool:
+        """True when the account has a real password (SSO-only accounts hold a placeholder)."""
+        row = self._one("SELECT password_hash FROM users WHERE user_id = ? AND deleted_at IS NULL", (user_id,))
+        return bool(row and row["password_hash"] and not str(row["password_hash"]).startswith("oauth_"))
+
+    def unlink_oauth(self, user_id: str) -> Optional[UserIdentity]:
+        self._execute(
+            "UPDATE users SET auth_provider = 'local', oauth_id = NULL WHERE user_id = ? AND deleted_at IS NULL",
+            (user_id,),
         )
         return self.get_user(user_id)
 

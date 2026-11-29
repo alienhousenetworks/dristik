@@ -1,20 +1,21 @@
 """
 Dristik AI Connector Integration Store
 Stores configured integrations, manages encrypted credentials, and provides active connector instances.
-Credentials are persisted in SQLite and encrypted with AES-GCM.
-The key is a hash of AUTH_SECRET. Older HMAC-keystream rows still decrypt.
+Credentials are persisted in SQLite and encrypted with AES-256-GCM under
+CREDENTIAL_ENCRYPTION_KEY (see app.connectors.crypto_keyring). Legacy rows keyed
+from AUTH_SECRET still decrypt and are re-encrypted with the active key on load.
 """
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.core.config import settings, data_path
 from app.domain.models import Integration
@@ -29,41 +30,25 @@ from app.connectors.generic import GenericWebsiteConnector
 from app.connectors.google.connector import GoogleSearchConsoleConnector
 
 
-def _keystream(key: bytes, nonce: bytes, size: int) -> bytes:
-    output = bytearray()
-    counter = 0
-    while len(output) < size:
-        output.extend(hmac.new(key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
-        counter += 1
-    return bytes(output[:size])
+from app.connectors import crypto_keyring as _keyring
 
-
-def _secret_key() -> bytes:
-    secret = (settings.AUTH_SECRET or "").encode("utf-8")
-    return hashlib.sha256(secret).digest()
+logger = logging.getLogger(__name__)
 
 
 def _encrypt(plaintext: str) -> str:
-    nonce = os.urandom(12)
-    ciphertext = AESGCM(_secret_key()).encrypt(nonce, plaintext.encode("utf-8"), b"dristik-connector-v1")
-    return "aesgcm:" + base64.b64encode(nonce + ciphertext).decode("ascii")
+    return _keyring.encrypt(plaintext)
 
 
 def _decrypt(payload: str) -> str:
-    key = _secret_key()
-    if payload.startswith("aesgcm:"):
-        blob = base64.b64decode(payload[len("aesgcm:"):].encode("ascii"))
-        nonce, ciphertext = blob[:12], blob[12:]
-        return AESGCM(key).decrypt(nonce, ciphertext, b"dristik-connector-v1").decode("utf-8")
-    blob = base64.b64decode(payload.encode("ascii"))
-    nonce, cipher = blob[:16], blob[16:]
-    raw = bytes(a ^ b for a, b in zip(cipher, _keystream(key, nonce, len(cipher))))
-    return raw.decode("utf-8")
+    return _keyring.decrypt(payload)
+
 
 class ConnectorStore:
     def __init__(self):
         self._integrations: Dict[str, Integration] = {}
         self._credentials: Dict[str, ConnectorCredentials] = {}
+        self._version: int = -1
+        self.unreadable_rows: int = 0
         self._load()
 
     def _db_path(self) -> str:
@@ -130,24 +115,81 @@ class ConnectorStore:
             )
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_connector_webhook_org_time ON connector_webhook_events(org_id, received_at)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS connector_store_meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                version INTEGER NOT NULL
+            )
+        """)
+        conn.execute("INSERT OR IGNORE INTO connector_store_meta (id, version) VALUES (1, 0)")
         return conn
+
+    def _db_version(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT version FROM connector_store_meta WHERE id = 1").fetchone()
+        return int(row[0]) if row else 0
+
+    def _bump_version(self, conn: sqlite3.Connection) -> None:
+        conn.execute("UPDATE connector_store_meta SET version = version + 1 WHERE id = 1")
+        self._version = self._db_version(conn)
+
+    def _refresh_if_stale(self) -> None:
+        """Reload when another worker process changed integrations since our last read."""
+        try:
+            with self._connect() as conn:
+                current = self._db_version(conn)
+        except Exception:
+            return
+        if current != self._version:
+            self._load()
 
     def _load(self) -> None:
         try:
             with self._connect() as conn:
+                version = self._db_version(conn)
                 rows = conn.execute(
                     "SELECT integration_id, integration_json, credentials_json FROM connector_integrations"
                 ).fetchall()
         except Exception:
             return
+        integrations: Dict[str, Integration] = {}
+        credentials_map: Dict[str, ConnectorCredentials] = {}
+        to_reencrypt: List[tuple] = []
+        unreadable = 0
         for integration_id, integration_json, credentials_json in rows:
             try:
                 integration = Integration.model_validate(json.loads(integration_json))
-                credentials = ConnectorCredentials.model_validate(json.loads(_decrypt(credentials_json)))
-            except Exception:
+                plaintext = _decrypt(credentials_json)
+                credentials = ConnectorCredentials.model_validate(json.loads(plaintext))
+            except Exception as exc:
+                # Never silently drop: count it so health views can surface it.
+                unreadable += 1
+                logger.debug("Connector integration %s could not be decrypted (%s).", integration_id, type(exc).__name__)
                 continue
-            self._integrations[integration_id] = integration
-            self._credentials[integration_id] = credentials
+            integrations[integration_id] = integration
+            credentials_map[integration_id] = credentials
+            if _keyring.needs_reencrypt(credentials_json):
+                to_reencrypt.append((integration_id, plaintext))
+        if unreadable and unreadable != self.unreadable_rows:
+            logger.warning(
+                "%d connector integration row(s) could not be decrypted with the configured keys; "
+                "they are excluded until the original key is restored.", unreadable,
+            )
+        self._integrations = integrations
+        self._credentials = credentials_map
+        self.unreadable_rows = unreadable
+        self._version = version
+        if to_reencrypt:
+            try:
+                with self._connect() as conn:
+                    for integration_id, plaintext in to_reencrypt:
+                        conn.execute(
+                            "UPDATE connector_integrations SET credentials_json = ? WHERE integration_id = ?",
+                            (_encrypt(plaintext), integration_id),
+                        )
+                    conn.commit()
+                logger.info("Re-encrypted %d connector credential rows with the active key.", len(to_reencrypt))
+            except Exception as exc:
+                logger.warning("Credential re-encryption deferred (%s).", type(exc).__name__)
 
     def _write(self, integration: Integration) -> None:
         credentials = self._credentials.get(integration.integration_id)
@@ -165,6 +207,7 @@ class ConnectorStore:
                 """,
                 (integration.integration_id, integration.model_dump_json(), payload),
             )
+            self._bump_version(conn)
             conn.commit()
 
     def persist(self, integration: Integration) -> None:
@@ -176,6 +219,7 @@ class ConnectorStore:
     def list_integrations(self, org_id: Optional[str] = None) -> List[Integration]:
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
             return []
+        self._refresh_if_stale()
         clean_org = org_id.strip()
         return [i for i in self._integrations.values() if i.org_id == clean_org]
 
@@ -242,6 +286,9 @@ class ConnectorStore:
     def get_integration_for_org(self, integration_id: str, org_id: str) -> Optional[Integration]:
         """Resolve an integration only inside its tenant boundary."""
         integration = self._integrations.get(integration_id)
+        if integration is None:
+            self._refresh_if_stale()
+            integration = self._integrations.get(integration_id)
         if integration is None or integration.org_id != org_id:
             return None
         return integration
@@ -386,6 +433,7 @@ class ConnectorStore:
         # while encrypted credentials remain persisted.
         with self._connect() as conn:
             conn.execute("DELETE FROM connector_integrations WHERE integration_id = ?", (integration_id,))
+            self._bump_version(conn)
             conn.commit()
         del self._integrations[integration_id]
         self._credentials.pop(integration_id, None)
@@ -474,6 +522,10 @@ class ConnectorStore:
             elif integ.provider == ConnectorType.DATAFORSEO and not seo:
                 seo = ExternalSeoConnector(creds)
 
+        for adapter in (gsc, ga4, crux, seo):
+            if adapter is not None:
+                # Lets adapters bill built-in calls to the right organization.
+                setattr(adapter, "org_id", org_id)
         return ExternalTelemetryService(gsc=gsc, ga4=ga4, crux=crux, external_seo=seo)
 
 connector_store = ConnectorStore()

@@ -27,7 +27,7 @@ from app.cro.specialists import CROAuditContext
 def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
     """Department F — Ecommerce Product, Cart, Checkout & Payment Optimization."""
     ecom_applicable = bool(ctx.scope.get("ecommerce_applicable")) or any(
-        p.page_type.value in ("product_detail", "cart", "checkout", "category_page") for p in ctx.pages
+        p.page_type.value in ("product_detail", "product_page", "product", "cart", "checkout", "category_page", "collection", "category") for p in ctx.pages
     )
     if not ecom_applicable:
         ctx.artifacts["ecommerce_audit"] = {
@@ -47,21 +47,38 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
 
     findings: List[CROFinding] = []
     evidence_ids: List[str] = []
-    pdp_pages = [p for p in ctx.pages if p.page_type.value in ("product_detail", "product_page")]
+    pdp_pages = [p for p in ctx.pages if p.page_type.value in ("product_detail", "product_page", "product")]
+    collection_pages = [p for p in ctx.pages if p.page_type.value in ("category_page", "collection", "category")]
     cart_pages = [p for p in ctx.pages if p.page_type.value == "cart"]
     checkout_pages = [p for p in ctx.pages if p.page_type.value == "checkout"]
 
     all_html = "\n".join(ctx.raw_html_map.get(p.url, "") for p in ctx.pages)
-    all_text = BeautifulSoup(all_html, "html.parser").get_text(" ", strip=True).lower() if all_html else ""
+    all_soup = BeautifulSoup(all_html, "html.parser") if all_html else None
+    all_text = all_soup.get_text(" ", strip=True).lower() if all_soup else ""
 
     has_shipping_info = bool(re.search(r"(free\s+shipping|shipping\s+cost|delivery\s+time|estimated\s+delivery|shipping\s+policy)", all_text, re.I))
     has_return_policy = bool(re.search(r"(return\s+policy|refund\s+policy|\d+-day\s+return|money[- ]back)", all_text, re.I))
     has_price_display = bool(re.search(r"([$£€₹]\s?\d|\bprice\b)", all_text, re.I))
     has_stock_status = bool(re.search(r"(in\s+stock|out\s+of\s+stock|ships\s+in|available\s+now)", all_text, re.I))
     has_reviews = bool(re.search(r"(customer\s+reviews?|verified\s+buyer|\d\.\d\s*(?:/\s*5|stars))", all_text, re.I))
+    has_search_ui = bool(all_soup and (all_soup.find("input", attrs={"type": "search"}) or all_soup.find("form", action=re.compile(r"search", re.I))))
+    has_filter_sort_ui = bool(re.search(r"(sort\s+by|filter\s+by|price:\s*low|featured|best\s+selling)", all_text, re.I))
+    has_cart_controls = bool(re.search(r"(quantity|remove|subtotal|discount\s+code|promo\s+code|apply\s+coupon)", all_text, re.I))
+    has_post_purchase_info = bool(re.search(r"(track\s+(?:your\s+)?order|order\s+tracking|return\s+portal|start\s+a\s+return|order\s+confirmation)", all_text, re.I))
+    has_sticky_atc_hint = bool(re.search(r"sticky[-_\s]?(?:add[-_\s]?to[-_\s]?cart|atc|buy|bar)", all_html, re.I))
+    unlabeled_atc_controls = 0
+    if all_soup:
+        for btn in all_soup.find_all(["button", "input"]):
+            b_cls = " ".join(btn.get("class") or []).lower()
+            if any(k in b_cls for k in ("add-to-cart", "atc", "variant", "swatch")):
+                label_txt = (btn.get_text(strip=True) or btn.get("aria-label") or btn.get("value") or "").strip()
+                if not label_txt:
+                    unlabeled_atc_controls += 1
 
     # Inspect checkout pages honestly — NEVER hardcode guest_checkout_supported = True
+    # and NEVER penalize when /checkout is gated behind an empty cart.
     guest_checkout_state = "not_inspected"
+    checkout_gated_empty_cart = False
     forced_account_creation = False
     checkout_field_count = 0
     checkout_payment_methods: List[str] = []
@@ -72,7 +89,10 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
         chk_text = chk_soup.get_text(" ", strip=True).lower()
         evidence_ids.extend(p.page_id for p in checkout_pages)
 
-        if re.search(r"(guest\s+checkout|continue\s+as\s+guest|checkout\s+without\s+account)", chk_text, re.I):
+        if re.search(r"(your\s+cart\s+is\s+empty|cart\s+is\s+currently\s+empty|no\s+items\s+in\s+(?:your\s+)?cart|add\s+items\s+to\s+checkout)", chk_text, re.I):
+            checkout_gated_empty_cart = True
+            guest_checkout_state = "checkout_gated_empty_cart"
+        elif re.search(r"(guest\s+checkout|continue\s+as\s+guest|checkout\s+without\s+account)", chk_text, re.I):
             guest_checkout_state = "supported"
         elif re.search(r"(create\s+(?:an?\s+)?account\s+to\s+(?:continue|checkout)|must\s+register|login\s+required|password)", chk_text, re.I):
             guest_checkout_state = "forced_account_creation"
@@ -80,25 +100,26 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
         else:
             guest_checkout_state = "unobserved"
 
-        for f in chk_soup.find_all("form"):
-            inputs = [
-                inp for inp in f.find_all(["input", "select", "textarea"])
-                if (inp.get("type") or "text").lower() not in ("hidden", "submit", "button")
-            ]
-            checkout_field_count = max(checkout_field_count, len(inputs))
+        if not checkout_gated_empty_cart:
+            for f in chk_soup.find_all("form"):
+                inputs = [
+                    inp for inp in f.find_all(["input", "select", "textarea"])
+                    if (inp.get("type") or "text").lower() not in ("hidden", "submit", "button")
+                ]
+                checkout_field_count = max(checkout_field_count, len(inputs))
 
-        for label, pat in (
-            ("Credit/Debit Cards", r"credit\s+card|visa|mastercard|amex|stripe"),
-            ("Apple Pay", r"apple\s?pay"),
-            ("Google Pay", r"google\s?pay|gpay"),
-            ("PayPal", r"paypal"),
-            ("BNPL (Klarna/Afterpay)", r"klarna|afterpay|affirm"),
-        ):
-            if re.search(pat, chk_text, re.I):
-                checkout_payment_methods.append(label)
+            for label, pat in (
+                ("Credit/Debit Cards", r"credit\s+card|visa|mastercard|amex|stripe"),
+                ("Apple Pay", r"apple\s?pay"),
+                ("Google Pay", r"google\s?pay|gpay"),
+                ("PayPal", r"paypal"),
+                ("BNPL (Klarna/Afterpay)", r"klarna|afterpay|affirm"),
+            ):
+                if re.search(pat, chk_text, re.I):
+                    checkout_payment_methods.append(label)
 
-    # Complex checkout finding
-    if forced_account_creation or checkout_field_count >= 10 or (checkout_pages and not has_shipping_info):
+    # Complex checkout finding (only when checkout was actually accessible, never when gated by empty cart)
+    if (not checkout_gated_empty_cart) and (forced_account_creation or checkout_field_count >= 10 or (checkout_pages and not has_shipping_info)):
         issues_txt = []
         if forced_account_creation:
             issues_txt.append("account creation required before checkout (no guest checkout observed)")
@@ -190,11 +211,38 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
     )
 
     commerce_metrics = ctx.commerce_payload or {}
+    funnel_stages = {
+        "discovery": {"search_ui": has_search_ui, "collection_pages_inspected": len(collection_pages)},
+        "product_discovery": {"filter_or_sort_ui": has_filter_sort_ui, "price_visibility": has_price_display},
+        "pdp": {
+            "pdp_pages_inspected": len(pdp_pages),
+            "stock_status_indicated": has_stock_status,
+            "sticky_atc_hint": has_sticky_atc_hint,
+            "unlabeled_purchase_controls": unlabeled_atc_controls,
+        },
+        "trust": {"reviews_detected": has_reviews, "shipping_policy_detected": has_shipping_info, "returns_policy_detected": has_return_policy},
+        "cart": {"cart_pages_inspected": len(cart_pages), "cart_controls_detected": has_cart_controls},
+        "checkout": {
+            "checkout_pages_inspected": len(checkout_pages),
+            "status": "unavailable" if checkout_gated_empty_cart else ("verified" if checkout_pages else "not_inspected"),
+            "guest_checkout_status": guest_checkout_state,
+            "checkout_gated_empty_cart": checkout_gated_empty_cart,
+            "checkout_field_count": checkout_field_count,
+            "payment_methods_observed": checkout_payment_methods,
+        },
+        "post_purchase": {"tracking_or_return_portal_detected": has_post_purchase_info},
+    }
+    limitations_list = ["Live payment submission is intentionally prohibited outside authorized sandbox environments."]
+    if checkout_gated_empty_cart:
+        limitations_list.append("Checkout URL redirected or rendered an empty-cart state; checkout friction was marked unavailable and not penalized.")
+
     ctx.artifacts["ecommerce_audit"] = {
         "applicable": True,
         "product_pages_count": len(pdp_pages),
+        "collection_pages_count": len(collection_pages),
         "cart_pages_count": len(cart_pages),
         "checkout_pages_count": len(checkout_pages),
+        "checkout_gated_empty_cart": checkout_gated_empty_cart,
         "price_visibility": "observed" if has_price_display else "not_observed",
         "stock_status_indicated": has_stock_status,
         "reviews_detected": has_reviews,
@@ -203,9 +251,12 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
         "guest_checkout_status": guest_checkout_state,
         "checkout_field_count": checkout_field_count,
         "payment_methods_observed": checkout_payment_methods,
+        "funnel_stages": funnel_stages,
         "live_payment_testing": "blocked_by_safe_mode (sandbox_required)",
         "measured_commerce_analytics": commerce_metrics if commerce_metrics.get("connected") else {"status": "data_unavailable"},
         "roles_executed": [
+            "cro_discovery",
+            "cro_product_discovery",
             "cro_product_page",
             "cro_product_information",
             "cro_pricing",
@@ -213,6 +264,7 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
             "cro_checkout",
             "cro_payment",
             "cro_shipping_returns",
+            "cro_post_purchase",
             "cro_subscription",
             "cro_ecommerce_funnel",
         ],
@@ -226,7 +278,7 @@ def run_department_f(ctx: CROAuditContext) -> CROAgentOutput:
         findings=findings,
         evidence_ids=evidence_ids or [p.page_id for p in ctx.pages[:3]],
         confidence=0.88,
-        limitations=["Live payment submission is intentionally prohibited outside authorized sandbox environments."],
+        limitations=limitations_list,
         artifacts=ctx.artifacts["ecommerce_audit"],
     )
 

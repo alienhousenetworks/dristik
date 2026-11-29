@@ -674,7 +674,7 @@ class SEOAuditOrchestrator:
 
         def make_connector_runner(agent_id: str, connector_id: str, summary_label: str):
             async def _runner(ctx: Dict[str, Any]) -> Dict[str, Any]:
-                status = self.connectors.get_connector_status(connector_id, workspace_id=self.config.workspace_id)
+                status = self.connectors.get_connector_status(connector_id, workspace_id=self.config.workspace_id, org_id=self.config.org_id)
                 provider_ids = _CONNECTOR_TO_AUTHORITY_PROVIDERS.get(connector_id, [connector_id])
                 category = _CONNECTOR_CATEGORY.get(connector_id, "TECHNICAL_SEO")
 
@@ -691,7 +691,7 @@ class SEOAuditOrchestrator:
 
                     svc = get_service()
                     candidate_projects = [
-                        p for p in dict.fromkeys([self.config.org_id, self.config.workspace_id, "default"]) if p
+                        p for p in dict.fromkeys([self.config.org_id, self.config.workspace_id]) if p
                     ]
                     for proj_id in candidate_projects:
                         conn_rows = {r.get("provider"): r for r in svc.store.public_connections(proj_id)}
@@ -786,7 +786,7 @@ class SEOAuditOrchestrator:
 
                 # PageSpeed / CrUX LCP subpart analysis when connector is connected with CrUX/PSI metrics
                 if connector_id == "pagespeed_crux" and status.status == "CONNECTED":
-                    creds = self.connectors.get_decrypted_credentials(connector_id, workspace_id=self.config.workspace_id) or {}
+                    creds = self.connectors.get_decrypted_credentials(connector_id, workspace_id=self.config.workspace_id, org_id=self.config.org_id) or {}
                     crux_lcp = creds.get("lcp_subparts") or creds.get("crux_metrics")
                     if not crux_lcp:
                         try:
@@ -1371,7 +1371,7 @@ class SEOAuditOrchestrator:
 
         async def run_scoring_engine(ctx: Dict[str, Any]) -> Dict[str, Any]:
             engine = MathematicalScoreEngine()
-            conn_statuses = [c.model_dump() for c in self.connectors.list_all_connectors(workspace_id=self.config.workspace_id)]
+            conn_statuses = [c.model_dump() for c in self.connectors.list_all_connectors(workspace_id=self.config.workspace_id, org_id=self.config.org_id)]
             discovered = int(self._crawl_manifest.get("total_pages_discovered") or len(self._pages))
             crawled = len(self._pages)
             sampling_status = "SAMPLED_AUDIT" if discovered > crawled or self.config.mode == AuditMode.QUICK else "FULL_CRAWL"
@@ -1740,7 +1740,7 @@ class SEOAuditOrchestrator:
         result_dict["qa_certification"] = self.qa_report.model_dump() if self.qa_report else None
         result_dict["internal_link_graph"] = self.link_graph
         result_dict["connectors"] = [
-            c.model_dump() for c in self.connectors.list_all_connectors(workspace_id=self.config.workspace_id)
+            c.model_dump() for c in self.connectors.list_all_connectors(workspace_id=self.config.workspace_id, org_id=self.config.org_id)
         ]
         result_dict["agent_executions"] = [
             {

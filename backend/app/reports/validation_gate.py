@@ -757,7 +757,10 @@ class ValidationGate:
 
         # 15. ZERO PLACEHOLDER DOMAINS OR GENERIC COMMANDS ENFORCEMENT
         placeholder_violations = []
-        BANNED_PLACEHOLDERS = ["industry-peer.com", "example.com"]
+        target_domain = str(getattr(report, "domain", "") or "").strip().lower().removeprefix("www.")
+        BANNED_PLACEHOLDERS = [
+            b for b in ("industry-peer.com", "example.com") if b != target_domain
+        ]
         for f in (report.findings or []):
             if getattr(f, "held_from_executive", False):
                 continue

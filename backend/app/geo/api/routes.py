@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from app.identity.authorizer import UserIdentity
+from app.identity.deps import get_current_user, require_org_context
 
 from app.geo.pipeline_store import (
     geo_pipeline_store,
@@ -563,8 +565,10 @@ class ManualSheetImportRequest(BaseModel):
 
 
 @router.post("/manual-samples/import")
-async def manual_samples_import_endpoint(req: ManualSheetImportRequest):
+async def manual_samples_import_endpoint(req: ManualSheetImportRequest, user: UserIdentity = Depends(get_current_user)):
     """Import manual/browser AI answer sheet, compute visibility metrics, and extract competitor source gaps."""
+    # The tenant is the signed-in organization; a client-supplied tenant_id is ignored.
+    req.tenant_id = require_org_context(user)
     from app.geo.offpage_network import compute_competitor_source_gap
     from app.geo.sampling_manual import aggregate_manual_samples, import_sampling_sheet
 

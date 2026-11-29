@@ -166,11 +166,12 @@ async def oauth_callback(request: Request, code: str = "", state: str = "", erro
         from fastapi import Response
         from app.api.routes.identity.auth import oauth_sso_callback
         return await oauth_sso_callback(
-            provider,
-            Response(),
-            code or None,
-            state or None,
-            error or None,
+            request=request,
+            provider=provider,
+            response=Response(),
+            code=code or None,
+            state=state or None,
+            error=error or None,
         )
     if payload and provider in PROVIDERS:
         from app.connectors.oauth_providers import oauth_callback as connector_oauth_callback

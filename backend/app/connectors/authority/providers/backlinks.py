@@ -413,7 +413,8 @@ class CommonCrawlProvider(ExternalDataProvider):
         return bool(getattr(settings, "COMMONCRAWL_GRAPH_ENABLED", True))
 
     def application_credentials(self) -> Optional[Dict[str, Any]]:
-        return {"api_key": "public_open_data"}
+        # Common Crawl needs no key, and having no key is not a connection.
+        return None
 
     def authenticate(self, secret: Dict[str, Any], transport: Any) -> Dict[str, Any]:
         return {"api_key": "public_open_data"}

@@ -1,2 +1,0 @@
-class SnapshotArchive:
-    pass

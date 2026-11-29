@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
+import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useLiveAuditStore } from '@/stores/liveAuditStore';
@@ -19,6 +21,15 @@ export function LiveAuditStudioPage() {
   const selectPageManually = useLiveAuditStore((s) => s.selectPageManually);
 
   const { statusQuery, findingsQuery } = useLiveAuditSession(id);
+
+  const pauseMutation = useMutation({
+    mutationFn: () => api.post(`/analyses/${id}/pause`),
+    onSuccess: () => void statusQuery.refetch(),
+  });
+  const resumeMutation = useMutation({
+    mutationFn: () => api.post(`/analyses/${id}/resume`),
+    onSuccess: () => void statusQuery.refetch(),
+  });
 
   useEffect(() => {
     if (id && statusQuery.data) {
@@ -45,6 +56,26 @@ export function LiveAuditStudioPage() {
         description="Synchronized three-panel execution console, Playwright visual inspector, and live evidence."
         actions={
           <>
+            {effectiveStatus && !['completed', 'failed', 'paused'].includes(String(effectiveStatus).toLowerCase()) ? (
+              <button
+                type="button"
+                disabled={pauseMutation.isPending}
+                onClick={() => pauseMutation.mutate()}
+                className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:bg-elevated disabled:opacity-50"
+              >
+                {pauseMutation.isPending ? 'Pausing…' : 'Pause'}
+              </button>
+            ) : null}
+            {String(effectiveStatus ?? '').toLowerCase() === 'paused' ? (
+              <button
+                type="button"
+                disabled={resumeMutation.isPending}
+                onClick={() => resumeMutation.mutate()}
+                className="rounded-control border border-accent bg-accent-soft px-3 py-1.5 text-[12px] font-medium text-accent hover:bg-elevated disabled:opacity-50"
+              >
+                {resumeMutation.isPending ? 'Resuming…' : 'Resume'}
+              </button>
+            ) : null}
             <Link
               to={`/audits/${id}/overview`}
               className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 text-[12px] font-medium text-ink-primary hover:bg-elevated"

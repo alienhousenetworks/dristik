@@ -692,6 +692,9 @@ def _suggested_blob(raw: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
+_COPY_INSIGHT_SOURCES = {"seo", "aeo", "geo", "cro", "content", "trust", "competitor"}
+
+
 def _parse_copy_result(raw: Dict[str, Any], fallback: PageCopyAudit, brand_name: Optional[str] = None) -> PageCopyAudit:
     suggested_raw = _suggested_blob(raw)
     issues_raw = raw.get("issues") or []
@@ -727,6 +730,10 @@ def _parse_copy_result(raw: Dict[str, Any], fallback: PageCopyAudit, brand_name:
                     purpose=str(s.get("purpose") or ""),
                     seo_geo_notes=s.get("seo_geo_notes"),
                     keywords=list(s.get("keywords") or []),
+                    addresses_findings=[str(x) for x in (s.get("addresses_findings") or []) if x],
+                    insight_sources=[
+                        str(x).lower() for x in (s.get("insight_sources") or []) if str(x).lower() in _COPY_INSIGHT_SOURCES
+                    ],
                 )
             )
     if not sections and fallback.suggested is not None:
@@ -1072,33 +1079,13 @@ class PageIntelligenceAgent(BaseAgent):
         clean_page_url = (page.url or "").rstrip("/").lower()
         is_homepage = clean_page_url.count("/") <= 2 or page.page_type == "homepage"
 
-        # Cross-pillar verified audit gaps from SEO, GEO, CRO, and AEO (excluding held false positives)
-        pillar_gaps = []
-        if blackboard and getattr(blackboard, "findings", None):
-            for f in blackboard.findings:
-                if getattr(f, "held_from_executive", False):
-                    continue
-                f_urls = [str(u).rstrip("/").lower() for u in (getattr(f, "affected_urls", []) or [])]
-                if clean_page_url and (clean_page_url in f_urls or (is_homepage and not f_urls)):
-                    c_name = getattr(getattr(f, "category", None), "value", str(getattr(f, "category", "AUDIT")))
-                    t_name = getattr(f, "title", None) or getattr(f, "finding_title", "")
-                    why_txt = getattr(f, "why_it_matters", "") or getattr(f, "description", "")
-                    pillar_gaps.append(f"[{c_name}] {t_name}: {why_txt[:150]}")
+        # Step 1 — understand the audit: cross-pillar analysis brief for THIS URL
+        # (verified SEO/AEO/GEO/CRO/trust/competitor findings, unanswered AEO questions,
+        # weak AI buyer-query answers and the competitive gap summary).
+        from app.crawl.copy_analysis_brief import build_copy_analysis_brief, summarize_brief_inputs
 
-        # URL-mapped AEO 100-question gaps so copy rewrites directly close unanswered AI search queries
-        aeo_gaps = []
-        if blackboard and getattr(blackboard, "dynamic_sandbox_evaluations", None):
-            for q_ev in blackboard.dynamic_sandbox_evaluations:
-                status = str(getattr(q_ev, "answerability_status", "") or "").upper()
-                if getattr(q_ev, "is_answerable", False) and status == "ANSWERABLE":
-                    continue
-                tgt = str(getattr(q_ev, "target_update_page", "") or "").rstrip("/").lower()
-                src = str(getattr(q_ev, "source_url", "") or "").rstrip("/").lower()
-                if clean_page_url and (tgt == clean_page_url or src == clean_page_url or (is_homepage and not tgt)):
-                    q_txt = str(getattr(q_ev, "generated_question", "") or "")
-                    gap_txt = str(getattr(q_ev, "gap_analysis", "") or "")[:120]
-                    if q_txt:
-                        aeo_gaps.append(f"Q: {q_txt} | Gap: {gap_txt}")
+        analysis_brief = build_copy_analysis_brief(page, blackboard, is_homepage)
+        known_finding_ids = {f["id"] for f in analysis_brief["findings"] if f.get("id")}
 
         observed = _observed_sections(page)
         context = {
@@ -1118,8 +1105,7 @@ class PageIntelligenceAgent(BaseAgent):
             "audience": profile.target_audience,
             "value_proposition": profile.value_proposition,
             "intent": intent,
-            "pillar_audit_gaps": pillar_gaps[:10],
-            "aeo_unanswered_questions": aeo_gaps[:8],
+            "analysis_brief": analysis_brief,
         }
         evidence_list = self._page_to_evidence(page, blackboard)
         page_prompt = load_prompt("page_intel")
@@ -1132,8 +1118,18 @@ class PageIntelligenceAgent(BaseAgent):
             ) + (
                 "Write copy for THIS URL only. Use <evidence> and <site_facts>.\n"
                 f"Observed sections on this page: {observed_names}.\n"
-                "Address the verified `pillar_audit_gaps` and `aeo_unanswered_questions` mapped to this URL "
-                "ONLY using facts already observed on the site (never invent pricing, certifications, or features).\n"
+                "STEP 1 — UNDERSTAND THE AUDIT FIRST. Read `analysis_brief` in <site_facts> before writing:\n"
+                "  • findings: verified SEO / AEO / GEO / CRO / content / trust / competitor issues for this URL (each has an id).\n"
+                "  • aeo_unanswered_questions: questions AI answer engines could not answer from this page.\n"
+                "  • ai_answer_gaps: buyer queries where AI answers were weak or ungrounded for this site.\n"
+                "  • competitor_brief: where competitors lead and why, and where this brand wins.\n"
+                "In `analysis`, state in 2-4 sentences which of these problems the copy must solve on this page.\n"
+                "STEP 2 — WRITE SECTION BY SECTION. Each rewrite must solve specific problems from the brief. "
+                "For every sections[] item set `addresses_findings` to the ids of the findings it fixes (only ids from the brief) "
+                "and `insight_sources` to the pillars that drove the change (seo, aeo, geo, cro, content, trust, competitor). "
+                "Use competitor_brief to sharpen differentiation and lean on areas_target_wins, never by naming or "
+                "disparaging competitors and never by claiming capabilities not on the site.\n"
+                "Use ONLY facts already observed on the site (never invent pricing, certifications, or features).\n"
                 "Every company has a different page structure. Do not reuse a hero, problem, solution, "
                 "features, FAQ, or closing-banner outline unless that block is one of the observed sections.\n"
                 "For each observed section that needs new wording, add one sections[] item. "
@@ -1198,7 +1194,9 @@ class PageIntelligenceAgent(BaseAgent):
                 '        "suggested_copy": "string",\n'
                 '        "purpose": "string",\n'
                 '        "seo_geo_notes": "string",\n'
-                '        "keywords": ["string"]\n'
+                '        "keywords": ["string"],\n'
+                '        "addresses_findings": ["finding id from analysis_brief"],\n'
+                '        "insight_sources": ["seo|aeo|geo|cro|content|trust|competitor"]\n'
                 '      }\n'
                 '    ],\n'
                 '    "faq_items": [\n'
@@ -1232,6 +1230,10 @@ class PageIntelligenceAgent(BaseAgent):
             parsed.suggested.sections = [
                 section for section in parsed.suggested.sections if _keep_page_section(section, page)
             ]
+            # Only keep finding ids the copywriter was actually given (no fabricated traceability).
+            for section in parsed.suggested.sections:
+                section.addresses_findings = [fid for fid in section.addresses_findings if fid in known_finding_ids]
+        parsed.analysis_inputs = summarize_brief_inputs(analysis_brief)
         parsed.llm_status = "ok"
         if parsed.suggested:
             parsed.suggested.notes = (

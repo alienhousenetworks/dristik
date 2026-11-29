@@ -78,15 +78,53 @@ class LiveAiSearchConnector(BaseConnector):
                     last_checked_at=datetime.now(timezone.utc).isoformat(),
                 )
 
-        source_label = "Server .env" if source == "env" else "Custom BYOK"
+        # Verify with a real provider call. A BYOK key must name its engine
+        # (credentials.project_id) so it is never sent to the wrong provider.
+        from app.connectors.probes import run_probe
+        engine_probe = {
+            "Perplexity Sonar": "perplexity", "ChatGPT Search": "openai",
+            "Claude": "anthropic", "Google Gemini": "gemini",
+        }
+        if source == "byok":
+            engine = str(getattr(self.credentials, "project_id", "") or "").strip().lower()
+            if engine not in ("perplexity", "openai", "anthropic", "gemini"):
+                return ConnectorHealth(
+                    provider=ConnectorType.LIVE_AI_SEARCH,
+                    status=ConnectorHealthStatus.AUTH_REQUIRED,
+                    authenticated=False,
+                    credential_source="byok",
+                    message="Choose which answer engine this API key belongs to (perplexity, openai, anthropic or gemini).",
+                    last_checked_at=datetime.now(timezone.utc).isoformat(),
+                )
+            result = await run_probe(engine, {"api_key": user_token})
+            verified = [engine] if result.ok else []
+        else:
+            verified = []
+            result = None
+            for name in engines_configured:
+                key = env_tokens.get(name)
+                if not key:
+                    continue
+                result = await run_probe(engine_probe[name], {"api_key": key})
+                if result.ok:
+                    verified.append(name)
+        if not verified:
+            return ConnectorHealth(
+                provider=ConnectorType.LIVE_AI_SEARCH,
+                status=ConnectorHealthStatus.UNAUTHORIZED,
+                authenticated=False,
+                credential_source=source,
+                message=(result.message if result else "No answer engine key could be verified."),
+                last_checked_at=datetime.now(timezone.utc).isoformat(),
+            )
+        source_label = "built-in" if source == "env" else "your key"
         return ConnectorHealth(
             provider=ConnectorType.LIVE_AI_SEARCH,
             status=ConnectorHealthStatus.CONNECTED,
             authenticated=True,
             credential_source=source,
-            message=f"Live AI Search ready ({source_label}) across: {', '.join(engines_configured)}",
+            message=f"Live AI Search verified ({source_label}) for: {', '.join(verified)}",
             last_checked_at=datetime.now(timezone.utc).isoformat(),
-            permissions_granted=["query_perplexity", "query_chatgpt", "extract_citations"],
         )
 
     async def discover_site_structure(self) -> Dict[str, Any]:
@@ -99,6 +137,9 @@ class LiveAiSearchConnector(BaseConnector):
         return PatchApplicationResult(
             patch_id=patch.patch_id,
             success=False,
+            provider=ConnectorType.LIVE_AI_SEARCH,
+            target_resource="live_ai_search",
+            rollback_supported=False,
             message="Live AI Search connector is read-only evaluation",
             applied_at=datetime.now(timezone.utc).isoformat(),
         )

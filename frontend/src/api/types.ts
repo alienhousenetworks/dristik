@@ -27,6 +27,7 @@ export type NarrativeMode =
 export type EngineSource =
   | 'Core'
   | 'SEO Engine'
+  | 'AEO Enterprise'
   | 'GEO Enterprise'
   | 'GEO Pipeline'
   | 'CRO Enterprise'

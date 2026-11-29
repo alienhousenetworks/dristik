@@ -101,10 +101,10 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
 
     async def rollback_patch(self, patch: RemediationPatch) -> RollbackResult:
         return RollbackResult(
-            success=True,
+            success=False,
             patch_id=patch.patch_id,
             rolled_back_at=datetime.now(timezone.utc).isoformat(),
-            message="Rollback acknowledged"
+            message="Nothing to roll back. This connector does not modify Search Console."
         )
 
     async def fetch_telemetry(self, domain: str, days: int = 28, **kwargs: Any) -> ExternalTelemetryResult:
@@ -116,13 +116,7 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
                 domain=domain,
                 status="NOT_CONNECTED",
                 is_connected=False,
-                metrics={
-                    "total_clicks": 0,
-                    "total_impressions": 0,
-                    "average_ctr": 0.0,
-                    "average_position": 0.0,
-                    "queries": [],
-                },
+                metrics={"total_clicks": None, "total_impressions": None, "average_ctr": None, "average_position": None, "queries": []},
                 unavailability_reason="Google Search Console not connected. Search impressions and clicks are unmeasured.",
                 provenance_label="UNCONNECTED_FALLBACK",
             )
@@ -141,7 +135,7 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
                 domain=domain,
                 status="NOT_CONNECTED",
                 is_connected=False,
-                metrics={"total_clicks": 0, "total_impressions": 0, "average_ctr": 0.0, "average_position": 0.0, "queries": []},
+                metrics={"total_clicks": None, "total_impressions": None, "average_ctr": None, "average_position": None, "queries": []},
                 unavailability_reason="Google Search Console token is missing. Search impressions and clicks are unmeasured.",
                 provenance_label="UNCONNECTED_FALLBACK",
             )
@@ -162,12 +156,13 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
                 domain=domain,
                 status="UNAVAILABLE",
                 is_connected=False,
-                metrics={"total_clicks": 0, "total_impressions": 0, "average_ctr": 0.0, "average_position": 0.0, "queries": []},
-                unavailability_reason=f"Google Search Console query failed: {exc}",
-                provenance_label="LIVE_EXTERNAL_QUERY",
+                metrics={"total_clicks": None, "total_impressions": None, "average_ctr": None, "average_position": None, "queries": []},
+                unavailability_reason=f"Google Search Console query failed ({type(exc).__name__}). Search metrics are unmeasured.",
+                provenance_label="UNCONNECTED_FALLBACK",
             )
         rows = payload.get("rows") or []
         clicks = impressions = 0
+        positioned = 0
         weighted = 0.0
         queries = []
         for row in rows:
@@ -178,8 +173,11 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
             row_impressions = int(row.get("impressions") or 0)
             clicks += row_clicks
             impressions += row_impressions
-            position = float(row.get("position") or 0)
-            weighted += position * row_impressions
+            raw_position = row.get("position")
+            position = float(raw_position) if raw_position is not None else None
+            if position is not None:
+                weighted += position * row_impressions
+                positioned += row_impressions
             queries.append({
                 "query": str(keys[0]),
                 "clicks": row_clicks,
@@ -189,8 +187,8 @@ class GoogleSearchConsoleConnector(BaseConnector, ExternalTelemetryConnector):
         metrics = {
             "total_clicks": clicks,
             "total_impressions": impressions,
-            "average_ctr": round((clicks / impressions) * 100, 2) if impressions else 0.0,
-            "average_position": round(weighted / impressions, 2) if impressions else 0.0,
+            "average_ctr": round((clicks / impressions) * 100, 2) if impressions else None,
+            "average_position": round(weighted / positioned, 2) if positioned else None,
             "queries": queries,
         }
         ev_hash = hashlib.sha256(json.dumps(metrics, sort_keys=True).encode()).hexdigest()

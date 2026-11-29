@@ -119,38 +119,8 @@ class GoogleAnalytics4Connector(BaseConnector, ExternalTelemetryConnector):
                 last_checked_at=datetime.now(timezone.utc).isoformat(),
             )
 
-        # Check if Google OAuth or server service account credentials already authorize this workspace
-        try:
-            from app.connectors.store import connector_store
-            from app.connectors.google.google_connectors import ga4_connector as singleton_ga4
-            from app.identity.tenancy.tenant_context import current_org_id
-            org_id = current_org_id.get()
-            has_auth = False
-            for integ in connector_store.list_integrations(org_id=org_id):
-                if integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
-                    conn = connector_store.get_connector(integ.integration_id)
-                    raw_c = getattr(getattr(conn, "credentials", None), "api_key", None) or ""
-                    try:
-                        p_c = json.loads(raw_c) if raw_c else {}
-                    except Exception:
-                        p_c = {}
-                    if isinstance(p_c, dict) and (p_c.get("access_token") or p_c.get("type") == "service_account"):
-                        has_auth = True
-                        break
-            if not has_auth and singleton_ga4.credentials_path() and singleton_ga4.verify_credentials(singleton_ga4.credentials_path()):
-                has_auth = True
-
-            if has_auth:
-                return ConnectorHealth(
-                    provider=ConnectorType.GOOGLE_ANALYTICS_4,
-                    status=ConnectorHealthStatus.CONNECTED,
-                    authenticated=True,
-                    message=f"Google Analytics authorized for property {property_id}.",
-                    last_checked_at=datetime.now(timezone.utc).isoformat(),
-                )
-        except Exception:
-            pass
-
+        # Only this integration's own credentials can authorize it. No platform
+        # service account and no other integration's token is borrowed.
         return ConnectorHealth(
             provider=ConnectorType.GOOGLE_ANALYTICS_4,
             status=ConnectorHealthStatus.DISCONNECTED,
@@ -224,14 +194,6 @@ class GoogleAnalytics4Connector(BaseConnector, ExternalTelemetryConnector):
         property_id = ""
         if isinstance(parsed, dict):
             property_id = str(parsed.get("property_id") or "")
-        if not property_id:
-            try:
-                from app.connectors.google.google_connectors import ga4_connector as singleton_ga4
-                property_id = singleton_ga4.property_id or ""
-            except Exception:
-                pass
-        if not property_id and settings.GA4_PROPERTY_ID:
-            property_id = str(settings.GA4_PROPERTY_ID)
 
         # If token missing but service account present or in store
         if not token and is_sa:
@@ -240,34 +202,6 @@ class GoogleAnalytics4Connector(BaseConnector, ExternalTelemetryConnector):
                 token = service_account_access_token(parsed, ["https://www.googleapis.com/auth/analytics.readonly"])
             except Exception as sa_exc:
                 logger.warning("[GA4] Service account token generation failed: %s", sa_exc)
-
-        # If token still missing, check if connector_store has an active OAuth token
-        if not token:
-            try:
-                from app.connectors.store import connector_store
-                from app.identity.tenancy.tenant_context import current_org_id
-                org_id = current_org_id.get()
-                for integ in connector_store.list_integrations(org_id=org_id):
-                    if integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
-                        conn = connector_store.get_connector(integ.integration_id)
-                        raw_c = getattr(getattr(conn, "credentials", None), "api_key", None) or ""
-                        try:
-                            p_c = json.loads(raw_c) if raw_c else {}
-                        except Exception:
-                            p_c = {}
-                        if isinstance(p_c, dict) and p_c.get("access_token"):
-                            token = p_c.get("access_token")
-                            if not property_id:
-                                property_id = str(p_c.get("property_id") or "")
-                            break
-                        elif isinstance(p_c, dict) and p_c.get("type") == "service_account":
-                            from app.connectors.google.google_api import service_account_access_token
-                            token = service_account_access_token(p_c, ["https://www.googleapis.com/auth/analytics.readonly"])
-                            if not property_id:
-                                property_id = str(p_c.get("property_id") or "")
-                            break
-            except Exception:
-                pass
 
         if not token or not property_id:
             return ExternalTelemetryResult(

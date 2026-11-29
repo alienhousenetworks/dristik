@@ -151,9 +151,38 @@ async def _execute_analysis_with_provider(provider_id: str, org_id: str, *pipeli
     with use_provider_override(provider_id, org_id):
         await orchestrator.execute_analysis_pipeline(*pipeline_args)
 
+def _listed_cro_reason(report: Any, status_str: str) -> Optional[str]:
+    if _listed_cro_score(report) is not None:
+        return None
+    if not report:
+        return f"Report not yet synthesized (status: {status_str})."
+    for path in (
+        ("cro_audit", "unavailable_reason"),
+        ("cro_audit", "reason"),
+        ("cro_audit", "intelligence", "unavailable_reason"),
+        ("cro_audit", "intelligence", "reason"),
+    ):
+        val = _read_report_path(report, *path)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return "CRO pillar score was not produced for this audit run."
+
+
+def _listed_pillar_score(report: Any, *paths: tuple) -> Optional[float]:
+    for path in paths:
+        val = _read_report_path(report, *path)
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            continue
+        if math.isfinite(float(val)) and 0 <= float(val) <= 100:
+            return float(val)
+    return None
+
+
 @router.get("", response_model=List[Dict[str, Any]])
 async def list_analyses(
     limit: int = 25,
+    status: Optional[str] = None,
+    domain: Optional[str] = None,
     user: UserIdentity = Depends(get_current_user),
 ):
     """
@@ -171,19 +200,25 @@ async def list_analyses(
     for r in orchestrator.runs.values():
         if Authorizer.can_access_org(user, r.org_id):
             seen_ids.add(r.analysis_id)
+            run_status = r.status.value if hasattr(r.status, "value") else str(r.status)
+            cro_score = _listed_cro_score(r.report)
             summaries.append({
                 "analysis_id": r.analysis_id,
                 "website_url": r.website_url,
                 "domain": getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", ""),
-                "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+                "status": run_status,
                 "progress": r.progress_percentage,
                 "score_overall": _listed_score(
                     r.report,
                     getattr(getattr(r.report, "scores", None), "overall_score", None),
                 ),
+                "score_seo": _listed_pillar_score(r.report, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
+                "score_geo": _listed_pillar_score(r.report, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
+                "score_aeo": _listed_pillar_score(r.report, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
                 "score_band": getattr(r, "score_band", None) or getattr(getattr(r.report, "honest_scores", None), "score_band", None),
-                "score_cro": _listed_cro_score(r.report),
-                "cro_score_status": "MEASURED" if _listed_cro_score(r.report) is not None else "UNAVAILABLE",
+                "score_cro": cro_score,
+                "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
+                "cro_score_reason": _listed_cro_reason(r.report, run_status),
                 "cro_metrics": _listed_cro_metrics(r.report),
                 "started_at": r.created_at.isoformat() if hasattr(r.created_at, "isoformat") else str(r.created_at),
                 "completed_at": r.completed_at.isoformat() if getattr(r, "completed_at", None) and hasattr(r.completed_at, "isoformat") else None,
@@ -195,21 +230,35 @@ async def list_analyses(
         aid = r["analysis_id"]
         if aid not in seen_ids:
             seen_ids.add(aid)
+            raw_rep = r.get("raw_report_json")
+            run_status = str(r["status"])
+            cro_score = _listed_cro_score(raw_rep)
             summaries.append({
                 "analysis_id": aid,
                 "website_url": r["website_url"],
                 "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
-                "status": r["status"],
+                "status": run_status,
                 "progress": r["progress"],
-                "score_overall": _listed_score(r.get("raw_report_json"), r.get("score_overall")),
+                "score_overall": _listed_score(raw_rep, r.get("score_overall")),
+                "score_seo": _listed_pillar_score(raw_rep, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
+                "score_geo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
+                "score_aeo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
                 "score_band": r.get("score_band"),
-                "score_cro": _listed_cro_score(r.get("raw_report_json")),
-                "cro_score_status": "MEASURED" if _listed_cro_score(r.get("raw_report_json")) is not None else "UNAVAILABLE",
-                "cro_metrics": _listed_cro_metrics(r.get("raw_report_json")),
+                "score_cro": cro_score,
+                "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
+                "cro_score_reason": _listed_cro_reason(raw_rep, run_status),
+                "cro_metrics": _listed_cro_metrics(raw_rep),
                 "started_at": r.get("started_at") or r.get("created_at"),
                 "completed_at": r.get("completed_at"),
                 "page_count": r.get("max_pages", 1),
             })
+
+    if status:
+        want = {s.strip().lower() for s in status.split(",") if s.strip()}
+        summaries = [s for s in summaries if str(s.get("status", "")).lower() in want]
+    if domain:
+        needle = domain.strip().lower()
+        summaries = [s for s in summaries if needle in str(s.get("domain", "")).lower()]
 
     return summaries
 
@@ -250,7 +299,13 @@ async def start_analysis(
     if not parsed.netloc or "." not in parsed.netloc:
         raise HTTPException(status_code=400, detail=f"Invalid website URL '{request.website_url}'. Please provide a valid domain (e.g., https://example.com).")
 
-    if model_provider_id:
+    if model_provider_id and str(model_provider_id).startswith("int_"):
+        from app.connectors import llm_resolver
+        try:
+            llm_resolver.resolve(model_provider_id, user.org_id)
+        except llm_resolver.LlmConnectionError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    elif model_provider_id:
         from app.api.routes.integrations import provider_adapters
         with provider_adapters._db() as conn:
             provider_row = conn.execute(

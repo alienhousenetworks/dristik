@@ -9,7 +9,7 @@ import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
 
 export function FindingsExplorerPage({
   defaultSeverity = 'all',
@@ -17,14 +17,7 @@ export function FindingsExplorerPage({
   defaultSeverity?: 'all' | 'CRITICAL';
 }) {
   const [params, setParams] = useSearchParams();
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
 
   const q = params.get('q') ?? '';
   const severity = params.get('severity') ?? defaultSeverity;
@@ -101,21 +94,7 @@ export function FindingsExplorerPage({
         description="Forensic issue table — click any row to inspect all 15 evidence sections without leaving the table."
         actions={
           <>
-            {analyses.length > 0 ? (
-              <select
-                aria-label="Select audit"
-                value={selectedAuditId ?? ''}
-                onChange={(e) => setParam('audit', e.target.value)}
-                className="rounded-control border border-line-subtle bg-surface px-3 py-1.5 font-mono text-[12px]"
-              >
-                {analyses.map((a) => (
-                  <option key={a.analysis_id} value={a.analysis_id}>
-                    {a.domain} · {a.status}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <button
+                        <button
               type="button"
               disabled={rows.length === 0}
               onClick={exportCsv}
@@ -214,7 +193,11 @@ export function FindingsExplorerPage({
                       {f.pillar ?? '—'}
                     </td>
                     <td className="px-[var(--cell-px)]">
-                      <ProvenanceBadge epistemicClass={f.provenance_class ?? 'PYTHON_VERIFIED'} />
+                      {f.provenance_class ? (
+                        <ProvenanceBadge epistemicClass={f.provenance_class} />
+                      ) : (
+                        <span className="font-mono text-[11px] text-ink-muted">Unspecified</span>
+                      )}
                     </td>
                     <td className="tabular-nums px-[var(--cell-px)] font-mono text-[12px]">
                       {typeof f.affected_url_count === 'number'

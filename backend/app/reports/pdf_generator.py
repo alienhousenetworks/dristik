@@ -4,6 +4,8 @@ Generates multi-page vector-styled presentation decks for C-level executives.
 """
 import asyncio
 import logging
+from pathlib import Path
+import re
 from typing import Dict, Any, Optional
 
 from app.evidence_integrity import validate_score
@@ -15,6 +17,35 @@ from app.identity.deps import get_current_user
 
 logger = logging.getLogger("dristik.reports")
 router = APIRouter(prefix="/reports", tags=["Executive Reports"])
+
+_RUNS_ROOT = Path(__file__).resolve().parents[2] / "data" / "runs"
+
+
+def _book_cache_path(analysis_id: str, book_key: str) -> Path:
+    safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "", str(analysis_id or "")) or "unknown"
+    safe_key = re.sub(r"[^a-z0-9_-]", "", str(book_key or "").lower()) or "book"
+    return _RUNS_ROOT / safe_id / "books" / f"{safe_key}.pdf"
+
+
+def _read_cached_book_pdf(analysis_id: str, book_key: str) -> Optional[bytes]:
+    path = _book_cache_path(analysis_id, book_key)
+    try:
+        if path.is_file() and path.stat().st_size > 0:
+            return path.read_bytes()
+    except OSError:
+        return None
+    return None
+
+
+def _write_cached_book_pdf(analysis_id: str, book_key: str, pdf_bytes: bytes) -> None:
+    if not pdf_bytes:
+        return
+    path = _book_cache_path(analysis_id, book_key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(pdf_bytes)
+    except OSError as exc:
+        logger.warning("Failed to cache %s PDF for %s: %s", book_key, analysis_id, exc)
 
 
 def _attach_live_search_console(run: Any) -> None:
@@ -547,6 +578,7 @@ async def get_complete_seo_report(
     template: str = "book",
     profile: Optional[str] = None,
     download: bool = False,
+    regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
 ):
     """
@@ -665,14 +697,18 @@ async def get_complete_seo_report(
     if format.lower() == "pdf":
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
         disposition = "attachment" if download else "inline"
-        # Primary enterprise renderer: full 20-chapter SEO Audit Book
-        pdf_bytes = await seo_audit_book_renderer.render_book_pdf(report)
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "seo")
         if not pdf_bytes:
-            from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-            pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type="SEO")
-        if not pdf_bytes:
-            # Fallback to legacy generator if browser or template issue occurs
-            pdf_bytes = await seo_report_generator.render_book_pdf(report)
+            # Primary enterprise renderer: full 20-chapter SEO Audit Book
+            pdf_bytes = await seo_audit_book_renderer.render_book_pdf(report)
+            if not pdf_bytes:
+                from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
+                pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type="SEO")
+            if not pdf_bytes:
+                # Fallback to legacy generator if browser or template issue occurs
+                pdf_bytes = await seo_report_generator.render_book_pdf(report)
+            if pdf_bytes:
+                _write_cached_book_pdf(analysis_id, "seo", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(
                 status_code=503,
@@ -793,6 +829,8 @@ async def export_remediation_tracker_csv(
 async def get_complete_geo_report(
     analysis_id: str,
     format: str = "html",
+    download: bool = False,
+    regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
 ):
     """
@@ -820,15 +858,20 @@ async def get_complete_geo_report(
         return Response(content=render_adaptive_audit_book_html(report, report_type="GEO"), media_type="text/html")
 
     if format.lower() == "pdf":
-        from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-        pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="GEO")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "geo")
+        if not pdf_bytes:
+            from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
+            pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="GEO")
+            if pdf_bytes:
+                _write_cached_book_pdf(analysis_id, "geo", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(status_code=503, detail="PDF rendering engine is currently unavailable.")
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{domain_clean}_geo_audit_book.pdf"'},
+            headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_geo_audit_book.pdf"'},
         )
 
     html_content = geo_report_generator.render_html_report(report)
@@ -871,6 +914,8 @@ async def export_geo_remediation_tracker_csv(
 async def get_complete_aeo_report(
     analysis_id: str,
     format: str = "html",
+    download: bool = False,
+    regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
 ):
     """
@@ -898,15 +943,20 @@ async def get_complete_aeo_report(
         return Response(content=render_adaptive_audit_book_html(report, report_type="AEO"), media_type="text/html")
 
     if format.lower() == "pdf":
-        from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-        pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="AEO")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "aeo")
+        if not pdf_bytes:
+            from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
+            pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="AEO")
+            if pdf_bytes:
+                _write_cached_book_pdf(analysis_id, "aeo", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(status_code=503, detail="PDF rendering engine is currently unavailable.")
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{domain_clean}_aeo_audit_book.pdf"'},
+            headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_aeo_audit_book.pdf"'},
         )
 
     html_content = aeo_report_generator.render_html_report(report)
@@ -917,6 +967,8 @@ async def get_complete_aeo_report(
 async def get_complete_cro_report(
     analysis_id: str,
     format: str = "html",
+    download: bool = False,
+    regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
 ):
     """
@@ -954,20 +1006,24 @@ async def get_complete_cro_report(
         doc = build_cro_publication_document(report, intel)
         if format.lower() != "pdf":
             return Response(content=PublicationHtmlRenderer.render(doc), media_type="text/html")
-        pdf_bytes, qa = await PdfPublishingPipeline.render_publication_pdf(doc)
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "cro")
         if not pdf_bytes:
-            raise HTTPException(
-                status_code=503,
-                detail="PDF rendering engine is currently unavailable. Open the report with ?format=print and use 'Print / Save as PDF'.",
-            )
-        gate = cro_publication_gate(intel, qa)
-        if not gate.passed:
-            raise HTTPException(status_code=422, detail="CRO report publication blocked: " + "; ".join(gate.reasons[:10]))
+            pdf_bytes, qa = await PdfPublishingPipeline.render_publication_pdf(doc)
+            if not pdf_bytes:
+                raise HTTPException(
+                    status_code=503,
+                    detail="PDF rendering engine is currently unavailable. Open the report with ?format=print and use 'Print / Save as PDF'.",
+                )
+            gate = cro_publication_gate(intel, qa)
+            if not gate.passed:
+                raise HTTPException(status_code=422, detail="CRO report publication blocked: " + "; ".join(gate.reasons[:10]))
+            _write_cached_book_pdf(analysis_id, "cro", pdf_bytes)
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'inline; filename="{domain_clean}_cro_audit_book.pdf"'},
+            headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_cro_audit_book.pdf"'},
         )
 
     html_content = cro_report_generator.render_html_report(intel, **kwargs)
@@ -1319,6 +1375,8 @@ async def get_adaptive_audit_book(
     title: Optional[str] = None,
     subtitle: Optional[str] = None,
     classification: Optional[str] = None,
+    download: bool = False,
+    regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user),
 ):
     """
@@ -1375,27 +1433,39 @@ async def get_adaptive_audit_book(
 
     if format.lower() == "pdf":
         domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
-        from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
-        pdf_bytes, qa_report = await render_adaptive_audit_book_pdf(
-            report,
-            report_type=profile,
-            title_override=title,
-            subtitle_override=subtitle,
-            classification=classification,
-        )
+        cache_key = "master" if not profile else f"master_{profile.lower()}"
+        use_cache = not any([title, subtitle, classification]) and not regenerate
+        pdf_bytes = _read_cached_book_pdf(analysis_id, cache_key) if use_cache else None
+        qa_headers: Dict[str, str] = {}
+        if not pdf_bytes:
+            from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
+            pdf_bytes, qa_report = await render_adaptive_audit_book_pdf(
+                report,
+                report_type=profile,
+                title_override=title,
+                subtitle_override=subtitle,
+                classification=classification,
+            )
+            if pdf_bytes and not any([title, subtitle, classification]):
+                _write_cached_book_pdf(analysis_id, cache_key, pdf_bytes)
+            if qa_report is not None:
+                qa_headers = {
+                    "X-Dristik-QA-Valid": str(qa_report.is_valid),
+                    "X-Dristik-QA-Passed": str(len(qa_report.passed_checks)),
+                }
         if not pdf_bytes:
             raise HTTPException(
                 status_code=503,
                 detail="PDF rendering engine is currently unavailable or timed out. "
                        "You can open the report with ?format=print and select 'Print / Save as PDF' in your browser.",
             )
+        disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'inline; filename="{domain_clean}_{family.lower()}_audit_book.pdf"',
-                "X-Dristik-QA-Valid": str(qa_report.is_valid),
-                "X-Dristik-QA-Passed": str(len(qa_report.passed_checks)),
+                "Content-Disposition": f'{disposition}; filename="{domain_clean}_{family.lower()}_audit_book.pdf"',
+                **qa_headers,
             },
         )
 
@@ -1407,4 +1477,89 @@ async def get_adaptive_audit_book(
             "X-Dristik-Total-Pages": str(pagination.get("closing_page", 1)),
         },
     )
+
+
+@router.get("/{analysis_id}/books")
+async def list_five_main_books(
+    analysis_id: str,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """
+    Unified catalog of the 5 main pipeline PDFs (Master, SEO, GEO, AEO, CRO)
+    with exact readiness status, exact blocking/unavailability reasons,
+    disk cache metadata, and inline preview + attachment download URLs.
+    """
+    run = require_analysis(analysis_id, user)
+    report = getattr(run, "report", None)
+    run_status = getattr(getattr(run, "status", None), "value", getattr(run, "status", None)) or "unknown"
+    domain = getattr(report, "domain", None) or getattr(run, "website_url", None) or ""
+    cert_status = getattr(report, "certification_status", None) if report else None
+
+    global_block_reason: Optional[str] = None
+    if not report:
+        global_block_reason = f"Executive report not yet synthesized (audit status: {run_status})."
+    elif cert_status == "QA_FAILED":
+        gate_reasons = (
+            getattr(report, "qa_failure_reasons", None)
+            or getattr(report, "publication_gate_failures", None)
+            or getattr(report, "withheld_sections", None)
+        )
+        if isinstance(gate_reasons, (list, tuple)) and gate_reasons:
+            global_block_reason = "Publication Quality Gate failed: " + "; ".join(str(x) for x in gate_reasons[:5])
+        else:
+            global_block_reason = "Report publication blocked by Publication Quality Gate (certification_status=QA_FAILED)."
+
+    specs = [
+        ("master", "Master Audit Book", "COMPLETE", f"/api/v1/reports/{analysis_id}/audit-book"),
+        ("seo", "SEO Technical & Content Book", "SEO", f"/api/v1/reports/{analysis_id}/seo-report"),
+        ("geo", "GEO AI Visibility Book", "GEO", f"/api/v1/reports/{analysis_id}/geo-report"),
+        ("aeo", "AEO Answer Engine Book", "AEO", f"/api/v1/reports/{analysis_id}/aeo-report"),
+        ("cro", "CRO Conversion Optimization Book", "CRO", f"/api/v1/reports/{analysis_id}/cro-report"),
+    ]
+
+    books = []
+    for key, title_text, pillar, base_url in specs:
+        cache_path = _book_cache_path(analysis_id, key)
+        cached = cache_path.is_file() and cache_path.stat().st_size > 0
+        size_bytes = cache_path.stat().st_size if cached else None
+        status_val = "ready" if not global_block_reason else "blocked"
+        reason_val = global_block_reason
+
+        books.append({
+            "key": key,
+            "title": title_text,
+            "pillar": pillar,
+            "status": status_val,
+            "reason": reason_val,
+            "cached_on_disk": cached,
+            "file_size_bytes": size_bytes,
+            "preview_url": f"{base_url}?format=pdf&download=false",
+            "download_url": f"{base_url}?format=pdf&download=true",
+            "regenerate_url": f"{base_url}?format=pdf&download=false&regenerate=true",
+            "html_url": f"{base_url}?format=html",
+            "json_url": f"{base_url}?format=json",
+        })
+
+    return {
+        "analysis_id": analysis_id,
+        "domain": domain,
+        "audit_status": run_status,
+        "certification_status": cert_status or "NOT_ASSESSED",
+        "books": books,
+        "extras": {
+            "executive_deck_pptx": f"/api/v1/reports/{analysis_id}/deck.pptx",
+            "executive_deck_html": f"/api/v1/reports/{analysis_id}/executive-deck",
+            "deliverables_json": f"/api/v1/reports/{analysis_id}/deliverables",
+            "csv_exports": {
+                "urls": f"/api/v1/reports/{analysis_id}/export/urls.csv",
+                "seo_remediation": f"/api/v1/reports/{analysis_id}/export/remediation-tracker.csv",
+                "geo_remediation": f"/api/v1/reports/{analysis_id}/export/geo-remediation-tracker.csv",
+                "aeo_remediation": f"/api/v1/reports/{analysis_id}/export/aeo-remediation-tracker.csv",
+                "aeo_questions": f"/api/v1/reports/{analysis_id}/export/aeo-question-dataset.csv",
+                "aeo_benchmark": f"/api/v1/reports/{analysis_id}/export/aeo-live-benchmark.csv",
+                "aeo_brand_facts": f"/api/v1/reports/{analysis_id}/export/aeo-brand-facts.csv",
+                "aeo_evidence": f"/api/v1/reports/{analysis_id}/export/aeo-evidence-ledger.csv",
+            },
+        },
+    }
 

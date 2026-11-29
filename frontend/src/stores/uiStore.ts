@@ -36,6 +36,8 @@ interface UiState {
   toggleGroup: (groupId: string) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setContext: (partial: Partial<ActiveContext>) => void;
+  selectAudit: (audit: { analysis_id: string; domain: string; status: string }) => void;
+  clearAudit: () => void;
   addSavedView: (view: Omit<LocalSavedView, 'id' | 'createdAt'>) => void;
   removeSavedView: (id: string) => void;
 }
@@ -84,6 +86,24 @@ export const useUiStore = create<UiState>()(
       setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
       setContext: (partial) =>
         set((s) => ({ context: { ...s.context, ...partial } })),
+      selectAudit: (audit) =>
+        set((s) => ({
+          context: {
+            ...s.context,
+            auditId: audit.analysis_id,
+            domain: audit.domain,
+            auditStatus: audit.status,
+          },
+        })),
+      clearAudit: () =>
+        set((s) => ({
+          context: {
+            ...s.context,
+            auditId: null,
+            domain: null,
+            auditStatus: null,
+          },
+        })),
       addSavedView: (view) =>
         set((s) => ({
           savedViews: [
@@ -107,6 +127,7 @@ export const useUiStore = create<UiState>()(
         density: state.density,
         sidebarCollapsed: state.sidebarCollapsed,
         expandedGroups: state.expandedGroups,
+        context: state.context,
         savedViews: state.savedViews,
       }),
     },

@@ -9,6 +9,7 @@ import base64
 import hashlib
 import hmac
 import json
+import time
 import urllib.parse
 from typing import Any, Dict, Optional, Tuple
 import uuid
@@ -30,10 +31,43 @@ def _callback_url(provider: str) -> str:
     return f"{backend_base}/api/v1/auth/oauth/{provider}/callback"
 
 
+SSO_BINDING_COOKIE = "dristik_sso_bind"
+
+
+def _state_secret() -> bytes:
+    """AUTH_SECRET signs SSO state. There is no hardcoded fallback secret."""
+    secret = (settings.AUTH_SECRET or "").strip()
+    if len(secret) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="Single sign-on is unavailable: AUTH_SECRET must be set to at least 32 characters.",
+        )
+    return secret.encode()
+
+
+def _state_ttl() -> int:
+    try:
+        return max(60, int(getattr(settings, "OAUTH_STATE_TTL_SECONDS", 600) or 600))
+    except (TypeError, ValueError):
+        return 600
+
+
+def binding_digest(nonce: str) -> str:
+    """Value stored in the pre-auth browser cookie; ties the callback to the initiating browser."""
+    return hmac.new(_state_secret(), f"sso-bind:{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
+def safe_redirect_path(value: Optional[str]) -> str:
+    """Only same-site relative paths are allowed as post-login targets."""
+    path = (value or "/").strip()
+    if not path.startswith("/") or path.startswith("//") or "\\" in path or "://" in path:
+        return "/"
+    return path
+
+
 def _sign_state(payload: Dict[str, Any]) -> str:
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode()
-    secret = (settings.AUTH_SECRET or "dristik-auth-secret").encode()
-    sig = hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(_state_secret(), raw.encode(), hashlib.sha256).hexdigest()
     return f"{raw}.{sig}"
 
 
@@ -42,8 +76,7 @@ def _unsign_state(state: str) -> Dict[str, Any]:
         raw, sig = state.split(".", 1)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid OAuth state parameter.") from exc
-    secret = (settings.AUTH_SECRET or "dristik-auth-secret").encode()
-    expected = hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+    expected = hmac.new(_state_secret(), raw.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, sig):
         raise HTTPException(status_code=400, detail="OAuth state signature verification failed.")
     try:
@@ -52,6 +85,12 @@ def _unsign_state(state: str) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="Malformed OAuth state payload.") from exc
     if not isinstance(data, dict) or "provider" not in data:
         raise HTTPException(status_code=400, detail="OAuth state missing provider identification.")
+    try:
+        exp = int(data.get("exp") or 0)
+    except (TypeError, ValueError):
+        exp = 0
+    if exp <= int(time.time()):
+        raise HTTPException(status_code=400, detail="OAuth state expired. Start sign-in again.")
     return data
 
 
@@ -75,12 +114,23 @@ def get_sso_providers() -> Dict[str, Dict[str, Any]]:
 
 
 def get_authorize_url(provider: str, redirect_path: str = "/") -> str:
+    url, _nonce = begin_authorization(provider, redirect_path)
+    return url
+
+
+def begin_authorization(provider: str, redirect_path: str = "/", link_user_id: Optional[str] = None) -> Tuple[str, str]:
+    """Return (authorize_url, nonce). The caller must set the browser binding cookie for the nonce."""
     prov = provider.lower().strip()
     callback_uri = _callback_url(prov)
+    nonce = uuid.uuid4().hex
+    now = int(time.time())
     state = _sign_state({
         "provider": prov,
-        "nonce": uuid.uuid4().hex,
-        "redirect": redirect_path,
+        "nonce": nonce,
+        "iat": now,
+        "exp": now + _state_ttl(),
+        "redirect": safe_redirect_path(redirect_path),
+        **({"link_user_id": link_user_id} if link_user_id else {}),
     })
 
     if prov == "google":
@@ -99,7 +149,7 @@ def get_authorize_url(provider: str, redirect_path: str = "/") -> str:
             "prompt": "select_account",
             "state": state,
         }
-        return f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+        return f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}", nonce
 
     elif prov == "github":
         cid, sec = settings.get_github_sso_client()
@@ -114,15 +164,31 @@ def get_authorize_url(provider: str, redirect_path: str = "/") -> str:
             "scope": "read:user user:email",
             "state": state,
         }
-        return f"https://github.com/login/oauth/authorize?{urllib.parse.urlencode(params)}"
+        return f"https://github.com/login/oauth/authorize?{urllib.parse.urlencode(params)}", nonce
 
     raise HTTPException(status_code=404, detail=f"Unsupported OAuth SSO provider: {provider}")
+
+
+def _consume_nonce(saved_state: Dict[str, Any], binding_cookie: Optional[str]) -> None:
+    """Reject replayed state and state that did not start in this browser."""
+    nonce = str(saved_state.get("nonce") or "")
+    if not nonce:
+        raise HTTPException(status_code=400, detail="OAuth state missing nonce.")
+    if not binding_cookie or not hmac.compare_digest(binding_cookie, binding_digest(nonce)):
+        raise HTTPException(
+            status_code=400,
+            detail="This sign-in was not started in this browser. Start sign-in again.",
+        )
+    from app.connectors.store import connector_store
+    if not connector_store.consume_oauth_nonce(f"sso:{nonce}", int(saved_state.get("exp") or 0)):
+        raise HTTPException(status_code=400, detail="This sign-in link was already used. Start sign-in again.")
 
 
 async def exchange_and_get_profile(
     provider: str,
     code: str,
     state: str,
+    binding_cookie: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """
     Exchanges code for access token and retrieves verified user profile.
@@ -137,9 +203,10 @@ async def exchange_and_get_profile(
     prov = provider.lower().strip()
     if saved_state.get("provider") != prov:
         raise HTTPException(status_code=400, detail="OAuth state provider mismatch.")
+    _consume_nonce(saved_state, binding_cookie)
 
     callback_uri = _callback_url(prov)
-    redirect_target = saved_state.get("redirect") or "/"
+    redirect_target = safe_redirect_path(saved_state.get("redirect"))
 
     async with httpx.AsyncClient(timeout=20) as client:
         if prov == "google":
@@ -177,6 +244,8 @@ async def exchange_and_get_profile(
 
             if not email:
                 raise HTTPException(status_code=400, detail="Google user account has no associated email.")
+            if uinfo.get("email_verified") not in (True, "true", "True"):
+                raise HTTPException(status_code=400, detail="Google has not verified this account's email address.")
 
             return {
                 "provider": "google",
@@ -184,6 +253,7 @@ async def exchange_and_get_profile(
                 "email": str(email).lower(),
                 "full_name": str(name),
                 "avatar_url": picture,
+                "link_user_id": saved_state.get("link_user_id"),
             }, redirect_target
 
         elif prov == "github":
@@ -216,21 +286,19 @@ async def exchange_and_get_profile(
             uinfo = user_res.json()
             gh_id = str(uinfo.get("id"))
             name = uinfo.get("name") or uinfo.get("login") or f"GitHub User {gh_id}"
-            email = uinfo.get("email")
             avatar_url = uinfo.get("avatar_url")
 
-            # If email is private on profile, fetch primary from /user/emails
-            if not email:
-                emails_res = await client.get("https://api.github.com/user/emails", headers=headers)
-                if emails_res.is_success:
-                    emails_data = emails_res.json()
-                    if isinstance(emails_data, list):
-                        for em in emails_data:
-                            if em.get("primary") and em.get("verified"):
-                                email = em.get("email")
-                                break
-                        if not email and emails_data:
-                            email = emails_data[0].get("email")
+            # The public profile email is not guaranteed verified. Use only the
+            # primary address GitHub reports as verified.
+            email = None
+            emails_res = await client.get("https://api.github.com/user/emails", headers=headers)
+            if emails_res.is_success:
+                emails_data = emails_res.json()
+                if isinstance(emails_data, list):
+                    for em in emails_data:
+                        if isinstance(em, dict) and em.get("primary") and em.get("verified"):
+                            email = em.get("email")
+                            break
 
             if not email:
                 raise HTTPException(status_code=400, detail="GitHub user account has no verified email address.")
@@ -241,6 +309,7 @@ async def exchange_and_get_profile(
                 "email": str(email).lower(),
                 "full_name": str(name),
                 "avatar_url": avatar_url,
+                "link_user_id": saved_state.get("link_user_id"),
             }, redirect_target
 
     raise HTTPException(status_code=404, detail=f"Unsupported OAuth SSO provider: {provider}")

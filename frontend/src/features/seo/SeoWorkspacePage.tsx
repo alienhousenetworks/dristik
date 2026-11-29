@@ -1,97 +1,109 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
-import { api } from '@/api/client';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
-import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { ScoreRing } from '@/components/trust/ScoreRing';
+import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
-import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
-import { useAnalysesList } from '@/features/dashboard/api';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import { extractExactError } from '@/lib/exactReason';
+import { API_BASE } from '@/api/client';
+import {
+  SEO_SECTIONS,
+  SEO_SECTION_BY_ID,
+  resolveSeoSectionFromPath,
+  type SeoSectionId,
+} from './seoSections';
+import { useSeoWorkspaceData, type UrlFilterParams } from './useSeoWorkspaceData';
+import { filterFindingsForSection } from './SeoSectionLayout';
+import { SeoCoreSections } from './SeoCoreSections';
+import { SeoExtendedSections } from './SeoExtendedSections';
 
-type SeoSection =
-  | 'overview'
-  | 'technical'
-  | 'crawl'
-  | 'indexation'
-  | 'on-page'
-  | 'keywords'
-  | 'links'
-  | 'performance'
-  | 'schema';
+const CORE_SECTION_IDS = new Set<SeoSectionId>([
+  'overview',
+  'technical',
+  'crawl',
+  'indexation',
+  'on-page',
+  'keywords',
+  'content-intent',
+  'links',
+  'website-map',
+  'performance',
+  'schema',
+]);
 
-const SEO_TABS: Array<{ id: SeoSection; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'technical', label: 'Technical' },
-  { id: 'crawl', label: 'Crawl & Pages' },
-  { id: 'indexation', label: 'Indexation' },
-  { id: 'on-page', label: 'On-Page & Meta' },
-  { id: 'keywords', label: 'Keywords & SERP' },
-  { id: 'links', label: 'Links & Graph' },
-  { id: 'performance', label: 'Performance (Lab vs Field)' },
-  { id: 'schema', label: 'Schema & Security' },
-];
-
-interface SeoReportSlice {
-  category_scores?: Record<string, number | null>;
-  crawl_summary?: { pages_planned?: number; pages_fetched?: number; pages_failed?: number };
-  google_performance?: {
-    lab?: Record<string, number | string | null>;
-    field?: Record<string, number | string | null>;
-  } | null;
-}
-
-export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: SeoSection }) {
+export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: SeoSectionId }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<SeoSection>(initialTab);
-  const [engineTab, setEngineTab] = useState<'Core' | 'SEO Engine'>('Core');
+  const [engineMode, setEngineMode] = useState<'Core' | 'SEO Engine'>('Core');
   const [selectedFinding, setSelectedFinding] = useState<ForensicFinding | null>(null);
+  const [urlFilters, setUrlFilters] = useState<UrlFilterParams>({ sort_by: 'url' });
 
-  const analysesQuery = useAnalysesList(30);
-  const analyses = useMemo(() => analysesQuery.data ?? [], [analysesQuery.data]);
-  const selectedAuditId =
-    params.get('audit') ||
-    analyses.find((a) => String(a.status).toLowerCase() === 'completed')?.analysis_id ||
-    analyses[0]?.analysis_id ||
-    null;
+  const activeSectionId = resolveSeoSectionFromPath(location.pathname, initialTab);
+  const activeSection = SEO_SECTION_BY_ID[activeSectionId];
 
-  const reportQuery = useQuery({
-    queryKey: ['seo', 'report', selectedAuditId],
-    queryFn: () => api.get<SeoReportSlice>(`/analyses/${selectedAuditId}/report`),
-    enabled: Boolean(selectedAuditId),
+  const {
+    auditId: selectedAuditId,
+    audit: selectedRun,
+    analysesQuery,
+    setActiveAuditId,
+  } = useActiveAudit(null, 50);
+  const selectedDomain = selectedRun?.domain ?? null;
+
+  const data = useSeoWorkspaceData({
+    auditId: selectedAuditId,
+    domain: selectedDomain,
+    engineMode,
+    section: activeSectionId,
+    urlFilters,
   });
 
-  const findingsQuery = useQuery({
-    queryKey: ['seo', 'findings', selectedAuditId],
-    queryFn: () => api.get<ForensicFinding[]>(`/analyses/${selectedAuditId}/findings`),
-    enabled: Boolean(selectedAuditId),
-  });
+  const allSeoFindings = useMemo(() => {
+    if (engineMode === 'SEO Engine' && data.engineFindingsQuery.data?.findings) {
+      return data.engineFindingsQuery.data.findings;
+    }
+    return (data.coreFindingsQuery.data ?? []).filter((f) =>
+      String(f.pillar ?? f.category ?? '').toLowerCase().includes('seo'),
+    );
+  }, [engineMode, data.engineFindingsQuery.data, data.coreFindingsQuery.data]);
 
-  const seoFindings = useMemo(
-    () =>
-      (findingsQuery.data ?? []).filter((f) =>
-        String(f.pillar ?? f.category ?? '').toLowerCase().includes('seo'),
-      ),
-    [findingsQuery.data],
+  const sectionFindings = useMemo(
+    () => filterFindingsForSection(allSeoFindings, activeSection),
+    [allSeoFindings, activeSection],
   );
 
-  if (analysesQuery.isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={6} />;
-  if (reportQuery.error) {
-    return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
-  }
+  const navigatePreservingAudit = (targetPath: string) => {
+    const qs = params.toString();
+    navigate(qs ? `${targetPath}?${qs}` : targetPath);
+  };
 
-  const scores = reportQuery.data?.category_scores ?? {};
-  const crawl = reportQuery.data?.crawl_summary;
-  const perf = reportQuery.data?.google_performance;
+  const selectAuditId = (nextAuditId: string) => {
+    setActiveAuditId(nextAuditId);
+    const next = new URLSearchParams(params);
+    next.set('audit', nextAuditId);
+    setParams(next, { replace: true });
+  };
+
+  if (analysesQuery.isLoading || data.reportQuery.isLoading) {
+    return <LoadingSkeleton rows={6} />;
+  }
+  if (data.reportQuery.error) {
+    return (
+      <ErrorState
+        error={data.reportQuery.error}
+        onRetry={() => void data.reportQuery.refetch()}
+      />
+    );
+  }
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="SEO Intelligence Workspace"
-        description="Technical diagnostics, crawl inventory, on-page signals, and Core Web Vitals. Core Report and SEO Engine remain strictly separate."
+        description="Enterprise organic search intelligence across 21 diagnostic domains. Core Report and SEO Engine remain strictly separate."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-control border border-line-subtle bg-surface p-0.5 text-[12px]">
@@ -99,155 +111,96 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
                 <button
                   key={eng}
                   type="button"
-                  onClick={() => setEngineTab(eng)}
+                  onClick={() => setEngineMode(eng)}
                   className={`rounded-[6px] px-2.5 py-1 font-medium ${
-                    engineTab === eng ? 'bg-accent-soft text-accent' : 'text-ink-secondary'
+                    engineMode === eng ? 'bg-accent-soft text-accent' : 'text-ink-secondary'
                   }`}
                 >
                   {eng}
                 </button>
               ))}
             </div>
-            <EngineChip engine={engineTab} />
-            {analyses.length > 0 ? (
-              <select
-                aria-label="Select audit for SEO"
-                value={selectedAuditId ?? ''}
-                onChange={(e) => {
-                  const next = new URLSearchParams(params);
-                  next.set('audit', e.target.value);
-                  setParams(next, { replace: true });
-                }}
-                className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 font-mono text-[12px]"
+            <EngineChip engine={engineMode} />
+            {selectedAuditId ? (
+              <a
+                href={`${API_BASE}/reports/${selectedAuditId}/seo-report?format=pdf&download=true`}
+                className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 text-[12px] font-medium text-accent hover:bg-elevated"
               >
-                {analyses.map((a) => (
-                  <option key={a.analysis_id} value={a.analysis_id}>
-                    {a.domain}
-                  </option>
-                ))}
-              </select>
+                SEO PDF
+              </a>
             ) : null}
-          </div>
+                      </div>
         }
       />
 
-      <div className="flex flex-wrap gap-1 border-b border-line-subtle pb-2" role="tablist">
-        {SEO_TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            type="button"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={`rounded-control px-3 py-1.5 text-[12px] font-medium ${
-              tab === t.id
-                ? 'bg-accent-soft text-accent'
-                : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* 20-Section Navigation Architecture */}
+      <nav
+        aria-label="SEO Engine sections"
+        className="flex flex-wrap gap-1 border-b border-line-subtle pb-3"
+        role="tablist"
+      >
+        {SEO_SECTIONS.map((s) => {
+          const active = s.id === activeSectionId;
+          return (
+            <button
+              key={s.id}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              onClick={() => navigatePreservingAudit(s.path)}
+              className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
+                active
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
+              }`}
+            >
+              <span className="font-mono text-[10px] opacity-70">{s.number}</span>
+              <span>{s.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {engineTab === 'SEO Engine' ? (
+      {engineMode === 'SEO Engine' && data.engineOverviewQuery.error ? (
         <NotMeasured
-          status="NOT_MEASURED"
-          reason="No standalone SEO Engine (/seo/audits) run selected for this domain. Switch to Core Report or launch an SEO Engine audit."
+          status="DATA_UNAVAILABLE"
+          reason={extractExactError(data.engineOverviewQuery.error)}
         />
       ) : null}
 
-      {tab === 'performance' ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="rounded-card border border-line-subtle bg-surface p-5">
-            <h2 className="text-[15px] font-semibold text-ink-primary">Lab Performance (Synthetic)</h2>
-            {perf?.lab ? (
-              <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                {JSON.stringify(perf.lab, null, 2)}
-              </pre>
-            ) : (
-              <div className="mt-3">
-                <NotMeasured reason="Lab PageSpeed metrics not returned for this audit." />
-              </div>
-            )}
-          </div>
-          <div className="rounded-card border border-line-subtle bg-surface p-5">
-            <h2 className="text-[15px] font-semibold text-ink-primary">Field Performance (CrUX Real Users)</h2>
-            {perf?.field ? (
-              <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                {JSON.stringify(perf.field, null, 2)}
-              </pre>
-            ) : (
-              <div className="mt-3">
-                <NotMeasured
-                  status="DATA_UNAVAILABLE"
-                  reason="CrUX field telemetry unavailable for this origin (never substituted with lab scores)."
-                />
-              </div>
-            )}
-          </div>
-        </div>
+      {CORE_SECTION_IDS.has(activeSectionId) ? (
+        <SeoCoreSections
+          section={activeSection}
+          engineMode={engineMode}
+          report={data.reportQuery.data}
+          engineOverview={data.engineOverviewQuery.data}
+          engineScorecard={data.engineScoresQuery.data}
+          findings={sectionFindings}
+          onSelectFinding={setSelectedFinding}
+          urlsData={data.urlsQuery.data}
+          urlFilters={urlFilters}
+          onUrlFiltersChange={setUrlFilters}
+          linkGraph={data.linkGraphQuery.data}
+          keywords={data.keywordsQuery.data}
+          keywordMovement={data.keywordMovementQuery.data}
+          history={data.historyQuery.data}
+          onNavigateSection={navigatePreservingAudit}
+        />
       ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <ScoreRing
-              label="Technical SEO"
-              value={{ score: typeof scores.technical_seo === 'number' ? scores.technical_seo : null }}
-            />
-            <ScoreRing
-              label="On-Page SEO"
-              value={{ score: typeof scores.on_page_seo === 'number' ? scores.on_page_seo : null }}
-            />
-            <div className="rounded-card border border-line-subtle bg-surface p-5">
-              <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
-                Crawl Summary
-              </div>
-              <dl className="mt-3 grid grid-cols-3 gap-2 font-mono text-[13px]">
-                <div>
-                  <dt className="text-[11px] text-ink-muted">Planned</dt>
-                  <dd className="tabular-nums text-ink-primary">{crawl?.pages_planned ?? '—'}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-ink-muted">Fetched</dt>
-                  <dd className="tabular-nums text-ink-primary">{crawl?.pages_fetched ?? '—'}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-ink-muted">Failed</dt>
-                  <dd className="tabular-nums text-ink-primary">{crawl?.pages_failed ?? '—'}</dd>
-                </div>
-              </dl>
-            </div>
-          </div>
-
-          <section className="rounded-card border border-line-subtle bg-surface p-5">
-            <h2 className="text-[15px] font-semibold text-ink-primary">
-              SEO Findings ({seoFindings.length})
-            </h2>
-            {seoFindings.length === 0 ? (
-              <div className="mt-3">
-                <EmptyState
-                  title="No SEO findings in this audit"
-                  description="Run an audit with the SEO pillar enabled to inspect technical and on-page findings."
-                />
-              </div>
-            ) : (
-              <ul className="mt-3 divide-y divide-line-subtle">
-                {seoFindings.slice(0, 25).map((f, idx) => (
-                  <li key={f.finding_id ?? idx}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedFinding(f)}
-                      className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:bg-elevated/60"
-                    >
-                      <span className="text-[13px] font-medium text-ink-primary">{f.title}</span>
-                      {f.severity ? <SeverityBadge severity={f.severity} /> : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
+        <SeoExtendedSections
+          section={activeSection}
+          engineMode={engineMode}
+          report={data.reportQuery.data}
+          findings={sectionFindings}
+          onSelectFinding={setSelectedFinding}
+          tasks={data.recommendationsQuery.data?.tasks ?? []}
+          externalAuthority={data.externalAuthorityQuery.data}
+          connectors={data.connectorsQuery.data}
+          history={data.historyQuery.data}
+          compareData={data.compareQuery.data}
+          onNavigate={navigatePreservingAudit}
+          onSelectAudit={selectAuditId}
+        />
       )}
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />

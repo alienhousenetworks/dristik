@@ -366,7 +366,7 @@ def load_search_demand(
 
         try:
             from app.connectors.dataforseo.dataforseo_provider import KeywordAndBacklinkProvider
-            dfs_provider = KeywordAndBacklinkProvider()
+            dfs_provider = KeywordAndBacklinkProvider(org_id=org_id)
             if dfs_provider.is_connected:
                 seeds = crawl_topics.get("seed_keywords") or None
                 dfs_res = dfs_provider.fetch_keywords(host, seed_keywords=seeds)

@@ -106,9 +106,9 @@ def coverage_matrix(connections: List[Dict[str, Any]], snapshots: Dict[str, Dict
         connection = by_provider.get(provider.provider_id)
         snapshot = snapshots.get(provider.provider_id)
         app_ready = bool(provider.application_credentials()) or provider.oauth_application_ready()
+        # Only a tenant connection that passed its provider handshake counts.
+        # A platform key in the environment means "available to connect", not connected.
         if connection and connection.get("status") == "CONNECTED":
-            connection_status = "CONNECTED"
-        elif provider.application_credentials():
             connection_status = "CONNECTED"
         else:
             connection_status = "NOT_CONNECTED"

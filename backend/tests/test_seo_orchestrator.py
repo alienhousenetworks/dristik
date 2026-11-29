@@ -273,7 +273,7 @@ def test_api_router_endpoints(temp_db):
             json={
                 "domain": "api-brand.com",
                 "mode": "QUICK",
-                "workspace_id": "ws_api_test",
+                "workspace_id": "ws_org_seo_a",
             },
         )
         assert resp.status_code == 202

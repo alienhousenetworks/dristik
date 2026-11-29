@@ -296,10 +296,19 @@ async def connect_platform(
         elif has_user_secret:
             requested_mode = "byok"
         else:
-            env_ready = check_provider_env_readiness(req.provider.value)
-            requested_mode = "env" if env_ready.get("env_configured") else "byok"
+            # No silent fallback to Dristik's platform keys.
+            requested_mode = "byok"
 
     if requested_mode == "env":
+        # Built-in (platform) credentials are only for providers the catalog
+        # offers in built-in mode, where usage is metered per organization.
+        from app.connectors import catalog as _catalog
+        _spec = _catalog.spec_for_connector_type(req.provider)
+        if _spec is None or _catalog.BUILTIN not in _spec.modes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Built-in credentials are not offered for {req.provider.value}. Connect your own key or use OAuth.",
+            )
         env_ready = check_provider_env_readiness(req.provider.value)
         if not env_ready.get("env_configured"):
             needed = ", ".join(env_ready.get("env_vars") or []) or f"{req.provider.value.upper()}_API_KEY"
@@ -312,29 +321,10 @@ async def connect_platform(
             )
 
     if req.provider == ConnectorType.CRUX and requested_mode == "byok" and not (api_key and str(api_key).strip()):
-        env_key = (
-            settings.CRUX_API_KEY
-            or os.getenv("CRUX_API_KEY")
-            or os.getenv("PAGESPEED_API_KEY")
-            or settings.GOOGLE_API_KEY
-            or os.getenv("GOOGLE_API_KEY")
+        raise HTTPException(
+            status_code=400,
+            detail="Paste a Chrome UX Report API key, or choose Dristik's built-in key. The Google OAuth client does not authorize CrUX.",
         )
-        if req.credential_mode and req.credential_mode.lower().strip() == "byok":
-            raise HTTPException(
-                status_code=400,
-                detail="Bring Your Own Key (BYOK) selected for Google CrUX, but no API key was provided. Paste a CrUX API key or switch to Server .env mode.",
-            )
-        api_key = env_key
-        if api_key and str(api_key).strip():
-            requested_mode = "env"
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Google CrUX needs a Chrome UX Report API key. Set CRUX_API_KEY in the server environment, "
-                    "or paste a key. The Google OAuth client id does not authorize CrUX."
-                ),
-            )
     creds = ConnectorCredentials(
         provider=req.provider,
         credential_mode=requested_mode,
@@ -378,19 +368,6 @@ async def connect_platform(
         integration_id=integration.integration_id, actor_id=_actor_id(user),
         details={"provider": req.provider.value, "authenticated": health.authenticated, "http_api_handshake": True},
     )
-
-    if health.authenticated and req.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
-        try:
-            from app.integrations.google_connectors import ga4_connector
-            ga4_connector._connected = True
-        except Exception:
-            pass
-    elif health.authenticated and req.provider == ConnectorType.GOOGLE_SEARCH_CONSOLE:
-        try:
-            from app.integrations.google_connectors import gsc_connector
-            gsc_connector._connected = True
-        except Exception:
-            pass
 
     return ConnectPlatformResponse(
         success=health.authenticated,
@@ -916,193 +893,22 @@ async def google_analytics_oauth_authorize(
         status_code=302,
     )
 
-@router.get("/google/oauth/callback", response_class=HTMLResponse)
+@router.get("/google/oauth/callback")
 async def google_oauth_callback(
     request: Request,
     code: Optional[str] = None,
     state: Optional[str] = None,
-    error: Optional[str] = None
+    error: Optional[str] = None,
 ):
+    """Legacy Google redirect URI kept only because it may be registered in Google Cloud.
+
+    It performs no token exchange of its own. Every request is handed to the
+    shared dispatcher, which validates the signed or stored OAuth state (SSO,
+    connector or external-authority) before anything is exchanged or saved.
     """
-    Handles Google OAuth redirect, exchanges code for tokens, and notifies window.opener.
-    """
-    target_domain = state or "example.com"
-    target_domain = target_domain.replace("https://", "").replace("http://", "").split("/")[0]
+    from app.api.routes.integrations.external_authority import oauth_callback as dispatch_oauth_callback
+    return await dispatch_oauth_callback(request, code=code or "", state=state or "", error=error or "")
 
-    if error:
-        return HTMLResponse(content=f"""
-        <!DOCTYPE html>
-        <html>
-        <head><title>Google Authorization Failed</title></head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; text-align: center; padding: 48px; background: #efe8dc; color: #1f3d36;">
-            <div style="max-width: 480px; margin: 0 auto; background: #fbf7ee; border: 1px solid #dcd2c0; border-radius: 12px; padding: 32px; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
-                <div style="font-size: 32px; margin-bottom: 12px;">✕</div>
-                <h2 style="margin: 0 0 8px; font-size: 20px;">Authorization Cancelled</h2>
-                <p style="color: #666; font-size: 14px; margin-bottom: 24px;">{error}</p>
-                <button onclick="window.close()" style="background: #1f3d36; color: #fbf7ee; border: none; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;">Close Window</button>
-            </div>
-        </body>
-        </html>
-        """, status_code=400)
-
-    client_id = os.environ.get("GOOGLE_CLIENT_ID") or settings.GOOGLE_CLIENT_ID
-    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET") or settings.GOOGLE_CLIENT_SECRET
-    redirect_uri = _get_gsc_redirect_uri(request)
-
-    def _oauth_error(message: str) -> HTMLResponse:
-        return HTMLResponse(content=f"""
-        <!DOCTYPE html>
-        <html>
-        <head><title>Google Authorization Failed</title></head>
-        <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; text-align: center; padding: 48px; background: #efe8dc; color: #1f3d36;">
-            <div style="max-width: 480px; margin: 0 auto; background: #fbf7ee; border: 1px solid #dcd2c0; border-radius: 12px; padding: 32px;">
-                <h2 style="margin: 0 0 8px; font-size: 20px;">Authorization Failed</h2>
-                <p style="color: #666; font-size: 14px;">{message}</p>
-            </div>
-        </body>
-        </html>
-        """, status_code=400)
-
-    if not code or code.startswith("mock_"):
-        return _oauth_error("Mock OAuth codes are rejected. Complete the Google consent screen.")
-    if not client_id or not client_secret:
-        return _oauth_error("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required to exchange this code.")
-
-    user_email = ""
-    tokens = None
-    try:
-        async with httpx.AsyncClient() as client:
-            token_res = await client.post(
-                "https://oauth2.googleapis.com/token",
-                data={
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code": code,
-                    "grant_type": "authorization_code",
-                    "redirect_uri": redirect_uri
-                }
-            )
-            if not token_res.is_success:
-                return _oauth_error("Google rejected the authorization code. No connector was saved.")
-            token_data = token_res.json()
-            access_token = token_data.get("access_token")
-            if not access_token:
-                return _oauth_error("Google did not return an access token. No connector was saved.")
-            tokens = {
-                "type": "oauth2",
-                "domain": target_domain,
-                "access_token": access_token,
-                "refresh_token": token_data.get("refresh_token") or "",
-                "email": "",
-            }
-            userinfo_res = await client.get(
-                "https://www.googleapis.com/oauth2/v2/userinfo",
-                headers={"Authorization": f"Bearer {access_token}"}
-            )
-            if userinfo_res.is_success:
-                user_email = userinfo_res.json().get("email") or ""
-                tokens["email"] = user_email
-    except Exception as exc:
-        return _oauth_error(f"Token exchange failed: {exc}")
-
-    if not tokens or not tokens.get("access_token"):
-        return _oauth_error("No access token was returned. No connector was saved.")
-
-    from app.identity.deps import read_session_token
-    from app.identity.store import get_store
-
-    session_token = read_session_token(
-        authorization=request.headers.get("authorization"),
-        dristik_session=request.cookies.get("dristik_session"),
-    )
-    session_user = get_store().get_user_by_session(session_token) if session_token else None
-    if not session_user or not session_user.org_id or session_user.org_id in ("org_default", "default"):
-        return _oauth_error("Authentication required: valid organization session missing.")
-    oauth_org_id = session_user.org_id
-    oauth_ws_id = str(getattr(session_user, "workspace_id", None) or f"ws_default_{oauth_org_id}")
-
-    # Save to connector store
-    creds = ConnectorCredentials(
-        provider=ConnectorType.GOOGLE_SEARCH_CONSOLE,
-        api_url=f"https://{target_domain}",
-        api_key=json.dumps(tokens)
-    )
-    integration = connector_store.add_integration(
-        provider=ConnectorType.GOOGLE_SEARCH_CONSOLE,
-        name=f"Google Search Console ({target_domain})",
-        target_url=f"https://{target_domain}",
-        credentials=creds,
-        org_id=oauth_org_id,
-        workspace_id=oauth_ws_id,
-        settings={"auth_mode": "oauth2", "email": user_email}
-    )
-    integration.status = ConnectorHealthStatus.CONNECTED
-    connector_store.persist(integration)
-    try:
-        from app.integrations.google_connectors import gsc_connector
-        gsc_connector._connected = True
-    except Exception:
-        pass
-
-    return HTMLResponse(content=f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-        <title>Google Search Console Connected</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-    </head>
-    <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; text-align: center; padding: 48px; background: #efe8dc; color: #1f3d36;">
-        <div style="max-width: 480px; margin: 0 auto; background: #fbf7ee; border: 1px solid #dcd2c0; border-radius: 12px; padding: 32px; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
-            <div style="font-size: 36px; margin-bottom: 12px; color: #137547;">✓</div>
-            <h2 style="margin: 0 0 8px; font-size: 22px; font-weight: 700;">Google Search Console Connected!</h2>
-            <p style="color: #4a5568; font-size: 13px; line-height: 1.5; margin-bottom: 20px;">
-                Successfully authorized property for <strong>{target_domain}</strong> via Google OAuth (<code>{user_email}</code>).
-            </p>
-            <p id="close-msg" style="color: #718096; font-size: 12px;">Returning to Dristik in this tab…</p>
-            <button id="close-btn" onclick="window.close()" style="display: none; margin-top: 14px; background: #137547; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 600;">Return to App</button>
-        </div>
-        <script>
-            (function() {{
-                var payload = {{
-                    type: 'GSC_OAUTH_SUCCESS',
-                    domain: '{target_domain}',
-                    email: '{user_email}',
-                    timestamp: Date.now()
-                }};
-                function finish() {{
-                    window.location.replace('/?connector=connected&provider=google_search_console');
-                }}
-                try {{
-                    if (window.opener && !window.opener.closed) {{
-                        window.opener.postMessage(payload, '*');
-                    }}
-                }} catch (e) {{}}
-                try {{
-                    var bc = new BroadcastChannel('dristik_gsc_auth');
-                    bc.postMessage(payload);
-                    bc.close();
-                }} catch (e) {{}}
-                try {{
-                    localStorage.setItem('dristik_gsc_auth_sync', JSON.stringify(payload));
-                }} catch (e) {{}}
-                var closed = false;
-                try {{
-                    if (window.opener && !window.opener.closed) {{
-                        window.close();
-                        closed = !!window.closed;
-                    }}
-                }} catch (e) {{}}
-                var btn = document.getElementById('close-btn');
-                if (btn) {{
-                    btn.style.display = 'inline-block';
-                    btn.onclick = finish;
-                }}
-                if (!closed) setTimeout(finish, 400);
-            }})();
-        </script>
-    </body>
-    </html>
-    """)
 
 @router.post("/google/oauth/quick-connect")
 async def google_oauth_quick_connect(req: GoogleOAuthQuickConnectRequest):
