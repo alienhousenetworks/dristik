@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/states/DataStates';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import { DataTableCard, KpiGrid, normalizeSeverity } from '@/features/seo/SeoSectionLayout';
 import { CopywritingPanel } from './CopywritingPanel';
+import { BehaviorHeatmapPanel } from './BehaviorHeatmapPanel';
 import type { CroClassification, CroSectionMeta } from './croSections';
 import type {
   CroConnectorItem,
@@ -27,6 +28,8 @@ export interface CroCoreProps {
   events: Array<Record<string, unknown>>;
   experiments: CroExperimentItem[];
   onNavigate: (path: string) => void;
+  /** Selected audit (analysis) id, used for visitor behaviour & heatmaps. */
+  auditId?: string | null;
 }
 
 function classificationToEpistemic(cls: CroClassification) {
@@ -371,6 +374,7 @@ export function CroCoreSections(props: CroCoreProps) {
 
     return (
       <CroSectionFrame section={section} engineMode={engineMode}>
+        <BehaviorHeatmapPanel auditId={props.auditId} onNavigate={onNavigate} />
         <KpiGrid
           stats={[
             { label: 'Connected Providers', value: connectedBehavioural },

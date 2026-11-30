@@ -3108,6 +3108,18 @@ class AnalysisOrchestrator:
                     },
                 }
 
+            # Visitor behaviour (PostHog heatmaps, Microsoft Clarity) from the org's own connected tools.
+            behavior_analytics = None
+            try:
+                from app.connectors.behavior import collect_behavior_analytics
+                behavior_analytics = await asyncio.to_thread(
+                    collect_behavior_analytics,
+                    run.org_id,
+                    [str(getattr(p, "url", "") or "") for p in (manifest.pages or [])],
+                )
+            except Exception as exc:
+                logger.info("behavior analytics skipped: %s", exc)
+
             try:
                 from app.cro import build_cro_intelligence
                 from app.cro.analyzer import evaluate_conversion_journey
@@ -3482,6 +3494,7 @@ class AnalysisOrchestrator:
                 wcag_audit=wcag_audit_rep,
                 external_authority=external_authority_payload,
                 google_performance=google_performance,
+                behavior_analytics=behavior_analytics,
                 search_demand=search_demand_payload,
                 causal_diagnostic_chains=causal_diagnostic_chains,
                 observatory_records=(ai_visibility_scorecard.observatory_records if ai_visibility_scorecard else []),

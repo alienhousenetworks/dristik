@@ -91,29 +91,34 @@ def esc(v: Any) -> str:
 # --------------------------------------------------------------------------- #
 
 STATUS_LABEL = {
-    "broken": "● Broken",
-    "risk": "▲ At risk",
-    "pass": "✓ Passing",
-    "unchecked": "○ Not checked",
+    "broken": "Broken",
+    "risk": "At risk",
+    "pass": "Passing",
+    "unchecked": "Not checked",
 }
 
 
+SIGNAL_LABELS = {"ai_bot_robots": "AI crawlers allowed in robots.txt", "faq_schema": "FAQ / QA schema",
+                 "extractable_definition": "Extractable heading structure", "llms_txt": "/llms.txt published",
+                 "llms_full_txt": "/llms-full.txt published"}
+_ICONS = re.compile(r"[●▲✓○✗]\s*")
+
+
 def status(kind: str, label: Optional[str] = None) -> str:
-    return f'<span class="st {kind}">{esc(label or STATUS_LABEL.get(kind, kind))}</span>'
+    """Plain-word status. Colour is used only for 'broken'; everything else stays in ink."""
+    text = _ICONS.sub("", label or STATUS_LABEL.get(kind, kind)).strip()
+    return f'<span class="st {kind}">{esc(text)}</span>'
 
 
-def score_cell(score: Optional[float], unmeasured_label: str = "○ Not scored") -> str:
+def score_cell(score: Optional[float], unmeasured_label: str = "Not scored") -> str:
     if score is None:
-        return status("unchecked", unmeasured_label)
-    band = band_for(score)
-    pct = max(0.0, min(100.0, float(score)))
-    return (f'<strong class="mono">{fmt_score(score)}</strong>'
-            f'<span class="meter"><i class="{band}" style="width:{pct:.0f}%"></i></span>')
+        return f'<span class="muted">{esc(_ICONS.sub("", unmeasured_label))}</span>'
+    return f"<b>{fmt_score(score)}</b>"
 
 
 def band_status(score: Optional[float]) -> str:
     b = band_for(score)
-    return status(b, {"broken": "● Weak", "risk": "▲ Needs work", "pass": "✓ Healthy", "unchecked": "○ Not scored"}[b])
+    return status(b, {"broken": "Weak", "risk": "Needs work", "pass": "Healthy", "unchecked": "Not scored"}[b])
 
 
 def table(headers: List[Tuple[str, str]], rows: List[str], cls: str = "") -> str:
@@ -142,7 +147,8 @@ def passing_strip(label: str, names: List[str]) -> str:
     names = [n for n in dict.fromkeys(names) if n]
     if not names:
         return ""
-    return f'<div class="passing" data-triage="pass"><b>✓ PASSING {esc(label)}:</b><span>{esc(" · ".join(names[:14]))}{" · …" if len(names) > 14 else ""}</span></div>'
+    shown = "; ".join(names[:14]) + ("; and others" if len(names) > 14 else "")
+    return f'<p class="passing" data-triage="pass"><b>Passing {esc(label.split()[0])} {esc(" ".join(label.split()[1:]).lower())}.</b> {esc(shown)}.</p>'
 
 
 def chapter_open(aid: str, kicker: str, title: str, thesis: str) -> str:
@@ -166,98 +172,89 @@ def bullets(items: List[str]) -> str:
 
 
 def finding_card(f: BookFinding, *, for_pdf: bool, show_figure: bool = True) -> str:
-    meta = [
-        status(f.triage),
-        f"<b>{esc(f.display_id)}</b>",
-        f"Severity <b>{esc(f.severity.title())}</b>",
-        f"Priority <b>{esc(f.priority)}</b>",
-        f"Owner <b>{esc(f.owner)}</b>",
-    ]
+    """One finding as an editorial entry: heading, one meta line, run-in paragraphs."""
+    meta = [status(f.triage), f"{f.severity.title()} severity", f.priority, f"Owner: {f.owner}"]
     if f.effort:
-        meta.append(f"Effort <b>{esc(f.effort)}</b>" + (f" ({esc(f.hours)})" if f.hours else ""))
+        meta.append(f"Effort {f.effort}" + (f" ({f.hours})" if f.hours else ""))
     if f.window:
-        meta.append(f"Window <b>{esc(f.window)}</b>")
+        meta.append(f.window)
+    meta.append(f"{f.affected_count} of {f.sample_size} URLs" if f.sample_size else f"{f.affected_count} URLs")
     if f.merged_count > 1:
-        meta.append(f"<b>×{f.merged_count}</b> merged")
-    scope = f"{f.affected_count} of {f.sample_size} URLs" if f.sample_size else f"{f.affected_count} URLs"
+        meta.append(f"{f.merged_count} detections merged")
+    meta_html = " · ".join(m if m.startswith("<span") else esc(m) for m in meta)
 
-    # Impact
-    impact = esc(f.impact) if f.impact else ""
-    extras = []
+    paras = [f"<p><b>What we found.</b> {esc(f.problem)}</p>"]
+
+    impact = f.impact
+    extra = []
     if f.impact_outcomes:
-        extras.append("Affects " + ", ".join(f.impact_outcomes))
+        extra.append("Affects " + ", ".join(f.impact_outcomes) + ".")
     if f.who_affected:
-        extras.append("Who: " + f.who_affected)
-    if extras:
-        impact += (" " if impact else "") + f'<span class="muted small">{esc(" · ".join(extras))}.</span>'
+        extra.append(f"Most affected: {f.who_affected}.")
+    if impact or extra:
+        paras.append(f"<p><b>Why it matters.</b> {esc(' '.join(x for x in [impact] + extra if x))}</p>")
 
-    # Proof
-    proof_parts = []
-    if f.expected:
-        proof_parts.append(f"<div><b>Expected:</b> {esc(f.expected)}</div>")
-    if f.evidence:
-        lis = []
-        for e in f.evidence[:3]:
-            src = " · ".join(x for x in (e.path if e.path != "site" else "site-wide", e.selector, e.source) if x)
-            body_ = (f'<pre class="snip">{esc(e.text)}</pre>' if e.text.lstrip().startswith("<") else esc(e.text))
-            lis.append(f'<li><span class="src">{esc(e.eid + " · " if e.eid else "")}{esc(src)}</span><br>{body_}</li>')
-        more = len(f.evidence) - 3
-        proof_parts.append('<ul class="ev">' + "".join(lis) + "</ul>"
-                           + (f'<div class="muted small">+{more} further evidence record(s) in Appendix C.</div>' if more > 0 else ""))
-    if f.evidence_ids:
-        ids = ", ".join(f.evidence_ids[:5]) + (f" +{len(f.evidence_ids) - 5}" if len(f.evidence_ids) > 5 else "")
-        proof_parts.append(f'<div class="mono muted">Evidence IDs: {esc(ids)}</div>')
-    if show_figure and f.screenshot and "not anchored" not in f.screenshot_note:
-        proof_parts.append(f'<figure class="figure thumb"><img src="{f.screenshot}" alt=""><figcaption>{esc(f.screenshot_note)}</figcaption></figure>')
-    proof = "".join(proof_parts) or '<span class="muted">Detected by rule evaluation; no captured snippet is attached to this finding.</span>'
-
-    # Intelligence
-    intel = []
+    why = []
     if f.root_cause:
-        intel.append(esc(f.root_cause))
+        why.append(f.root_cause.rstrip(".") + ".")
     if f.related:
-        intel.append('<div class="small"><b>Related observations merged here:</b> ' + esc(" · ".join(r.rstrip(".") for r in f.related)) + "</div>")
-    conf = []
-    if f.confidence is not None:
-        conf.append(f"{f.confidence:.2f}")
-    if f.confidence_label:
-        conf.insert(0, f.confidence_label)
-    if conf:
-        intel.append(f'<div class="small">Confidence: <b>{esc(" · ".join(conf))}</b>'
-                     + (f' <span class="muted">— {esc(clean(f.confidence_basis, 110))}</span>' if f.confidence_basis else "") + "</div>")
-    intel_html = "".join(intel) or '<span class="muted">No further root-cause analysis was recorded.</span>'
+        why.append("Related observations merged here: " + "; ".join(r.rstrip(".") for r in f.related) + ".")
+    if f.confidence_label or f.confidence is not None:
+        c = re.sub(r"\s*confidence$", "", f.confidence_label.lower()) if f.confidence_label else ""
+        if f.confidence is not None:
+            c = (c + f" ({f.confidence:.2f})").strip()
+        why.append(f"Confidence: {c}.")
+    if why:
+        paras.append(f"<p><b>Why it was flagged.</b> {esc(' '.join(why))}</p>")
 
-    # Action
-    act = esc(f.action) if f.action else '<span class="muted">No fix recorded.</span>'
-    if f.steps:
-        act += '<ol class="tight small">' + "".join(f"<li>{esc(s)}</li>" for s in f.steps[:6]) + "</ol>"
+    ev = []
+    if f.expected:
+        ev.append(f'<p class="ev-line"><i>Expected:</i> {esc(f.expected)}</p>')
+    for e in f.evidence[:3]:
+        where = " · ".join(x for x in (e.path if e.path != "site" else "site-wide", e.selector) if x)
+        if e.text.lstrip().startswith("<"):
+            ev.append(f'<p class="ev-line"><i>{esc(where)}</i></p><pre class="snip">{esc(e.text)}</pre>')
+        else:
+            ev.append(f'<p class="ev-line"><i>{esc(where)}:</i> {esc(e.text)}</p>')
+    more = len(f.evidence) - 3
+    tail = []
+    if more > 0:
+        tail.append(f"{more} further record{'s' if more != 1 else ''} in Appendix C")
+    if f.evidence_ids:
+        tail.append("Evidence IDs " + ", ".join(f.evidence_ids[:5]) + (f" and {len(f.evidence_ids) - 5} more" if len(f.evidence_ids) > 5 else ""))
+    if tail:
+        ev.append(f'<p class="ev-line muted">{esc("; ".join(tail))}.</p>')
+    if show_figure and f.screenshot and "not anchored" not in f.screenshot_note:
+        ev.append(f'<figure class="figure thumb"><img src="{f.screenshot}" alt=""><figcaption>{esc(f.screenshot_note)}</figcaption></figure>')
+    if ev:
+        paras.append('<div class="evidence"><p class="ev-head">Evidence</p>' + "".join(ev) + "</div>")
+
+    if f.action:
+        fix = f"<p><b>How to fix.</b> {esc(f.action)}</p>"
+        if f.steps:
+            fix += '<ol class="steps">' + "".join(f"<li>{esc(x)}</li>" for x in f.steps[:6]) + "</ol>"
+        paras.append(fix)
     if f.patch:
         if f.patch.withheld_reason:
-            act += f'<div class="withheld">Code patch withheld: {esc(f.patch.withheld_reason)}</div>'
+            paras.append(f'<p class="muted small">Code patch withheld: {esc(f.patch.withheld_reason)}</p>')
         else:
-            body = ""
-            if f.patch.before:
-                body += f"<!-- before -->\n{f.patch.before}\n\n"
-            body += f"<!-- after -->\n{f.patch.after}"
-            label = f"Implementation patch · {f.patch.target}" if f.patch.target else "Implementation patch"
-            act += (f'<details class="code"{" open" if for_pdf else ""}><summary>{esc(label)}</summary>'
-                    f'<pre class="snip">{esc(body)}</pre></details>')
+            body = (f"<!-- before -->\n{f.patch.before}\n\n" if f.patch.before else "") + f"<!-- after -->\n{f.patch.after}"
+            label = f"Patch for {f.patch.target}" if f.patch.target else "Implementation patch"
+            paras.append(f'<p class="ev-line"><i>{esc(label)}</i></p><pre class="snip">{esc(body)}</pre>')
 
-    ver = bullets(f.verification)
+    if f.verification:
+        if len(f.verification) == 1:
+            paras.append(f"<p><b>How to verify.</b> {esc(f.verification[0])}</p>")
+        else:
+            paras.append("<p><b>How to verify.</b></p><ul class=\"steps\">" + "".join(f"<li>{esc(v)}</li>" for v in f.verification) + "</ul>")
     if f.connector_note:
-        ver += f'<div class="muted small">{esc(f.connector_note)}</div>'
+        paras.append(f'<p class="muted small">{esc(f.connector_note)}</p>')
 
     return (
         f'<article class="finding" data-triage="{f.triage}">{anchor("f-" + f.display_id.lower())}'
-        f'<div class="f-top"><div class="f-head"><div class="f-meta">{" · ".join(meta)}</div><span class="f-scope">{esc(scope)}</span></div>'
-        f'<div class="f-title">{esc(f.title)}</div>'
-        f'<div class="part"><b>What we found</b><div>{esc(f.problem)}</div></div></div>'
-        f'<div class="part"><b>Why it matters</b><div>{impact or "<span class=muted>Impact not quantified for this finding.</span>"}</div></div>'
-        f'<div class="part"><b>Evidence</b><div>{proof}</div></div>'
-        f'<div class="part"><b>Why flagged</b><div>{intel_html}</div></div>'
-        f'<div class="part"><b>How to fix</b><div>{act}</div></div>'
-        f'<div class="part last"><b>How to verify</b><div>{ver}</div></div>'
-        f"</article>"
+        f'<div class="f-top"><h4 class="f-title"><span class="f-id">{esc(f.display_id)}</span> {esc(f.title)}</h4>'
+        f'<p class="f-meta">{meta_html}</p></div>'
+        + "".join(paras) + "</article>"
     )
 
 
@@ -266,7 +263,7 @@ def findings_section(findings: List[BookFinding], *, for_pdf: bool, heading: str
         return f'<h3>{esc(heading)}</h3><p class="muted">No issues were recorded for this area in the inspected sample.</p>'
     broken = [f for f in findings if f.triage == "broken"]
     risk = [f for f in findings if f.triage == "risk"]
-    out = [f'<h3>{esc(heading)}</h3><p class="small muted">{len(broken)} broken · {len(risk)} at risk. Broken items first, then by priority and reach.</p>']
+    out = [f'<h3>{esc(heading)}</h3><p class="small muted">{len(broken)} broken and {len(risk)} at risk, broken first.</p>']
     out += [finding_card(f, for_pdf=for_pdf) for f in broken + risk]
     return "".join(out)
 
@@ -311,7 +308,7 @@ def connectors_rows(d: BookData) -> List[str]:
 
     def conn(name: str, state: str, scope: str) -> None:
         measured = state in ("CONNECTED", "MEASURED", "AVAILABLE")
-        rows.append(tr(f"<b>{esc(name)}</b>", status("pass" if measured else "unchecked", ("✓ " if measured else "○ ") + human(state)), esc(scope)))
+        rows.append(tr(f"<b>{esc(name)}</b>", status("pass" if measured else "unchecked", human(state)), esc(scope)))
 
     sc = g(gp, "search_console") or {}
     conn("Google Search Console", str(g(sc, "state", "NOT_CONNECTED")), "Indexed pages, queries, impressions, CTR and positions.")
@@ -319,7 +316,7 @@ def connectors_rows(d: BookData) -> List[str]:
     conn("Google Analytics 4", str(g(ga, "state", "NOT_CONNECTED")), "Sessions, AI referrals, engagement and conversions.")
     crux = next((v for v in (g(r, "evidence_ledger", {}) or {}).values() if str(g(v, "analyzer", "")) == "crux"), None)
     if crux:
-        rows.append(tr("<b>Chrome UX Report (field data)</b>", status("pass", "✓ Measured"), esc(clean(g(crux, "text")))))
+        rows.append(tr("<b>Chrome UX Report (field data)</b>", status("pass", "Measured"), esc(clean(g(crux, "text")))))
     else:
         conn("Chrome UX Report (field data)", "NOT_CONNECTED", "28-day real-user LCP, INP and CLS.")
     av = g(r, "ai_visibility_scorecard") or {}
@@ -476,7 +473,7 @@ def ch_executive(d: BookData, book: str, for_pdf: bool) -> str:
         cap_rows = []
         for c in d.pillar_caps(pillar):
             measured = c.status in ("MEASURED", "PARTIAL")
-            cap_rows.append(tr(esc(c.label), score_cell(c.score, "○ " + human(c.status)) if measured else status("unchecked", "○ " + human(c.status)),
+            cap_rows.append(tr(esc(c.label), score_cell(c.score, human(c.status)) if measured else status("unchecked", human(c.status)),
                                f'<span class="small muted">{esc(c.note or (c.unlock if not measured else ""))}</span>',
                                triage="pass" if measured else "unchecked"))
         out.append("<h4>Capability breakdown</h4>" + table([("Capability", "width:32%"), ("Result", "width:24%"), ("Note", "")], cap_rows))
@@ -715,7 +712,7 @@ def sub_findings(findings: List[BookFinding], for_pdf: bool) -> str:
     if not findings:
         return ""
     nb = len([f for f in findings if f.triage == "broken"])
-    return (f'<h4>Findings in this section · {nb} broken · {len(findings) - nb} at risk</h4>'
+    return (f'<p class="sub-findings">Findings in this section: {nb} broken, {len(findings) - nb} at risk.</p>'
             + "".join(finding_card(f, for_pdf=for_pdf) for f in findings))
 
 
@@ -725,8 +722,8 @@ def _dedupe_dimensions(geo: Any) -> List[Dict[str, Any]]:
     dims = {g(x, "key"): x for x in (g(geo, "dimensions", []) or [])}
     for key, v in ds.items():
         summary = clean(g(dims.get(key), "summary") or g(v, "summary"), 200)
-        summary = re.sub(r"([\w.\-]+)=True", r"\1 ✓", summary)
-        summary = re.sub(r"([\w.\-]+)=False", r"\1 ✗", summary).replace("_", " ")
+        summary = re.sub(r"([\w.\-]+)=True", r"\1: yes", summary)
+        summary = re.sub(r"([\w.\-]+)=False", r"\1: no", summary).replace("_", " ")
         sig = (g(v, "score"), summary[:60])
         if sig in seen:
             continue
@@ -768,7 +765,8 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     sig_rows = []
     for s in g(ar, "signals", []) or []:
         st = str(g(s, "status", ""))
-        sig_rows.append(tr(f'<span class="mono">{esc(human(g(s, "key")))}</span>', status("pass" if st == "PRESENT" else "broken", "✓ Present" if st == "PRESENT" else "● Missing"),
+        sig_label = SIGNAL_LABELS.get(str(g(s, "key")), human(g(s, "key")))
+        sig_rows.append(tr(f'<span class="mono">{esc(sig_label)}</span>', status("pass" if st == "PRESENT" else "broken", "Present" if st == "PRESENT" else "Missing"),
                            esc(clean(g(s, "summary"), 200)), triage="pass" if st == "PRESENT" else "broken"))
     peg = g(r, "per_engine_geo") or {}
     eng_rows = []
@@ -831,7 +829,7 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
             out.append(table([("URL", "width:18%"), ("Claim", ""), ("Verifiable", "width:11%"), ("Why", "width:24%")], crow))
 
     out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]
-                             + [human(g(s, "key")) for s in (g(ar, "signals", []) or []) if g(s, "status") == "PRESENT"]))
+                             + [SIGNAL_LABELS.get(str(g(s, "key")), human(g(s, "key"))) for s in (g(ar, "signals", []) or []) if g(s, "status") == "PRESENT"]))
     out.append(S.end())
     out.append(check_ledger(d.pillar_checks("GEO"), "GEO"))
     out.append("</section>")
@@ -874,7 +872,7 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         for q in core:
             st = str(g(q, "status", "")).upper()
             kind = {"SUPPORTED": "pass", "PARTIAL": "risk", "CONFLICTING": "broken", "UNSUPPORTED": "broken"}.get(st, "unchecked")
-            rows.append(tr(esc(clean(g(q, "question"), 120)), status(kind, {"pass": "✓ Answered", "risk": "▲ Partial", "broken": "● " + human(st)}.get(kind, human(st))),
+            rows.append(tr(esc(clean(g(q, "question"), 120)), status(kind, {"pass": "Answered", "risk": "Partial", "broken": human(st)}.get(kind, human(st))),
                            f'<span class="mono small">{esc(url_path(g(q, "evidence_url")) or "—")}</span>',
                            f'<span class="small">{esc(clean(g(q, "answer") or g(q, "why"), 160))}</span>', triage=kind))
         out.append(S.h("2", "Core buyer questions & direct answers"))
@@ -911,13 +909,13 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         rows.append(tr("<b>FAQPage / QAPage markup</b>", status("pass" if ok else "broken", "✓ Present" if ok else "● Missing"), esc(clean(g(faq, "summary"))), triage="pass" if ok else "broken"))
     if g(sx, "detected_schemas"):
         miss = g(sx, "missing_recommended_schemas", []) or []
-        rows.append(tr("<b>Schema types on sample</b>", status("risk" if miss else "pass", f"▲ {len(miss)} missing" if miss else "✓ Complete"),
+        rows.append(tr("<b>Schema types on sample</b>", status("risk" if miss else "pass", f"{len(miss)} missing" if miss else "Complete"),
                        esc(f"Detected: {', '.join(g(sx, 'detected_schemas', []))}. Recommended but missing: {', '.join(miss) or 'none'}."), triage="risk" if miss else "pass"))
     pe = g(aeo, "passage_extractability", []) or []
     if pe:
         direct = sum(int(g(x, "direct_answer_passages_count", 0) or 0) for x in pe)
         total = sum(int(g(x, "total_passages_analyzed", 0) or 0) for x in pe)
-        rows.append(tr("<b>Direct-answer passages</b>", status("pass" if direct else "broken", f"{'✓' if direct else '●'} {direct}/{total}"),
+        rows.append(tr("<b>Direct-answer passages</b>", status("pass" if direct else "broken", f"{direct} of {total}"),
                        esc("Passages that answer a question in the first sentence, extractable without surrounding context."), triage="pass" if direct else "broken"))
     if rows:
         out.append(S.h("5", "FAQ, question markup & direct-answer passages"))
@@ -999,7 +997,7 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     rows.append(tr("<b>Pricing transparency</b>", esc("Pricing page found" if g(pp, "pricing_page_detected") else "No pricing page detected"),
                    esc(("Guarantee signals: " + ", ".join(g(pp, "guarantee_signals", []) or [])) if g(pp, "guarantee_signals") else "No money-back or guarantee signal detected.")))
     rows.append(tr("<b>Trust &amp; policy</b>", esc(f"{g(sp, 'total_testimonials', 0)} testimonials; {g(sp, 'client_logos_detected', 0)} logos; {len(g(sp, 'trust_badges_detected', []) or [])} trust badges."),
-                   esc(("Privacy policy ✓ " if g(sp, "has_privacy_policy") else "No privacy policy ") + ("· Terms ✓" if g(sp, "has_terms_of_service") else "· No terms"))))
+                   esc(("Privacy policy present" if g(sp, "has_privacy_policy") else "No privacy policy") + ("; terms present" if g(sp, "has_terms_of_service") else "; no terms"))))
     out.append(S.h("3", "Value proposition, trust & pricing transparency"))
     out.append(table([("Element", "width:20%"), ("Observed", "width:42%"), ("Assessment", "")], rows))
 
@@ -1060,9 +1058,11 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     if rows:
         out.append(S.h("6", "Journey, product pages & checkout path"))
         out.append(table([("Step", "width:20%"), ("Observed", "width:26%"), ("Detail", "")], rows))
+    out.append(S.h("7", "Visitor behaviour & heatmaps"))
+    out.append(behavior_section(d))
     hyps = [h for h in (g(r, "hypotheses_matrix", []) or []) if str(g(h, "domain", "")).upper() in ("CONVERSION", "UX", "CRO", "TRUST")]
     if hyps and full:
-        out.append(S.h("7", "Experiment backlog (hypotheses, not findings)"))
+        out.append(S.h("8", "Experiment backlog (hypotheses, not findings)"))
         out.append('<p class="small muted">These are untested hypotheses. None is supported by evidence yet; each lists the data needed to test it.</p>')
         out.append(table([("Hypothesis", ""), ("Needs", "width:30%"), ("Test", "width:30%")],
                          [tr(esc(clean(g(h, "statement"))), esc(", ".join(g(h, "required_telemetry", []) or [])), esc(clean(g(h, "recommended_action"))), triage="unchecked") for h in hyps[:6]]))
@@ -1070,6 +1070,112 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     out.append(S.end())
     out.append(check_ledger(d.pillar_checks("CRO"), "CRO"))
     out.append("</section>")
+    return "".join(out)
+
+
+def _reach_rows(scroll: List[Dict[str, Any]], doc_h: Optional[int]) -> List[str]:
+    """Share of visitors who scrolled at least N px, from PostHog cumulative scroll buckets."""
+    if not scroll:
+        return []
+    top = max(b["visitors"] for b in scroll) or 0
+    if not top:
+        return []
+    rows = []
+    marks = [900, 1800, 2700, 3600, 5400]
+    for m in marks:
+        if doc_h and m > doc_h:
+            break
+        reached = [b["visitors"] for b in scroll if b["depth_px"] >= m]
+        if not reached:
+            break
+        pct = 100.0 * max(reached) / top
+        label = f"Past screen {m // 900} ({m:,} px)"
+        rows.append(tr(esc(label), f"<b>{pct:.0f}%</b>", f"of {top:,} visitors"))
+    return rows
+
+
+def behavior_section(d: BookData) -> str:
+    """Real visitor behaviour from the client's PostHog / Clarity. Never estimated."""
+    b = g(d.report, "behavior_analytics") or {}
+    prov = g(b, "providers") or {}
+    ph = g(prov, "posthog") or {"state": "NOT_CONNECTED"}
+    cl = g(prov, "clarity") or {"state": "NOT_CONNECTED"}
+    ph_state, cl_state = str(g(ph, "state", "NOT_CONNECTED")), str(g(cl, "state", "NOT_CONNECTED"))
+    out: List[str] = []
+
+    if ph_state == "NOT_CONNECTED" and cl_state == "NOT_CONNECTED":
+        out.append('<p class="note"><b>Not connected.</b> Heatmaps and scroll depth need data from real visitors, which a crawler cannot see. '
+                   "Connect the site's own behaviour tool and re-run this section from the CRO workspace.</p>")
+        out.append(table([("Tool", "width:18%"), ("What it adds", "width:38%"), ("How to connect", "")], [
+            tr("<b>PostHog</b>", esc("Click and rage-click heatmaps drawn on this audit's page captures, plus scroll reach."),
+               esc("posthog-js must run on the site. Create a personal API key with read access; paste it with the project ID in Integrations.")),
+            tr("<b>Microsoft Clarity</b>", esc("Per-page scroll depth, dead, rage and error clicks, quick-backs (last 3 days)."),
+               esc("Clarity code must run on the site. A project admin generates a Data Export token (Settings → Data Export); paste it in Integrations.")),
+        ]))
+        out.append('<p class="small muted">Data exists only from the day the tracking code was installed; nothing is backfilled.</p>')
+        return "".join(out)
+
+    # PostHog: heatmaps on our own captures
+    pages = g(ph, "pages") or {}
+    if ph_state == "MEASURED" and pages:
+        from app.connectors.behavior.heatmap import find_capture_for_url, render_click_heatmap
+
+        out.append(f'<p>Real visitor clicks from PostHog, {esc(g(ph, "window", "recent period"))}. Heatmaps are drawn on this audit\'s desktop capture '
+                   "of each page using clicks from desktop screens (1024 px and wider); element positions can shift slightly between screen widths.</p>")
+        for key, page in list(pages.items())[:6]:
+            url = g(page, "url", "")
+            desk = (g(page, "devices") or {}).get("desktop") or {}
+            mob = (g(page, "devices") or {}).get("mobile") or {}
+            out.append(f"<h4>Page: {esc(url_path(url))}</h4>")
+            facts = []
+            if desk.get("total_clicks"):
+                facts.append(f"{desk['total_clicks']:,} desktop clicks")
+            if mob.get("total_clicks"):
+                facts.append(f"{mob['total_clicks']:,} mobile clicks")
+            rage = sum(p.get("n", 0) for p in (desk.get("rage_clicks") or []) + (mob.get("rage_clicks") or []))
+            if rage:
+                facts.append(f"{rage:,} rage clicks")
+            if facts:
+                out.append(f'<p class="small">{esc(" · ".join(facts))}.</p>')
+            cap = find_capture_for_url(d.run_id, url) if desk.get("clicks") else None
+            if cap:
+                img = render_click_heatmap(cap["full_page_path"], desk["clicks"], capture_width=int(cap.get("viewport_width") or 1440),
+                                           max_height_px=2200, out_format="JPEG")
+                if img:
+                    import base64
+                    uri = "data:image/jpeg;base64," + base64.b64encode(img).decode()
+                    out.append(f'<figure class="figure heat"><img src="{uri}" alt="Click heatmap"><figcaption>Desktop click heatmap for {esc(url_path(url))}. '
+                               "Red marks the most-clicked areas; untouched areas stay grey.</figcaption></figure>")
+            elif desk.get("clicks"):
+                out.append('<p class="small muted">No desktop capture of this page exists in this audit, so the heatmap cannot be drawn here.</p>')
+            reach = _reach_rows(desk.get("scroll") or mob.get("scroll") or [], int(cap["document_height"]) if cap and cap.get("document_height") else None)
+            if reach:
+                out.append(table([("How far visitors scrolled", "width:44%"), ("Reached", "width:16%"), ("", "")], reach))
+    elif ph_state != "NOT_CONNECTED":
+        msg = g(ph, "error") or "PostHog is connected but has no click data for the audited pages in the last 30 days."
+        out.append(f'<p class="note"><b>PostHog:</b> {esc(msg)}</p>')
+
+    # Clarity: per-page metrics
+    aud = g(cl, "audited_pages") or {}
+    if cl_state == "MEASURED" and aud:
+        rows = []
+        for url, devices in aud.items():
+            for dev, m in (devices or {}).items():
+                def pct(k: str) -> str:
+                    v = m.get(k)
+                    return f"{v:.1f}%" if isinstance(v, (int, float)) else "—"
+                sessions = m.get("sessions")
+                rows.append(tr(f"{esc(url_path(url))}", esc({"pc": "Desktop", "mobile": "Mobile", "tablet": "Tablet", "all": "All"}.get(dev, dev.title())), f"{int(sessions):,}" if isinstance(sessions, (int, float)) else "—",
+                               pct("avg_scroll_depth_pct"), pct("dead_click_sessions_pct"), pct("rage_click_sessions_pct"),
+                               pct("quickback_sessions_pct"), pct("script_error_sessions_pct")))
+        out.append(f'<p>Microsoft Clarity, last {esc(g(cl, "window_days", 3))} days. Percentages are the share of sessions in which the behaviour occurred.</p>')
+        out.append(table([("Page", "width:22%"), ("Device", "width:9%"), ("Sessions", "width:9%"), ("Avg scroll", "width:10%"),
+                          ("Dead clicks", "width:11%"), ("Rage clicks", "width:11%"), ("Quick-backs", "width:11%"), ("Script errors", "")], rows))
+    elif cl_state != "NOT_CONNECTED":
+        msg = g(cl, "error") or g(cl, "note") or "Clarity is connected but returned no data for the audited pages."
+        out.append(f'<p class="note"><b>Microsoft Clarity:</b> {esc(msg)}</p>')
+    if ph_state == "NOT_CONNECTED":
+        out.append('<p class="small muted">PostHog is not connected, so no click heatmaps are shown. Clarity does not export click positions; its visual heatmaps stay in the Clarity dashboard.</p>')
     return "".join(out)
 
 
@@ -1205,7 +1311,7 @@ def appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> 
     # Appendix B — URL inventory
     inv = g(d.report, "canonical_crawl_inventory") or {}
     out.append(f'<div class="chapter">{anchor("app-b")}<div class="kicker">Appendix B</div><h2>URL &amp; coverage inventory</h2><div class="bar"></div>')
-    rows = [tr(f'<span class="mono">{esc(p.path)}</span>', status("pass", "✓ Inspected"), f'<span class="mono">{esc(p.http)} · {"Index" if p.indexable == "Yes" else "No-index"}</span>',
+    rows = [tr(f'<span class="mono">{esc(p.path)}</span>', status("pass", "Inspected"), f'<span class="mono">{esc(p.http)} · {"Index" if p.indexable == "Yes" else "No-index"}</span>',
                esc(p.page_type)) for p in d.pages]
     out.append(table([("URL", "width:44%"), ("State", "width:16%"), ("HTTP · index", "width:16%"), ("Type", "")], rows))
     facts = []
@@ -1238,7 +1344,7 @@ def appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> 
     out.append(f'<div class="chapter">{anchor("app-d")}<div class="kicker">Appendix D</div><h2>Not checked &amp; how to unlock it</h2><div class="bar"></div>'
                f'<p class="small muted">Areas this run could not measure. They are excluded from scores, never counted as zero.</p>')
     caps = [c for c in d.pillar_caps(pillar) if c.status not in ("MEASURED", "PARTIAL")]
-    rows = [tr(f'<span class="mono">{esc(c.pillar)}</span>', f"<b>{esc(c.label)}</b>", status("unchecked", "○ " + human(c.status)),
+    rows = [tr(f'<span class="mono">{esc(c.pillar)}</span>', f"<b>{esc(c.label)}</b>", status("unchecked", human(c.status)),
                f'<span class="small">{esc(c.unlock or c.note or "—")}</span>', triage="unchecked") for c in caps]
     out.append(table([("Pillar", "width:8%"), ("Capability", "width:28%"), ("State", "width:17%"), ("To unlock", "")], rows))
     unchecked = [c for c in d.pillar_checks(pillar) if c.status == "unchecked"]
@@ -1347,12 +1453,7 @@ def build_html(d: BookData, book: str, *, for_pdf: bool, page_map: Optional[Dict
         body = main.replace('<section class="chapter">', '<section class="chapter first">', 1)
     else:
         body = cover(d, book) + main
-    viewer = "" if for_pdf else f"""<div class="viewer"><div><b>Dristik · {esc(spec['short'])}</b><span>{esc(d.domain)} · {esc(d.report_ref)}</span></div>
-<div><button id="b-all" class="on" onclick="setMode(0)">All details</button><button id="b-broken" onclick="setMode(1)">● Broken only</button>
-<button onclick="location.search='?format=pdf&amp;download=true'">Download PDF File</button><button class="print" onclick="window.print()">Print / Save as PDF</button></div></div>
-<script>function setMode(b){{document.body.classList.toggle('broken-only',!!b);document.getElementById('b-all').classList.toggle('on',!b);document.getElementById('b-broken').classList.toggle('on',!!b);
-document.querySelectorAll('details.code').forEach(function(x){{x.open=false;}});}}
-window.addEventListener('beforeprint',function(){{document.querySelectorAll('details.code').forEach(function(x){{x.open=true;}});}});</script>"""
+    viewer = ""  # no toolbar: the HTML view is the book itself
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>Dristik — {esc(spec['title'])} — {esc(d.domain)}</title><style>{stylesheet(book, for_pdf=for_pdf)}</style></head>"
             f'<body>{viewer}<main class="sheet">{body}</main></body></html>')

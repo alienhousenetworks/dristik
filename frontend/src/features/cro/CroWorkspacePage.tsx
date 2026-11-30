@@ -15,6 +15,7 @@ import {
 import { useCroWorkspaceData } from './useCroWorkspaceData';
 import { CroCoreSections } from './CroCoreSections';
 import { CroExtendedSections } from './CroExtendedSections';
+import { CroSectionCharts } from './CroSectionCharts';
 
 const CORE_CRO_SECTION_IDS = new Set<CroSectionId>([
   'overview',
@@ -154,6 +155,15 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
         })}
       </nav>
 
+      <CroSectionCharts
+        sectionId={activeSectionId}
+        report={data.reportQuery.data}
+        findings={croFindings}
+        experiments={data.experimentsQuery.data?.items ?? []}
+        tasks={data.tasksQuery.data?.items ?? []}
+        croAudits={data.croAuditsQuery.data?.items ?? []}
+      />
+
       {CORE_CRO_SECTION_IDS.has(activeSectionId) ? (
         <CroCoreSections
           section={activeSection}
@@ -168,6 +178,7 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
           events={data.eventsQuery.data?.items ?? []}
           experiments={data.experimentsQuery.data?.items ?? []}
           onNavigate={navigatePreservingAudit}
+          auditId={selectedAuditId}
         />
       ) : (
         <CroExtendedSections

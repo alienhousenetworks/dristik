@@ -477,6 +477,15 @@ class CanonicalScorecardEngine:
         replay_connected = bool(replay_data) and str(_get(replay_data, "status", "")).upper() in {"MEASURED", "CONNECTED"}
         heatmap_data = _get(report, "heatmap_summary")
         heatmap_connected = bool(heatmap_data) and str(_get(heatmap_data, "status", "")).upper() in {"MEASURED", "CONNECTED"}
+        # Behaviour connectors (PostHog heatmaps, Clarity metrics): measured only when real data came back.
+        behavior = _get(report, "behavior_analytics") or {}
+        b_prov = _get(behavior, "providers") or {}
+        ph_state = str(_get(_get(b_prov, "posthog") or {}, "state", "NOT_CONNECTED")).upper()
+        cl_state = str(_get(_get(b_prov, "clarity") or {}, "state", "NOT_CONNECTED")).upper()
+        heatmap_measured = ph_state == "MEASURED"
+        replay_measured = cl_state == "MEASURED" or ph_state == "MEASURED"
+        heatmap_connected = heatmap_connected or ph_state != "NOT_CONNECTED"
+        replay_connected = replay_connected or cl_state != "NOT_CONNECTED" or ph_state != "NOT_CONNECTED"
         exp_data = _get(report, "experiments_summary")
         exp_connected = bool(exp_data) and str(_get(exp_data, "status", "")).upper() in {"MEASURED", "CONNECTED"}
         hist_data = _get(report, "historical_comparison")
@@ -700,19 +709,21 @@ class CanonicalScorecardEngine:
             ),
             CapabilityAssessment(
                 capability_id="session_replay", pillar="CRO", weight=10.0,
-                status=_connection_only_status(replay_connected),
-                acceptance_passed=False,
+                status="MEASURED" if replay_measured else _connection_only_status(replay_connected),
+                acceptance_passed=replay_measured,
                 measured_score=None,
-                evidence_count=0,
-                note="Connection is not proof of measured user behaviour.",
+                evidence_count=1 if replay_measured else 0,
+                note=("Visitor behaviour metrics retrieved for the audited pages." if replay_measured
+                      else "Connection is not proof of measured user behaviour."),
             ),
             CapabilityAssessment(
                 capability_id="heatmaps", pillar="CRO", weight=10.0,
-                status=_connection_only_status(heatmap_connected),
-                acceptance_passed=False,
+                status="MEASURED" if heatmap_measured else _connection_only_status(heatmap_connected),
+                acceptance_passed=heatmap_measured,
                 measured_score=None,
-                evidence_count=0,
-                note="Connection is not proof of collected heatmap data.",
+                evidence_count=1 if heatmap_measured else 0,
+                note=("Real visitor click data retrieved for the audited pages." if heatmap_measured
+                      else "Connection is not proof of collected heatmap data."),
             ),
             CapabilityAssessment(
                 capability_id="funnel_analytics", pillar="CRO", weight=15.0,

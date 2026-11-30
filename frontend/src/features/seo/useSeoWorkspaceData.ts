@@ -118,7 +118,13 @@ export function useSeoWorkspaceData(opts: {
   const connectorsQuery = useQuery({
     queryKey: ['seo', 'connectors'],
     queryFn: () => api.get<SeoConnectorStatus[]>('/seo/connectors'),
-    enabled: hasAudit && section === 'backlinks',
+    enabled:
+      hasAudit &&
+      (section === 'overview' ||
+        section === 'keywords' ||
+        section === 'performance' ||
+        section === 'indexation' ||
+        section === 'backlinks'),
     retry: false,
   });
 

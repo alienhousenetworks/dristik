@@ -10,6 +10,11 @@ import { NotMeasured } from '@/components/trust/NotMeasured';
 import { extractHonestScoreCards, type ReportSummaryPayload } from '@/features/dashboard/api';
 import { CopywritingPanel, type PageReportPayload } from '@/features/cro/CopywritingPanel';
 import { FiveBooksPanel } from '@/features/deliverables/FiveBooksPanel';
+import {
+  DonutBreakdownChart,
+  HorizontalScoreBarChart,
+  PillarRadarChart,
+} from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
 type ReportTab = 'overview' | 'pdfs' | 'scorecard' | 'copywriting' | 'coverage' | 'integrity' | 'ai-health';
@@ -74,6 +79,13 @@ export function AuditReportWorkspacePage() {
   const report = reportQuery.data;
   const scores = extractHonestScoreCards(report);
   const categoryEntries = Object.entries(report?.category_scores ?? {});
+  const measuredCategories = categoryEntries
+    .filter(([, val]) => typeof val === 'number')
+    .map(([cat, val]) => ({
+      name: cat.replace(/_/g, ' '),
+      value: Math.round(val as number),
+    }))
+    .sort((a, b) => b.value - a.value);
 
   return (
     <div className="mx-auto max-w-report space-y-6">
@@ -140,6 +152,22 @@ export function AuditReportWorkspacePage() {
             <ScoreRing label="AI Visibility (Live)" value={scores.aiVisibility} />
           </div>
 
+          {measuredCategories.length > 0 ? (
+            <section className="rounded-card border border-line-subtle bg-surface p-6">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-[16px] font-semibold text-ink-primary">Category Score Breakdown</h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('scorecard')}
+                  className="text-[12px] font-medium text-accent hover:underline"
+                >
+                  Full scorecard
+                </button>
+              </div>
+              <HorizontalScoreBarChart data={measuredCategories.slice(0, 8)} />
+            </section>
+          ) : null}
+
           <section className="rounded-card border border-line-subtle bg-surface p-6">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-[18px] font-semibold text-ink-primary">Executive Narrative</h2>
@@ -170,8 +198,26 @@ export function AuditReportWorkspacePage() {
       {tab === 'pdfs' ? <FiveBooksPanel auditId={id ?? null} showExtras /> : null}
 
       {tab === 'scorecard' ? (
-        <section className="rounded-card border border-line-subtle bg-surface p-6">
+        <section className="space-y-6 rounded-card border border-line-subtle bg-surface p-6">
           <h2 className="text-[18px] font-semibold text-ink-primary">Category Scorecard</h2>
+          {measuredCategories.length > 0 ? (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div>
+                <h3 className="mb-2 text-[13px] font-semibold text-ink-secondary">Ranked Scores</h3>
+                <HorizontalScoreBarChart data={measuredCategories} />
+              </div>
+              {measuredCategories.length >= 3 ? (
+                <div>
+                  <h3 className="mb-2 text-[13px] font-semibold text-ink-secondary">Category Balance</h3>
+                  <PillarRadarChart
+                    data={measuredCategories.slice(0, 8).map((c) => ({ subject: c.name, value: c.value }))}
+                    primaryLabel={report?.domain ?? 'Audit'}
+                    height={260}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {categoryEntries.length === 0 ? (
             <div className="mt-4">
               <NotMeasured reason="No category scores returned by backend." />
@@ -207,6 +253,29 @@ export function AuditReportWorkspacePage() {
 
       {tab === 'coverage' ? (
         <div className="space-y-4">
+          {coverageQuery.data &&
+          ((coverageQuery.data.crawled_urls?.length ?? 0) > 0 ||
+            (coverageQuery.data.failed_urls?.length ?? 0) > 0) ? (
+            <section className="rounded-card border border-line-subtle bg-surface p-6">
+              <h2 className="mb-3 text-[16px] font-semibold text-ink-primary">Crawl Coverage Overview</h2>
+              <DonutBreakdownChart
+                centerLabel="URLs"
+                height={180}
+                data={[
+                  {
+                    name: 'Crawled OK',
+                    value: coverageQuery.data.crawled_urls?.length ?? 0,
+                    color: 'var(--status-ok)',
+                  },
+                  {
+                    name: 'Failed URLs',
+                    value: coverageQuery.data.failed_urls?.length ?? 0,
+                    color: 'var(--status-failed)',
+                  },
+                ]}
+              />
+            </section>
+          ) : null}
           <section className="space-y-3 rounded-card border border-line-subtle bg-surface p-6">
             <h2 className="text-[18px] font-semibold text-ink-primary">Data Source Coverage &amp; Exact Unavailability Reasons</h2>
             {coverageQuery.isLoading ? (
@@ -275,8 +344,29 @@ export function AuditReportWorkspacePage() {
       ) : null}
 
       {tab === 'integrity' ? (
-        <section className="space-y-3 rounded-card border border-line-subtle bg-surface p-6 text-[13px]">
+        <section className="space-y-5 rounded-card border border-line-subtle bg-surface p-6 text-[13px]">
           <h2 className="text-[18px] font-semibold text-ink-primary">Publication Integrity</h2>
+          <DonutBreakdownChart
+            centerLabel="Checks"
+            height={170}
+            data={[
+              {
+                name: 'Blockers',
+                value: report?.blockers?.length ?? 0,
+                color: 'var(--sev-critical)',
+              },
+              {
+                name: 'Withheld Sections',
+                value: report?.withheld_sections?.length ?? 0,
+                color: 'var(--sev-high)',
+              },
+              {
+                name: 'Integrity Repairs',
+                value: report?.integrity_repairs_log?.length ?? 0,
+                color: 'var(--accent-primary)',
+              },
+            ]}
+          />
           <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-control bg-elevated p-3">
               <dt className="text-[11px] text-ink-muted">Certification</dt>

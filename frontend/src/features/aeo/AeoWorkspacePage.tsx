@@ -16,6 +16,7 @@ import {
 import { useAeoWorkspaceData } from './useAeoWorkspaceData';
 import { AeoCoreSections } from './AeoCoreSections';
 import { AeoExtendedSections } from './AeoExtendedSections';
+import { AeoSectionCharts } from './AeoSectionCharts';
 
 const CORE_AEO_SECTION_IDS = new Set<AeoSectionId>([
   'overview',
@@ -139,6 +140,15 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
           );
         })}
       </nav>
+
+      <AeoSectionCharts
+        sectionId={activeSectionId}
+        report={data.reportQuery.data}
+        analytics={data.analyticsQuery.data}
+        intelligence={data.intelligenceQuery.data}
+        history={data.historyQuery.data}
+        findings={aeoFindings}
+      />
 
       {CORE_AEO_SECTION_IDS.has(activeSectionId) ? (
         <AeoCoreSections

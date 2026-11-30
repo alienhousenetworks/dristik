@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { EmptyState } from '@/components/states/DataStates';
 import { NotMeasured } from '@/components/trust/NotMeasured';
+import { DonutBreakdownChart, HorizontalScoreBarChart } from '@/components/charts/Charts';
 import type { GeoSectionMeta } from './geoSections';
 import type { GeoAudit, GeoCitation, GeoMention, GeoRateBlock } from './geoTypes';
 import type { GeoWorkspaceData } from './useGeoWorkspaceData';
@@ -295,6 +296,54 @@ export function CitationsSection({ section, data }: GeoSectionProps) {
             { label: 'Independent share', value: fmtPct(summary?.independent_share_pct) },
           ]}
         />
+        {(payload?.citation_graph?.top_domains?.length ?? 0) > 0 ||
+        (summary?.owned_citations ?? 0) > 0 ||
+        (summary?.competitor_citations ?? 0) > 0 ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {(summary?.owned_citations ?? 0) > 0 || (summary?.competitor_citations ?? 0) > 0 ? (
+              <section className="rounded-card border border-line-subtle bg-surface p-4">
+                <h3 className="mb-2 text-[13px] font-semibold text-ink-primary">Citation Ownership Split</h3>
+                <DonutBreakdownChart
+                  centerLabel="Citations"
+                  height={170}
+                  data={[
+                    { name: 'Owned', value: summary?.owned_citations ?? 0, color: 'var(--status-ok)' },
+                    { name: 'Competitor', value: summary?.competitor_citations ?? 0, color: 'var(--sev-high)' },
+                    {
+                      name: 'Other / Independent',
+                      value: Math.max(
+                        0,
+                        (summary?.total_citations ?? 0) -
+                          (summary?.owned_citations ?? 0) -
+                          (summary?.competitor_citations ?? 0),
+                      ),
+                      color: 'var(--accent-primary)',
+                    },
+                  ]}
+                />
+              </section>
+            ) : null}
+            {(payload?.citation_graph?.top_domains?.length ?? 0) > 0 ? (
+              <section className="rounded-card border border-line-subtle bg-surface p-4">
+                <h3 className="mb-2 text-[13px] font-semibold text-ink-primary">Top Cited Domains</h3>
+                <HorizontalScoreBarChart
+                  data={(payload?.citation_graph?.top_domains ?? [])
+                    .slice(0, 8)
+                    .map((d) => ({
+                      name: d.domain,
+                      value: d.citation_count ?? 0,
+                      color: 'var(--accent-primary)',
+                    }))}
+                  maxValue={Math.max(
+                    1,
+                    ...(payload?.citation_graph?.top_domains ?? []).map((d) => d.citation_count ?? 0),
+                  )}
+                  height={190}
+                />
+              </section>
+            ) : null}
+          </div>
+        ) : null}
         <NotMeasured
           status="NOT_MEASURED"
           reason="Citation verification (HTTP resolution and claim support) is not run yet. Only URL syntax validity is checked. Original URLs are shown exactly as the provider returned them."

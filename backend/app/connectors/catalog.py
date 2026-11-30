@@ -273,7 +273,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
     # --- Behaviour & experiments ------------------------------------------------------
     ProviderSpec(
         key="posthog", label="PostHog", category="analytics", connector_type=ConnectorType.POSTHOG,
-        description="Events, funnels and session recordings (needs a personal API key, not the project key).",
+        description="Click, rage-click and scroll heatmaps for CRO, plus events and recordings. posthog-js must run on the site; use a personal API key with read access (not the project key).",
         modes=(BYOK,),
         byok_fields=(
             _key_field("Personal API key", "Starts with phx_. Project ingestion keys cannot read data."),
@@ -284,7 +284,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
     ),
     ProviderSpec(
         key="clarity", label="Microsoft Clarity", category="analytics", connector_type=ConnectorType.CLARITY,
-        description="Aggregated behaviour insights from the Clarity Data Export API (limited daily requests).",
+        description="Per-page scroll depth, dead, rage and error clicks for CRO (last 3 days). Clarity code must run on the site; a project admin creates the Data Export token. About 10 requests per day.",
         modes=(BYOK,),
         byok_fields=(_key_field("Data export API token"), CredentialField("project_id", "Project ID", secret=False, required=False)),
         probe="clarity", docs_url="https://learn.microsoft.com/en-us/clarity/setup-and-installation/clarity-data-export-api",

@@ -342,7 +342,9 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
   if (section.id === 'backlinks') {
     const auth = externalAuthority ?? report?.external_authority ?? undefined;
     const bl = auth?.backlinks;
-    const connectedProviders = (connectors ?? []).filter((c) => c.connected);
+    const connectedProviders = (connectors ?? []).filter(
+      (c) => c.connected || String(c.status ?? '').toUpperCase() === 'CONNECTED',
+    );
     const hasBacklinkData = Boolean(
       bl && (typeof bl.referring_domains === 'number' || typeof bl.total_backlinks === 'number'),
     );

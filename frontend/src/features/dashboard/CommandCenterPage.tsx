@@ -10,6 +10,12 @@ import { EmptyState, ErrorState, LoadingSkeleton, PermissionState } from '@/comp
 import { ApiError } from '@/api/client';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
+import {
+  DonutBreakdownChart,
+  MiniSparkline,
+  ScoreTrendChart,
+  SEVERITY_COLORS,
+} from '@/components/charts/Charts';
 import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
@@ -20,6 +26,51 @@ export function CommandCenterPage() {
   const latestCompleted = activeAudit;
 
   const reportQuery = useAnalysisReport(latestCompleted?.analysis_id ?? null);
+
+  const scores = extractHonestScoreCards(reportQuery.data);
+  const allPriorities = useMemo(() => extractPriorityActions(reportQuery.data), [reportQuery.data]);
+  const topPriorities = allPriorities.slice(0, 5);
+
+  const trendData = useMemo(() => {
+    return analyses
+      .filter((a) => String(a.status).toLowerCase() === 'completed')
+      .slice(0, 10)
+      .reverse()
+      .map((a) => ({
+        label: a.completed_at
+          ? new Date(a.completed_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+          : a.domain.slice(0, 12),
+        overall: typeof a.score_overall === 'number' ? Math.round(a.score_overall) : null,
+        cro: typeof a.score_cro === 'number' ? Math.round(a.score_cro) : null,
+      }));
+  }, [analyses]);
+
+  const severitySlices = useMemo(() => {
+    const counts: Record<string, number> = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
+    for (const item of allPriorities) {
+      const sev = String(item.severity ?? 'INFO').toUpperCase();
+      counts[sev] = (counts[sev] ?? 0) + 1;
+    }
+    return Object.entries(counts)
+      .filter(([, count]) => count > 0)
+      .map(([name, value]) => ({
+        name,
+        value,
+        color: SEVERITY_COLORS[name] ?? 'var(--sev-info)',
+      }));
+  }, [allPriorities]);
+
+  const domainSparklines = useMemo(() => {
+    const map = new Map<string, number[]>();
+    for (const a of [...analyses].reverse()) {
+      if (typeof a.score_overall === 'number') {
+        const arr = map.get(a.domain) ?? [];
+        arr.push(Math.round(a.score_overall));
+        map.set(a.domain, arr);
+      }
+    }
+    return map;
+  }, [analyses]);
 
   if (analysesQuery.isLoading) {
     return <LoadingSkeleton rows={5} />;
@@ -37,9 +88,6 @@ export function CommandCenterPage() {
     }
     return <ErrorState error={analysesQuery.error} onRetry={() => void analysesQuery.refetch()} />;
   }
-
-  const scores = extractHonestScoreCards(reportQuery.data);
-  const topPriorities = extractPriorityActions(reportQuery.data).slice(0, 5);
 
   return (
     <div className="space-y-6">
@@ -159,6 +207,45 @@ export function CommandCenterPage() {
             </div>
           </section>
 
+          {trendData.length >= 2 || severitySlices.length > 0 ? (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {trendData.length >= 2 ? (
+                <section className="rounded-card border border-line-subtle bg-surface p-5 lg:col-span-7">
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="text-[15px] font-semibold text-ink-primary">Recent Score Trend</h2>
+                    <Link to="/dashboard/score-trends" className="text-[12px] font-medium text-accent hover:underline">
+                      Full history
+                    </Link>
+                  </div>
+                  <ScoreTrendChart
+                    data={trendData}
+                    series={[
+                      { key: 'overall', name: 'Overall', color: 'var(--accent-primary)' },
+                      { key: 'cro', name: 'CRO', color: 'var(--prov-python)' },
+                    ]}
+                    height={210}
+                  />
+                </section>
+              ) : null}
+
+              {severitySlices.length > 0 ? (
+                <section
+                  className={`rounded-card border border-line-subtle bg-surface p-5 ${
+                    trendData.length >= 2 ? 'lg:col-span-5' : 'lg:col-span-12'
+                  }`}
+                >
+                  <div className="mb-3 flex items-center justify-between">
+                    <h2 className="text-[15px] font-semibold text-ink-primary">Priority Severity Mix</h2>
+                    <Link to="/findings" className="text-[12px] font-medium text-accent hover:underline">
+                      All findings
+                    </Link>
+                  </div>
+                  <DonutBreakdownChart data={severitySlices} centerLabel="Actions" height={180} />
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <section className="rounded-card border border-line-subtle bg-surface p-5 lg:col-span-7">
               <div className="flex items-center justify-between">
@@ -219,6 +306,7 @@ export function CommandCenterPage() {
                       <span className="font-mono text-[11px] text-ink-muted">{auditStatusLabel(a.status)}</span>
                     </div>
                     <div className="flex items-center gap-2">
+                      <MiniSparkline values={domainSparklines.get(a.domain) ?? []} />
                       <span className="tabular-nums font-mono text-[12px] text-ink-secondary">
                         {typeof a.score_overall === 'number' ? Math.round(a.score_overall) : '—'}
                       </span>

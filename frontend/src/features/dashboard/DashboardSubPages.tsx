@@ -9,6 +9,13 @@ import { ScoreRing } from '@/components/trust/ScoreRing';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import {
+  HorizontalScoreBarChart,
+  ImpactEffortScatterChart,
+  PillarRadarChart,
+  ScoreTrendChart,
+  type ScatterPoint,
+} from '@/components/charts/Charts';
 import { extractPriorityActions, useAnalysesList, useAnalysisReport } from './api';
 
 function toMeasurementStatus(raw: string | null | undefined, score: number | null | undefined): MeasurementStatus {
@@ -64,6 +71,10 @@ export function HealthLanesPage() {
     },
   ];
 
+  const radarData = lanes
+    .filter((l) => typeof l.score === 'number')
+    .map((l) => ({ subject: l.label.split(' ')[0] ?? l.label, value: Math.round(l.score!) }));
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -74,6 +85,12 @@ export function HealthLanesPage() {
             : 'Complete an audit to inspect five-pillar health lanes.'
         }
       />
+      {radarData.length >= 3 ? (
+        <section className="rounded-card border border-line-subtle bg-surface p-5">
+          <h2 className="mb-2 text-[15px] font-semibold text-ink-primary">Pillar Balance Overview</h2>
+          <PillarRadarChart data={radarData} primaryLabel={latest?.domain ?? 'Audit'} height={260} />
+        </section>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {lanes.map((lane) => (
           <div key={lane.label} className="space-y-2">
@@ -145,6 +162,29 @@ export function PrioritiesMatrixPage() {
   if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
 
   const actions = extractPriorityActions(reportQuery.data);
+  const parseLevel = (raw?: string | null): number | null => {
+    const v = String(raw ?? '').toLowerCase();
+    if (v.includes('low')) return 1;
+    if (v.includes('med')) return 2;
+    if (v.includes('high') || v.includes('crit')) return 3;
+    return null;
+  };
+  const scatterPoints: ScatterPoint[] = [];
+  actions.forEach((a, idx) => {
+    const imp = parseLevel(a.impact);
+    const eff = parseLevel(a.effort);
+    if (imp !== null && eff !== null) {
+      // Deterministic tiny jitter so overlapping quadrant points remain visible
+      const jitterX = ((idx % 5) - 2) * 0.08;
+      const jitterY = ((Math.floor(idx / 5) % 5) - 2) * 0.08;
+      scatterPoints.push({
+        title: a.title,
+        impact: imp + jitterY,
+        effort: eff + jitterX,
+        severity: a.severity ?? 'INFO',
+      });
+    }
+  });
 
   return (
     <div className="space-y-5">
@@ -152,6 +192,17 @@ export function PrioritiesMatrixPage() {
         title="Priorities Matrix"
         description="Highest-value actions ranked by severity, impact, and effort — unplotted items are never placed at invented coordinates."
       />
+      {scatterPoints.length > 0 ? (
+        <section className="rounded-card border border-line-subtle bg-surface p-5">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[15px] font-semibold text-ink-primary">Impact vs. Effort Quadrant</h2>
+            <span className="text-[11px] text-ink-muted">
+              Plotted {scatterPoints.length} of {actions.length} actions (top-left = Quick Wins)
+            </span>
+          </div>
+          <ImpactEffortScatterChart data={scatterPoints} height={270} />
+        </section>
+      ) : null}
       {actions.length === 0 ? (
         <EmptyState
           title="No prioritized actions available"
@@ -204,12 +255,33 @@ export function ScoreTrendsPage() {
     (a) => String(a.status).toLowerCase() === 'completed',
   );
 
+  const chartData = [...completed].reverse().map((run) => ({
+    label: run.completed_at
+      ? new Date(run.completed_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      : run.domain.slice(0, 12),
+    overall: typeof run.score_overall === 'number' ? Math.round(run.score_overall) : null,
+    cro: typeof run.score_cro === 'number' ? Math.round(run.score_cro) : null,
+  }));
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="Score Trends"
         description="Longitudinal score table with explicit audit timestamps and sample count. Null values remain gaps, never 0."
       />
+      {completed.length >= 2 ? (
+        <section className="rounded-card border border-line-subtle bg-surface p-5">
+          <h2 className="mb-3 text-[15px] font-semibold text-ink-primary">Score Trajectory Over Time</h2>
+          <ScoreTrendChart
+            data={chartData}
+            series={[
+              { key: 'overall', name: 'Overall Score', color: 'var(--accent-primary)' },
+              { key: 'cro', name: 'CRO Score', color: 'var(--prov-python)' },
+            ]}
+            height={260}
+          />
+        </section>
+      ) : null}
       {completed.length === 0 ? (
         <EmptyState title="No historical runs" description="Complete two or more audits to inspect score trends." />
       ) : (
@@ -313,6 +385,12 @@ export function OutcomesPage() {
   if (listError) return <ErrorState error={listError} />;
 
   const entries = outcomeQuery.data ? Object.entries(outcomeQuery.data) : [];
+  const numericOutcomes = entries
+    .filter(([, val]) => typeof val === 'number' && Number.isFinite(val))
+    .map(([key, val]) => ({
+      name: key.replace(/_/g, ' '),
+      value: Math.round(Number(val) * 100) / 100,
+    }));
 
   return (
     <div className="space-y-4">
@@ -324,6 +402,15 @@ export function OutcomesPage() {
             : 'Measured outcomes separated strictly from modelled ROI assumptions.'
         }
       />
+      {numericOutcomes.length > 0 ? (
+        <section className="rounded-card border border-line-subtle bg-surface p-5">
+          <h2 className="mb-3 text-[15px] font-semibold text-ink-primary">Measured Numeric Outcomes</h2>
+          <HorizontalScoreBarChart
+            data={numericOutcomes}
+            maxValue={Math.max(100, ...numericOutcomes.map((d) => d.value))}
+          />
+        </section>
+      ) : null}
       {outcomeQuery.error ? (
         <ErrorState error={outcomeQuery.error} onRetry={() => void outcomeQuery.refetch()} />
       ) : entries.length === 0 ? (

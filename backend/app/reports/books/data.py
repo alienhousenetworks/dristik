@@ -784,7 +784,7 @@ def _structured_pool(report: Any, domain: str) -> List[EvidenceItem]:
         hops = g(v, "hops", []) or []
         chain = " → ".join(f"{g(h, 'status')} {g(h, 'url')}" for h in hops)
         ok = "single-hop" if g(v, "proper_canonical_redirect") else "NOT consolidated in one hop"
-        pool.append(EvidenceItem("", "site", human(name), f"{g(v, 'origin_url')}: {g(v, 'hop_count', 0)} hop(s), {ok}. Chain: {chain}", "Redirect probe",
+        pool.append(EvidenceItem("", "site", "", f"{g(v, 'origin_url')}: {g(v, 'hop_count', 0)} hop(s), {ok}. Chain: {chain}", "Redirect probe",
                                  tags="redirect host protocol hop consolidation canonical variant"))
     serp = g(report, "serp_appearance") or {}
     for sn in g(serp, "snippets", []) or []:

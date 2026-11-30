@@ -357,9 +357,9 @@ def test_api_endpoint_format_print():
         assert 'class="cover"' in res_print.text
         assert "Contents" in res_print.text
         assert 'class="chapter' in res_print.text
-        assert 'class="viewer"' in res_print.text
-        assert "Print / Save as PDF" in res_print.text
-        assert "Download PDF File" in res_print.text
+        # The HTML view is the book itself: no viewer toolbar or print controls.
+        assert 'class="viewer"' not in res_print.text
+        assert "Print / Save as PDF" not in res_print.text
 
         with patch("app.crawl.browser.BrowserRenderService.render_pdf", return_value=b"%PDF-1.4 mock"):
             res_pdf = client.get("/api/v1/reports/analysis_book_001/seo-report?format=pdf&download=true")

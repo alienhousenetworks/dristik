@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { DivergingDeltaChart, NodeEdgeGraphView } from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
 function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
@@ -108,7 +109,20 @@ export function AuditComparePage() {
       ) : compareQuery.error ? (
         <ErrorState error={compareQuery.error} onRetry={() => void compareQuery.refetch()} />
       ) : compareQuery.data ? (
-        <StructuredRecordGrid data={compareQuery.data} />
+        <div className="space-y-4">
+          {(() => {
+            const deltas = Object.entries(compareQuery.data)
+              .filter(([k, v]) => typeof v === 'number' && Number.isFinite(v) && /delta|diff|change/i.test(k))
+              .map(([k, v]) => ({ name: k.replace(/_/g, ' '), delta: Math.round((v as number) * 10) / 10 }));
+            return deltas.length > 0 ? (
+              <section className="rounded-card border border-line-subtle bg-surface p-5">
+                <h2 className="mb-3 text-[15px] font-semibold text-ink-primary">Score & Metric Deltas</h2>
+                <DivergingDeltaChart data={deltas} />
+              </section>
+            ) : null;
+          })()}
+          <StructuredRecordGrid data={compareQuery.data} />
+        </div>
       ) : (
         <EmptyState title="No comparison data" description="Select an audit with a previous run for the same domain." />
       )}
@@ -142,7 +156,27 @@ export function AgentOrchestrationPage() {
       {graphQuery.error ? (
         <ErrorState error={graphQuery.error} onRetry={() => void graphQuery.refetch()} />
       ) : graphQuery.data ? (
-        <StructuredRecordGrid data={graphQuery.data} />
+        <div className="space-y-4">
+          {Array.isArray(graphQuery.data.nodes) && graphQuery.data.nodes.length > 0 ? (
+            <NodeEdgeGraphView
+              nodes={(graphQuery.data.nodes as Array<Record<string, unknown>>).map((n, i) => ({
+                id: String(n.id ?? n.agent_id ?? i),
+                label: String(n.label ?? n.name ?? n.id ?? `Node ${i + 1}`),
+                type: String(n.stage ?? n.wave ?? n.type ?? 'agent'),
+              }))}
+              edges={
+                Array.isArray(graphQuery.data.edges)
+                  ? (graphQuery.data.edges as Array<Record<string, unknown>>).map((e) => ({
+                      source: String(e.source ?? e.from ?? ''),
+                      target: String(e.target ?? e.to ?? ''),
+                      relation: e.relation ? String(e.relation) : undefined,
+                    }))
+                  : []
+              }
+            />
+          ) : null}
+          <StructuredRecordGrid data={graphQuery.data} />
+        </div>
       ) : (
         <EmptyState title="No orchestration graph" description="Backend returned no graph nodes for this audit." />
       )}

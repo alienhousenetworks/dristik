@@ -1,0 +1,350 @@
+import { Check, Minus } from 'lucide-react';
+
+/* ------------------------------------------------------------------ */
+/* Types: shape of GET /payments/plans                                 */
+/* ------------------------------------------------------------------ */
+
+type FeatureValue = string | number | boolean | null | undefined;
+
+export interface AuditTier {
+  id: string;
+  rank?: number;
+  name: string;
+  tagline?: string;
+  badge?: string;
+  popular?: boolean;
+  base_credits?: number;
+  credits_per_page?: number;
+  sample_10_pages_credits?: number;
+  sample_10_pages_inr?: number;
+  sample_10_pages_usd?: number;
+  features?: Record<string, FeatureValue>;
+  included_highlights?: string[];
+  locked_highlights?: string[];
+}
+
+export interface CreditPack {
+  id: string;
+  name: string;
+  credits: number;
+  price_inr: number;
+  price_display?: string;
+  effective_inr_per_credit?: number;
+  discount_pct?: number;
+  badge?: string;
+  popular?: boolean;
+}
+
+export interface CatalogPlan {
+  id: string;
+  name: string;
+  price_inr?: number;
+  price_display?: string;
+  billing_period?: string;
+  badge?: string;
+  description?: string;
+  popular?: boolean;
+  deliverables?: string[];
+}
+
+export interface PlansResponse {
+  audit_tiers?: AuditTier[];
+  credit_packs?: CreditPack[];
+  one_time_audits?: CatalogPlan[];
+  continuous_monitoring?: CatalogPlan[];
+  default_flagship?: string;
+  currency?: string;
+  gst_rate?: number;
+  value_proposition?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Formatting                                                          */
+/* ------------------------------------------------------------------ */
+
+const inr = (n?: number, decimals = 0) =>
+  typeof n === 'number'
+    ? new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: decimals }).format(n)
+    : '—';
+
+const KNOWN: Record<string, string> = {
+  none: '—',
+  deterministic: 'Rule-based fixes',
+  deterministic_only: 'Rule-based only',
+  ai_pr_sync: 'AI patches + PR sync',
+  cross_provider: 'Cross-provider review',
+  single_provider: 'Single-provider review',
+  exec_pdf_template: 'Executive PDF',
+  full_5_5_deep: 'All 5 books, deep',
+  frontier_all: 'Frontier models',
+  exec_pair_ai: 'Executive PDF + deck',
+  full_5_5_standard: 'All 5 books, standard',
+  ai_patch_pack: 'AI patch pack',
+  standard: 'Standard',
+  deep: 'Deep',
+};
+
+function humanizeToken(v: string): string {
+  if (KNOWN[v]) return KNOWN[v];
+  const s = v
+    .replace(/_/g, ' ')
+    .trim()
+    .replace(/\b(ai|aeo|geo|seo|cro|pdf|ppt|pptx|pr)\b/gi, (m) => m.toUpperCase());
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Rows of the comparison table: label + how to read the raw feature value. */
+const FEATURE_ROWS: Array<{ key: string; label: string; fmt?: (v: FeatureValue) => string }> = [
+  { key: 'max_pages', label: 'Pages per audit', fmt: (v) => (typeof v === 'number' ? `Up to ${v}` : '—') },
+  { key: 'specialist_limit', label: 'AI specialists', fmt: (v) => (typeof v === 'number' && v > 0 ? `Up to ${v}` : '—') },
+  { key: 'ai_depth_mode', label: 'AI depth' },
+  { key: 'enable_ai_verifier', label: 'AI evidence verifier' },
+  { key: 'critic_mode', label: 'Critic review' },
+  { key: 'aeo_question_count', label: 'AEO buyer questions', fmt: (v) => (typeof v === 'number' && v > 0 ? String(v) : '—') },
+  { key: 'enable_live_geo_probes', label: 'Live AI engine probes' },
+  { key: 'enable_ga4_gsc', label: 'GA4 & Search Console' },
+  { key: 'enable_psi_crux', label: 'PageSpeed / CrUX field data' },
+  { key: 'enable_competitor_bakeoff', label: 'Competitor bake-off' },
+  {
+    key: 'copywriting_page_cap',
+    label: 'AI copywriting',
+    fmt: (v) => (v === -1 ? 'Unlimited' : typeof v === 'number' && v > 0 ? `Up to ${v} pages` : '—'),
+  },
+  { key: 'remediation_mode', label: 'Remediation' },
+  { key: 'enable_patch_pack_download', label: 'Patch pack download' },
+  { key: 'report_documents_mode', label: 'PDF reports' },
+  { key: 'enable_pptx_download', label: 'PowerPoint deck' },
+  { key: 'white_label_enabled', label: 'White label' },
+];
+
+function FeatureCell({ value, fmt }: { value: FeatureValue; fmt?: (v: FeatureValue) => string }) {
+  if (typeof value === 'boolean') {
+    return value ? (
+      <Check className="mx-auto h-4 w-4 text-status-ok" aria-label="Included" />
+    ) : (
+      <Minus className="mx-auto h-4 w-4 text-ink-muted/50" aria-label="Not included" />
+    );
+  }
+  const text = fmt ? fmt(value) : typeof value === 'string' ? humanizeToken(value) : value == null ? '—' : String(value);
+  return <span className={text === '—' ? 'text-ink-muted/60' : 'text-ink-primary'}>{text}</span>;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sections                                                            */
+/* ------------------------------------------------------------------ */
+
+function SectionTitle({ title, hint }: { title: string; hint?: string }) {
+  return (
+    <div className="mb-3">
+      <h2 className="text-[15px] font-semibold text-ink-primary">{title}</h2>
+      {hint ? <p className="mt-0.5 text-[12px] text-ink-muted">{hint}</p> : null}
+    </div>
+  );
+}
+
+function TierCard({ tier }: { tier: AuditTier }) {
+  const highlight = Boolean(tier.popular);
+  return (
+    <article
+      className={`relative flex flex-col rounded-card border bg-surface p-4 ${
+        highlight ? 'border-accent shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-line-subtle'
+      }`}
+    >
+      {highlight ? (
+        <span className="absolute -top-2.5 left-4 rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white">
+          Most popular
+        </span>
+      ) : null}
+      <div className="text-[11px] font-medium text-ink-muted">{tier.badge}</div>
+      <h3 className="mt-0.5 text-[15px] font-semibold text-ink-primary">{tier.name}</h3>
+      {tier.tagline ? <p className="mt-1 min-h-[48px] text-[12px] leading-snug text-ink-secondary">{tier.tagline}</p> : null}
+
+      <div className="mt-3 border-t border-line-subtle pt-3">
+        <div className="flex items-baseline gap-1">
+          <span className="text-[22px] font-semibold tabular-nums text-ink-primary">{tier.base_credits ?? '—'}</span>
+          <span className="text-[12px] text-ink-muted">credits base</span>
+        </div>
+        <div className="text-[12px] text-ink-secondary">
+          + {tier.credits_per_page ?? '—'} credit{tier.credits_per_page === 1 ? '' : 's'} per page
+        </div>
+        {typeof tier.sample_10_pages_credits === 'number' ? (
+          <div className="mt-1.5 rounded-control bg-elevated px-2 py-1 text-[11.5px] text-ink-secondary">
+            10-page audit: <b className="tabular-nums text-ink-primary">{tier.sample_10_pages_credits} credits</b> ≈{' '}
+            {inr(tier.sample_10_pages_inr)}
+          </div>
+        ) : null}
+      </div>
+
+      {tier.included_highlights?.length ? (
+        <ul className="mt-3 space-y-1.5 text-[12px] text-ink-primary">
+          {tier.included_highlights.map((h) => (
+            <li key={h} className="flex gap-1.5">
+              <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-status-ok" />
+              <span>{h}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {tier.locked_highlights?.length ? (
+        <ul className="mt-2 space-y-1.5 text-[12px] text-ink-muted">
+          {tier.locked_highlights.map((h) => (
+            <li key={h} className="flex gap-1.5">
+              <Minus className="mt-0.5 h-3.5 w-3.5 flex-none" />
+              <span>{h}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </article>
+  );
+}
+
+function ComparisonTable({ tiers }: { tiers: AuditTier[] }) {
+  const rows = FEATURE_ROWS.filter((r) => tiers.some((t) => t.features && r.key in t.features));
+  if (!rows.length) return null;
+  return (
+    <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
+      <table className="w-full min-w-[720px] border-collapse text-[12px]">
+        <thead>
+          <tr className="border-b border-line-subtle text-left">
+            <th className="sticky left-0 bg-surface px-4 py-2.5 font-medium text-ink-muted">Feature</th>
+            {tiers.map((t) => (
+              <th key={t.id} className="px-3 py-2.5 text-center font-semibold text-ink-primary">
+                {t.name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="sticky left-0 bg-surface px-4 py-2 text-ink-secondary">{r.label}</td>
+              {tiers.map((t) => (
+                <td key={t.id} className="px-3 py-2 text-center">
+                  <FeatureCell value={t.features?.[r.key]} fmt={r.fmt} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CreditPacks({ packs }: { packs: CreditPack[] }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {packs.map((p) => (
+        <div
+          key={p.id}
+          className={`rounded-card border bg-surface p-4 ${p.popular ? 'border-accent' : 'border-line-subtle'}`}
+        >
+          <div className="text-[11px] font-medium text-ink-muted">{p.badge}</div>
+          <div className="mt-1 text-[20px] font-semibold tabular-nums text-ink-primary">
+            {p.credits.toLocaleString('en-IN')} <span className="text-[12px] font-normal text-ink-muted">credits</span>
+          </div>
+          <div className="text-[14px] font-medium text-ink-primary">{p.price_display ?? inr(p.price_inr)}</div>
+          <div className="mt-1 text-[11.5px] text-ink-muted">
+            {typeof p.effective_inr_per_credit === 'number' ? `${inr(p.effective_inr_per_credit, 2)} per credit` : null}
+            {p.discount_pct ? <span className="ml-1 font-medium text-status-ok">· {p.discount_pct}% off</span> : null}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PlanList({ plans }: { plans: CatalogPlan[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {plans.map((p) => (
+        <article
+          key={p.id}
+          className={`flex flex-col rounded-card border bg-surface p-4 ${p.popular ? 'border-accent' : 'border-line-subtle'}`}
+        >
+          {p.badge ? <div className="text-[11px] font-medium text-ink-muted">{p.badge}</div> : null}
+          <h3 className="mt-0.5 text-[14px] font-semibold text-ink-primary">{p.name}</h3>
+          <div className="mt-1 text-[16px] font-semibold tabular-nums text-ink-primary">
+            {p.price_display ?? inr(p.price_inr)}
+          </div>
+          {p.description ? <p className="mt-1.5 text-[12px] leading-snug text-ink-secondary">{p.description}</p> : null}
+          {p.deliverables?.length ? (
+            <details className="mt-2 text-[12px]">
+              <summary className="cursor-pointer select-none font-medium text-accent">
+                {p.deliverables.length} deliverable{p.deliverables.length === 1 ? '' : 's'}
+              </summary>
+              <ul className="mt-1.5 space-y-1 text-ink-primary">
+                {p.deliverables.map((d) => (
+                  <li key={d} className="flex gap-1.5">
+                    <Check className="mt-0.5 h-3.5 w-3.5 flex-none text-status-ok" />
+                    <span>{d}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Page body                                                           */
+/* ------------------------------------------------------------------ */
+
+export function PlansCatalog({ data }: { data: PlansResponse }) {
+  const tiers = [...(data.audit_tiers ?? [])].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+  const gst = typeof data.gst_rate === 'number' && data.gst_rate > 0 ? `Prices exclude ${Math.round(data.gst_rate * 100)}% GST.` : null;
+
+  return (
+    <div className="space-y-8">
+      {data.value_proposition ? (
+        <p className="max-w-3xl text-[13px] leading-relaxed text-ink-secondary">{data.value_proposition}</p>
+      ) : null}
+
+      {tiers.length ? (
+        <section>
+          <SectionTitle
+            title="Audit tiers"
+            hint={`Each audit costs a base fee plus a per-page charge in credits.${gst ? ` ${gst}` : ''}`}
+          />
+          <div className="grid grid-cols-1 gap-4 pt-2 md:grid-cols-2 xl:grid-cols-5">
+            {tiers.map((t) => (
+              <TierCard key={t.id} tier={t} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {tiers.length ? (
+        <section>
+          <SectionTitle title="Compare tiers" hint="What each tier unlocks in a single audit." />
+          <ComparisonTable tiers={tiers} />
+        </section>
+      ) : null}
+
+      {data.credit_packs?.length ? (
+        <section>
+          <SectionTitle title="Credit packs" hint="Prepaid credits used to run audits at any tier." />
+          <CreditPacks packs={data.credit_packs} />
+        </section>
+      ) : null}
+
+      {data.one_time_audits?.length ? (
+        <section>
+          <SectionTitle title="One-time audits" hint="Fixed-price audits with a defined set of deliverables." />
+          <PlanList plans={data.one_time_audits} />
+        </section>
+      ) : null}
+
+      {data.continuous_monitoring?.length ? (
+        <section>
+          <SectionTitle title="Continuous monitoring" hint="Recurring audits with regression alerts." />
+          <PlanList plans={data.continuous_monitoring} />
+        </section>
+      ) : null}
+    </div>
+  );
+}

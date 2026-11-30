@@ -231,10 +231,19 @@ export interface ExternalAuthorityReport {
 
 export interface SeoConnectorStatus {
   provider_id: string;
+  label?: string;
   display_name?: string;
+  category?: string;
   connected?: boolean;
   status?: string;
+  credential_source?: string;
+  env_available?: boolean;
+  daily_quota_limit?: number;
+  daily_quota_used?: number;
   last_sync?: string | null;
+  last_sync_timestamp?: string | null;
+  data_freshness_hours?: number | null;
+  health_message?: string;
 }
 
 export interface AuditComparePayload {

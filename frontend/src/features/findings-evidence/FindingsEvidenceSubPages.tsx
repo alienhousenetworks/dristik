@@ -3,6 +3,7 @@ import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
+import { NodeEdgeGraphView } from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
 export function FindingsVerificationPage() {
@@ -148,6 +149,20 @@ export function EvidenceGraphPage() {
               <div className="mt-1 font-mono text-[22px] font-semibold text-ink-primary">{edges.length}</div>
             </div>
           </div>
+          {nodes.length > 0 ? (
+            <NodeEdgeGraphView
+              nodes={nodes.map((n, i) => ({
+                id: String(n.id ?? i),
+                label: String(n.label ?? n.title ?? n.id ?? `Node ${i + 1}`),
+                type: String(n.type ?? n.kind ?? 'evidence'),
+              }))}
+              edges={edges.map((e) => ({
+                source: String(e.source ?? e.from ?? ''),
+                target: String(e.target ?? e.to ?? ''),
+                relation: e.relation ? String(e.relation) : undefined,
+              }))}
+            />
+          ) : null}
           {nodes.length > 0 ? (
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
               <table className="w-full border-collapse text-left text-[12px]">

@@ -19,6 +19,7 @@ import { useSeoWorkspaceData, type UrlFilterParams } from './useSeoWorkspaceData
 import { filterFindingsForSection } from './SeoSectionLayout';
 import { SeoCoreSections } from './SeoCoreSections';
 import { SeoExtendedSections } from './SeoExtendedSections';
+import { SeoSectionCharts } from './SeoSectionCharts';
 
 const CORE_SECTION_IDS = new Set<SeoSectionId>([
   'overview',
@@ -175,6 +176,72 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
           reason={extractExactError(data.engineOverviewQuery.error)}
         />
       ) : null}
+
+      {(activeSectionId === 'overview' ||
+        activeSectionId === 'keywords' ||
+        activeSectionId === 'performance' ||
+        activeSectionId === 'indexation') &&
+      (data.connectorsQuery.data?.length ?? 0) > 0 ? (
+        <section className="rounded-card border border-line-subtle bg-surface p-4">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <h2 className="text-[13px] font-semibold text-ink-primary">
+              SEO Data Connectors (GSC, SERP, PageSpeed, Authority)
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate('/integrations')}
+              className="text-[12px] font-medium text-accent hover:underline"
+            >
+              Manage Integrations →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {data.connectorsQuery.data!.map((c) => {
+              const isConn = c.connected || String(c.status ?? '').toUpperCase() === 'CONNECTED';
+              return (
+                <div
+                  key={c.provider_id}
+                  className="rounded-control border border-line-subtle bg-elevated px-3 py-2 text-[12px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-medium text-ink-primary">
+                      {c.label ?? c.display_name ?? c.provider_id}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        isConn
+                          ? 'bg-[var(--status-ok)]/15 text-[var(--status-ok)]'
+                          : 'bg-[var(--sev-medium-bg)] text-[var(--sev-medium)]'
+                      }`}
+                    >
+                      {isConn ? 'CONNECTED' : c.status ?? 'NOT_CONFIGURED'}
+                    </span>
+                  </div>
+                  {c.health_message ? (
+                    <div className="mt-1 truncate text-[11px] text-ink-muted" title={c.health_message}>
+                      {c.health_message}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      <SeoSectionCharts
+        sectionId={activeSectionId}
+        report={data.reportQuery.data}
+        scorecard={data.engineScoresQuery.data ?? data.engineOverviewQuery.data?.scorecard}
+        findings={sectionFindings}
+        urlsData={data.urlsQuery.data}
+        linkGraph={data.linkGraphQuery.data}
+        keywords={data.keywordsQuery.data}
+        keywordMovement={data.keywordMovementQuery.data}
+        externalAuthority={data.externalAuthorityQuery.data}
+        history={data.historyQuery.data}
+        compareData={data.compareQuery.data}
+      />
 
       {CORE_SECTION_IDS.has(activeSectionId) ? (
         <SeoCoreSections

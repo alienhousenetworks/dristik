@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { PlansCatalog, type PlansResponse } from './PlansCatalog';
 
 type BillingTab = 'overview' | 'plans' | 'invoices';
 
@@ -17,7 +18,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
 
   const plansQuery = useQuery({
     queryKey: ['billing', 'plans'],
-    queryFn: () => api.get<Record<string, unknown>>('/payments/plans'),
+    queryFn: () => api.get<PlansResponse>('/payments/plans'),
     enabled: tab === 'plans',
     retry: false,
   });
@@ -78,9 +79,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
         ) : plansQuery.error ? (
           <ErrorState error={plansQuery.error} onRetry={() => void plansQuery.refetch()} />
         ) : (
-          <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-            {JSON.stringify(plansQuery.data, null, 2)}
-          </pre>
+          <PlansCatalog data={plansQuery.data ?? {}} />
         )
       ) : (
         <div className="rounded-card border border-line-subtle bg-surface p-6 text-[13px] text-ink-secondary">

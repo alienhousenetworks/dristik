@@ -9,6 +9,11 @@ import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
+import {
+  DonutBreakdownChart,
+  HorizontalScoreBarChart,
+  SEVERITY_COLORS,
+} from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
 export function FindingsExplorerPage({
@@ -49,6 +54,26 @@ export function FindingsExplorerPage({
     [rows, activeFindingId],
   );
   const activeFinding = activeIdx >= 0 ? rows[activeIdx] ?? null : null;
+
+  const { severitySlices, pillarBars } = useMemo(() => {
+    const all = findingsQuery.data ?? [];
+    const sevCounts: Record<string, number> = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
+    const pilCounts: Record<string, number> = {};
+    for (const f of all) {
+      const s = String(f.severity ?? 'INFO').toUpperCase();
+      sevCounts[s] = (sevCounts[s] ?? 0) + 1;
+      const p = String(f.pillar ?? 'general').toLowerCase();
+      pilCounts[p] = (pilCounts[p] ?? 0) + 1;
+    }
+    return {
+      severitySlices: Object.entries(sevCounts)
+        .filter(([, v]) => v > 0)
+        .map(([name, value]) => ({ name, value, color: SEVERITY_COLORS[name] ?? 'var(--sev-info)' })),
+      pillarBars: Object.entries(pilCounts)
+        .map(([name, value]) => ({ name, value, color: 'var(--accent-primary)' }))
+        .sort((a, b) => b.value - a.value),
+    };
+  }, [findingsQuery.data]);
 
   const setParam = (key: string, val: string | null) => {
     const next = new URLSearchParams(params);
@@ -112,6 +137,29 @@ export function FindingsExplorerPage({
           </>
         }
       />
+
+      {(findingsQuery.data?.length ?? 0) > 0 ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <section className="rounded-card border border-line-subtle bg-surface p-4">
+            <h2 className="mb-2 text-[13px] font-semibold text-ink-primary">Findings by Severity (click to filter)</h2>
+            <DonutBreakdownChart
+              data={severitySlices}
+              centerLabel="Total"
+              height={165}
+              onSliceClick={(sev) => setParam('severity', severity === sev ? 'all' : sev)}
+            />
+          </section>
+          <section className="rounded-card border border-line-subtle bg-surface p-4">
+            <h2 className="mb-2 text-[13px] font-semibold text-ink-primary">Findings by Pillar (click to filter)</h2>
+            <HorizontalScoreBarChart
+              data={pillarBars}
+              maxValue={Math.max(1, ...pillarBars.map((b) => b.value))}
+              height={165}
+              onBarClick={(p) => setParam('pillar', pillar === p ? 'all' : p)}
+            />
+          </section>
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-3 rounded-card border border-line-subtle bg-surface p-3">
         <div className="relative min-w-[220px] flex-1">
