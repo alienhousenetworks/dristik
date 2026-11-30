@@ -8,7 +8,7 @@ import asyncio
 import json
 import re
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.orchestration.runtime.base import BaseAgent
 from app.orchestration.runtime.task_cards import task_card_for
@@ -73,6 +73,36 @@ def _status_len(value: Optional[str], low: int, high: int, missing: str = "missi
     if length > high:
         return "too_long"
     return "good"
+
+
+def group_pages_by_template(
+    pages: List[Any],
+    *,
+    min_group_size: int = 5,
+) -> Dict[str, List[Any]]:
+    """Group pages by structural template key; only groups >= min_group_size qualify for adaptation."""
+    buckets: Dict[str, List[Any]] = {}
+    for p in pages or []:
+        tkey = str(getattr(p, "template_type", None) or getattr(p, "page_type", None) or "general").strip().lower()
+        buckets.setdefault(tkey, []).append(p)
+    return {k: v for k, v in buckets.items() if len(v) >= min_group_size}
+
+
+def detect_cross_page_fact_leak(
+    adapted_text: str,
+    representative_terms: List[str],
+    target_terms: List[str],
+) -> List[str]:
+    """Return any representative-only product/spec terms that leaked into the adapted page's copy."""
+    text_low = (adapted_text or "").lower()
+    target_low = {t.strip().lower() for t in (target_terms or []) if t and t.strip()}
+    leaks: List[str] = []
+    for term in (representative_terms or []):
+        t = (term or "").strip()
+        tl = t.lower()
+        if len(tl) >= 3 and tl not in target_low and tl in text_low:
+            leaks.append(t)
+    return leaks
 
 
 def audit_page_seo(page: PageEvidence) -> PageSeoAudit:
@@ -862,6 +892,48 @@ def _fail_copy_audit(copy: PageCopyAudit, seo: PageSeoAudit, reason: str, code: 
     return copy
 
 
+def _terms(text: str) -> set:
+    import re as _re
+    return {w for w in _re.findall(r"[a-z0-9][a-z0-9-]{2,}", (text or "").lower())}
+
+
+def _body_similarity(a: PageEvidence, b: PageEvidence) -> float:
+    """Jaccard overlap of the two pages' body vocabulary (0..1)."""
+    ta, tb = _terms((a.body_text or "")[:6000]), _terms((b.body_text or "")[:6000])
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+def _adaptation_brief(adapt_from: Tuple[PageEvidence, PageCopyAudit]) -> str:
+    rep_page, rep_copy = adapt_from
+    rep_json = rep_copy.suggested.model_dump_json() if rep_copy.suggested else "{}"
+    return (
+        "ADAPTATION MODE. This page uses the same template as a representative page whose copy was "
+        f"already written and reviewed ({rep_page.url}). Adapt that copy to THIS page: keep its structure, "
+        "tone and fixes, but replace every page-specific fact (names, products, specifications, prices, "
+        "places, numbers) with this page's own facts from <site_facts>, <evidence> and <additional_context>. "
+        "Never carry a fact over from the representative page. Representative copy:\n"
+        f"{rep_json[:6000]}\n\n"
+    )
+
+
+def _foreign_terms_in_copy(parsed: PageCopyAudit, page: PageEvidence, rep_page: PageEvidence) -> set:
+    """Distinctive words of the representative page (title/H1) that appear in the adapted copy but not on this page."""
+    if not parsed.suggested:
+        return set()
+    def _h1(p: PageEvidence) -> str:
+        h = getattr(p, "h1", None) or []
+        return h if isinstance(h, str) else " ".join(str(x) for x in h)
+
+    rep_terms = _terms(f"{rep_page.title or ''} {_h1(rep_page)}")
+    own = _terms(f"{page.title or ''} {_h1(page)} {page.body_text or ''} {page.meta_description or ''}")
+    distinctive = {t for t in rep_terms - own if len(t) >= 4}
+    if not distinctive:
+        return set()
+    return distinctive & _terms(parsed.suggested.model_dump_json())
+
+
 class PageIntelligenceAgent(BaseAgent):
     def __init__(self, model_router):
         super().__init__(agent_id="agent_page_intelligence", capability="content_intelligence", model_router=model_router)
@@ -887,7 +959,13 @@ class PageIntelligenceAgent(BaseAgent):
             return 4
 
         budget_plan = (blackboard.blackboard_state or {}).get("budget_plan") or {}
-        depth_mode = (getattr(settings, "AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
+        depth_mode = (
+            (budget_plan.get("depth_mode") or "")
+            or getattr(settings, "AI_DEPTH_MODE", "tiered_frontier")
+            or "tiered_frontier"
+        ).strip().lower()
+        if (getattr(settings, "AI_DEPTH_MODE", "") or "").strip().lower() == "frontier_all":
+            depth_mode = "frontier_all"
         frontier_cap = int(budget_plan.get("frontier_copy_page_cap") or (len(pages) if depth_mode == "frontier_all" else 20))
 
         indexed_pages = list(enumerate(pages))
@@ -908,7 +986,32 @@ class PageIntelligenceAgent(BaseAgent):
                 else:
                     cluster_counts[sig] = cnt + 1
 
-        async def one(orig_idx: int, page: PageEvidence) -> PageReport:
+        # COPY_TEMPLATE_ADAPT: for groups of 5+ pages sharing a template, write 2 representatives in
+        # full, then adapt their copy to each other page (homepage and pricing are always written in full).
+        adapt_plan: Dict[int, int] = {}
+        # Enterprise page packs include N template slots (L4 copy): Sonnet writes the representatives,
+        # the rest of the template's pages are adapted from them.
+        template_slots = int(budget_plan.get("template_copy_slots") or 0)
+        global_adapt = bool(getattr(settings, "COPY_TEMPLATE_ADAPT", False))
+        if (global_adapt or template_slots > 0) and len(pages) >= 10:
+            groups: Dict[tuple, List[int]] = {}
+            for orig_idx, p in prioritized:
+                sec_sig = tuple(getattr(s, "section_role", "c") for s in (getattr(p, "sections", None) or [])[:6])
+                if len(sec_sig) >= 2:
+                    groups.setdefault((p.page_type or "general", sec_sig), []).append(orig_idx)
+            eligible_groups = [m for m in groups.values() if len(m) >= 5]
+            if not global_adapt:
+                eligible_groups = sorted(eligible_groups, key=len, reverse=True)[:template_slots]
+            for members in eligible_groups:
+                if template_slots > 0:
+                    # Template representatives are written by the copy model (Sonnet); Luna adapts the rest.
+                    frontier_indices.update(members[:2])
+                reps = members[:2]
+                for idx in members[2:]:
+                    if _page_priority(pages[idx]) > 1 and idx not in inherited_cluster_of:
+                        adapt_plan[idx] = reps[0]
+
+        async def one(orig_idx: int, page: PageEvidence, adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None) -> PageReport:
             tier = "reasoning_model" if (depth_mode == "frontier_all" or orig_idx in frontier_indices) else "fast_slm"
             async with semaphore:
                 return await self._analyze_page(
@@ -917,10 +1020,22 @@ class PageIntelligenceAgent(BaseAgent):
                     blackboard,
                     enable_llm_copy=(orig_idx not in inherited_cluster_of),
                     model_tier=tier,
+                    adapt_from=adapt_from,
                 )
 
         if pages:
-            reports = list(await asyncio.gather(*[one(i, p) for i, p in enumerate(pages)]))
+            first = [i for i in range(len(pages)) if i not in adapt_plan]
+            by_idx: Dict[int, PageReport] = dict(zip(first, await asyncio.gather(*[one(i, pages[i]) for i in first])))
+            if adapt_plan:
+                async def adapted(i: int) -> PageReport:
+                    rep_report = by_idx.get(adapt_plan[i])
+                    rep_copy = rep_report.copywriting if rep_report else None
+                    if rep_copy is None or rep_copy.llm_status != "ok" or not rep_copy.suggested:
+                        return await one(i, pages[i])
+                    return await one(i, pages[i], adapt_from=(pages[adapt_plan[i]], rep_copy))
+                later = list(adapt_plan)
+                by_idx.update(dict(zip(later, await asyncio.gather(*[adapted(i) for i in later]))))
+            reports = [by_idx[i] for i in range(len(pages))]
             if inherited_cluster_of:
                 # Attach representative template notes transparently (never pretending an LLM call ran)
                 rep_by_sig: Dict[tuple, PageReport] = {}
@@ -1039,13 +1154,14 @@ class PageIntelligenceAgent(BaseAgent):
         blackboard: Optional[CognitiveBlackboard] = None,
         enable_llm_copy: bool = True,
         model_tier: str = "reasoning_model",
+        adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
     ) -> PageReport:
         seo = audit_page_seo(page)
         ux = audit_page_ux(page)
         copy = fallback_copy_audit(page, profile, seo)
         if enable_llm_copy:
             try:
-                copy = await self._llm_copy(page, profile, copy, blackboard, model_tier=model_tier)
+                copy = await self._llm_copy(page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from)
             except Exception as exc:
                 from app.domain.ai.execution_contract import classify_ai_exception
 
@@ -1072,6 +1188,7 @@ class PageIntelligenceAgent(BaseAgent):
         fallback: PageCopyAudit,
         blackboard: Optional[CognitiveBlackboard] = None,
         model_tier: str = "reasoning_model",
+        adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
     ) -> PageCopyAudit:
         intent = profile.primary_intent.value if hasattr(profile.primary_intent, "value") else str(profile.primary_intent)
         clean_page_url = (page.url or "").rstrip("/").lower()
@@ -1084,6 +1201,14 @@ class PageIntelligenceAgent(BaseAgent):
 
         analysis_brief = build_copy_analysis_brief(page, blackboard, is_homepage)
         known_finding_ids = {f["id"] for f in analysis_brief["findings"] if f.get("id")}
+
+        # COPY_TEMPLATE_ADAPT: adapt the representative page's approved copy instead of writing from
+        # scratch, unless this page has findings of its own or reads differently from the representative.
+        if adapt_from is not None:
+            rep_page, _rep_copy = adapt_from
+            own_findings = [f for f in analysis_brief.get("findings") or [] if f.get("scope") == "page"]
+            if own_findings or _body_similarity(page, rep_page) < 0.30:
+                adapt_from = None
 
         observed = _observed_sections(page)
         context = {
@@ -1098,7 +1223,7 @@ class PageIntelligenceAgent(BaseAgent):
             "ctas": page.ctas,
             "word_count": page.word_count,
             "readability": page.readability_score,
-            "body": (page.body_text or "")[:10000],
+            "body": (page.body_text or "")[: (3000 if adapt_from is not None else 10000)],
             "business_name": profile.business_name,
             "audience": profile.target_audience,
             "value_proposition": profile.value_proposition,
@@ -1108,13 +1233,46 @@ class PageIntelligenceAgent(BaseAgent):
         evidence_list = self._page_to_evidence(page, blackboard)
         page_prompt = load_prompt("page_intel")
         observed_names = ", ".join(item["name"] for item in observed) or "no headings were stored"
+        # With prompt caching on, the site-wide part of the brief is the shared (cached) prompt
+        # prefix and everything about this URL moves to the per-call part, so every page reuses
+        # the cache. The model receives the same information either way.
+        from app.core.config import settings
+
+        split_for_cache = bool(getattr(settings, "LLM_PROMPT_CACHING", False))
+        copy_site_facts: Dict[str, Any] = context
+        copy_page_context: Optional[str] = None
+        cache_note = ""
+        if split_for_cache:
+            copy_site_facts = {
+                "business_name": context.get("business_name"),
+                "audience": context.get("audience"),
+                "value_proposition": context.get("value_proposition"),
+                "site_brief": {
+                    "ai_answer_gaps": analysis_brief.get("ai_answer_gaps") or [],
+                    "competitor_brief": analysis_brief.get("competitor_brief") or {},
+                },
+            }
+            page_part = {k: v for k, v in context.items() if k not in ("business_name", "audience", "value_proposition", "analysis_brief")}
+            page_part["analysis_brief"] = {
+                "findings": analysis_brief.get("findings") or [],
+                "aeo_unanswered_questions": analysis_brief.get("aeo_unanswered_questions") or [],
+            }
+            copy_page_context = json.dumps(page_part, ensure_ascii=False, default=str)
+            cache_note = (
+                "\nWhere things are: this page's data and its `analysis_brief` (findings, aeo_unanswered_questions) "
+                "are in <additional_context>; the site-wide `site_brief` (ai_answer_gaps, competitor_brief) and "
+                "business facts are in <site_facts>.\n"
+            )
         result = await self.model_router.generate_structured(
             capability="content_intelligence",
             agent_role="Page copywriter. Write for this URL's own sections. Evidence only.",
             task_contract=(
+                _adaptation_brief(adapt_from) if adapt_from is not None else ""
+            ) + (
                 (page_prompt + "\n\n") if page_prompt else ""
             ) + (
                 "Write copy for THIS URL only. Use <evidence> and <site_facts>.\n"
+                + cache_note +
                 f"Observed sections on this page: {observed_names}.\n"
                 "STEP 1 — UNDERSTAND THE AUDIT FIRST. Read `analysis_brief` in <site_facts> before writing:\n"
                 "  • findings: verified SEO / AEO / GEO / CRO / content / trust / competitor issues for this URL (each has an id).\n"
@@ -1143,7 +1301,8 @@ class PageIntelligenceAgent(BaseAgent):
             ),
             task_card=task_card_for("copywriting.section.v3"),
             evidence_list=evidence_list,
-            site_facts=context,
+            site_facts=copy_site_facts,
+            additional_context=copy_page_context,
             allow_fallback=False,
             model_tier=model_tier,
             rubric=(
@@ -1233,6 +1392,15 @@ class PageIntelligenceAgent(BaseAgent):
                 section.addresses_findings = [fid for fid in section.addresses_findings if fid in known_finding_ids]
         parsed.analysis_inputs = summarize_brief_inputs(analysis_brief)
         parsed.llm_status = "ok"
+        if adapt_from is not None:
+            leaked = _foreign_terms_in_copy(parsed, page, adapt_from[0])
+            if leaked:
+                logger.info("Template-adapted copy for %s carried %s from %s; writing it in full.", page.url, sorted(leaked)[:5], adapt_from[0].url)
+                return await self._llm_copy(page, profile, fallback, blackboard, model_tier=model_tier, adapt_from=None)
+            if parsed.suggested:
+                parsed.suggested.notes = (
+                    (parsed.suggested.notes or "") + f" template_adapted from representative page {adapt_from[0].url}."
+                )
         if parsed.suggested:
             parsed.suggested.notes = (
                 (parsed.suggested.notes or "") + " LLM rewrite grounded in crawled evidence for this URL."

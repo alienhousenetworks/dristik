@@ -26,7 +26,11 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from app.connectors.seo_connector_manager import ConnectorManager, seo_connector_manager
-from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
+from app.db.seo_orchestrator_schema import (
+    connect_seo_db,
+    default_seo_db_path,
+    init_seo_orchestrator_schema,
+)
 from app.domain.models import CrawlInventory
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
 from app.seo.audit.orchestration.dag import AuditDAG, DAGNode, DAGStage
@@ -118,9 +122,7 @@ class SEOAuditOrchestrator:
         self._persist_initial_state()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+        return connect_seo_db(self.db_path)
 
     def _persist_initial_state(self) -> None:
         now = datetime.now(timezone.utc).isoformat()
@@ -1352,20 +1354,17 @@ class SEOAuditOrchestrator:
             return {"raw_findings": len(self._raw_findings), "evidence_records": len(self._evidence_records)}
 
         async def run_finding_deduplicator(ctx: Dict[str, Any]) -> Dict[str, Any]:
-            by_key: Dict[str, Dict[str, Any]] = {}
-            for f in self._raw_findings:
-                key = f"{f['rule_id']}::{f['root_cause_id']}"
-                if key not in by_key:
-                    by_key[key] = dict(f)
-                else:
-                    existing = by_key[key]
-                    merged_urls = list(dict.fromkeys(existing["affected_urls"] + f["affected_urls"]))
-                    merged_ev = list(dict.fromkeys(existing["evidence_ids"] + f["evidence_ids"]))
-                    existing["affected_urls"] = merged_urls
-                    existing["affected_url_count"] = len(merged_urls)
-                    existing["evidence_ids"] = merged_ev
-                    existing["evidence_refs"] = merged_ev
-            self._deduped_findings = list(by_key.values())
+            from app.seo.audit.findings.deduplicator import FindingDeduplicator
+
+            deduped = FindingDeduplicator().deduplicate(list(self._raw_findings))
+            for item in deduped:
+                urls = list(dict.fromkeys(item.get("affected_urls") or []))
+                evs = list(dict.fromkeys((item.get("evidence_ids") or []) + (item.get("evidence_refs") or [])))
+                item["affected_urls"] = urls
+                item["affected_url_count"] = len(urls)
+                item["evidence_ids"] = evs
+                item["evidence_refs"] = evs
+            self._deduped_findings = deduped
             self.events.emit("findings.validated", {"findings_count": len(self._deduped_findings)})
             return {"deduplicated_findings": len(self._deduped_findings)}
 

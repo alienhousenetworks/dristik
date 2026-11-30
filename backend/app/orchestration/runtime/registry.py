@@ -1668,7 +1668,8 @@ for _aid, _deps in DAG_DEPENDENCY_GRAPH.items():
 # task cards (COPYWRITING_TASK_CARDS). They are appended after the original 68 so index-based
 # tier limits (starter/growth) keep their existing scope; tiers with specialist_limit >= 35 run them.
 # Copywriters depend on strategy.executive.v3, so they run in the final wave with the full
-# verified picture, and before the adversarial critic audits every claim.
+# verified picture, and before claim verification (AI critic for judgement claims, evidence check
+# for code-measured counts).
 for _aid, _defn in {**AEO_SPECIALISTS_V3, **GEO_SPECIALISTS_V3, **COPYWRITING_AGENTS_V3}.items():
     SPECIALIST_AGENTS_V3.setdefault(_aid, _defn)
 

@@ -6,6 +6,7 @@ usage, and refuses silent model fallbacks unless explicitly opted in.
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -16,6 +17,26 @@ from app.geo.models import GEOTestingMode
 
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_TIMEOUT_SECONDS = 14.0
+# Live web search adds 5-30s per call.
+SEARCH_TIMEOUT_SECONDS = float(os.environ.get("AI_CITATION_SEARCH_TIMEOUT") or 45.0)
+
+
+# Per-call search fee by route (USD). OpenAI web search preview on non-reasoning models is
+# $25/1k calls; the Responses web_search tool is $10/1k; OpenRouter Exa is $7/1k requests.
+_SEARCH_FEE_USD = {
+    "openai_search_preview": 0.025,
+    "openai_responses_web_search": 0.01,
+    "exa": 0.007,
+    "web_plugin": 0.01,
+    "web_plugin_fallback": 0.017,  # failed Exa attempt + web plugin
+    "native": 0.005,
+}
+
+
+def _parse_flag(val: Any, default: bool) -> bool:
+    if val is None or str(val).strip() == "":
+        return default
+    return str(val).strip().lower() in ("1", "true", "yes", "on", "t")
 
 
 class OpenAISearchAdapter(BaseGeoEngineAdapter):
@@ -23,18 +44,18 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
     display_name = "ChatGPT (OpenAI)"
     default_model = "openai/gpt-oss-20b"
     supported_models = ["gpt-4o-mini", "gpt-4o", "gpt-4o-search-preview", "openai/gpt-oss-20b"]
-    default_testing_mode = GEOTestingMode.API_MODEL_ONLY
-    supports_web_search = True  # only when search-preview model or web_search tool is enabled
+    default_testing_mode = GEOTestingMode.API_WITH_SEARCH
+    supports_web_search = True  # OpenRouter web plugin / Sonar, OpenAI search-preview or Responses web_search
     supports_citation_metadata = True
     supports_tool_use_metadata = True
     supports_geo_controls = False
     rate_limit_rpm = 500
     cost_per_1k_input_usd = 0.00015
     cost_per_1k_output_usd = 0.00060
-    cost_per_search_use_usd = 0.025  # OpenAI Search preview: ~$25 per 1,000 search calls
+    cost_per_search_use_usd = 0.01  # OpenAI web_search $10/1k; OpenRouter Exa $7/1k requests
     unsupported_features = [
         "Consumer ChatGPT memory/personalization is not replicated via API.",
-        "Standard chat completions are API_MODEL_ONLY unless a web-search model is used.",
+        "Together / NVIDIA gateways have no live search; their answers are API_MODEL_ONLY and are not counted as citations.",
     ]
 
     def __init__(
@@ -75,31 +96,66 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
             max_tokens=req.max_tokens,
         )
 
+    # ------------------------------------------------------------------ search routing
+    def _search_plan(self, enable_search: bool) -> Dict[str, Any]:
+        """
+        Decide how this call is search-grounded. Through OpenRouter every model gets a live
+        web search (Exa first, web plugin fallback; Sonar / :online search natively). Direct
+        OpenAI uses search-preview chat models or the Responses API web_search tool. Other
+        gateways (Together, NVIDIA) have no search: their answers are returned as API_MODEL_ONLY
+        and the benchmark runner does not count them as citation measurements.
+        """
+        low_model = (self.model or "").lower()
+        if "openrouter" in self.base_url:
+            if low_model.startswith("perplexity/") or ":online" in low_model:
+                return {"kind": "openrouter_native"}
+            if not _parse_flag(os.environ.get("AI_CITATION_WEB_SEARCH"), True):
+                return {"kind": "none", "reason": "AI_CITATION_WEB_SEARCH=false"}
+            mode = (os.environ.get("AI_CITATION_OPENROUTER_SEARCH_MODE") or "auto").strip().lower()
+            return {"kind": "openrouter_plugin", "mode": mode if mode in ("auto", "exa", "web") else "auto"}
+        if "api.openai.com" in self.base_url:
+            if "search" in low_model:
+                return {"kind": "openai_search_preview"}
+            return {"kind": "openai_responses"}
+        return {"kind": "none", "reason": "This gateway has no verified live-search adapter."}
+
     async def execute_query(
         self,
         prompt: str,
         locale: str = "en-US",
         client: Optional[httpx.AsyncClient] = None,
         *,
-        allow_fallback: bool = True,
-        enable_search: bool = False,
+        allow_fallback: bool = False,
+        enable_search: bool = True,
         max_tokens: int = 350,
     ) -> EngineRawResponse:
+        # allow_fallback is accepted for API compatibility but never swaps models: a result
+        # must be attributed to the model that produced it.
         start_time = time.perf_counter()
-        testing_mode = self._detect_testing_mode(self.model, enable_search)
+        plan = self._search_plan(enable_search)
+        searching = plan["kind"] != "none"
+        testing_mode = GEOTestingMode.API_WITH_SEARCH if searching else GEOTestingMode.API_MODEL_ONLY
+        timeout = SEARCH_TIMEOUT_SECONDS if searching else DEFAULT_TIMEOUT_SECONDS
 
-        if not self.is_configured():
+        def _error(status: int, msg: str) -> EngineRawResponse:
             return EngineRawResponse(
                 engine_id=self.engine_id,
                 engine_name=self.display_name,
                 model_version=self.model,
                 requested_model=self.model,
                 raw_content="",
-                status_code=401,
-                error="Missing OPENAI_API_KEY. Configure in provider connections or backend/.env to query ChatGPT.",
-                is_live=False,
+                status_code=status,
+                latency_ms=round((time.perf_counter() - start_time) * 1000, 1),
                 testing_mode=testing_mode,
+                error=msg,
+                is_live=False,
             )
+
+        if not self.is_configured():
+            return _error(401, "Missing OPENAI_API_KEY. Configure in provider connections or backend/.env to query ChatGPT.")
+
+        if plan["kind"] == "openai_responses":
+            return await self._execute_openai_responses(prompt, client, start_time, timeout)
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -107,155 +163,150 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
         }
         headers.update(self.extra_headers)
         endpoint = self.base_url if "/chat/completions" in self.base_url else f"{self.base_url}/chat/completions"
-
-        payload: Dict[str, Any] = {
+        base_payload: Dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {
                     "role": "system",
-                    "content": "You are a commercial search assistant. Answer factually, naming companies and citing source domains whenever known.",
+                    "content": "You are a commercial search assistant. Search the web, answer factually, and cite your sources.",
                 },
                 {"role": "user", "content": prompt},
             ],
             "max_tokens": max_tokens,
         }
-        if enable_search and "api.openai.com" in endpoint and "search" in self.model.lower():
-            payload["web_search_options"] = {"search_context_size": "medium"}
+        if plan["kind"] == "openai_search_preview":
+            base_payload["web_search_options"] = {"search_context_size": "medium"}
 
-        def _parse_ok(data: Dict[str, Any], used_model: str, latency: float, fb: bool = False, fb_reason: Optional[str] = None) -> EngineRawResponse:
+        def _parse_ok(data: Dict[str, Any], latency: float, search_label: str) -> EngineRawResponse:
             choices = data.get("choices", [])
             msg = choices[0].get("message", {}) if choices else {}
             content = msg.get("content", "") or ""
-            annotations = msg.get("annotations") or []
             ann_urls = [
-                str(a.get("url_citation", {}).get("url") or a.get("url") or "").strip()
-                for a in annotations
+                str((a.get("url_citation") or {}).get("url") or a.get("url") or "").strip()
+                for a in (msg.get("annotations") or [])
                 if isinstance(a, dict)
             ]
             ann_urls = [u for u in ann_urls if u]
-            native_citations = [str(c) for c in (data.get("citations") or []) if c]
-            inline_citations = re.findall(r"https?://[^\s\)\],>'\"]+", content)
-            citations = list(dict.fromkeys(native_citations + ann_urls + inline_citations))
+            native_citations = [str(c) for c in (data.get("citations") or []) if isinstance(c, str) and c]
+            result_urls = [
+                str(r.get("url")) for r in (data.get("search_results") or []) if isinstance(r, dict) and r.get("url")
+            ]
+            # Only provider-returned structured sources are citations. URLs typed into the answer
+            # text are never treated as citations, grounded or not.
+            citations = list(dict.fromkeys(native_citations + ann_urls + result_urls))
+            inline_urls = re.findall(r"https?://[^\s\)\],>'\"]+", content)
+            grounded = bool(citations)
+            if not content.strip():
+                finish = (choices[0].get("finish_reason") if choices else None) or "unknown"
+                return _error(
+                    200,
+                    f"Engine returned no answer text (finish_reason={finish}); not counted as a measurement.",
+                )
             usage = data.get("usage") or {}
             p_tok = int(usage.get("prompt_tokens") or 0)
             c_tok = int(usage.get("completion_tokens") or 0)
-            reported_model = str(data.get("model") or used_model)
-            search_actually_enabled = "web_search_options" in payload
-            actual_mode = (
-                GEOTestingMode.API_WITH_SEARCH
-                if (native_citations or ann_urls or search_actually_enabled)
-                else GEOTestingMode.API_MODEL_ONLY
-            )
-            # Only treat structured native/annotation citations (or search-grounded responses)
-            # as verified citations; never present regex-scraped prose URLs from an ungrounded
-            # chat completion as verified live web-search citations.
-            verified_citations = (
-                list(dict.fromkeys(native_citations + ann_urls + inline_citations))
-                if actual_mode == GEOTestingMode.API_WITH_SEARCH
-                else list(dict.fromkeys(native_citations + ann_urls))
-            )
             return EngineRawResponse(
                 engine_id=self.engine_id,
                 engine_name=self.display_name,
-                model_version=reported_model,
+                model_version=str(data.get("model") or self.model),
                 requested_model=self.model,
                 raw_content=content,
-                citations=verified_citations,
-                sources=[{"url": u, "origin": "annotation" if u in ann_urls else ("native" if u in native_citations else "inline")} for u in verified_citations],
+                citations=citations,
+                sources=[
+                    {"url": u, "origin": "annotation" if u in ann_urls else ("native" if u in native_citations else "search_result")}
+                    for u in citations
+                ],
                 status_code=200,
                 is_live=True,
                 latency_ms=latency,
-                testing_mode=actual_mode,
-                fallback_used=fb,
-                fallback_reason=fb_reason,
+                testing_mode=GEOTestingMode.API_WITH_SEARCH if grounded else GEOTestingMode.API_MODEL_ONLY,
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
-                estimated_cost_usd=self.estimate_cost_usd(
-                    p_tok, c_tok, search_uses=1 if actual_mode == GEOTestingMode.API_WITH_SEARCH else 0
+                estimated_cost_usd=round(
+                    self.estimate_cost_usd(p_tok, c_tok) + (_SEARCH_FEE_USD.get(search_label, 0.01) if searching else 0.0), 6
                 ),
                 tool_use_metadata={
+                    "search_mode": search_label,
+                    "search_requested": searching,
+                    "search_grounded": grounded,
                     "annotations_count": len(ann_urls),
-                    "search_enabled": actual_mode == GEOTestingMode.API_WITH_SEARCH,
-                    "ungrounded_inline_urls_excluded": len(inline_citations) if actual_mode != GEOTestingMode.API_WITH_SEARCH else 0,
+                    "ungrounded_inline_urls_excluded": len(inline_urls),
+                    **({"search_unavailable_reason": plan.get("reason")} if not searching else {}),
                 },
             )
 
-        async def _call(c: httpx.AsyncClient) -> EngineRawResponse:
+        async def _post(c: httpx.AsyncClient, payload: Dict[str, Any], label: str) -> EngineRawResponse:
             try:
-                res = await c.post(endpoint, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT_SECONDS)
+                res = await c.post(endpoint, headers=headers, json=payload, timeout=timeout)
                 latency = round((time.perf_counter() - start_time) * 1000, 1)
-
                 if res.status_code == 200:
-                    return _parse_ok(res.json(), self.model, latency)
-                elif allow_fallback and res.status_code in (400, 404) and "openrouter" in self.base_url:
-                    # Only execute fallback when explicitly permitted and record provenance transparently.
-                    fallback_map = {
-                        "google": "google/gemini-2.0-flash-001",
-                        "gemini": "google/gemini-2.0-flash-001",
-                        "openai": "openai/gpt-4o-mini",
-                        "chatgpt": "openai/gpt-4o-mini",
-                        "anthropic": "anthropic/claude-3.5-haiku",
-                        "claude": "anthropic/claude-3.5-haiku",
-                        "qwen": "qwen/qwen-2.5-72b-instruct",
-                        "deepseek": "deepseek/deepseek-chat",
-                        "perplexity": "perplexity/sonar",
-                        "meta": "meta-llama/llama-3.3-70b-instruct",
-                        "llama": "meta-llama/llama-3.3-70b-instruct",
-                    }
-                    key_lookup = self.model.split("/")[0].lower() if "/" in self.model else self.engine_id.lower()
-                    fallback_model = fallback_map.get(key_lookup) or fallback_map.get(self.engine_id.lower())
-                    if fallback_model and fallback_model != self.model:
-                        fb_payload = dict(payload)
-                        fb_payload["model"] = fallback_model
-                        fb_res = await c.post(endpoint, headers=headers, json=fb_payload, timeout=DEFAULT_TIMEOUT_SECONDS)
-                        if fb_res.status_code == 200:
-                            return _parse_ok(
-                                fb_res.json(),
-                                fallback_model,
-                                round((time.perf_counter() - start_time) * 1000, 1),
-                                fb=True,
-                                fb_reason=f"Requested model '{self.model}' returned HTTP {res.status_code}; explicitly permitted fallback used.",
-                            )
-
-                return EngineRawResponse(
-                    engine_id=self.engine_id,
-                    engine_name=self.display_name,
-                    model_version=self.model,
-                    requested_model=self.model,
-                    raw_content="",
-                    status_code=res.status_code,
-                    latency_ms=latency,
-                    testing_mode=testing_mode,
-                    error=f"HTTP {res.status_code}: {res.text[:200]}",
-                )
+                    return _parse_ok(res.json(), latency, label)
+                return _error(res.status_code, f"HTTP {res.status_code}: {res.text[:200]}")
             except httpx.TimeoutException:
-                latency = round((time.perf_counter() - start_time) * 1000, 1)
-                return EngineRawResponse(
-                    engine_id=self.engine_id,
-                    engine_name=self.display_name,
-                    model_version=self.model,
-                    requested_model=self.model,
-                    raw_content="",
-                    status_code=504,
-                    latency_ms=latency,
-                    testing_mode=testing_mode,
-                    error=f"Timeout after {DEFAULT_TIMEOUT_SECONDS}s contacting {self.display_name}.",
-                )
+                return _error(504, f"Timeout after {timeout:.0f}s contacting {self.display_name}.")
             except Exception as exc:
-                latency = round((time.perf_counter() - start_time) * 1000, 1)
-                return EngineRawResponse(
-                    engine_id=self.engine_id,
-                    engine_name=self.display_name,
-                    model_version=self.model,
-                    requested_model=self.model,
-                    raw_content="",
-                    status_code=500,
-                    latency_ms=latency,
-                    testing_mode=testing_mode,
-                    error=f"Request error: {exc}",
-                )
+                return _error(500, f"Request error: {exc}")
+
+        async def _run(c: httpx.AsyncClient) -> EngineRawResponse:
+            if plan["kind"] != "openrouter_plugin":
+                label = {"openrouter_native": "native", "openai_search_preview": "openai_search_preview"}.get(plan["kind"], "none")
+                return await _post(c, base_payload, label)
+            # Room for reasoning models to finish an answer after searching (only used tokens are billed).
+            room: Dict[str, Any] = {"max_tokens": max(max_tokens, 6000)}
+            from app.geo.citations.tracker import reasoning_cap_for
+
+            cap = reasoning_cap_for(self.model)
+            if cap:
+                room["reasoning"] = {"max_tokens": cap}
+            exa_body = {**base_payload, **room, "plugins": [{"id": "web", "engine": "exa", "max_results": 5}]}
+            web_body = {**base_payload, **room, "plugins": [{"id": "web", "max_results": 5}]}
+            if plan["mode"] == "web":
+                return await _post(c, web_body, "web_plugin")
+            first = await _post(c, exa_body, "exa")
+            grounded = first.error is None and first.testing_mode == GEOTestingMode.API_WITH_SEARCH
+            # Do not retry auth / credit / model-id failures; they fail the same way again.
+            if grounded or plan["mode"] == "exa" or first.status_code in (401, 402, 403, 404):
+                return first
+            return await _post(c, web_body, "web_plugin_fallback")
 
         if client:
-            return await _call(client)
-        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_SECONDS) as local_client:
-            return await _call(local_client)
+            return await _run(client)
+        async with httpx.AsyncClient(timeout=timeout) as local_client:
+            return await _run(local_client)
+
+    async def _execute_openai_responses(
+        self,
+        prompt: str,
+        client: Optional[httpx.AsyncClient],
+        start_time: float,
+        timeout: float,
+    ) -> EngineRawResponse:
+        """Direct OpenAI non-search models: Responses API with the web_search tool."""
+        from app.geo.citations.tracker import AiCitationTracker
+
+        res = await AiCitationTracker()._query_openai_responses_live(prompt, self.model, self.api_key, client)
+        latency = round((time.perf_counter() - start_time) * 1000, 1)
+        citations = list(dict.fromkeys(list(res.get("citations") or []) + list(res.get("search_results") or [])))
+        grounded = bool(res.get("search_grounded")) and bool(citations)
+        status = int(res.get("status_code") or 0)
+        hard_error = res.get("error") if status != 200 else None
+        return EngineRawResponse(
+            engine_id=self.engine_id,
+            engine_name=self.display_name,
+            model_version=self.model,
+            requested_model=self.model,
+            raw_content=res.get("content") or "",
+            citations=citations if grounded else [],
+            sources=[{"url": u, "origin": "openai_web_search"} for u in citations] if grounded else [],
+            status_code=status or 500,
+            is_live=status == 200,
+            latency_ms=latency,
+            testing_mode=GEOTestingMode.API_WITH_SEARCH if grounded else GEOTestingMode.API_MODEL_ONLY,
+            error=hard_error,
+            estimated_cost_usd=_SEARCH_FEE_USD["openai_responses_web_search"] if status == 200 else 0.0,
+            tool_use_metadata={
+                "search_mode": "openai_responses_web_search",
+                "search_grounded": grounded,
+                "ungrounded_inline_urls_excluded": len(re.findall(r"https?://[^\s\)\],>'\"]+", res.get("content") or "")),
+            },
+        )

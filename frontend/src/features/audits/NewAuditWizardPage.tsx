@@ -23,7 +23,9 @@ const STEPS = [
   '6. Review JSON',
 ] as const;
 
-const PAGE_PRESETS = [1, 5, 10, 25, 50, 100] as const;
+const PAGE_PRESETS = [1, 5, 10, 20, 50, 100, 500, 1000] as const;
+const MAX_PAGES_INPUT = 1000;
+
 
 export function NewAuditWizardPage() {
   const navigate = useNavigate();
@@ -52,6 +54,7 @@ export function NewAuditWizardPage() {
   const [jsRenderMode, setJsRenderMode] = useState<'auto' | 'always' | 'off'>('auto');
   const [auditTier, setAuditTier] = useState(preset?.audit_tier ?? 'basic');
   const [voucherCode, setVoucherCode] = useState('');
+  const [auditDepth, setAuditDepth] = useState<'light' | 'deep'>('light');
 
   const isFullSite = crawlProfile === 'full_site';
 
@@ -62,16 +65,29 @@ export function NewAuditWizardPage() {
   });
 
   const quoteQuery = useQuery({
-    queryKey: ['payments', 'quote', auditTier, crawlProfile, isFullSite ? null : maxPages],
+    queryKey: ['payments', 'quote', auditTier, crawlProfile, isFullSite ? null : maxPages, auditDepth],
     queryFn: () =>
-      api.get<{ credits_required?: number; amount?: number; currency?: string; detail?: string }>(
-        '/payments/quote',
-        {
-          tier: auditTier,
-          crawl_profile: crawlProfile,
-          ...(isFullSite ? {} : { max_pages: maxPages }),
-        },
-      ),
+      api.get<{
+        required_credits?: number;
+        price_inr_est?: number;
+        max_pages_allowed?: number;
+        light_price_inr?: number;
+        deep_price_inr?: number;
+        crawl_allowances?: { light_checks?: number; deep_pdfs?: number; inventory_cap?: number };
+        enterprise_pack?: {
+          pack_name?: string;
+          pack_pages?: number;
+          overage_pages?: number;
+          overage_inr?: number;
+          auto_upgraded?: boolean;
+          gst_note?: string;
+        };
+      }>('/payments/quote', {
+        tier_id: auditTier,
+        // Full-site audits are quoted at the tier's page ceiling (what the backend debits).
+        ...(isFullSite ? {} : { pages: maxPages }),
+        audit_depth: auditDepth,
+      }),
     enabled: step >= 4,
     retry: false,
   });
@@ -85,6 +101,7 @@ export function NewAuditWizardPage() {
     crawl_depth: crawlDepth,
     js_render_mode: jsRenderMode,
     audit_tier: auditTier,
+    audit_depth: auditDepth,
     country,
     language,
     ...(industry.trim() ? { industry: industry.trim() } : {}),
@@ -228,9 +245,9 @@ export function NewAuditWizardPage() {
                       id="wiz-pages-step1"
                       type="number"
                       min={1}
-                      max={500}
+                      max={MAX_PAGES_INPUT}
                       value={maxPages}
-                      onChange={(e) => setMaxPages(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                      onChange={(e) => setMaxPages(Math.max(1, Math.min(MAX_PAGES_INPUT, Number(e.target.value) || 1)))}
                       className="w-20 rounded-control border border-line-subtle bg-surface px-2.5 py-1 font-mono text-[13px] text-ink-primary"
                     />
                   </div>
@@ -398,11 +415,11 @@ export function NewAuditWizardPage() {
                 id="wiz-pages"
                 type="number"
                 min={1}
-                max={500}
+                max={MAX_PAGES_INPUT}
                 disabled={isFullSite}
                 value={isFullSite ? '' : maxPages}
                 placeholder={isFullSite ? 'Full site (no fixed page cap)' : undefined}
-                onChange={(e) => setMaxPages(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                onChange={(e) => setMaxPages(Math.max(1, Math.min(MAX_PAGES_INPUT, Number(e.target.value) || 1)))}
                 className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 font-mono text-[14px] disabled:bg-elevated disabled:text-ink-muted"
               />
             </div>
@@ -455,7 +472,7 @@ export function NewAuditWizardPage() {
                   <option value="starter">Starter</option>
                   <option value="growth">Growth</option>
                   <option value="premium">Premium</option>
-                  <option value="enterprise">Enterprise (full workforce)</option>
+                  <option value="enterprise">Enterprise (page packs: 10–1000 pages)</option>
                 </select>
               </div>
               <div>
@@ -470,6 +487,43 @@ export function NewAuditWizardPage() {
                 />
               </div>
             </div>
+            <fieldset>
+              <legend className="block text-[12px] font-medium text-ink-secondary">Audit version</legend>
+              <div className="mt-1 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {(['light', 'deep'] as const).map((d) => {
+                  const price = d === 'light' ? quoteQuery.data?.light_price_inr : quoteQuery.data?.deep_price_inr;
+                  return (
+                    <label
+                      key={d}
+                      className={`flex cursor-pointer flex-col rounded-control border p-3 text-[12px] ${
+                        auditDepth === d ? 'border-accent bg-accent-soft' : 'border-line-subtle bg-surface'
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="wiz-depth-version"
+                            value={d}
+                            checked={auditDepth === d}
+                            onChange={() => setAuditDepth(d)}
+                          />
+                          <span className="text-[14px] font-semibold text-ink-primary">{d === 'light' ? 'Light' : 'Deep'}</span>
+                        </span>
+                        <span className="tabular-nums font-mono font-semibold text-ink-primary">
+                          {typeof price === 'number' ? `₹${price.toLocaleString('en-IN')}` : d === 'deep' ? '+40%' : ''}
+                        </span>
+                      </span>
+                      <span className="mt-1 text-ink-secondary">
+                        {d === 'light'
+                          ? 'Full analysis of the pages you buy. Pagination, variant and search URLs never use a page.'
+                          : 'Light + HTTP-only light checks on thousands more URLs, PDF audit, template sampling with whole-template estimates, and a large URL inventory.'}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
             <div className="rounded-control border border-line-subtle bg-elevated p-4 text-[13px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-ink-secondary">Credit balance:</span>
@@ -488,11 +542,36 @@ export function NewAuditWizardPage() {
                     ? 'Fetching quote…'
                     : quoteQuery.error
                       ? `Quote unavailable (${quoteQuery.error instanceof ApiError ? quoteQuery.error.detail : 'error'})`
-                      : quoteQuery.data?.credits_required !== undefined
-                        ? `${quoteQuery.data.credits_required} credits`
+                      : quoteQuery.data?.required_credits !== undefined
+                        ? `${quoteQuery.data.required_credits} credits${
+                            typeof quoteQuery.data.price_inr_est === 'number'
+                              ? ` (₹${quoteQuery.data.price_inr_est.toLocaleString('en-IN')})`
+                              : ''
+                          }`
                         : 'Returned at execution'}
                 </span>
               </div>
+              {auditDepth === 'deep' && quoteQuery.data?.crawl_allowances ? (
+                <p className="mt-2 text-[12px] text-ink-secondary">
+                  Deep includes {(quoteQuery.data.crawl_allowances.light_checks ?? 0).toLocaleString('en-IN')} light checks,{' '}
+                  {quoteQuery.data.crawl_allowances.deep_pdfs ?? 0} deep-audited PDFs and a URL inventory of up to{' '}
+                  {(quoteQuery.data.crawl_allowances.inventory_cap ?? 0).toLocaleString('en-IN')} URLs.
+                </p>
+              ) : null}
+              {quoteQuery.data?.enterprise_pack ? (
+                <p className="mt-2 text-[12px] text-ink-secondary">
+                  {quoteQuery.data.enterprise_pack.pack_name}
+                  {quoteQuery.data.enterprise_pack.auto_upgraded
+                    ? ' — switched to this pack because it costs less than extra pages.'
+                    : quoteQuery.data.enterprise_pack.overage_pages
+                      ? ` + ${quoteQuery.data.enterprise_pack.overage_pages} extra page(s) (₹${(
+                          quoteQuery.data.enterprise_pack.overage_inr ?? 0
+                        ).toLocaleString('en-IN')}).`
+                      : '.'}{' '}
+                  Pages over 8,000 words use extra page credits (max 3); failed pages are free.{' '}
+                  {quoteQuery.data.enterprise_pack.gst_note}
+                </p>
+              ) : null}
             </div>
           </div>
         ) : null}

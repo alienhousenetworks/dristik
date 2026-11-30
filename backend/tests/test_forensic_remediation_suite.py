@@ -332,7 +332,8 @@ def test_geo_readiness_no_floors_or_aliased_accuracy():
 
 @pytest.mark.asyncio
 async def test_openai_search_adapter_ungrounded_model_does_not_report_inline_urls_as_verified_citations():
-    adapter = OpenAISearchAdapter(api_key="sk-test", model="openai/gpt-oss-20b")
+    # A gateway with no live-search adapter (Together) answers from model memory only.
+    adapter = OpenAISearchAdapter(api_key="sk-test", model="openai/gpt-oss-20b", base_url="https://api.together.xyz/v1")
     fake_resp = MagicMock()
     fake_resp.status_code = 200
     fake_resp.json.return_value = {

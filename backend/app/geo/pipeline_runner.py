@@ -14,7 +14,8 @@ from app.core.config import settings
 from app.geo.citations.tracker import (
     ai_citation_tracker,
     get_configured_ai_engines,
-    ENGINE_TIMEOUT_SECONDS,
+    SEARCH_ENGINE_TIMEOUT_SECONDS,
+    _host_matches,
 )
 from app.geo.pipeline_store import (
     geo_pipeline_store,
@@ -289,7 +290,7 @@ class GeoPipelineRunner:
         engine_scores_map: Dict[str, List[float]] = {eng["name"]: [] for eng in active_engines}
         blindspots: List[str] = []
 
-        async with httpx.AsyncClient(timeout=ENGINE_TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=SEARCH_ENGINE_TIMEOUT_SECONDS) as client:
             for item in rendered_prompts:
                 q_id = item["query_id"]
                 intent = item["intent"]
@@ -302,34 +303,39 @@ class GeoPipelineRunner:
                     eng_name = eng["name"]
 
                     try:
+                        if not ai_citation_tracker.engine_supports_live_search(eng):
+                            query_records.append(GeoQueryRecord(
+                                query_id=q_id, buyer_query=q_text, commercial_intent=intent,
+                                engine_id=eng_id, engine_name=eng_name,
+                                raw_response_text=(
+                                    f"Not measured: provider '{eng.get('provider')}' has no verified live-search "
+                                    "adapter, so its answer would not be a real AI-search citation."
+                                ),
+                                was_mentioned=False, was_cited=False, extractability_health="NOT_GROUNDED",
+                            ))
+                            continue
+
                         res = await ai_citation_tracker._dispatch_engine_call(q_text, eng, client)
                         raw_text = res.get("content", "") or ""
-                        citations = res.get("citations", []) or []
+                        # Provider-returned sources only; URLs written into the answer are not citations.
+                        citations = list(res.get("citations") or []) or list(res.get("search_results") or [])
 
-                        if not raw_text and res.get("error"):
-                            raw_text = f"API Error ({eng_name}): {res['error']}"
+                        if res.get("error") or res.get("search_grounded") is not True:
+                            # Errors and answers without a live search are kept for audit but never scored.
+                            query_records.append(GeoQueryRecord(
+                                query_id=q_id, buyer_query=q_text, commercial_intent=intent,
+                                engine_id=eng_id, engine_name=eng_name,
+                                raw_response_text=f"Not measured ({eng_name}): {res.get('error') or 'answer was not search-grounded.'}",
+                                was_mentioned=False, was_cited=False,
+                                extractability_health="ERROR" if (res.get("error") and not raw_text) else "NOT_GROUNDED",
+                            ))
+                            continue
 
-                        # Parse mentions & citations
                         lower_text = raw_text.lower()
-                        was_mentioned = (
-                            (brand.lower() in lower_text)
-                            or (clean_domain in lower_text)
-                        ) and not raw_text.startswith("API Error")
+                        was_mentioned = (brand.lower() in lower_text) or (clean_domain in lower_text)
 
-                        was_cited = False
-                        matched_urls: List[str] = []
-                        for c in citations:
-                            c_str = str(c).strip()
-                            if clean_domain in c_str.lower():
-                                was_cited = True
-                                matched_urls.append(c_str)
-
-                        if not was_cited and (
-                            f"https://{clean_domain}" in lower_text
-                            or f"http://{clean_domain}" in lower_text
-                        ):
-                            was_cited = True
-                            matched_urls.append(f"https://{clean_domain}")
+                        matched_urls: List[str] = [str(c).strip() for c in citations if _host_matches(c, clean_domain)]
+                        was_cited = bool(matched_urls)
 
                         mention_pos = _extract_ordinal_position(raw_text, brand, clean_domain) if was_mentioned else None
 
@@ -346,9 +352,7 @@ class GeoPipelineRunner:
 
                         # Score per query on this engine (0-100)
                         q_engine_score = 100.0 if was_cited else (55.0 if was_mentioned else 0.0)
-                        successful_response = bool(raw_text.strip()) and not raw_text.lower().startswith(("api error", "request failed", "error:"))
-                        if successful_response:
-                            engine_scores_map[eng_name].append(q_engine_score)
+                        engine_scores_map[eng_name].append(q_engine_score)
 
                         # Extractability health
                         health = "EXCELLENT" if was_cited else ("FAIR" if was_mentioned else "POOR")
@@ -397,7 +401,7 @@ class GeoPipelineRunner:
 
         all_scores = [score for scores in engine_scores_map.values() for score in scores]
         if not all_scores:
-            raise RuntimeError("No successful live AI responses; no GEO score or snapshot was created.")
+            raise RuntimeError("No search-grounded live AI responses; no GEO score or snapshot was created.")
         overall_score = int(round(sum(all_scores) / len(all_scores)))
 
         # 5. Persist snapshot

@@ -31,6 +31,158 @@ def clear_live_citation_cache() -> None:
     _LIVE_CITATION_CACHE.clear()
 
 
+def is_unbranded_discovery_query(
+    query: str,
+    domain: str,
+    brand_terms: Optional[List[str]] = None,
+) -> bool:
+    """Return True only when the query contains no brand or domain tokens (safe to share across tenants)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return False
+    clean_domain = (domain or "").replace("https://", "").replace("http://", "").split("/")[0].lower().strip()
+    if clean_domain.startswith("www."):
+        clean_domain = clean_domain[4:]
+    forbidden: List[str] = []
+    if clean_domain:
+        forbidden.append(clean_domain)
+        root = clean_domain.split(".")[0]
+        if len(root) >= 2:
+            forbidden.append(root)
+    for term in (brand_terms or []):
+        t = (term or "").strip().lower()
+        if len(t) >= 2:
+            forbidden.append(t)
+    return not any(tok in q for tok in forbidden)
+
+
+def shared_discovery_cache_key(
+    engine: str,
+    model: str,
+    enable_search: bool,
+    locale: str,
+    query: str,
+) -> str:
+    """Tenant-free cache key for unbranded discovery queries."""
+    norm_q = " ".join((query or "").strip().lower().split())
+    raw = f"discovery|{engine.lower()}|{model}|{'search' if enable_search else 'model'}|{(locale or 'en').lower()}|{norm_q}"
+    return "dristik:geo:discovery:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _get_redis_sync():
+    redis_url = getattr(settings, "REDIS_URL", None)
+    if not redis_url:
+        return None
+    try:
+        import redis
+        return redis.Redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=1.5, socket_timeout=1.5)
+    except Exception:
+        return None
+
+
+def get_shared_discovery_cache(key: str) -> Optional[Dict[str, Any]]:
+    ttl_hours = int(getattr(settings, "GEO_CITATION_CACHE_TTL_HOURS", 24) or 0)
+    if ttl_hours <= 0:
+        return None
+    client = _get_redis_sync()
+    if client is not None:
+        try:
+            import json
+            raw = client.get(key)
+            if raw:
+                return json.loads(raw)
+            return None
+        except Exception:
+            pass
+    hit = _sqlite_cache_get(key)
+    if hit is not None:
+        return hit
+    return _get_cached_probe(key)
+
+
+def put_shared_discovery_cache(key: str, payload: Dict[str, Any]) -> None:
+    ttl_hours = int(getattr(settings, "GEO_CITATION_CACHE_TTL_HOURS", 24) or 0)
+    if ttl_hours <= 0:
+        return
+    stamped = dict(payload)
+    stamped.setdefault("cached_at", datetime.now(timezone.utc).isoformat())
+    client = _get_redis_sync()
+    if client is not None:
+        try:
+            import json
+            client.setex(key, ttl_hours * 3600, json.dumps(stamped, default=str))
+            return
+        except Exception:
+            pass
+    if _sqlite_cache_put(key, stamped, ttl_hours * 3600):
+        return
+    _put_cached_probe(key, stamped)
+
+
+# Shared fallback when REDIS_URL is not set: a small SQLite table, so every worker process and
+# restarts see the same cache (the in-memory dict is only the last resort).
+_SQLITE_CACHE_PATH: Optional[str] = None
+
+
+def _sqlite_cache_path() -> str:
+    import os
+    global _SQLITE_CACHE_PATH
+    if _SQLITE_CACHE_PATH is None:
+        base = os.environ.get("GEO_DISCOVERY_CACHE_DB") or getattr(settings, "GEO_DISCOVERY_CACHE_DB", None)
+        if not base:
+            data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))), "data")
+            base = os.path.join(data_dir, "geo_discovery_cache.db")
+        _SQLITE_CACHE_PATH = base
+    return _SQLITE_CACHE_PATH
+
+
+def _sqlite_conn():
+    import os
+    import sqlite3
+    path = _sqlite_cache_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    conn = sqlite3.connect(path, timeout=2.0)
+    conn.execute("CREATE TABLE IF NOT EXISTS discovery_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL)")
+    return conn
+
+
+def _sqlite_cache_get(key: str) -> Optional[Dict[str, Any]]:
+    import json
+    try:
+        conn = _sqlite_conn()
+        try:
+            row = conn.execute("SELECT payload, expires_at FROM discovery_cache WHERE key = ?", (key,)).fetchone()
+            if not row:
+                return None
+            if row[1] < time.time():
+                conn.execute("DELETE FROM discovery_cache WHERE key = ?", (key,))
+                conn.commit()
+                return None
+            return json.loads(row[0])
+        finally:
+            conn.close()
+    except Exception:
+        return None
+
+
+def _sqlite_cache_put(key: str, payload: Dict[str, Any], ttl_seconds: int) -> bool:
+    import json
+    try:
+        conn = _sqlite_conn()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO discovery_cache (key, payload, expires_at) VALUES (?, ?, ?)",
+                (key, json.dumps(payload, default=str), time.time() + ttl_seconds),
+            )
+            conn.execute("DELETE FROM discovery_cache WHERE expires_at < ?", (time.time(),))
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
 def _citation_cache_key(tenant_id: str, engine: str, model: str, query: str, enable_search: bool) -> str:
     raw = f"{tenant_id}|{engine.lower()}|{model}|{'search' if enable_search else 'model'}|{query.strip().lower()}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

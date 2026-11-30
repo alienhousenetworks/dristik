@@ -61,6 +61,8 @@ class ModelRouter:
         self.telemetry = telemetry_tracker or TelemetryTracker()
         self.fallback_engine = DeterministicFallbackEngine()
         self._explicit_budget_override = (max_budget_usd is not None) or (max_model_calls is not None)
+        # Per-audit depth mode resolved from the purchased tier (set by apply_page_budget).
+        self._audit_depth_mode: Optional[str] = None
         resolved_budget = (
             float(getattr(settings, "ANALYSIS_MAX_COST_USD", 2.50))
             if max_budget_usd is None
@@ -235,6 +237,9 @@ class ModelRouter:
         self.telemetry.record_call(
             input_tokens=0 if is_cache_hit else int(response.get("input_tokens") or 0),
             output_tokens=0 if is_cache_hit else int(response.get("output_tokens") or 0),
+            thinking_tokens=0 if is_cache_hit else int(response.get("thinking_tokens") or 0),
+            cache_read_tokens=0 if is_cache_hit else int(response.get("cache_read_tokens") or 0),
+            cache_write_tokens=0 if is_cache_hit else int(response.get("cache_write_tokens") or 0),
             latency_ms=0.0 if is_cache_hit else float(response.get("latency_ms") or 0),
             capability=capability,
             is_reasoning=is_reasoning,
@@ -279,10 +284,23 @@ class ModelRouter:
     ):
         """Scale audit budget and call limits dynamically from crawled page count and selected tier."""
         plan = BudgetManager.compute_audit_budget(pages_count, depth_mode=depth_mode, tier_id=tier_id)
+        # Routing must follow the tier the customer bought, not only the global default.
+        self._audit_depth_mode = (plan.depth_mode or "").strip().lower() or None
         if not self._explicit_budget_override:
             self.budget_manager.max_budget_usd = plan.max_budget_usd
             self.max_model_calls = plan.max_model_calls
         return plan
+
+    def effective_depth_mode(self) -> str:
+        """
+        frontier_all wins if either the audit tier (e.g. Enterprise) or the global
+        AI_DEPTH_MODE asks for it; otherwise the tier's mode, then the global default.
+        """
+        global_mode = (getattr(settings, "AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
+        audit_mode = (getattr(self, "_audit_depth_mode", None) or "").strip().lower()
+        if "frontier_all" in (audit_mode, global_mode):
+            return "frontier_all"
+        return audit_mode or global_mode
 
     def _select_model(
         self,
@@ -297,7 +315,7 @@ class ModelRouter:
           tiers to model_reasoning, keeping fast_slm for high-volume map/batch fanout.
         """
         creds = settings.get_llm_credentials(provider_override=provider_override)
-        depth_mode = (getattr(settings, "AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
+        depth_mode = self.effective_depth_mode()
         tier = (model_tier or "").strip()
         if depth_mode == "frontier_all":
             return creds["model_reasoning"]
@@ -414,8 +432,15 @@ class ModelRouter:
         timeout_sec: Optional[int] = None,
         evidence_max_tokens: Optional[int] = None,
         provider_override: Optional[str] = None,
+        output_schema: Optional[Type[BaseModel]] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
+        cache_evidence: bool = False,
     ) -> Dict[str, Any]:
         """
+        output_schema / json_schema: optional strict output contract, enforced by the provider when
+        LLM_STRICT_SCHEMA is on and the model supports it (ignored otherwise).
+        cache_evidence: add a second prompt-cache point after the evidence, for callers that make
+        follow-up turns on the same prompt (specialists with tools).
         Compiles prompt with 70B envelope, invokes active LLM provider, parses structured JSON,
         and sanitizes ungrounded numbers.
         When allow_fallback is False, missing keys or exhausted retries return {} instead of
@@ -470,6 +495,14 @@ class ModelRouter:
             max_claims=max_claims,
             evidence_max_tokens=evidence_budget,
         )
+        strict_schema: Optional[Dict[str, Any]] = json_schema
+        if strict_schema is None and output_schema is not None and hasattr(output_schema, "model_json_schema"):
+            strict_schema = output_schema.model_json_schema()
+        if strict_schema is not None and not getattr(settings, "LLM_STRICT_SCHEMA", False):
+            strict_schema = None
+        if strict_schema is not None and "observations_json" in json.dumps(strict_schema):
+            from app.core.inference.schemas.strict_outputs import STRICT_OUTPUT_NOTE
+            prompts["user"] = f"{prompts['user']}\n\n{STRICT_OUTPUT_NOTE}"
 
         # 2. Call LLM API with single-pass retries handled by LLMClient, plus 1 JSON-repair attempt if needed
         current_model = model
@@ -500,6 +533,16 @@ class ModelRouter:
                     max_tokens=max_tokens,
                     timeout=call_timeout,
                 )
+                if prompts.get("user_shared_prefix"):
+                    call_kwargs["user_shared_prefix"] = prompts["user_shared_prefix"]
+                    if cache_evidence and prompts.get("user_evidence_prefix"):
+                        call_kwargs["user_cache_points"] = [prompts["user_shared_prefix"], prompts["user_evidence_prefix"]]
+                if strict_schema is not None:
+                    call_kwargs["json_schema"] = strict_schema
+                from app.core.inference.llm_client import resolve_thinking_effort
+                effort = resolve_thinking_effort(capability)
+                if effort:
+                    call_kwargs["thinking_effort"] = effort
                 if provider_override and _ACTIVE_PROVIDER_OVERRIDE.get() is None:
                     call_kwargs["provider_override"] = provider_override
                 response = await self._generate_chat_completion(**call_kwargs)
@@ -515,6 +558,9 @@ class ModelRouter:
                 )
 
                 parsed = repair_and_parse_json(response["content"])
+                if parsed and strict_schema is not None:
+                    from app.core.inference.schemas.strict_outputs import normalize_strict_output
+                    parsed = normalize_strict_output(parsed)
                 if parsed:
                     # Sanitize ungrounded numbers against structured evidence spans when available
                     sanitized = strip_ungrounded_numbers(parsed, evidence_list or ev_text)
@@ -532,6 +578,7 @@ class ModelRouter:
                         f"for capability '{capability}' (stop_reason={stop_reason}, chars={len(raw)})."
                     )
                     logger.warning("[ModelRouter][%s][%s] %s Preview: %s", capability, agent_role, last_error, raw[:300].replace("\n", " "))
+                    self.telemetry.record_json_reask(capability=capability)
                     # A thinking trace is not a truncated JSON document. Growing
                     # max_tokens only gives the trace more room and blows the timeout.
                     if (
@@ -654,7 +701,7 @@ class ModelRouter:
                 "- No markdown. No preamble."
             )
 
-        schema_json_desc = json.dumps(schema_cls.model_json_schema(), indent=2)
+        schema_json_desc = json.dumps(schema_cls.model_json_schema(), separators=(",", ":"))
         serializer_system = f"{self.prompt_compiler.global_policy}\n\nTASK: JSON SERIALIZER\n{serializer_template}"
         serializer_user = (
             f"<schema>\n{schema_json_desc}\n</schema>\n\n"

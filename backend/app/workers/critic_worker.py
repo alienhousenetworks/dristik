@@ -55,8 +55,77 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
         )
 
         # Skip claims already rejected by upstream integrity gate
+        from app.core.config import settings
+        skip_measured = bool(getattr(settings, "CRITIC_SKIP_MEASURED", False))
         auditable_claims = [c for c in all_claims if c.verification_status != VerificationStatus.REJECTED]
-        batches = [auditable_claims[i:i + batch_size] for i in range(0, len(auditable_claims), batch_size)]
+
+        code_checked_ids: set = set()
+        if skip_measured:
+            llm_claims = []
+            import re as _re
+
+            def _numbers(text: str) -> set:
+                return {n.rstrip(".").replace(",", "") for n in _re.findall(r"\d[\d,]*\.?\d*", text or "")}
+
+            for c in auditable_claims:
+                if getattr(c, "production_mode", None) == "code_measured":
+                    refs = list(getattr(c, "evidence_refs", None) or [])
+                    if refs and all(eid in ev_by_id for eid in refs):
+                        # Numbers in the claim must match the bound evidence when the evidence
+                        # carries numbers; otherwise the claim goes to the AI critic as before.
+                        ev_numbers: set = set()
+                        for eid in refs:
+                            ev = ev_by_id[eid]
+                            ev_numbers |= _numbers(f"{getattr(ev, 'text', '') or ''} {getattr(ev, 'value', '') or ''}")
+                        claim_numbers = _numbers(getattr(c, "statement", "") or "")
+                        if ev_numbers and claim_numbers and not claim_numbers <= ev_numbers:
+                            llm_claims.append(c)
+                            continue
+                        c.verification_status = VerificationStatus.VERIFIED
+                        c.verified_by = "code_check"
+                        c.verification_notes = f"[CODE_CHECK] Verified against observed evidence refs: {', '.join(refs[:5])}"
+                    else:
+                        c.verification_status = VerificationStatus.REJECTED
+                        c.verified_by = "code_check"
+                        c.verification_notes = "[CODE_CHECK] Missing or unresolvable evidence reference for measured claim."
+                    code_checked_ids.add(c.id)
+                else:
+                    llm_claims.append(c)
+            auditable_claims = llm_claims
+
+        # Several specialists often report the same issue on the same evidence (e.g. a missing H1).
+        # Review one copy and give every copy its verdict. Only near-exact duplicates are merged:
+        # identical evidence refs, identical severity and >= 85% word overlap.
+        duplicate_of: Dict[str, str] = {}
+        critic_claims: List[Any] = list(auditable_claims)
+        if bool(getattr(settings, "CRITIC_DEDUPE_CLAIMS", True)):
+            import re as _re_d
+
+            def _words(text: str) -> set:
+                return set(_re_d.findall(r"[a-z0-9]+", (text or "").lower()))
+
+            canon: List[Any] = []
+            for c in auditable_claims:
+                refs = frozenset(getattr(c, "evidence_refs", None) or [])
+                words = _words(getattr(c, "statement", ""))
+                match = None
+                if refs and words:
+                    for k in canon:
+                        kw = _words(getattr(k, "statement", ""))
+                        if (
+                            frozenset(getattr(k, "evidence_refs", None) or []) == refs
+                            and getattr(k, "severity", None) == getattr(c, "severity", None)
+                            and kw and len(words & kw) / len(words | kw) >= 0.85
+                        ):
+                            match = k
+                            break
+                if match is not None:
+                    duplicate_of[c.id] = match.id
+                else:
+                    canon.append(c)
+            critic_claims = canon
+
+        batches = [critic_claims[i:i + batch_size] for i in range(0, len(critic_claims), batch_size)]
         sem = asyncio.Semaphore(3)
 
         async def _audit_batch(batch_claims: List[Any]) -> List[Dict[str, Any]]:
@@ -72,7 +141,7 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
             ]
             batch_ev_ids = {ref for c in batch_claims for ref in (c.evidence_refs or [])}
             focused_ev = [ev_by_id[eid] for eid in batch_ev_ids if eid in ev_by_id] or fallback_ev
-            claims_json = json.dumps(atoms, ensure_ascii=False, indent=2)
+            claims_json = json.dumps(atoms, ensure_ascii=False, separators=(",", ":"))
             task_contract = (
                 f"{critic_prompt or critic_card}\n\n"
                 f"<claims_to_audit>\n{claims_json}\n</claims_to_audit>"
@@ -83,7 +152,7 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
                     agent_role="Lead Adversarial Falsification Arbiter & Evidence Clerk",
                     task_contract=task_contract,
                     evidence_list=focused_ev,
-                    output_schema_desc=json.dumps(CriticOutput.model_json_schema(), indent=2),
+                    output_schema_desc=json.dumps(CriticOutput.model_json_schema(), separators=(",", ":")),
                     site_facts=getattr(blackboard, "site_facts", None),
                     task_card=critic_card,
                     max_claims=len(atoms),
@@ -105,7 +174,7 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
                     decision_map[cid] = r
 
         # Single targeted retry pass for any auditable claims omitted from Pass 1
-        missed_claims = [c for c in auditable_claims if _norm_cid(c.id) not in decision_map]
+        missed_claims = [c for c in critic_claims if _norm_cid(c.id) not in decision_map]
         if missed_claims:
             retry_batches = [missed_claims[i:i + batch_size] for i in range(0, len(missed_claims), batch_size)]
             retry_outputs = await asyncio.gather(*[_audit_batch(b) for b in retry_batches])
@@ -123,10 +192,25 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
         pending_claims_count = 0
 
         for claim in all_claims:
+            # Claims already verified/rejected by deterministic code check
+            if claim.id in code_checked_ids:
+                if claim.verification_status == VerificationStatus.VERIFIED:
+                    verified_ids.append(claim.id)
+                else:
+                    rejected_claims.append({
+                        "claim_id": claim.id,
+                        "reason": claim.verification_notes or "Failed deterministic code check.",
+                        "decision": "code_check_rejected",
+                    })
+                continue
             # Never overturn a claim already rejected by an upstream integrity gate.
             if claim.verification_status == VerificationStatus.REJECTED:
                 continue
             audit = decision_map.get(_norm_cid(claim.id))
+            if not audit and claim.id in duplicate_of:
+                audit = decision_map.get(_norm_cid(duplicate_of[claim.id]))
+                if audit:
+                    audit = {**audit, "rationale": f"{audit.get('rationale', '')} (Same issue and evidence as claim {duplicate_of[claim.id]}; reviewed once.)".strip()}
             if not audit:
                 # If not explicitly audited by critic, remain PENDING_VERIFICATION (do not assume VERIFIED)
                 claim.verification_status = VerificationStatus.PENDING_VERIFICATION
@@ -139,10 +223,12 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
 
             if decision == "supported":
                 claim.verification_status = VerificationStatus.VERIFIED
+                claim.verified_by = "ai_critic"
                 claim.verification_notes = rationale
                 verified_ids.append(claim.id)
             elif decision in ["contradicted", "unsupported"]:
                 claim.verification_status = VerificationStatus.REJECTED
+                claim.verified_by = "ai_critic"
                 claim.verification_notes = f"[{decision.upper()}] {rationale}"
                 rejected_claims.append({
                     "claim_id": claim.id,
@@ -193,12 +279,19 @@ class CognitiveCriticWorker(BaseCognitiveWorker):
             "deflated_claims": deflated_claims,
             "contradictions": contradictions,
             "batches_executed": len(batches),
+            "merged_duplicate_claims": len(duplicate_of),
+            # Measured counts verified by code against their evidence (CRITIC_SKIP_MEASURED), and
+            # judgement claims sent to the AI critic. Together they cover every claim.
+            "code_checked_claims": len(code_checked_ids),
+            "ai_reviewed_claims": len(auditable_claims),
             "total_audited": len(auditable_claims),
             "pending_claims_count": pending_claims_count,
             "critic_coverage_pct": critic_coverage_pct,
             "confidence_calibration_score": confidence_calibration_score,
             "integrity_audit_summary": (
-                f"Audited {total_eval} claims across {len(batches)} batch(es) ({critic_coverage_pct}% critic coverage): "
+                f"Verified {total_eval} claims: {len(code_checked_ids)} code-measured claim(s) checked against their evidence, "
+                f"{len(auditable_claims)} judgement claim(s) reviewed by the AI critic across {len(batches)} batch(es) "
+                f"({critic_coverage_pct}% AI critic coverage; {len(duplicate_of)} near-duplicate(s) reviewed once): "
                 f"{verified_count} verified, {len(rejected_claims)} rejected, {len(deflated_claims)} severity deflated, "
                 f"{pending_claims_count} pending."
             ),

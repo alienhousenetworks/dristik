@@ -44,6 +44,30 @@ DOC_AUDIENCE_MAP: Dict[str, str] = {
     "cro": "growth",
 }
 
+
+def build_anthropic_batch_requests(
+    items: List[Dict[str, Any]],
+    *,
+    model: str,
+    max_tokens: int = 4096,
+) -> List[Dict[str, Any]]:
+    """Build Anthropic Message Batches API request payloads when REPORTS_VIA_BATCH=true."""
+    if not getattr(settings, "REPORTS_VIA_BATCH", False):
+        return []
+    requests: List[Dict[str, Any]] = []
+    for idx, item in enumerate(items or []):
+        cid = str(item.get("custom_id") or f"report_{idx}")
+        params: Dict[str, Any] = {
+            "model": str(item.get("model") or model),
+            "max_tokens": int(item.get("max_tokens") or max_tokens),
+            "messages": [{"role": "user", "content": str(item.get("user_prompt") or "")}],
+        }
+        sys_prompt = str(item.get("system_prompt") or "").strip()
+        if sys_prompt:
+            params["system"] = sys_prompt
+        requests.append({"custom_id": cid, "params": params})
+    return requests
+
 # Configurable sizing table scaled by verified data & tier (standard vs deep)
 DOCUMENT_SIZING_TABLE: Dict[str, Dict[str, Dict[str, Any]]] = {
     "standard": {
@@ -665,6 +689,28 @@ async def narrate_document(
 
 
 async def narrate_all_documents(
+    *,
+    report: Any,
+    model_router: Any,
+    active_pillars: Optional[Set[str]] = None,
+    audit_budget_usd: Optional[float] = None,
+) -> Tuple[Dict[str, Any], str, str]:
+    """
+    Stage 7b entrypoint. With REPORTS_VIA_BATCH on, direct-Anthropic calls made while narrating
+    go through the Message Batches API (half price, slower); otherwise unchanged.
+    """
+    from app.core.inference.llm_client import report_batch_mode
+
+    with report_batch_mode():
+        return await _narrate_all_documents_impl(
+            report=report,
+            model_router=model_router,
+            active_pillars=active_pillars,
+            audit_budget_usd=audit_budget_usd,
+        )
+
+
+async def _narrate_all_documents_impl(
     *,
     report: Any,
     model_router: Any,

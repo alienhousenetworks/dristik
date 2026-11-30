@@ -8,6 +8,7 @@ produces a compact `CatalogHygieneSummary` without bloating `PageEvidence`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import time
@@ -35,6 +36,17 @@ class CatalogUrlCheck(BaseModel):
     has_offer_availability: bool = False
     is_out_of_stock: bool = False
     is_soft_404: bool = False
+    is_noindex: bool = False
+    word_count: int = 0
+    meta_description: str = ""
+    description_fingerprint: str = ""
+    has_gtin_or_mpn: bool = False
+    has_brand: bool = False
+    has_rating: bool = False
+    has_shipping_details: bool = False
+    has_return_policy: bool = False
+    light_reason: str = ""
+    template: str = ""
     error: Optional[str] = None
 
 
@@ -60,7 +72,31 @@ class CatalogHygieneSummary(BaseModel):
     missing_offer_fields_count: int = 0
     out_of_stock_count: int = 0
     soft_404_count: int = 0
+    noindex_count: int = 0
+    thin_content_count: int = 0
+    missing_meta_description_count: int = 0
+    duplicate_description_count: int = 0
+    duplicate_description_groups: int = 0
+    missing_gtin_or_mpn_count: int = 0
+    missing_brand_count: int = 0
+    missing_shipping_details_count: int = 0
+    missing_return_policy_count: int = 0
+    indexable_search_pages: int = 0
+    pagination_pages_checked: int = 0
+    pagination_canonical_to_page_one: int = 0
+    pagination_duplicate_title: int = 0
+    checks_by_reason: Dict[str, int] = Field(default_factory=dict)
+    template_defect_rates: List[Dict[str, Any]] = Field(default_factory=list)
     sample_defective_urls: Dict[str, List[str]] = Field(default_factory=dict)
+
+
+def _meta_content(html: str, name: str) -> str:
+    """content="" of <meta name=NAME>, whatever the attribute order."""
+    for tag in re.findall(r"<meta\b[^>]*>", html, re.I):
+        if re.search(r'name\s*=\s*["\']%s["\']' % re.escape(name), tag, re.I):
+            m = re.search(r'content\s*=\s*["\']([^"\']*)["\']', tag, re.I)
+            return m.group(1) if m else ""
+    return ""
 
 
 def _inspect_lightweight_html(url: str, status_code: int, redirected: bool, html: str) -> CatalogUrlCheck:
@@ -78,6 +114,7 @@ def _inspect_lightweight_html(url: str, status_code: int, redirected: bool, html
     has_prod_schema = False
     has_offer_price = False
     has_offer_avail = False
+    has_gtin = has_brand = has_rating = has_shipping = has_return = False
     for block in re.findall(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.I | re.S):
         try:
             data = json.loads(block.strip())
@@ -99,6 +136,21 @@ def _inspect_lightweight_html(url: str, status_code: int, redirected: bool, html
                             has_offer_price = True
                         if o.get("availability"):
                             has_offer_avail = True
+                if any(it.get(k) for k in ("gtin", "gtin8", "gtin12", "gtin13", "gtin14", "mpn", "isbn")) or any(
+                    isinstance(o, dict) and any(o.get(k) for k in ("gtin", "gtin13", "gtin12", "mpn"))
+                    for o in o_list
+                ):
+                    has_gtin = True
+                if it.get("brand"):
+                    has_brand = True
+                if it.get("aggregateRating") or it.get("review"):
+                    has_rating = True
+                if it.get("shippingDetails") or any(isinstance(o, dict) and o.get("shippingDetails") for o in o_list):
+                    has_shipping = True
+                if it.get("hasMerchantReturnPolicy") or any(
+                    isinstance(o, dict) and o.get("hasMerchantReturnPolicy") for o in o_list
+                ):
+                    has_return = True
 
     visible = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
     visible = re.sub(r"<[^>]+>", " ", visible).strip()
@@ -112,9 +164,32 @@ def _inspect_lightweight_html(url: str, status_code: int, redirected: bool, html
         )
     )
 
+    robots_content = _meta_content(html, "robots")
+    is_noindex = "noindex" in robots_content.lower()
+    meta_desc = re.sub(r"\s+", " ", _meta_content(html, "description")).strip()
+    # Main copy without header / nav / footer boilerplate, for word count and duplicate detection.
+    main_html = re.sub(r"<(script|style|noscript|header|nav|footer|aside)[^>]*>.*?</\1>", " ", html, flags=re.I | re.S)
+    words = re.sub(r"<[^>]+>", " ", main_html).split()
+    # Fingerprint the longest text block (where product/category descriptions live), so the
+    # per-page title and H1 do not hide copy pasted across many pages.
+    main_body = re.sub(r"<head\b.*?</head>", " ", main_html, flags=re.I | re.S)
+    blocks = [b.split() for b in re.split(r"<[^>]+>", main_body)]
+    longest = max(blocks, key=len) if blocks else []
+    body_sample = " ".join(w.lower() for w in longest[:200]) if len(longest) >= 30 else ""
+    fingerprint = hashlib.sha1(body_sample.encode("utf-8")).hexdigest()[:16] if body_sample else ""
+
     return CatalogUrlCheck(
         url=url,
         page_type=pt,
+        is_noindex=is_noindex,
+        word_count=len(words),
+        meta_description=meta_desc[:300],
+        description_fingerprint=fingerprint,
+        has_gtin_or_mpn=has_gtin,
+        has_brand=has_brand,
+        has_rating=has_rating,
+        has_shipping_details=has_shipping,
+        has_return_policy=has_return,
         status_code=status_code,
         redirected=redirected,
         title=title,
@@ -161,13 +236,29 @@ class CatalogHygieneScanner:
         candidate_urls: Sequence[str],
         *,
         fetcher: Optional[Callable[[str], Any]] = None,
+        targets_with_reasons: Optional[Sequence[Tuple[str, str]]] = None,
+        template_url_counts: Optional[Dict[str, int]] = None,
     ) -> CatalogHygieneSummary:
-        """Scan product & collection URLs within strict bounds and return compact summary."""
-        deduped = list(dict.fromkeys(u for u in candidate_urls if u))
-        commerce_targets = [
-            u for u in deduped
-            if classify_page_type(urlparse(u).path) in ("product", "collection")
-        ]
+        """Scan URLs within strict bounds and return a compact summary.
+
+        By default only product & collection URLs from `candidate_urls` are scanned. When
+        `targets_with_reasons` is given, exactly those URLs are scanned (any page type) and
+        each check records why it was picked (pagination, facet_sample, template_sample, ...).
+        `template_url_counts` (template -> URLs in the inventory) turns per-template defect
+        rates into labelled estimates for the whole template.
+        """
+        reasons: Dict[str, str] = {}
+        if targets_with_reasons is not None:
+            for u, why in targets_with_reasons:
+                if u and u not in reasons:
+                    reasons[u] = why
+            commerce_targets = list(reasons)
+        else:
+            deduped = list(dict.fromkeys(u for u in candidate_urls if u))
+            commerce_targets = [
+                u for u in deduped
+                if classify_page_type(urlparse(u).path) in ("product", "collection")
+            ]
         targets = commerce_targets[: self.max_urls]
 
         skipped_robots = 0
@@ -209,12 +300,11 @@ class CatalogHygieneScanner:
                             return _inspect_lightweight_html(url, int(status_code), bool(redirected), str(html or ""))
                         await _throttle()
                         assert client is not None
-                        resp = await client.get(url, follow_redirects=True, timeout=self.timeout_seconds)
-                        if resp.status_code in (429, 503) and attempt < self.retry_limit:
+                        status_code, body, redirected = await self._fetch_bounded(client, url)
+                        if status_code in (429, 503) and attempt < self.retry_limit:
                             await asyncio.sleep(0.5 * (2 ** attempt))
                             continue
-                        body = resp.content[: self.max_bytes].decode("utf-8", errors="replace")
-                        return _inspect_lightweight_html(url, resp.status_code, bool(resp.history), body)
+                        return _inspect_lightweight_html(url, status_code, redirected, body)
                     except Exception as exc:
                         if attempt >= self.retry_limit:
                             return CatalogUrlCheck(url=url, page_type=classify_page_type(urlparse(url).path), error=type(exc).__name__)
@@ -229,6 +319,12 @@ class CatalogHygieneScanner:
                 async with httpx.AsyncClient(headers={"User-Agent": "DristikCatalogHygieneBot/1.0"}) as client:
                     checks = list(await asyncio.gather(*[_check_one(u, client) for u in admitted]))
 
+        if reasons:
+            from app.crawl.commerce_scale import url_template_key
+
+            for c in checks:
+                c.light_reason = reasons.get(c.url, "")
+                c.template = url_template_key(c.url)
         return self._aggregate(
             domain=domain,
             discovered=len(commerce_targets),
@@ -236,7 +332,32 @@ class CatalogHygieneScanner:
             skipped_robots=skipped_robots,
             skipped_ssrf=skipped_ssrf,
             checks=checks,
+            template_url_counts=template_url_counts,
         )
+
+    async def _fetch_bounded(self, client: httpx.AsyncClient, url: str) -> Tuple[int, str, bool]:
+        """GET with manual redirects (each hop SSRF-checked, max 5) and a byte cap on the body."""
+        from urllib.parse import urljoin
+
+        current = url
+        redirected = False
+        for _hop in range(6):
+            async with client.stream("GET", current, follow_redirects=False, timeout=self.timeout_seconds) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                    nxt = urljoin(current, resp.headers["location"])
+                    ok, _ = is_safe_url(nxt)
+                    if not ok:
+                        raise ValueError("SSRF blocked redirect")
+                    current = nxt
+                    redirected = True
+                    continue
+                body = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) >= self.max_bytes:
+                        break
+                return resp.status_code, bytes(body[: self.max_bytes]).decode("utf-8", errors="replace"), redirected
+        raise ValueError("TooManyRedirects")
 
     @staticmethod
     def _aggregate(
@@ -247,6 +368,7 @@ class CatalogHygieneScanner:
         skipped_robots: int,
         skipped_ssrf: int,
         checks: List[CatalogUrlCheck],
+        template_url_counts: Optional[Dict[str, int]] = None,
     ) -> CatalogHygieneSummary:
         status_dist: Dict[str, int] = {}
         title_counts: Dict[str, int] = {}
@@ -312,6 +434,93 @@ class CatalogHygieneScanner:
                 soft_404 += 1
                 _cap("soft_404", c.url)
 
+        # Extended light-check signals (Enterprise e-commerce mode)
+        noindex = thin = missing_desc = 0
+        missing_gtin = missing_brand = missing_ship = missing_ret = 0
+        indexable_search = 0
+        pag_checked = pag_canon_p1 = 0
+        pag_titles: Dict[str, int] = {}
+        by_reason: Dict[str, int] = {}
+        fingerprints: Dict[str, List[str]] = {}
+        tmpl: Dict[str, Dict[str, int]] = {}
+        for c in checks:
+            if c.error:
+                continue
+            ok_page = 200 <= c.status_code < 300 and not c.is_soft_404
+            by_reason[c.light_reason or "catalog"] = by_reason.get(c.light_reason or "catalog", 0) + 1
+            if c.is_noindex:
+                noindex += 1
+            if ok_page and not c.is_noindex and c.light_reason not in ("pagination", "search_noindex") and c.word_count < 250:
+                thin += 1
+                _cap("thin_content", c.url)
+            if ok_page and not c.meta_description:
+                missing_desc += 1
+                _cap("missing_meta_description", c.url)
+            if ok_page and c.description_fingerprint and c.light_reason not in ("pagination", "facet_sample", "variant_sample", "search_noindex"):
+                fingerprints.setdefault(c.description_fingerprint, []).append(c.url)
+            if c.page_type == "product" and c.has_product_schema:
+                if not c.has_gtin_or_mpn:
+                    missing_gtin += 1
+                    _cap("missing_gtin_or_mpn", c.url)
+                if not c.has_brand:
+                    missing_brand += 1
+                if not c.has_shipping_details:
+                    missing_ship += 1
+                if not c.has_return_policy:
+                    missing_ret += 1
+            if c.light_reason == "search_noindex" and ok_page and not c.is_noindex:
+                indexable_search += 1
+                _cap("indexable_internal_search", c.url)
+            if c.light_reason == "pagination":
+                pag_checked += 1
+                from app.crawl.commerce_scale import pagination_root
+
+                root = pagination_root(c.url).rstrip("/").lower()
+                if c.canonical and c.canonical.split("#")[0].rstrip("/").lower() == root:
+                    pag_canon_p1 += 1
+                    _cap("pagination_canonical_to_page_one", c.url)
+                if c.title:
+                    pag_titles[c.title.lower()] = pag_titles.get(c.title.lower(), 0) + 1
+            if c.template and c.light_reason == "template_sample":
+                row = tmpl.setdefault(c.template, {"checked": 0, "missing_product_schema": 0, "missing_gtin_or_mpn": 0,
+                                                   "noindex": 0, "non_self_canonical": 0, "thin_content": 0, "not_200": 0})
+                row["checked"] += 1
+                if not (200 <= c.status_code < 300):
+                    row["not_200"] += 1
+                if c.page_type == "product" and not c.has_product_schema:
+                    row["missing_product_schema"] += 1
+                if c.page_type == "product" and c.has_product_schema and not c.has_gtin_or_mpn:
+                    row["missing_gtin_or_mpn"] += 1
+                if c.is_noindex:
+                    row["noindex"] += 1
+                if c.canonical and not c.canonical_is_self:
+                    row["non_self_canonical"] += 1
+                if ok_page and c.word_count < 250:
+                    row["thin_content"] += 1
+        dup_groups = [urls for urls in fingerprints.values() if len(urls) > 1]
+        for grp in dup_groups[:5]:
+            for u in grp[:4]:
+                _cap("duplicate_description", u)
+        template_rates: List[Dict[str, Any]] = []
+        counts = template_url_counts or {}
+        for key, row in sorted(tmpl.items(), key=lambda kv: -kv[1]["checked"]):
+            checked = row["checked"]
+            population = int(counts.get(key, 0))
+            rates = {}
+            for metric, val in row.items():
+                if metric == "checked" or val == 0:
+                    continue
+                pct = round(val / checked * 100.0, 1)
+                est = round(pct / 100.0 * population) if population > checked else None
+                rates[metric] = {
+                    "observed": val,
+                    "observed_pct": pct,
+                    "estimated_in_template": est,
+                    "label": "EXTRAPOLATED" if est is not None else "SAMPLED",
+                }
+            template_rates.append({"template": key, "checked": checked, "template_urls": population, "defects": rates})
+        pag_dup_titles = sum(cnt - 1 for cnt in pag_titles.values() if cnt > 1)
+
         dup_titles = sum(cnt - 1 for cnt in title_counts.values() if cnt > 1)
         denom = max(1, targeted - skipped_robots - skipped_ssrf)
         completion_pct = round((scanned / denom) * 100.0, 1) if targeted > 0 else 0.0
@@ -338,5 +547,20 @@ class CatalogHygieneScanner:
             missing_offer_fields_count=missing_offer,
             out_of_stock_count=oos,
             soft_404_count=soft_404,
+            noindex_count=noindex,
+            thin_content_count=thin,
+            missing_meta_description_count=missing_desc,
+            duplicate_description_count=sum(len(g) for g in dup_groups),
+            duplicate_description_groups=len(dup_groups),
+            missing_gtin_or_mpn_count=missing_gtin,
+            missing_brand_count=missing_brand,
+            missing_shipping_details_count=missing_ship,
+            missing_return_policy_count=missing_ret,
+            indexable_search_pages=indexable_search,
+            pagination_pages_checked=pag_checked,
+            pagination_canonical_to_page_one=pag_canon_p1,
+            pagination_duplicate_title=pag_dup_titles,
+            checks_by_reason=by_reason,
+            template_defect_rates=template_rates[:30],
             sample_defective_urls=defects,
         )

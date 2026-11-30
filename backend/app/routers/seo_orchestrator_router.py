@@ -5,15 +5,19 @@ Zero hardcoded fallback pages or synthetic scores.
 """
 from __future__ import annotations
 
+import asyncio
 import json
-import sqlite3
 import uuid
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
+from app.db.seo_orchestrator_schema import (
+    connect_seo_db,
+    default_seo_db_path,
+    init_seo_orchestrator_schema,
+)
 from app.identity.access import require_analysis, require_org_context
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.identity.deps import get_current_user
@@ -53,8 +57,7 @@ class AuditStatusResponse(BaseModel):
 def _load_run_row(audit_id: str, org_id: str) -> Optional[Dict[str, Any]]:
     db_path = default_seo_db_path()
     init_seo_orchestrator_schema(db_path)
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
+    conn = connect_seo_db(db_path)
     try:
         row = conn.execute("SELECT * FROM seo_audit_runs WHERE id = ?", (audit_id,)).fetchone()
         if not row:
@@ -63,6 +66,20 @@ def _load_run_row(audit_id: str, org_id: str) -> Optional[Dict[str, Any]]:
         if row_org and row_org != org_id:
             return None
         return dict(row)
+    finally:
+        conn.close()
+
+
+def _lookup_idempotent_run(org_id: str, idempotency_key: str) -> Optional[Dict[str, Any]]:
+    db_path = default_seo_db_path()
+    init_seo_orchestrator_schema(db_path)
+    conn = connect_seo_db(db_path)
+    try:
+        row = conn.execute(
+            "SELECT id, domain, mode, status FROM seo_audit_runs WHERE org_id = ? AND idempotency_key = ?",
+            (org_id, idempotency_key),
+        ).fetchone()
+        return dict(row) if row else None
     finally:
         conn.close()
 
@@ -90,29 +107,19 @@ async def start_seo_audit(
     if req.workspace_id and req.workspace_id.strip() and req.workspace_id.strip() != ws_id:
         raise HTTPException(status_code=404, detail="Workspace not found.")
 
-    # Idempotency check
+    # Idempotency check (offloaded to threadpool to avoid blocking the event loop)
     if idempotency_key:
-        db_path = default_seo_db_path()
-        init_seo_orchestrator_schema(db_path)
-        conn = sqlite3.connect(db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            existing = conn.execute(
-                "SELECT id, domain, mode, status FROM seo_audit_runs WHERE org_id = ? AND idempotency_key = ?",
-                (org_id, idempotency_key),
-            ).fetchone()
-            if existing:
-                return {
-                    "audit_id": existing["id"],
-                    "domain": existing["domain"],
-                    "mode": existing["mode"],
-                    "status": existing["status"],
-                    "idempotent_replay": True,
-                    "stream_url": f"/api/v1/seo/orchestrator/audits/{existing['id']}/events",
-                    "status_url": f"/api/v1/seo/orchestrator/audits/{existing['id']}/status",
-                }
-        finally:
-            conn.close()
+        existing = await asyncio.to_thread(_lookup_idempotent_run, org_id, idempotency_key)
+        if existing:
+            return {
+                "audit_id": existing["id"],
+                "domain": existing["domain"],
+                "mode": existing["mode"],
+                "status": existing["status"],
+                "idempotent_replay": True,
+                "stream_url": f"/api/v1/seo/orchestrator/audits/{existing['id']}/events",
+                "status_url": f"/api/v1/seo/orchestrator/audits/{existing['id']}/status",
+            }
 
     audit_id = f"seo_{clean_domain.replace('.', '_')}_{uuid.uuid4().hex[:8]}"
     config = AuditConfiguration(
@@ -285,8 +292,7 @@ async def get_internal_link_graph(
                 if parsed.get("internal_link_graph"):
                     return parsed["internal_link_graph"]
             db_path = default_seo_db_path()
-            conn = sqlite3.connect(db_path)
-            conn.row_factory = sqlite3.Row
+            conn = connect_seo_db(db_path)
             try:
                 p_rows = conn.execute(
                     "SELECT page_payload_json FROM seo_crawl_pages WHERE audit_id = ?", (audit_id,)

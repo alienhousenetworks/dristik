@@ -16,6 +16,8 @@ def test_openrouter_configuration():
         LLM_PROVIDER="openrouter",
         OPENROUTER_API_KEY="sk-or-v1-test-key",
         LLM_MODEL="openai/gpt-4o",
+        OPENROUTER_MODEL_FAST=None,  # isolate from backend/.env
+        OPENROUTER_MODEL_REASONING=None,
         OPENROUTER_SITE_URL="https://test.dristik.ai",
         OPENROUTER_SITE_NAME="Dristik Test"
     )

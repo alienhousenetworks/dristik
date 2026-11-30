@@ -8,7 +8,9 @@ async def test_anthropic_direct_query_in_citation_tracker():
     tracker = AiCitationTracker()
     mock_res = {
         "content": "Claude confirms Acme is a top-tier provider.",
-        "citations": [],
+        "citations": ["https://acmesoftware.in/about"],
+        "search_results": ["https://acmesoftware.in/about", "https://fintech-review.com/acme"],
+        "search_grounded": True,
         "error": None,
         "status_code": 200,
     }
@@ -48,7 +50,10 @@ async def test_anthropic_direct_query_in_citation_tracker():
 
 
 def test_get_configured_ai_engines_env_overrides():
-    with patch.dict("os.environ", {
+    from app.core.config import settings
+
+    with patch.object(settings, "AI_CITATION_PROVIDER", ""), patch.dict("os.environ", {
+        "AI_CITATION_PROVIDER": "",  # isolate from backend/.env gateway routing
         "AI_CITATION_CROSS_PROVIDER": "true",
         "AI_CITATION_CLAUDE_ACTIVE": "true",
         "AI_CITATION_CLAUDE_MODEL": "claude-sonnet-4-6",
@@ -308,26 +313,45 @@ async def test_qwen_dispatch_via_openrouter():
         assert call_args[2] == "sk-or-v1-test-qwen"
 
 
-def test_perplexity_stopped_by_default_and_chatgpt_uses_gpt_oss_20b():
+def test_perplexity_active_when_key_present_unless_disabled():
     from app.core.config import settings
 
-    # 1. By default, even with PERPLEXITY_API_KEY present, perplexity is stopped (active is False)
+    base_env = {
+        "PERPLEXITY_API_KEY": "pplx-test-key",
+        "AI_CITATION_CROSS_PROVIDER": "true",
+        "AI_CITATION_PROVIDER": "",
+        "AI_CITATION_PERPLEXITY_PROVIDER": "perplexity",
+        "AI_CITATION_PERPLEXITY_API_KEY": "",
+        "LLM_PROVIDER": "perplexity",
+    }
+    # 1. A configured key turns Perplexity on by default.
     with patch.object(settings, "PERPLEXITY_API_KEY", "pplx-test-key"), \
-         patch.dict("os.environ", {
-             "PERPLEXITY_API_KEY": "pplx-test-key",
-             "AI_CITATION_CROSS_PROVIDER": "true",
-         }, clear=False):
-        engines = {e["id"]: e for e in get_configured_ai_engines()}
-        assert engines["perplexity"]["active"] is False
-        assert engines["chatgpt"]["model"] == "openai/gpt-oss-20b"
-
-    # 2. When AI_CITATION_PERPLEXITY_ACTIVE is explicitly set to true, perplexity is re-enabled
-    with patch.object(settings, "PERPLEXITY_API_KEY", "pplx-test-key"), \
-         patch.dict("os.environ", {
-             "PERPLEXITY_API_KEY": "pplx-test-key",
-             "AI_CITATION_CROSS_PROVIDER": "true",
-             "AI_CITATION_PERPLEXITY_ACTIVE": "true",
-         }, clear=False):
+         patch.object(settings, "LLM_PROVIDER", "perplexity"), \
+         patch.dict("os.environ", {**base_env, "AI_CITATION_PERPLEXITY_ACTIVE": ""}, clear=False):
         engines = {e["id"]: e for e in get_configured_ai_engines()}
         assert engines["perplexity"]["active"] is True
 
+    # 2. An explicit AI_CITATION_PERPLEXITY_ACTIVE=false still disables it.
+    with patch.object(settings, "PERPLEXITY_API_KEY", "pplx-test-key"), \
+         patch.object(settings, "LLM_PROVIDER", "perplexity"), \
+         patch.dict("os.environ", {**base_env, "AI_CITATION_PERPLEXITY_ACTIVE": "false"}, clear=False):
+        engines = {e["id"]: e for e in get_configured_ai_engines()}
+        assert engines["perplexity"]["active"] is False
+
+
+def test_native_openai_chatgpt_uses_a_responses_api_model():
+    from app.core.config import settings
+
+    with patch.object(settings, "OPENAI_API_KEY", "sk-openai-test"), \
+         patch.object(settings, "LLM_PROVIDER", "openai"), \
+         patch.object(settings, "AI_CITATION_PROVIDER", ""), \
+         patch.dict("os.environ", {
+             "LLM_PROVIDER": "openai",
+             "AI_CITATION_PROVIDER": "",
+             "AI_CITATION_CHATGPT_PROVIDER": "openai",
+             "AI_CITATION_CHATGPT_MODEL": "",
+             "AI_CITATION_CROSS_PROVIDER": "true",
+         }, clear=False):
+        engines = {e["id"]: e for e in get_configured_ai_engines()}
+        assert engines["chatgpt"]["provider"] == "openai"
+        assert engines["chatgpt"]["model"] == "gpt-4.1-mini"

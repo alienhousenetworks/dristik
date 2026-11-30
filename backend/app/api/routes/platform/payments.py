@@ -468,6 +468,12 @@ async def get_payment_config():
         "brand_theme_color": "#06b6d4"
     }
 
+def _depth_catalog() -> Dict[str, Any]:
+    from app.domain.commercial.enterprise_packs import depth_catalog
+
+    return depth_catalog()
+
+
 @router.get("/tiers")
 async def get_audit_tiers():
     """Returns the 5 user-selectable audit tiers, credit pricing formula, and Razorpay credit top-up packs."""
@@ -476,19 +482,21 @@ async def get_audit_tiers():
         "credit_packs": CREDIT_PACKS,
         "credit_list_price_inr": CREDIT_LIST_PRICE_INR,
         "credit_list_price_usd": CREDIT_LIST_PRICE_USD,
-        "formula": "required_credits = base_credits + (pages * credits_per_page)",
+        "formula": "required_credits = base_credits + (pages * credits_per_page); Enterprise: fixed page-pack price / credit price (₹100 per extra page, auto-upgrade when the next pack is cheaper)",
         "enforce_credits": bool(settings.ENFORCE_CREDITS),
         "currency": "INR",
+        "audit_depths": _depth_catalog(),
     }
 
 
 @router.get("/quote")
 async def get_audit_quote(
     tier_id: str = Query(default="basic", description="Audit tier: basic | starter | growth | premium | enterprise"),
-    pages: int = Query(default=10, ge=1, le=500, description="Number of pages to inspect"),
+    pages: int = Query(default=10, ge=1, le=10000, description="Number of pages to inspect"),
+    audit_depth: str = Query(default="light", pattern="^(light|deep)$", description="light (tier price) or deep (+40%)"),
 ):
     """Returns live credit cost, INR/USD estimate, all-in COGS breakdown, and feature matrix for a tier + page count."""
-    return estimate_audit_quote(tier_id, pages)
+    return estimate_audit_quote(tier_id, pages, audit_depth=audit_depth)
 
 
 @router.get("/credits/balance")
@@ -540,6 +548,7 @@ async def get_plans():
     return {
         "audit_tiers": list_serialized_tiers(),
         "credit_packs": CREDIT_PACKS,
+        "audit_depths": _depth_catalog(),
         "one_time_audits": AUDIT_PLANS,
         "continuous_monitoring": MONITORING_PLANS,
         "subscription_hypotheses": SUBSCRIPTION_HYPOTHESES,

@@ -865,7 +865,7 @@ def collect_unified_seo_pdf_bundle(
         or rep_dict.get("mathematical_scorecard")
         or orch_data.get("scorecard")
     )
-    if not scorecard and not has_sealed_canonical_scores and (pages or merged_findings):
+    if not scorecard and (pages or merged_findings):
         try:
             scorecard = MathematicalScoreEngine().build_scorecard_from_observations(
                 pages=pages,

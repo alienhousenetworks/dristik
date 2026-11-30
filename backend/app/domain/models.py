@@ -5,7 +5,7 @@ Strict typed models for Evidence, Claims, Findings, Scores, Reports, and Telemet
 from __future__ import annotations
 from datetime import datetime, timezone
 import uuid
-from typing import List, Dict, Any, Optional, Union, Tuple
+from typing import List, Dict, Any, Literal, Optional, Union, Tuple
 from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 from app.domain.enums import (
     Severity,
@@ -512,6 +512,8 @@ class Finding(BaseModel):
     materiality: Materiality = Materiality.MINOR
     source_agreement: int = 0
     adversarial_reviewed: bool = False
+    production_mode: Optional[str] = None  # code_measured | model_judgment
+    verified_by: Optional[str] = None  # code_check | ai_critic
     held_from_executive: bool = False
     claim_refs: List[str] = Field(default_factory=list)
     agent_id: Optional[str] = None
@@ -1093,6 +1095,8 @@ class Claim(BaseModel):
     materiality: Optional[Materiality] = None
     source_agreement: int = 0
     adversarial_reviewed: bool = False
+    production_mode: Optional[str] = None  # code_measured | model_judgment
+    verified_by: Optional[str] = None  # code_check | ai_critic
     held_from_executive: bool = False
 
     @model_validator(mode="before")
@@ -1950,6 +1954,9 @@ class AgentCallRecord(BaseModel):
     called_at: str
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     latency_ms: float = 0.0
     cost_usd: Optional[float] = None
     cost_basis: str = "unpriced"
@@ -1965,6 +1972,10 @@ class SubStepCostRecord(BaseModel):
     calls_count: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    json_reask_count: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
     latency_ms: float = 0.0
@@ -1980,6 +1991,10 @@ class StageCostRecord(BaseModel):
     calls_count: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    json_reask_count: int = 0
     total_tokens: int = 0
     cost_usd: float = 0.0
     latency_ms: float = 0.0
@@ -1992,6 +2007,10 @@ class TelemetryData(BaseModel):
     total_tokens: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    json_reask_count: int = 0
     estimated_cost_usd: float = 0.0
     actual_cost_usd: float = 0.0
     calculated_cost_usd: float = 0.0
@@ -2184,6 +2203,9 @@ class PageEvidence(BaseModel):
     capture_timestamp: Optional[str] = None
     capture_status: Optional[str] = None  # completed | partial | failed | skipped | unavailable
     capture_error: Optional[str] = None
+    # Page-credit accounting (Enterprise page packs): 1 credit per 8,000 words, max 3.
+    page_credits: int = 1
+    capped_fields: Dict[str, int] = Field(default_factory=dict)
 
 class CopyIssue(BaseModel):
     area: str
@@ -2494,6 +2516,11 @@ class CrawlManifest(BaseModel):
     coverage_report: Optional[Dict[str, Any]] = None
     crawl_profile_used: str = "STANDARD"
     js_render_mode_used: str = "auto"
+    # Enterprise page packs: credit usage, URL inventory, light checks and PDF audit.
+    commercial_usage: Optional[Dict[str, Any]] = None
+    url_inventory: Optional[Dict[str, Any]] = None
+    light_check_summary: Optional[Dict[str, Any]] = None
+    pdf_audit: Optional[Dict[str, Any]] = None
 
     @field_validator("js_render_mode_used", mode="before")
     @classmethod
@@ -3600,6 +3627,10 @@ class AnalysisRequest(BaseModel):
     excluded_paths: Optional[List[str]] = Field(default_factory=list, description="List of URL path regexes or substrings to exclude")
     max_pagination_depth: Optional[int] = Field(default=25, description="Max depth for pagination sequences")
     crawl_depth: Optional[int] = Field(default=5, description="Max crawl depth from seed URL")
+    audit_depth: Literal["light", "deep"] = Field(
+        default="light",
+        description="light: the tier's normal audit. deep (+40%): adds light checks, PDF audit, template sampling and a large URL inventory.",
+    )
 
     @field_validator("org_id")
     @classmethod

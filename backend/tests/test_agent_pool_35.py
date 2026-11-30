@@ -1,5 +1,5 @@
 """
-35-agent workforce: instantiation, DAG, deterministic evidence, no canned fallback.
+Specialist workforce (every registered agent): instantiation, DAG, deterministic evidence, no canned fallback.
 """
 import pytest
 from unittest.mock import AsyncMock

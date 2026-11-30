@@ -53,7 +53,7 @@ def test_five_tiers_catalog_and_10_page_credit_math():
     assert q_growth["features"]["enable_ga4_gsc"] is True
     assert q_growth["features"]["enable_psi_crux"] is False
 
-    # 10 pages on Premium = 50 + 10*6 = 110 credits (₹1,100), ALL 35 specialists + 100-Q AEO + 5 PDF/5 PPT
+    # 10 pages on Premium = 50 + 10*6 = 110 credits (₹1,100), every specialist + 100-Q AEO + 5 PDF/5 PPT
     q_premium = estimate_audit_quote("premium", 10)
     assert q_premium["required_credits"] == 110
     assert q_premium["price_inr_est"] == 1100
@@ -64,14 +64,16 @@ def test_five_tiers_catalog_and_10_page_credit_math():
     assert q_premium["features"]["enable_patch_pack_download"] is True
     assert q_premium["features"]["report_documents_mode"] == "full_5_5_standard"
 
-    # 10 pages on Enterprise = 90 + 10*10 = 190 credits (₹1,900), frontier_all + Live GEO + Bake-Off + White-Label
+    # Enterprise is sold as fixed-price page packs: 10 pages = ₹2,500 = 250 credits,
+    # Sonnet strategy + copy quota with Luna page fan-out, Live GEO + Bake-Off + White-Label
     q_ent = estimate_audit_quote("enterprise", 10)
-    assert q_ent["required_credits"] == 190
-    assert q_ent["price_inr_est"] == 1900
+    assert q_ent["required_credits"] == 250
+    assert q_ent["price_inr_est"] == 2500
+    assert q_ent["enterprise_pack"]["pack_pages"] == 10
     assert q_ent["features"]["enable_live_geo_probes"] is True
     assert q_ent["features"]["enable_competitor_bakeoff"] is True
     assert q_ent["features"]["white_label_enabled"] is True
-    assert q_ent["features"]["ai_depth_mode"] == "frontier_all"
+    assert q_ent["features"]["ai_depth_mode"] == "tiered_frontier"
 
     # All-in COGS includes infra, connectors, AI, live GEO, render, and Razorpay fee, maintaining > 55% margin
     for tid in ("basic", "starter", "growth", "premium", "enterprise"):
@@ -83,7 +85,7 @@ def test_five_tiers_catalog_and_10_page_credit_math():
 
 
 def test_specialist_and_feature_gating_rules():
-    """Basic locks all specialists; Starter unlocks 10; Growth unlocks 20; Premium/Enterprise unlock all 35."""
+    """Basic locks all specialists; Starter unlocks 10; Growth unlocks 20; Premium/Enterprise (limit 35) unlock every specialist."""
     assert specialist_allowed_for_tier("basic", "technical_seo_audit", 0) is False
     assert specialist_allowed_for_tier("starter", "technical_seo_audit", 0) is True
     assert specialist_allowed_for_tier("starter", "random_extra_agent", 25) is False
@@ -198,3 +200,13 @@ def test_credit_packs_and_shortfall_recommendation():
     assert recommend_pack_for_shortfall(30)["id"] == "pack_50"
     assert recommend_pack_for_shortfall(105)["id"] == "pack_150"
     assert recommend_pack_for_shortfall(450)["id"] == "pack_500"
+
+
+def test_premium_highlight_states_the_real_specialist_count():
+    """The marketing line must match the registry, not the tier's unlock threshold of 35."""
+    from app.domain.commercial.tiers import get_tier_spec
+    from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
+
+    lines = [h for h in get_tier_spec("premium").included_highlights if "specialist" in h.lower()]
+    assert lines and f"all {len(SPECIALIST_AGENTS_V3)} AI specialists" in lines[0]
+    assert "35" not in lines[0] and "100% Critic" not in lines[0]

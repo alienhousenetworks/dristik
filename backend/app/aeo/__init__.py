@@ -1,8 +1,6 @@
 """
 Dristik Modular Monolith: Answer Engine Optimization (AEO) Domain.
 """
-from app.aeo.pillar import AeoPillar
-from app.aeo.specialists import AEO_SPECIALISTS, build_aeo_agents
 from app.aeo.agents import (
     DirectAnswerAgent,
     ConversationalIntentAgent,
@@ -29,9 +27,6 @@ from app.aeo.analysis import (
 )
 
 __all__ = [
-    "AeoPillar",
-    "AEO_SPECIALISTS",
-    "build_aeo_agents",
     "DirectAnswerAgent",
     "ConversationalIntentAgent",
     "EntityConsensusAgent",

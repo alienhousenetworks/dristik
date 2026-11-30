@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ import httpx
 from pydantic import BaseModel, Field
 
 from app.geo.adapters.base import BaseGeoEngineAdapter, EngineRawResponse
+from app.geo.models import GEOTestingMode
 from app.geo.adapters.registry import get_available_adapters, get_adapter
 from app.geo.benchmark_generator import BenchmarkQuery, BenchmarkSuite, benchmark_generator
 from app.geo.pipeline_store import geo_pipeline_store
@@ -27,6 +29,13 @@ from app.geo.metrics import (
     continuous_confidence_interval,
     calculate_sample_variance,
 )
+
+# Compared by value: app.geo and its app.intelligence.geo alias can load separate module copies.
+_GROUNDED_MODES = (GEOTestingMode.API_WITH_SEARCH.value, GEOTestingMode.LIVE_PRODUCT_TEST.value)
+
+
+def _mode_value(mode: Any) -> str:
+    return str(getattr(mode, "value", mode) or "")
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +66,7 @@ class EvaluatedQueryRun(BaseModel):
     cost_usd: float = 0.0
     source_domains: List[str] = Field(default_factory=list)
     source_quality: SourceQuality = "unsourced"
-    status: str = "SUCCESS"  # SUCCESS | KEY_MISSING | TIMEOUT | RATE_LIMITED | ERROR
+    status: str = "SUCCESS"  # SUCCESS | KEY_MISSING | TIMEOUT | RATE_LIMITED | ERROR | NOT_GROUNDED
     is_live: bool = False
     error_message: Optional[str] = None
     run_index: int = 1
@@ -195,10 +204,8 @@ class GeoBenchmarkRunner:
             if host:
                 extracted_domains.add(host)
 
-        for match in re.finditer(r"""https?://([^\s/<>\"'?#]+)""", raw_text or "", flags=re.IGNORECASE):
-            host = self._normalize_hostname(match.group(1).rstrip(".,);]"))
-            if host:
-                extracted_domains.add(host)
+        # Only provider-returned citations count. URLs typed into the answer text are not
+        # evidence that the engine retrieved or cited that page.
 
         domain_list = sorted(extracted_domains)
         was_first_party = any(self._is_first_party_host(host, target_domain) for host in domain_list)
@@ -323,6 +330,55 @@ class GeoBenchmarkRunner:
         # 3. Concurrently Dispatch Queries
         sem = asyncio.Semaphore(5)  # Max 5 concurrent external engine calls
         disabled_engines: Dict[str, EngineRawResponse] = {}
+        # Circuit breaker for outages: after N consecutive timeouts / 429s / 5xx for one engine,
+        # its remaining queries are marked unavailable instead of being retried one by one.
+        breaker_limit = max(1, int(os.environ.get("GEO_ENGINE_BREAKER_FAILURES") or 3))
+        consecutive_failures: Dict[str, int] = {}
+        # Live AI-search citations only. GEO_REQUIRE_SEARCH_GROUNDING=false restores model-only
+        # answers for diagnostics; they are never presented as live search citations by default.
+        require_grounding = os.environ.get("GEO_REQUIRE_SEARCH_GROUNDING", "true").strip().lower() not in ("0", "false", "no", "off")
+
+        from app.geo.citations.live import (
+            get_shared_discovery_cache,
+            is_unbranded_discovery_query,
+            put_shared_discovery_cache,
+            shared_discovery_cache_key,
+        )
+
+        async def _cached_or_live(
+            ad: BaseGeoEngineAdapter, q: BenchmarkQuery, client: httpx.AsyncClient, run_index: int
+        ) -> EngineRawResponse:
+            """
+            Unbranded discovery questions are identical for every customer in an industry, so a
+            real answer from the last 24h is reused across audits. Each of the 3 repeats has its
+            own slot, so within-audit variance is still measured. Branded questions never use it.
+            """
+            shareable = is_unbranded_discovery_query(q.query_text, clean_domain, [brand])
+            key = shared_discovery_cache_key(
+                ad.engine_id, ad.model, True, locale, f"{q.query_text} #run{run_index}"
+            ) if shareable else None
+            if key:
+                hit = get_shared_discovery_cache(key)
+                if hit:
+                    try:
+                        cached = EngineRawResponse(**{k: v for k, v in hit.items() if k != "cached_at"})
+                        cached.tool_use_metadata = {**(cached.tool_use_metadata or {}),
+                                                    "served_from_shared_cache": True,
+                                                    "answered_at": hit.get("cached_at") or cached.queried_at}
+                        cached.estimated_cost_usd = 0.0
+                        return cached
+                    except Exception:
+                        pass
+            resp = await ad.execute_query(q.query_text, locale=locale, client=client)
+            if (
+                key
+                and resp.status_code == 200
+                and not resp.error
+                and (resp.raw_content or "").strip()
+                and _mode_value(resp.testing_mode) in _GROUNDED_MODES
+            ):
+                put_shared_discovery_cache(key, resp.model_dump(mode="json"))
+            return resp
 
         async def _run_single(
             ad: BaseGeoEngineAdapter,
@@ -337,13 +393,27 @@ class GeoBenchmarkRunner:
                     if ad.engine_id in disabled_engines:
                         resp = disabled_engines[ad.engine_id]
                     else:
-                        resp = await ad.execute_query(q.query_text, locale=locale, client=client)
+                        resp = await _cached_or_live(ad, q, client, run_index)
                         if resp.status_code in (400, 401, 402, 403, 404, 410):
                             logger.warning(
                                 f"[GEO Benchmark] Engine '{ad.engine_id}' failed with HTTP {resp.status_code} ({resp.error}). "
                                 f"Short-circuiting remaining queries for this engine to avoid repeated errors."
                             )
                             disabled_engines[ad.engine_id] = resp
+                        elif resp.status_code in (0, 408, 429, 500, 502, 503, 504, 529) or (resp.error and resp.status_code >= 500):
+                            n = consecutive_failures.get(ad.engine_id, 0) + 1
+                            consecutive_failures[ad.engine_id] = n
+                            if n >= breaker_limit:
+                                logger.warning(
+                                    f"[GEO Benchmark] Engine '{ad.engine_id}' failed {n} times in a row (last: HTTP {resp.status_code}). "
+                                    f"Marking it unavailable for the rest of this run."
+                                )
+                                disabled_engines[ad.engine_id] = resp.model_copy(update={
+                                    "error": f"Engine unavailable for the rest of this run after {n} consecutive failures "
+                                             f"(last: {resp.error or 'HTTP ' + str(resp.status_code)}).",
+                                })
+                        elif resp.status_code == 200 and not resp.error:
+                            consecutive_failures[ad.engine_id] = 0
 
             # Classify provider outcome before extracting evidence. Error payloads must
             # never become successful negative mentions or citation observations.
@@ -357,6 +427,10 @@ class GeoBenchmarkRunner:
                 status = "TIMEOUT"
             elif resp.status_code < 200 or resp.status_code >= 300 or resp.error:
                 status = "ERROR"
+            elif require_grounding and _mode_value(getattr(resp, "testing_mode", None)) not in _GROUNDED_MODES:
+                # The engine answered from model memory without a live search. That is not an
+                # AI-search citation measurement, so it is excluded rather than scored.
+                status = "NOT_GROUNDED"
             else:
                 status = "SUCCESS"
 
@@ -418,6 +492,8 @@ class GeoBenchmarkRunner:
                 is_live=bool(getattr(resp, "is_live", False)) and status == "SUCCESS",
                 error_message=resp.error or (
                     None if status == "SUCCESS"
+                    else "Engine answered without a live web search; not counted as a citation measurement."
+                    if status == "NOT_GROUNDED"
                     else "Provider response was not a successful live measurement."
                 ),
                 run_index=run_index,

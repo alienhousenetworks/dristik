@@ -1023,3 +1023,64 @@ async def get_report_content(
         media_type="text/html",
         headers={"X-Dristik-Integrity-SHA256": sha_hash, "X-Dristik-QA-Status": qa_status},
     )
+
+
+class IndexNowSubmitRequest(BaseModel):
+    host: str = Field(..., min_length=1)
+    urls: List[str] = Field(..., min_length=1, max_length=10000)
+
+
+class DriftCompareRequest(BaseModel):
+    baseline_page: Dict[str, Any]
+    current_page: Dict[str, Any]
+
+
+class ContentBriefRequest(BaseModel):
+    target_keyword: str = Field(..., min_length=1)
+    competitor_pages: List[Dict[str, Any]] = Field(default_factory=list)
+    existing_page_url: Optional[str] = None
+    existing_word_count: int = 0
+
+
+@router.post("/indexnow/submit")
+async def submit_indexnow_endpoint(
+    req: IndexNowSubmitRequest,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Submits updated URLs to IndexNow for instant search engine re-indexing."""
+    require_org_context(user)
+    from app.seo.indexnow import submit_indexnow_urls
+
+    return await submit_indexnow_urls(req.host, req.urls)
+
+
+@router.post("/drift/compare")
+async def compare_seo_drift_endpoint(
+    req: DriftCompareRequest,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Compares a baseline and current page snapshot for SEO regressions/drift."""
+    require_org_context(user)
+    from app.seo.audit.drift_analyzer import SeoDriftAnalyzer
+
+    result = SeoDriftAnalyzer().compare_page(req.baseline_page, req.current_page)
+    return result.model_dump(mode="json") if hasattr(result, "model_dump") else dict(result)
+
+
+@router.post("/content-brief/generate")
+async def generate_content_brief_endpoint(
+    req: ContentBriefRequest,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Generates a SERP-backed SEO content brief from competitor page snapshots."""
+    require_org_context(user)
+    from app.seo.content_brief_engine import ContentBriefEngine, SerpCompetitorPageData
+
+    pages = [SerpCompetitorPageData(**p) for p in req.competitor_pages]
+    brief = ContentBriefEngine().generate_brief(
+        target_keyword=req.target_keyword,
+        competitor_pages=pages,
+        existing_page_url=req.existing_page_url,
+        existing_word_count=req.existing_word_count,
+    )
+    return brief.model_dump(mode="json") if hasattr(brief, "model_dump") else dict(brief)

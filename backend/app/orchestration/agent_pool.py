@@ -87,6 +87,29 @@ PILLAR_DOMAINS: Dict[str, Set[str]] = {
 }
 CORE_ALWAYS_DOMAINS: Set[str] = {"BUSINESS", "VERIFICATION", "COMPETITOR", "PRESENTATION"}
 
+# Specialists that analyse live AI-engine answers, the answer simulation, or GA4 AI-referral
+# traffic. They run in a second pass, after the AI search simulation and the live AI-visibility
+# stage have produced that data; in the first pass the data does not exist yet.
+LIVE_DATA_AGENTS: Set[str] = {
+    "aeo.live_benchmark.v3",
+    "aeo.citation_analysis.v3",
+    "aeo.competitive_intelligence.v3",
+    "aeo.business_attribution.v3",
+    "geo.benchmark_orchestrator.v3",
+    "geo.prompt_discovery.v3",
+    "geo.brand_mention.v3",
+    "geo.recommendation_intelligence.v3",
+    "geo.citation_intelligence.v3",
+    "geo.citation_gap.v3",
+    "geo.brand_hallucination.v3",
+    "geo.offsite_evidence.v3",
+    "geo.competitive_analyst.v3",
+    "geo.measurement_analyst.v3",
+    "geo.referral_analyst.v3",
+    "geo.remediation_planner.v3",
+    "geo.verification_engine.v3",
+}
+
 
 class AgentPool:
     """Creates and runs every specialist registered in SPECIALIST_AGENTS_V3."""
@@ -127,9 +150,21 @@ class AgentPool:
         end_progress: int = 88,
         active_pillars: Optional[Set[str]] = None,
         audit_tier: Optional[str] = None,
+        only: Optional[Set[str]] = None,
+        exclude: Optional[Set[str]] = None,
     ) -> Dict[str, Any]:
+        """
+        Run the specialist waves. `only` / `exclude` select a subset, so the pipeline can run most
+        specialists first and the live-data GEO/AEO specialists after the live AI-visibility stage.
+        The returned summary and the blackboard coverage always describe every pass so far.
+        """
         blackboard.blackboard_state["pipeline_orchestrated"] = True
-        total = max(len(self.agents), 1)
+        selected = [
+            aid for wave in self.waves for aid in wave
+            if (only is None or aid in only) and (exclude is None or aid not in exclude)
+        ]
+        selected_set = set(selected)
+        total = max(len(selected), 1)
         completed = 0
         summary: Dict[str, Any] = {
             "agents_declared": total,
@@ -185,7 +220,10 @@ class AgentPool:
             async with sem:
                 return await self._run_one(aid, blackboard)
 
-        for wave_index, wave in enumerate(self.waves):
+        for wave_index, full_wave in enumerate(self.waves):
+            wave = [agent_id for agent_id in full_wave if agent_id in selected_set]
+            if not wave:
+                continue
             tasks = [_bounded_run(agent_id) for agent_id in wave]
             packed = await asyncio.gather(*tasks, return_exceptions=True)
             for agent_id, payload in zip(wave, packed):
@@ -234,21 +272,67 @@ class AgentPool:
                         },
                     )
 
+        return self._cumulative_summary(blackboard, summary)
+
+    def _cumulative_summary(self, blackboard: CognitiveBlackboard, pass_summary: Dict[str, Any]) -> Dict[str, Any]:
+        """Summary and coverage across every pass recorded on the blackboard."""
+        all_results = {
+            aid: res for aid, res in (blackboard.blackboard_state.get("agent_results") or {}).items()
+            if aid in SPECIALIST_AGENTS_V3 and isinstance(res, dict)
+        }
+        summary: Dict[str, Any] = {
+            "agents_declared": len(self.agents),
+            "agents_ran": 0, "completed": 0, "partial": 0, "unavailable": 0, "unmeasured": 0,
+            "not_applicable": 0, "skipped": 0, "locked_by_tier": 0, "errors": 0,
+            "waves": len(self.waves),
+            "results": all_results,
+            "this_pass": {k: pass_summary.get(k) for k in ("agents_ran", "completed", "unavailable", "unmeasured", "skipped", "errors")},
+        }
+        for res in all_results.values():
+            status = str(res.get("status") or "").lower()
+            mode = str(res.get("mode") or "").upper()
+            summary["agents_ran"] += 1
+            if res.get("locked_by_tier"):
+                summary["locked_by_tier"] += 1
+            if status == "unavailable":
+                summary["unavailable"] += 1
+            elif status == "unmeasured":
+                summary["unmeasured"] += 1
+            elif status == "skipped":
+                summary["skipped"] += 1
+            elif status in {"error", "failed"}:
+                summary["errors"] += 1
+            elif status == "partial":
+                summary["partial"] += 1
+            elif mode == "NOT_APPLICABLE":
+                # Reported separately: "completed" must mean the agent actually audited something.
+                summary["not_applicable"] += 1
+            else:
+                summary["completed"] += 1
+
         blackboard.blackboard_state["agent_pool_summary"] = {
-            k: summary[k] for k in ("agents_declared", "agents_ran", "completed", "partial", "unavailable", "unmeasured", "skipped", "errors", "waves")
+            k: summary[k] for k in ("agents_declared", "agents_ran", "completed", "partial", "unavailable",
+                                    "unmeasured", "not_applicable", "skipped", "errors", "waves")
         }
         skipped_reasons = {
             aid: res.get("unavailable_reason") or "skipped"
-            for aid, res in summary["results"].items()
+            for aid, res in all_results.items()
             if res.get("status") == "skipped"
+        }
+        not_applicable_reasons = {
+            aid: (res.get("observations") or {}).get("unmeasured_reason") or "not_applicable"
+            for aid, res in all_results.items()
+            if str(res.get("mode") or "").upper() == "NOT_APPLICABLE"
         }
         all_claims = blackboard.claim_registry.get_all()
         blackboard.blackboard_state["execution_coverage"] = {
             "registered_agents": len(SPECIALIST_AGENTS_V3),
-            "eligible_agents": total - len(skipped_reasons),
-            "selected_agents": total,
+            "eligible_agents": len(self.agents) - len(skipped_reasons),
+            "selected_agents": len(self.agents),
             "executed_agents": summary["agents_ran"] - summary["skipped"],
             "completed_agents": summary["completed"],
+            "not_applicable_agents": summary["not_applicable"],
+            "not_applicable_reasons": not_applicable_reasons,
             "unavailable_agents": summary["unavailable"],
             "unmeasured_agents": summary["unmeasured"],
             "failed_agents": summary["errors"],
@@ -258,6 +342,7 @@ class AgentPool:
             "claims_held_for_review": sum(1 for c in all_claims if getattr(c, "held_from_executive", False)),
         }
         return summary
+
 
     async def run_agents(
         self,
@@ -291,6 +376,7 @@ class AgentPool:
         summary: Dict[str, Any] = {
             "requested": len(agent_ids),
             "completed": 0,
+            "not_applicable": 0,
             "partial": 0,
             "unavailable": 0,
             "unmeasured": 0,
@@ -341,6 +427,8 @@ class AgentPool:
                     summary["errors"] += 1
                 elif status in ("unavailable", "unmeasured", "skipped", "partial"):
                     summary[status] += 1
+                elif str(payload.get("mode") or "").upper() == "NOT_APPLICABLE":
+                    summary["not_applicable"] += 1
                 else:
                     summary["completed"] += 1
                 summary["results"][aid] = payload

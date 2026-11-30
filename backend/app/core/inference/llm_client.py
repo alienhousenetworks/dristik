@@ -48,7 +48,154 @@ def use_tenant_context(tenant_id: Optional[str]):
 def _wants_json_response(response_format: Any) -> bool:
     if response_format == "DEFAULT":
         return True
-    return isinstance(response_format, dict) and response_format.get("type") == "json_object"
+    return isinstance(response_format, dict) and response_format.get("type") in ("json_object", "json_schema")
+
+
+import contextvars as _contextvars
+
+# Set by report generation when REPORTS_VIA_BATCH is on: direct-Anthropic calls made inside this
+# context go through the Message Batches API at half price instead of the live endpoint.
+_REPORT_BATCH_MODE: "_contextvars.ContextVar[bool]" = _contextvars.ContextVar("report_batch_mode", default=False)
+
+
+def report_batch_active() -> bool:
+    return bool(_REPORT_BATCH_MODE.get()) and bool(getattr(settings, "REPORTS_VIA_BATCH", False))
+
+
+class report_batch_mode:
+    """Context manager: `with report_batch_mode(): ...` routes direct-Anthropic calls through batches."""
+
+    def __enter__(self):
+        self._token = _REPORT_BATCH_MODE.set(True)
+        return self
+
+    def __exit__(self, *exc):
+        _REPORT_BATCH_MODE.reset(self._token)
+        return False
+
+
+async def _anthropic_via_batch(client: Any, kwargs: Dict[str, Any]) -> Any:
+    """
+    Submit one Messages request as a batch, poll until it ends, and return the Message.
+    Returns None (caller falls back to a normal call) on any error or when
+    REPORTS_BATCH_TIMEOUT_SECONDS passes; a timed-out batch is cancelled.
+    """
+    import uuid as _uuid
+
+    params = {k: v for k, v in kwargs.items() if k != "extra_body"}
+    params.update(kwargs.get("extra_body") or {})
+    timeout_s = float(getattr(settings, "REPORTS_BATCH_TIMEOUT_SECONDS", 1800) or 1800)
+    poll_s = float(getattr(settings, "REPORTS_BATCH_POLL_SECONDS", 20) or 20)
+    custom_id = f"rpt-{_uuid.uuid4().hex[:16]}"
+    batch_id = None
+    try:
+        batch = await client.messages.batches.create(requests=[{"custom_id": custom_id, "params": params}])
+        batch_id = batch.id
+        deadline = time.time() + timeout_s
+        while getattr(batch, "processing_status", None) != "ended":
+            if time.time() > deadline:
+                logger.warning("[LLMClient][batch] %s not done after %.0fs; falling back to a live call.", batch_id, timeout_s)
+                try:
+                    await client.messages.batches.cancel(batch_id)
+                except Exception:
+                    pass
+                return None
+            await asyncio.sleep(poll_s)
+            batch = await client.messages.batches.retrieve(batch_id)
+        async for entry in await client.messages.batches.results(batch_id):
+            if entry.custom_id == custom_id and getattr(entry.result, "type", None) == "succeeded":
+                return entry.result.message
+        logger.warning("[LLMClient][batch] %s ended without a successful result; falling back.", batch_id)
+        return None
+    except Exception as exc:
+        logger.warning("[LLMClient][batch] batch submit/poll failed (%s); falling back to a live call.", exc)
+        return None
+
+
+def _batch_cost_usd(message: Any, model: str) -> Optional[float]:
+    try:
+        from app.core.inference.pricing import price_call
+
+        usage = message.usage
+        reads = getattr(usage, "cache_read_input_tokens", 0) or 0
+        writes = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        quote = price_call(
+            provider="anthropic",
+            model=getattr(message, "model", None) or model,
+            input_tokens=(getattr(usage, "input_tokens", 0) or 0) + reads + writes,
+            output_tokens=getattr(usage, "output_tokens", 0) or 0,
+            cache_read_tokens=reads,
+            cache_write_tokens=writes,
+        )
+        return round(quote.cost_usd * 0.5, 8) if quote.cost_usd is not None else None
+    except Exception:
+        return None
+
+
+def build_cached_user_content(user_prompt: str, cache_points: List[str]) -> Optional[List[Dict[str, Any]]]:
+    """
+    Split a user prompt into content blocks with a cache_control mark at the end of each cache
+    point. Points must be nested prefixes of the prompt (shared part, then shared+task+evidence).
+    Returns None when the points don't line up, so the caller sends the prompt unchanged.
+    """
+    text = user_prompt or ""
+    points = [p for p in (cache_points or []) if p]
+    if not points:
+        return None
+    blocks: List[Dict[str, Any]] = []
+    consumed = 0
+    for point in points:
+        if not text.startswith(point) or len(point) <= consumed:
+            return None
+        piece = text[consumed:len(point)].strip("\n")
+        if piece:
+            blocks.append({"type": "text", "text": piece, "cache_control": {"type": "ephemeral"}})
+        consumed = len(point)
+    rest = text[consumed:].strip("\n")
+    if rest:
+        blocks.append({"type": "text", "text": rest})
+    return blocks or None
+
+
+def resolve_thinking_effort(capability: str) -> Optional[str]:
+    """Return configured per-capability thinking effort ('low'|'medium'|'high') or None for provider default."""
+    raw = getattr(settings, "LLM_EFFORT_OVERRIDES", "{}") or "{}"
+    if isinstance(raw, dict):
+        mapping = raw
+    else:
+        try:
+            import json as _json
+            mapping = _json.loads(str(raw))
+        except Exception:
+            return None
+    if not isinstance(mapping, dict):
+        return None
+    val = str(mapping.get(capability) or "").strip().lower()
+    return val if val in ("low", "medium", "high") else None
+
+
+def build_strict_json_response_format(
+    provider: str,
+    model: str,
+    json_schema: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Build strict JSON Schema response_format for providers/models that support it."""
+    if not json_schema or not getattr(settings, "LLM_STRICT_SCHEMA", False):
+        return None
+    prov = (provider or "").lower()
+    mod = (model or "").lower()
+    if prov in ("openrouter", "openai") and any(
+        k in mod for k in ("claude", "gpt-4", "gpt-5", "gpt-6", "gemini", "o1", "o3")
+    ):
+        return {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "dristik_structured_output",
+                "strict": True,
+                "schema": json_schema,
+            },
+        }
+    return None
 
 
 def _nvidia_reasoning_fields(
@@ -354,6 +501,10 @@ class LLMClient:
         max_tokens: int,
         timeout: Optional[int] = None,
         api_key: Optional[str] = None,
+        user_shared_prefix: Optional[str] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
+        thinking_effort: Optional[str] = None,
+        user_cache_points: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Native Anthropic Messages API via the official SDK.
 
@@ -369,10 +520,17 @@ class LLMClient:
             timeout=float(call_timeout),
             max_retries=0,
         )
+        prompt_caching = bool(getattr(settings, "LLM_PROMPT_CACHING", False))
+        user_content: Any = user_prompt or " "
+        if prompt_caching:
+            blocks = build_cached_user_content(user_prompt, user_cache_points or ([user_shared_prefix] if user_shared_prefix else []))
+            if blocks:
+                user_content = blocks
+
         kwargs: Dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": user_prompt or " "}],
+            "messages": [{"role": "user", "content": user_content}],
         }
         if system_prompt and system_prompt.strip():
             kwargs["system"] = [
@@ -383,17 +541,31 @@ class LLMClient:
                 }
             ]
 
-        # Anthropic SDK 1.6.0+: 'temperature' is passed via extra_body
+        # Anthropic SDK 1.6.0+: 'temperature' and 'output_config' are passed via extra_body
+        extra_body: Dict[str, Any] = {}
         if temperature is not None:
-            kwargs["extra_body"] = {"temperature": float(temperature)}
+            extra_body["temperature"] = float(temperature)
+        if json_schema and getattr(settings, "LLM_STRICT_SCHEMA", False):
+            extra_body["output_config"] = {
+                "format": {"type": "json_schema", "schema": json_schema}
+            }
+        if thinking_effort in ("low", "medium", "high"):
+            extra_body.setdefault("output_config", {})["effort"] = thinking_effort
+        if extra_body:
+            kwargs["extra_body"] = extra_body
 
         start_time = time.time()
         logger.info(
             "[LLMClient][anthropic] Sending request: model='%s', max_tokens=%d, prompt_chars=%d",
             model, max_tokens, len(user_prompt or "")
         )
+        message = None
+        if report_batch_active():
+            message = await _anthropic_via_batch(client, kwargs)
+        batched = message is not None
         try:
-            message = await client.messages.create(**kwargs)
+            if message is None:
+                message = await client.messages.create(**kwargs)
         except anthropic.RateLimitError as e:
             err_msg = str(e)
             retry_sec = 5.0
@@ -437,13 +609,22 @@ class LLMClient:
         )
         return {
             "content": content,
-            "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+            # Anthropic's input_tokens excludes cached tokens; report the total like OpenAI-style
+            # usage so pricing can split it into uncached, cache-read and cache-write parts.
+            "input_tokens": (getattr(usage, "input_tokens", 0) or 0)
+            + (getattr(usage, "cache_read_input_tokens", 0) or 0)
+            + (getattr(usage, "cache_creation_input_tokens", 0) or 0),
             "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+            "thinking_tokens": getattr(usage, "thinking_tokens", 0) or 0,
+            "cache_read_tokens": getattr(usage, "cache_read_input_tokens", 0) or 0,
+            "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
             "latency_ms": latency_ms,
             "model": getattr(message, "model", None) or model,
             "provider": self.provider,
             "stop_reason": getattr(message, "stop_reason", None),
-            "provider_cost_usd": extract_provider_cost("anthropic", message),
+            "batch": batched,
+            # Message Batches bill at 50% of list price.
+            "provider_cost_usd": _batch_cost_usd(message, model) if batched else extract_provider_cost("anthropic", message),
         }
 
     async def _single_chat_completion(
@@ -459,6 +640,10 @@ class LLMClient:
         max_tokens: int = 3000,
         response_format: Any = "DEFAULT",
         timeout: Optional[int] = None,
+        user_shared_prefix: Optional[str] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
+        thinking_effort: Optional[str] = None,
+        user_cache_points: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Executes a single HTTP chat completion against an OpenAI-compatible endpoint."""
         endpoint = f"{base_url}/chat/completions"
@@ -467,19 +652,40 @@ class LLMClient:
             "Content-Type": "application/json",
             **extra_headers
         }
+        prompt_caching = bool(getattr(settings, "LLM_PROMPT_CACHING", False))
+        user_msg_content: Any = user_prompt
+        sticky_cache_provider = False
+        # cache_control marks are honoured for Anthropic models; other providers cache automatically.
+        if prompt_caching and provider == "openrouter" and "claude" in (model or "").lower():
+            blocks = build_cached_user_content(user_prompt, user_cache_points or ([user_shared_prefix] if user_shared_prefix else []))
+            if blocks:
+                user_msg_content = blocks
+                sticky_cache_provider = True
+
         payload = {
             "model": model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": user_msg_content}
             ],
             "temperature": temperature,
             "max_tokens": max_tokens
         }
-        if response_format == "DEFAULT":
+        if sticky_cache_provider:
+            # Each OpenRouter provider (Anthropic, Bedrock, Vertex, Azure) keeps its own cache, so a
+            # follow-up turn routed elsewhere misses it. Prefer one provider; fallbacks stay on.
+            order = [p.strip() for p in str(getattr(settings, "OPENROUTER_CLAUDE_PROVIDER_ORDER", "Anthropic") or "").split(",") if p.strip()]
+            if order:
+                payload["provider"] = {"order": order, "allow_fallbacks": True}
+        strict_fmt = build_strict_json_response_format(provider, model, json_schema)
+        if strict_fmt is not None:
+            payload["response_format"] = strict_fmt
+        elif response_format == "DEFAULT":
             payload["response_format"] = {"type": "json_object"}
         elif response_format is not None:
             payload["response_format"] = response_format
+        if provider == "openrouter" and thinking_effort in ("low", "medium", "high"):
+            payload["reasoning"] = {"effort": thinking_effort}
         if provider in ("nvidia", "nvidiaapi", "nim"):
             workload_tier = extra_headers.pop("X-Dristik-Workload-Tier", "fast") if isinstance(extra_headers, dict) else "fast"
             payload.update(_nvidia_reasoning_fields(model, response_format, workload_tier=workload_tier))
@@ -640,10 +846,30 @@ class LLMClient:
             wants_json=_wants_json_response(response_format),
         )
         usage = data.get("usage", {}) or {}
+        completion_details = usage.get("completion_tokens_details") or {}
+        prompt_details = usage.get("prompt_tokens_details") or {}
+        thinking_tokens = int(
+            (completion_details.get("reasoning_tokens") if isinstance(completion_details, dict) else 0)
+            or usage.get("reasoning_tokens")
+            or 0
+        )
+        cache_read_tokens = int(
+            (prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else 0)
+            or usage.get("cache_read_input_tokens")
+            or 0
+        )
+        cache_write_tokens = int(
+            (prompt_details.get("cache_write_tokens") if isinstance(prompt_details, dict) else 0)
+            or usage.get("cache_creation_input_tokens")
+            or 0
+        )
         return {
             "content": content,
             "input_tokens": usage.get("prompt_tokens", 0),
             "output_tokens": usage.get("completion_tokens", 0),
+            "thinking_tokens": thinking_tokens,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_write_tokens": cache_write_tokens,
             "latency_ms": (time.time() - start_time) * 1000,
             "model": data.get("model") or model,
             "provider": provider,
@@ -661,6 +887,10 @@ class LLMClient:
         response_format: Any = "DEFAULT",
         timeout: Optional[int] = None,
         provider_override: Optional[str] = None,
+        user_shared_prefix: Optional[str] = None,
+        json_schema: Optional[Dict[str, Any]] = None,
+        thinking_effort: Optional[str] = None,
+        user_cache_points: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Calls chat completion endpoint with token-bucket rate limiting, exponential backoff
@@ -781,6 +1011,12 @@ class LLMClient:
                 curr_headers = self.extra_headers
                 curr_model = model
 
+            # The provider this call explicitly asked for (provider_override) must run the model the
+            # router selected for it. The per-provider defaults above are only for cascade fallbacks;
+            # using them here silently swapped e.g. Sonnet 5.5 for deepseek/deepseek-chat.
+            if current_prov == primary_prov and current_prov != self.provider and model:
+                curr_model = model
+
             if not curr_api_key or not curr_api_key.strip():
                 continue
 
@@ -831,6 +1067,10 @@ class LLMClient:
                                 max_tokens=max_tokens,
                                 timeout=call_timeout,
                                 api_key=curr_api_key,
+                                user_shared_prefix=user_shared_prefix,
+                                json_schema=json_schema,
+                                thinking_effort=thinking_effort,
+                                user_cache_points=user_cache_points,
                             )
                             if cache_key and anthropic_res:
                                 _put_cached_response(cache_key, anthropic_res)
@@ -848,6 +1088,10 @@ class LLMClient:
                             max_tokens=effective_max_tokens,
                             response_format=response_format,
                             timeout=call_timeout,
+                            user_shared_prefix=user_shared_prefix,
+                            json_schema=json_schema,
+                            thinking_effort=thinking_effort,
+                            user_cache_points=user_cache_points,
                         )
                         if cache_key and completion_res:
                             _put_cached_response(cache_key, completion_res)

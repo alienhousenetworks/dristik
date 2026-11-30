@@ -12,9 +12,6 @@ from importlib import import_module
 from typing import Dict, Tuple
 
 _EXPORTS: Dict[str, Tuple[str, str]] = {
-    "GeoPillar": ("app.geo.pillar", "GeoPillar"),
-    "GEO_SPECIALISTS": ("app.geo.pillar", "GEO_SPECIALISTS"),
-    "build_geo_agents": ("app.geo.pillar", "build_geo_agents"),
     "citation_catalog": ("app.geo.citation_models", "citation_catalog"),
     "active_engine_names": ("app.geo.citation_models", "active_engine_names"),
     "unqueried_surfaces": ("app.geo.citation_models", "unqueried_surfaces"),

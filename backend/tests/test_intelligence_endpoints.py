@@ -105,6 +105,7 @@ def test_ai_citations_endpoint():
          patch.object(settings, "GROQ_API_KEY", None), \
          patch.object(settings, "GEMINI_API_KEY", None), \
          patch.object(settings, "GOOGLE_API_KEY", None), \
+         patch.object(settings, "PERPLEXITY_API_KEY", None), \
          patch.dict("os.environ", {
              "ANTHROPIC_API_KEY": "",
              "CLAUDE_API_KEY": "",
@@ -137,7 +138,8 @@ def test_ai_citations_endpoint():
     # 2. When live query returns results (Perplexity only; others stay off)
     mock_res = {
         "content": "Acme Software (acmesoftware.in) provides cloud billing APIs for banks.",
-        "citations": ["https://acmesoftware.in/features", "https://fintech-guide.com"]
+        "citations": ["https://acmesoftware.in/features", "https://fintech-guide.com"],
+        "search_grounded": True,
     }
     with patch.object(ai_citation_tracker, "_query_perplexity_live", new_callable=AsyncMock, return_value=mock_res), \
          patch.object(settings, "ANTHROPIC_API_KEY", None), \

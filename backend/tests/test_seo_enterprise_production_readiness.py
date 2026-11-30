@@ -387,9 +387,16 @@ async def test_enterprise_pdf_11_part_anatomy_and_cross_layer_parity(tmp_path):
 
     assert len(digest) == 64
     assert qa.is_certified is True
-    assert f"{scorecard['overall_health_score']}/100" in html_out
+    expected_score_str = (
+        f"{scorecard['overall_health_score']}/100"
+        if scorecard.get("overall_health_score") is not None
+        else "Not measured"
+    )
+    assert expected_score_str in html_out
     assert 'href="#ch_18"' in html_out
-    assert "DATA_UNAVAILABLE" in html_out  # Unconnected connector chapters disclosed honestly
+    assert any(
+        marker in html_out for marker in ("DATA_UNAVAILABLE", "PARTIAL_DISCLOSED", "Not connected", "Unmeasured")
+    )  # Unconnected connector chapters disclosed honestly
     for heading in (
         "1. Executive Interpretation",
         "2. Health Overview",

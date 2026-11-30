@@ -57,15 +57,64 @@ async def _measure_dns_ms(url: str) -> Optional[float]:
 class NativeHTTPCrawler(BaseCrawler):
     MAX_REDIRECTS = 10
 
+    def __init__(
+        self,
+        *,
+        timeout: float = 15.0,
+        max_connections: int = 20,
+        max_keepalive_connections: int = 10,
+        client: Optional[httpx.AsyncClient] = None,
+    ) -> None:
+        self._timeout = timeout
+        self._limits = httpx.Limits(
+            max_connections=max_connections,
+            max_keepalive_connections=max_keepalive_connections,
+        )
+        self._client: Optional[httpx.AsyncClient] = client
+        self._owns_client: bool = client is None
+
+    async def __aenter__(self) -> "NativeHTTPCrawler":
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                timeout=self._timeout,
+                limits=self._limits,
+                follow_redirects=False,
+            )
+            self._owns_client = True
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._client is not None and self._owns_client:
+            await self._client.aclose()
+            self._client = None
+
     async def fetch_page(self, url: str, *, audit_id: str = "") -> Dict[str, Any]:
+        if self._client is not None:
+            return await self._fetch_with_client(self._client, url, audit_id=audit_id)
+        async with httpx.AsyncClient(
+            timeout=self._timeout,
+            limits=self._limits,
+            follow_redirects=False,
+        ) as client:
+            return await self._fetch_with_client(client, url, audit_id=audit_id)
+
+    async def _fetch_with_client(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        *,
+        audit_id: str = "",
+    ) -> Dict[str, Any]:
         current_url = url.strip()
         redirect_chain: List[Dict[str, Any]] = []
         max_bytes = int(getattr(settings, "CRAWL_MAX_HTML_BYTES", 5 * 1024 * 1024) or 5 * 1024 * 1024)
         overall_start = time.monotonic()
         redirect_duration_ms = 0.0
 
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-            for _ in range(self.MAX_REDIRECTS + 1):
+        for _ in range(self.MAX_REDIRECTS + 1):
                 if getattr(settings, "SSRF_PROTECTION_ENABLED", True):
                     safe, reason = is_safe_url(current_url)
                     if not safe:

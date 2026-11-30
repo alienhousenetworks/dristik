@@ -154,8 +154,13 @@ def run_aeo_intelligence_suite(
     pages: list | None = None,
     products: list[str] | None = None,
     faq_items: list[dict] | None = None,
+    max_pages: int = 50,
+    max_questions: int = 50,
+    max_passage_chars: int = 8000,
+    tested_queries: list[dict] | None = None,
+    tracked_competitors: list[str] | None = None,
 ) -> dict:
-    """Run the 5 non-redundant AEO intelligence engines on crawled pages.
+    """Run the AEO intelligence engines on crawled pages.
 
     Returns a JSON-serializable payload with explicit NOT_MEASURED handling when
     no crawled pages are available.
@@ -174,14 +179,20 @@ def run_aeo_intelligence_suite(
                 "avg_answer_completeness_pct": None,
                 "avg_passage_extractability_score": None,
                 "avg_conversational_readiness_score": None,
+                "contradictions_count": 0,
+                "consistency_score": None,
+                "remediations_generated": 0,
+                "live_evaluation_status": "NOT_TESTED",
                 "voice_testing_status": "VOICE_SURFACE_UNTESTED",
             },
         }
 
+    sampled_pages = normalized[:max_pages]
+
     # Extract FAQ-style H2 questions from crawled pages if none were explicitly passed
     derived_faqs = list(faq_items or [])
     if not derived_faqs:
-        for p in normalized[:10]:
+        for p in sampled_pages:
             for h in p["h2"]:
                 if isinstance(h, str) and "?" in h:
                     derived_faqs.append({"question": h.strip()})
@@ -198,20 +209,20 @@ def run_aeo_intelligence_suite(
         questions=universe.questions,
         crawled_pages=[
             {"url": p["url"], "title": p["title"], "body_text": p["body_text"]}
-            for p in normalized
+            for p in sampled_pages
         ],
     )
 
-    url_to_text = {p["url"]: p["body_text"] for p in normalized}
+    url_to_text = {p["url"]: p["body_text"] for p in sampled_pages}
     completeness_results = []
-    for node in graph.nodes[:10]:
+    for node in graph.nodes[:max_questions]:
         if node.target_url and url_to_text.get(node.target_url):
             completeness_results.append(
                 AnswerCompletenessEngine.evaluate_passage_completeness(
                     question_id=node.question_id,
                     question_text=node.question_text,
                     target_url=node.target_url,
-                    passage_text=url_to_text[node.target_url][:2000],
+                    passage_text=url_to_text[node.target_url][:max_passage_chars],
                 )
             )
 
@@ -220,7 +231,7 @@ def run_aeo_intelligence_suite(
             url=p["url"],
             html=p["html"],
         )
-        for p in normalized[:5]
+        for p in sampled_pages
         if p["html"]
     ]
 
@@ -229,9 +240,58 @@ def run_aeo_intelligence_suite(
             url=p["url"],
             html_or_text=p["html"],
         )
-        for p in normalized[:5]
+        for p in sampled_pages
         if p["html"]
     ]
+
+    # Cross-page contradiction detection across sampled pages
+    pages_content_map = {p["url"]: p["body_text"] for p in sampled_pages if p["body_text"]}
+    contradiction_report = ContradictionDetector.audit_pages(
+        pages_content_map=pages_content_map,
+        domain=domain,
+    )
+
+    # Factual grounding & third-party credibility on extracted question-page claims
+    extracted_claims = [
+        f"{n.question_text} ({n.target_url})"
+        for n in graph.nodes[:max_questions]
+        if n.target_url
+    ]
+    factual_grounding_report = FactualGroundingPipeline.run_grounding_pipeline(
+        claims=extracted_claims,
+        empirical_catalog={"products": list(products or [])},
+        pages_content_map=pages_content_map,
+    )
+    credibility_report = ThirdPartyCredibilityEngine.build_credibility_graph(
+        claims=extracted_claims,
+        external_sources=None,
+    )
+
+    # Remediation plan for unanswered and partially answered questions
+    gap_questions = [
+        {
+            "id": n.question_id,
+            "question": n.question_text,
+            "category": category or "General",
+            "target_url": n.target_url,
+        }
+        for n in graph.nodes
+        if n.coverage_status in (CoverageStatus.UNANSWERED, CoverageStatus.PARTIALLY_ANSWERED)
+    ][:max_questions]
+    remediation_report = AeoRemediationEngine.generate_remediation_plan(
+        domain=domain,
+        brand_name=brand_name or domain,
+        unanswered_questions=gap_questions,
+    )
+
+    # Live answer evaluation (truthfully reports NOT_TESTED / CREDENTIALS_NOT_CONFIGURED when no queries ran)
+    live_eval_report = LiveAnswerEvaluationEngine.evaluate_live_answers(
+        domain=domain,
+        brand_name=brand_name or domain,
+        tested_queries=list(tested_queries or []),
+        tracked_competitors=tracked_competitors,
+        connection_status="CONNECTED" if tested_queries else "NOT_TESTED",
+    )
 
     avg_comp = (
         round(sum(c.completeness_score_pct for c in completeness_results) / len(completeness_results), 1)
@@ -252,6 +312,7 @@ def run_aeo_intelligence_suite(
     return {
         "status": "MEASURED",
         "summary": {
+            "pages_evaluated": len(sampled_pages),
             "total_questions": graph.total_questions,
             "fully_answered_count": graph.fully_answered_count,
             "partially_answered_count": graph.partially_answered_count,
@@ -260,6 +321,20 @@ def run_aeo_intelligence_suite(
             "avg_answer_completeness_pct": avg_comp,
             "avg_passage_extractability_score": avg_extract,
             "avg_conversational_readiness_score": avg_voice,
+            "contradictions_count": contradiction_report.total_conflicts,
+            "consistency_score": contradiction_report.consistency_score,
+            "factual_grounding_score_pct": (
+                factual_grounding_report.factual_grounding_score_pct
+                if factual_grounding_report.total_claims_evaluated > 0
+                else None
+            ),
+            "third_party_credibility_score_pct": (
+                credibility_report.credibility_score_pct
+                if credibility_report.total_claims_mapped > 0
+                else None
+            ),
+            "remediations_generated": remediation_report.total_remediations_generated,
+            "live_evaluation_status": live_eval_report.connection_status,
             "voice_testing_status": "VOICE_SURFACE_UNTESTED",
         },
         "question_universe": universe.model_dump(mode="json"),
@@ -267,6 +342,11 @@ def run_aeo_intelligence_suite(
         "answer_completeness": [c.model_dump(mode="json") for c in completeness_results],
         "passage_extractability": [e.model_dump(mode="json") for e in extractability_reports],
         "conversational_voice": [v.model_dump(mode="json") for v in voice_reports],
+        "contradictions": contradiction_report.model_dump(mode="json"),
+        "factual_grounding": factual_grounding_report.model_dump(mode="json"),
+        "third_party_credibility": credibility_report.model_dump(mode="json"),
+        "remediation_plan": remediation_report.model_dump(mode="json"),
+        "live_answer_evaluation": live_eval_report.model_dump(mode="json"),
     }
 
 

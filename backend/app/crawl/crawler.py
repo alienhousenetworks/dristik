@@ -616,6 +616,8 @@ class CrawlerService:
         run_id: Optional[str] = None,
         visual_callback: Optional[Callable[[Dict[str, Any]], Any]] = None,
         site_type: Optional[str] = None,
+        audit_tier: Optional[str] = None,
+        audit_depth: Optional[str] = "light",
     ) -> CrawlManifest:
         """
         Executes recursive multi-page crawl across the website.
@@ -644,6 +646,27 @@ class CrawlerService:
                 target_max_pages = settings.get_max_crawl_pages("full_site")
         else:
             target_max_pages = settings.get_max_crawl_pages(max_pages)
+
+        # Deep/light crawl rules for every tier: page-credit weighting, per-page caps and
+        # e-commerce routing. Light checks / PDF audits / template sampling run only on Deep audits.
+        from app.domain.commercial.enterprise_packs import (
+            COMMERCE_PAGE_CAPS,
+            PAGE_CAP_POLICY,
+            resolve_crawl_allowances,
+        )
+        from app.crawl.commerce_scale import cap_commerce_dom, deep_crawl_exclusion_reason
+        from app.crawl.pdf_audit import is_pdf_url
+
+        pack_mode = bool(getattr(settings, "CRAWL_SCALE_RULES_ENABLED", True))
+        pack_allowances: Optional[Dict[str, Any]] = (
+            resolve_crawl_allowances(audit_tier, target_max_pages, audit_depth) if pack_mode else None
+        )
+        page_policy = PAGE_CAP_POLICY
+        credit_weighting = pack_mode and bool(getattr(settings, "PAGE_CREDIT_WEIGHTING", True))
+        page_credits_used = 0
+        extra_credit_pages: List[Dict[str, Any]] = []
+        timed_out_pages: List[str] = []
+        inventory_urls: List[str] = []
 
         raw_url = target_url.strip()
         if not raw_url.startswith(("http://", "https://")):
@@ -707,10 +730,19 @@ class CrawlerService:
                 
             robots_found, robots_content, declared_sitemaps = await self._fetch_robots_txt(base_origin, client)
             discovery_cap = max(int(getattr(settings, "CRAWL_PAGE_CAP", 5000) or 5000), target_max_pages)
+            deep_pool_cap = discovery_cap
+            if pack_allowances:
+                # Inventory reads far more of the sitemap than the deep crawl can use; the deep
+                # candidate pool stays bounded so URL ordering stays fast on 100k-URL stores.
+                deep_pool_cap = max(discovery_cap, min(target_max_pages * 5, 10000))
+                discovery_cap = max(deep_pool_cap, int(pack_allowances.get("inventory_cap") or 0))
             sitemap_found, sitemap_url, sitemap_urls, discovery_truncated = await self._fetch_sitemap_urls(
                 base_origin, base_domain, declared_sitemaps, client, max_sitemap_urls=discovery_cap
             )
-            
+            if pack_allowances:
+                inventory_urls = list(sitemap_urls)
+                sitemap_urls = sitemap_urls[:deep_pool_cap]
+
             for u in sitemap_urls:
                 norm_s = self._normalize_url(u, base_domain, base_origin)
                 if norm_s:
@@ -749,6 +781,9 @@ class CrawlerService:
                     soup = BeautifulSoup(html_content, "lxml")
                     page_path = urlparse(page_url).path
                     page_type = self._classify_page_type(page_path)
+                    dom_caps_removed: Dict[str, int] = {}
+                    if pack_mode and page_type in ("product", "collection"):
+                        dom_caps_removed = cap_commerce_dom(soup, COMMERCE_PAGE_CAPS)
                     crawler_hdr = (resp_headers or {}).get("x-crawler", "")
                     if crawler_hdr.startswith("playwright"):
                         render_mode = "playwright_js"
@@ -1168,7 +1203,69 @@ class CrawlerService:
                         capture_timestamp=(visual_manifest.get("captured_at") if visual_manifest else None),
                         capture_status=visual_status,
                         capture_error=visual_error,
+                        capped_fields=dict(dom_caps_removed),
                     )
+
+            def apply_pack_page_caps(page: PageEvidence) -> PageEvidence:
+                """Enforce what one page credit covers (every tier)."""
+                from app.crawl.commerce_scale import cap_jsonld, cap_words
+
+                capped = dict(page.capped_fields or {})
+                text, cut = cap_words(page.body_text, page_policy.max_words_analyzed)
+                if cut:
+                    capped["words_over_cap"] = max(0, int(page.word_count or 0) - page_policy.max_words_analyzed)
+                    page.body_text = text
+                if len(page.internal_links or []) > page_policy.max_links_extracted:
+                    capped["internal_links"] = len(page.internal_links) - page_policy.max_links_extracted
+                    page.internal_links = list(page.internal_links)[: page_policy.max_links_extracted]
+                if len(page.external_links or []) > page_policy.max_links_extracted:
+                    capped["external_links"] = len(page.external_links) - page_policy.max_links_extracted
+                    page.external_links = list(page.external_links)[: page_policy.max_links_extracted]
+                if len(page.image_assets or []) > page_policy.max_images_checked:
+                    capped["images"] = len(page.image_assets) - page_policy.max_images_checked
+                    page.image_assets = list(page.image_assets)[: page_policy.max_images_checked]
+                    page.image_assets_truncated = True
+                if len(page.video_assets or []) > page_policy.max_embeds_per_page:
+                    capped["embeds"] = len(page.video_assets) - page_policy.max_embeds_per_page
+                    page.video_assets = list(page.video_assets)[: page_policy.max_embeds_per_page]
+                kept, schema_cut = cap_jsonld(page.raw_schema or [], page_policy.max_jsonld_bytes)
+                if schema_cut:
+                    capped["jsonld_blocks"] = len(page.raw_schema or []) - len(kept)
+                    page.raw_schema = kept
+                page.capped_fields = capped
+                return page
+
+            async def fetch_within_budget(page_url: str) -> Optional[PageEvidence]:
+                if not pack_mode:
+                    return await fetch_and_analyze_single_page(page_url)
+                # 60 s of work per page; the allowance doubles to cover time queued behind other pages.
+                try:
+                    return await asyncio.wait_for(
+                        fetch_and_analyze_single_page(page_url),
+                        timeout=float(page_policy.page_time_budget_s * 2),
+                    )
+                except asyncio.TimeoutError:
+                    timed_out_pages.append(page_url)
+                    broken_links.append({"url": page_url, "error": "PAGE_TIME_BUDGET_EXCEEDED"})
+                    scheduler.failed_urls[page_url] = "PAGE_TIME_BUDGET_EXCEEDED"
+                    return None
+
+            def credits_used_so_far() -> int:
+                return page_credits_used if credit_weighting else len(crawled_pages)
+
+            def charge_page(page: PageEvidence) -> None:
+                nonlocal page_credits_used
+                if pack_mode:
+                    apply_pack_page_caps(page)
+                if not credit_weighting:
+                    page_credits_used += 1
+                    return
+                wanted = page_policy.credits_for_words(int(page.word_count or 0))
+                charged = max(1, min(wanted, target_max_pages - page_credits_used))
+                page.page_credits = charged
+                page_credits_used += charged
+                if charged > 1:
+                    extra_credit_pages.append({"url": page.url, "words": int(page.word_count or 0), "credits": charged})
 
             # Iteratively fetch top priority pages until target_max_pages reached or queue empty
             processed_since_checkpoint = 0
@@ -1178,7 +1275,7 @@ class CrawlerService:
                 pages=crawled_pages,
                 site_type=site_type,
             )
-            while len(crawled_pages) < target_max_pages and not scheduler.is_cancelled:
+            while credits_used_so_far() < target_max_pages and not scheduler.is_cancelled:
                 remaining_candidates = [
                     u for u in discovered_urls_pool 
                     if (self._normalize_url(u, base_domain, base_origin) or u) not in visited_urls
@@ -1200,13 +1297,21 @@ class CrawlerService:
                     site_type=site_type,
                 )
                 concurrency_cap = settings.FULL_SITE_CONCURRENCY * 2 if effective_profile == CrawlProfile.FULL_SITE else settings.CRAWL_CONCURRENCY * 2
-                batch_limit = min(concurrency_cap, target_max_pages - len(crawled_pages))
+                batch_limit = min(concurrency_cap, target_max_pages - credits_used_so_far())
                 batch = sorted_candidates[: max(1, batch_limit)]
                 
                 admitted_batch = []
                 for u in batch:
                     norm_b = self._normalize_url(u, base_domain, base_origin) or u
                     visited_urls.add(norm_b)
+                    if pack_mode:
+                        pack_reason = "PDF_AUDITED_SEPARATELY" if is_pdf_url(norm_b) else (
+                            deep_crawl_exclusion_reason(norm_b) if site_composition != "non_commerce" else None
+                        )
+                        if pack_reason:
+                            frontier.record_exclusion(norm_b, pack_reason)
+                            scheduler.excluded_urls.add(norm_b)
+                            continue
                     if site_composition != "non_commerce":
                         admit_ok, trap_reason = UrlNormalizer.should_admit_facet_url(
                             u,
@@ -1238,14 +1343,15 @@ class CrawlerService:
                 if not admitted_batch:
                     continue
                     
-                tasks = [fetch_and_analyze_single_page(u) for u in admitted_batch]
+                tasks = [fetch_within_budget(u) for u in admitted_batch]
                 results = await asyncio.gather(*tasks)
                 
                 for res in results:
                     if res:
                         norm_res = self._normalize_url(res.url, base_domain, base_origin) or res.url
-                        if norm_res not in crawled_page_urls:
+                        if norm_res not in crawled_page_urls and credits_used_so_far() < target_max_pages:
                             crawled_page_urls.add(norm_res)
+                            charge_page(res)
                             crawled_pages.append(res)
                             scheduler.crawled_urls.add(norm_res)
                             if progress_callback:
@@ -1283,13 +1389,17 @@ class CrawlerService:
                     if batch:
                         for candidate in batch:
                             visited_urls.add(self._normalize_url(candidate, base_domain, base_origin) or candidate)
-                        expanded = await asyncio.gather(*[fetch_and_analyze_single_page(candidate) for candidate in batch])
+                        expanded = await asyncio.gather(*[fetch_within_budget(candidate) for candidate in batch])
                         for res in expanded:
                             if not res:
                                 continue
                             norm_res = self._normalize_url(res.url, base_domain, base_origin) or res.url
                             if norm_res not in crawled_page_urls:
                                 crawled_page_urls.add(norm_res)
+                                if pack_mode:
+                                    # Template-defect verification pages are on us, not the customer's credits.
+                                    apply_pack_page_caps(res)
+                                    res.page_credits = 0
                                 crawled_pages.append(res)
                                 scheduler.crawled_urls.add(norm_res)
                 except Exception as exc:
@@ -1393,6 +1503,46 @@ class CrawlerService:
             js_render_mode_used=js_render_mode,
         )
 
+        if pack_allowances:
+            try:
+                await self._run_pack_scale_checks(
+                    manifest=manifest,
+                    crawled_pages=crawled_pages,
+                    pack_allowances=pack_allowances,
+                    page_policy=page_policy,
+                    inventory_urls=inventory_urls,
+                    discovered_urls=list(discovered_urls_pool),
+                    excluded_urls=list(scheduler.excluded_urls),
+                    discovery_truncated=discovery_truncated,
+                    robots_content=robots_content,
+                    base_domain=base_domain,
+                    base_origin=base_origin,
+                    composition=final_composition,
+                    evidence_store=evidence_store,
+                    requests_per_second=requests_per_second,
+                    progress_callback=progress_callback,
+                )
+            except Exception as exc:
+                logger.warning("[Crawler] Enterprise scale checks skipped: %s", exc)
+            manifest.commercial_usage = {
+                **(manifest.commercial_usage or {}),
+                "tier_id": pack_allowances.get("tier_id"),
+                "pack_pages": pack_allowances.get("pack_pages"),
+                "pack_name": pack_allowances.get("pack_name"),
+                "audit_depth": pack_allowances.get("audit_depth"),
+                "light_checks_allowed": pack_allowances.get("light_checks"),
+                "deep_pdfs_allowed": pack_allowances.get("deep_pdfs"),
+                "page_credits_purchased": target_max_pages,
+                "page_credits_used": page_credits_used if credit_weighting else len([p for p in crawled_pages if p.page_credits]),
+                "deep_pages_analysed": len([p for p in crawled_pages if p.page_credits]),
+                "verification_pages_free": len([p for p in crawled_pages if not p.page_credits]),
+                "extra_credit_pages": extra_credit_pages[:50],
+                "failed_pages_free": len(broken_links),
+                "timed_out_pages": timed_out_pages[:50],
+                "pages_with_caps_applied": len([p for p in crawled_pages if p.capped_fields]),
+                "page_caps": pack_allowances["page_caps"],
+            }
+
         # Step D: Index section-aware page chunks into VectorStore without blocking the async event loop
         def _index_page_vectors() -> None:
             from app.crawl.vector_store import vector_store
@@ -1419,6 +1569,111 @@ class CrawlerService:
             logger.warning("[Crawler] VectorStore indexing error (non-fatal): %s", exc)
 
         return manifest
+
+    async def _run_pack_scale_checks(
+        self,
+        *,
+        manifest: CrawlManifest,
+        crawled_pages: List[PageEvidence],
+        pack_allowances: Dict[str, Any],
+        page_policy: Any,
+        inventory_urls: List[str],
+        discovered_urls: List[str],
+        excluded_urls: List[str],
+        discovery_truncated: bool,
+        robots_content: Optional[str],
+        base_domain: str,
+        base_origin: str,
+        composition: str,
+        evidence_store: EvidenceStore,
+        requests_per_second: float,
+        progress_callback: Optional[Callable[[str, int], Any]] = None,
+    ) -> None:
+        """URL inventory (always), HTTP-only light checks and the PDF audit (pack / add-on allowance)."""
+        from collections import Counter
+
+        from app.crawl.catalog_hygiene_scanner import CatalogHygieneScanner
+        from app.crawl.commerce_scale import (
+            build_url_inventory,
+            classify_url_bucket,
+            select_light_check_targets,
+            url_template_key,
+        )
+        from app.crawl.pdf_audit import audit_pdfs, collect_pdf_links, is_pdf_url
+        from app.domain.commercial.enterprise_packs import COMMERCE_PAGE_CAPS
+
+        deep_urls = [p.url for p in crawled_pages]
+        all_known = list(dict.fromkeys(list(inventory_urls) + list(discovered_urls)))
+        html_known = [u for u in all_known if not is_pdf_url(u)]
+        pdf_links = collect_pdf_links(crawled_pages, extra_urls=all_known)
+
+        manifest.url_inventory = build_url_inventory(
+            html_known,
+            deep_urls=deep_urls,
+            excluded_urls=[u for u in excluded_urls if not is_pdf_url(u)],
+            pdf_urls=list(pdf_links),
+            inventory_cap=int(pack_allowances["inventory_cap"]),
+            discovery_truncated=discovery_truncated,
+        )
+        manifest.url_inventory["site_composition"] = composition
+
+        # Light checks (HTTP only, no AI)
+        budget = int(pack_allowances.get("light_checks") or 0)
+        if budget > 0 and bool(getattr(settings, "ECOMMERCE_LIGHT_CHECKS_ENABLED", True)):
+            targets = select_light_check_targets(
+                discovered_urls=html_known,
+                excluded_urls=[u for u in excluded_urls if not is_pdf_url(u)],
+                deep_urls=deep_urls,
+                budget=budget,
+                samples_per_template=int(pack_allowances.get("samples_per_template") or 0),
+                pagination_light_pages=COMMERCE_PAGE_CAPS.pagination_light_pages,
+                facet_samples=COMMERCE_PAGE_CAPS.facet_light_samples,
+                variant_samples_per_parent=COMMERCE_PAGE_CAPS.variant_light_samples,
+            )
+            if targets:
+                if progress_callback:
+                    progress_callback(f"Light-checking {len(targets)} more URLs (HTTP only, no AI)...", 35)
+                disallows: List[str] = []
+                if robots_content:
+                    _sm, disallows = UrlDiscoveryEngine.parse_robots_txt(robots_content, base_origin)
+                template_counts = Counter(
+                    url_template_key(u) for u in html_known if classify_url_bucket(u) == "regular"
+                )
+                rps = float(getattr(settings, "LIGHT_CHECK_REQUESTS_PER_SECOND", 0) or max(2.0, min(8.0, requests_per_second)))
+                scanner = CatalogHygieneScanner(
+                    max_urls=budget,
+                    max_concurrency=8,
+                    requests_per_second=rps,
+                    timeout_seconds=10.0,
+                    retry_limit=page_policy.failed_page_retries,
+                    disallowed_prefixes=disallows,
+                )
+                summary = await scanner.scan(
+                    base_domain,
+                    [],
+                    targets_with_reasons=targets,
+                    template_url_counts=dict(template_counts),
+                )
+                manifest.light_check_summary = {
+                    **summary.model_dump(),
+                    "budget": budget,
+                    "requests_per_second": rps,
+                    "credits_equivalent": math.ceil(summary.urls_scanned / COMMERCE_PAGE_CAPS.light_pages_per_credit),
+                }
+
+        # PDF inventory + deep audit (Deep audits only)
+        if pdf_links and int(pack_allowances.get("deep_pdfs") or 0) > 0 and bool(getattr(settings, "PDF_AUDIT_ENABLED", True)):
+            if progress_callback:
+                progress_callback(f"Auditing {len(pdf_links)} linked PDF documents...", 35)
+            manifest.pdf_audit = await audit_pdfs(
+                pdf_links,
+                deep_limit=int(pack_allowances.get("deep_pdfs") or 0),
+                policy=page_policy,
+                pages_by_url={p.url: p for p in crawled_pages},
+                evidence_store=evidence_store,
+                user_agent=self.headers.get("User-Agent", "DristikPdfAuditBot/1.0") if isinstance(self.headers, dict) else "DristikPdfAuditBot/1.0",
+            )
+            manifest.pdf_audit["inventory"] = manifest.pdf_audit.get("inventory", [])[:200]
 
     def _chunk_page_sections(self, page: PageEvidence, chunk_size_words: int = 350, overlap_words: int = 50) -> List[Dict[str, Any]]:
         """Section-aware chunker preserving section_id and section_heading for Hybrid RAG."""
