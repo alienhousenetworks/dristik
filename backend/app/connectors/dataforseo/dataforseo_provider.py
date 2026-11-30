@@ -291,3 +291,32 @@ class KeywordAndBacklinkProvider:
 
 
 dataforseo_provider = KeywordAndBacklinkProvider()
+
+
+def dataforseo_post(org_id: Optional[str], path: str, payload: List[Dict[str, Any]], timeout: float = 20.0):
+    """POST to DataForSEO with the organization's own credentials (or its chosen
+    built-in key), metered through the provider gateway.
+
+    Returns the httpx response, or None when the organization has no DataForSEO
+    connection. Never falls back to platform keys for an organization that did not
+    choose built-in mode, and never runs without an organization to bill.
+    """
+    import httpx
+    from app.connectors import gateway
+
+    clean_org = (org_id or "").strip()
+    if not clean_org:
+        return None
+    login, password, source = resolve_dataforseo_credentials(org_id=clean_org)
+    if not (login and password):
+        return None
+    mode = gateway.BUILTIN if source == "env" else gateway.BYOK
+    charged = gateway.charge(clean_org, "dataforseo", path, mode)
+    try:
+        response = httpx.post(f"https://api.dataforseo.com{path}", json=payload, auth=(login, password), timeout=timeout)
+    except Exception:
+        gateway.refund(clean_org, "dataforseo", charged, "request failed")
+        raise
+    if response.status_code != 200:
+        gateway.refund(clean_org, "dataforseo", charged, f"HTTP {response.status_code}")
+    return response

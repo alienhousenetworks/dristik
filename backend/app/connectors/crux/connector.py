@@ -41,8 +41,8 @@ def resolve_crux_api_key(explicit: Optional[str] = None, credential_mode: str = 
         os.getenv("PAGESPEED_API_KEY"),
         getattr(settings, "GOOGLE_PAGESPEED_API_KEY", None),
         os.getenv("GOOGLE_PAGESPEED_API_KEY"),
-        getattr(settings, "GOOGLE_API_KEY", None),
-        os.getenv("GOOGLE_API_KEY"),
+        # GOOGLE_API_KEY is deliberately not used: it is the Gemini key, and a key
+        # meant for one Google API must not silently become the CrUX key.
     ):
         if value and str(value).strip():
             return str(value).strip()

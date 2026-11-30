@@ -1,5 +1,6 @@
 import { Command, Contrast, LogOut, Moon, Rows3, Search, Sun } from 'lucide-react';
 import type { ThemeMode, UserIdentity } from '@/api/types';
+import { Link } from 'react-router-dom';
 import { useUiStore } from '@/stores/uiStore';
 import { AuditSelector } from './AuditSelector';
 
@@ -74,14 +75,18 @@ export function TopBar({
 
         {user ? (
           <div className="flex items-center gap-2 border-l border-line-subtle pl-3">
-            <div className="hidden text-right leading-tight sm:block">
+            <Link
+              to="/account/security"
+              title="Account and sign-in methods"
+              className="hidden rounded-control px-1 text-right leading-tight hover:bg-elevated sm:block"
+            >
               <div className="text-[12px] font-medium text-ink-primary">
                 {user.full_name || user.email}
               </div>
               <div className="text-[11px] text-ink-muted">
-                {user.organization_name || user.role || 'Member'}
+                {user.organization_name || user.org_name || user.role || 'Member'}
               </div>
-            </div>
+            </Link>
             <button
               type="button"
               onClick={onLogout}

@@ -34,7 +34,7 @@ class PostHogReplayConnector:
     ):
         self.api_key = api_key or getattr(settings, "POSTHOG_API_KEY", None)
         self.project_id = project_id or getattr(settings, "POSTHOG_PROJECT_ID", None)
-        self.host = (host or getattr(settings, "POSTHOG_HOST", "https://app.posthog.com")).rstrip("/")
+        self.host = (host or getattr(settings, "POSTHOG_HOST", "https://us.posthog.com")).rstrip("/")
 
     @property
     def is_configured(self) -> bool:
@@ -65,10 +65,11 @@ class PostHogReplayConnector:
             if code != 200:
                 return ReplayCoverageSummary(provider="PostHog", status="FAILED", note=f"PostHog HTTP {code}")
             results = body.get("results") or []
-            rec_cnt = len(results)
+            # The list endpoint is paginated: its length is a total only on the last page.
+            rec_cnt = len(results) if not body.get("has_next") else None
             cov = (
                 round(min(100.0, (rec_cnt / total_site_sessions) * 100.0), 1)
-                if total_site_sessions and total_site_sessions > 0
+                if rec_cnt is not None and total_site_sessions and total_site_sessions > 0
                 else None
             )
             return ReplayCoverageSummary(
@@ -100,7 +101,8 @@ class MicrosoftClarityConnector:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.api_token and self.project_id)
+        # Clarity data-export tokens are scoped to one project; no separate id is needed.
+        return bool(self.api_token)
 
     def fetch_behavioral_insights(
         self,
@@ -126,10 +128,24 @@ class MicrosoftClarityConnector:
             if code != 200:
                 return ReplayCoverageSummary(provider="Microsoft Clarity", status="FAILED", note=f"Clarity HTTP {code}")
             items = body if isinstance(body, list) else body.get("data", [])
+            # Items are metric groups (Traffic, ScrollDepth, ...), not sessions. The session
+            # count is the Traffic metric's totalSessionCount, when Clarity reports it.
+            sessions = None
+            for item in items:
+                if isinstance(item, dict) and str(item.get("metricName", "")).lower() == "traffic":
+                    total = 0
+                    found = False
+                    for row in item.get("information") or []:
+                        try:
+                            total += int(float(row.get("totalSessionCount")))
+                            found = True
+                        except (TypeError, ValueError):
+                            continue
+                    sessions = total if found else None
             return ReplayCoverageSummary(
                 provider="Microsoft Clarity",
                 status="CONNECTED",
-                recorded_sessions=len(items),
+                recorded_sessions=sessions,
                 recordings=items[:50],
                 note="Microsoft Clarity behavioral insights retrieved.",
             )

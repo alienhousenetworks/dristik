@@ -301,9 +301,9 @@ class TestApiRouteIntegration:
             response = client.get("/reports/test-analysis-101/seo-report?format=html")
             assert response.status_code == 200
             assert "text/html" in response.headers["content-type"]
-            assert "Comprehensive SEO Audit" in response.text
+            assert "SEO Technical &amp; Content Audit" in response.text
             assert "Acme Corp" in response.text
-            assert "Table of Contents" in response.text
+            assert "Contents" in response.text
 
 
 class TestAgenticChapterIntegration:

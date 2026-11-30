@@ -2,7 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from app.api.routes.audits.enterprise_contract import _extract_crawl_urls, _build_connector_coverage
-from app.reports.pdf_generator import _book_cache_path, _read_cached_book_pdf, _write_cached_book_pdf
+from app.reports.pdf_generator import BOOK_TEMPLATE_VERSION, _book_cache_path, _read_cached_book_pdf, _write_cached_book_pdf
 
 
 def test_book_pdf_disk_cache_roundtrip(tmp_path, monkeypatch):
@@ -14,7 +14,7 @@ def test_book_pdf_disk_cache_roundtrip(tmp_path, monkeypatch):
     _write_cached_book_pdf(aid, "master", payload)
 
     cached_path = _book_cache_path(aid, "master")
-    assert cached_path == tmp_path / aid / "books" / "master.pdf"
+    assert cached_path == tmp_path / aid / "books" / f"master.{BOOK_TEMPLATE_VERSION}.pdf"
     assert cached_path.is_file()
     assert _read_cached_book_pdf(aid, "master") == payload
 

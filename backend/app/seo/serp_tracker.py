@@ -101,9 +101,11 @@ class SerpTrackingEngine:
             }
 
         # Check if live DataForSEO or SerpAPI credentials are configured
-        has_dataforseo = bool(
-            (settings.DATAFORSEO_LOGIN or "") and (settings.DATAFORSEO_PASSWORD or "")
-        )
+        # The project is the organization; only its own (or chosen built-in, metered) credentials are used.
+        from app.connectors.dataforseo.dataforseo_provider import resolve_dataforseo_credentials
+        _login, _password, _src = resolve_dataforseo_credentials(org_id=project_id)
+        has_dataforseo = bool(_login and _password)
+        self._billing_org = project_id
         has_serpapi = bool(settings.SERPAPI_KEY)
 
         synced_count = 0
@@ -247,15 +249,15 @@ class SerpTrackingEngine:
         target_domain: str,
         competitor_domains: List[str],
     ) -> Optional[Dict[str, Any]]:
-        import httpx
+        from app.connectors.dataforseo.dataforseo_provider import dataforseo_post
         try:
-            res = httpx.post(
-                "https://api.dataforseo.com/v3/serp/google/organic/live/advanced",
-                json=[{"keyword": keyword, "location_code": 2840, "language_code": "en", "depth": 100}],
-                auth=(settings.DATAFORSEO_LOGIN or "", settings.DATAFORSEO_PASSWORD or ""),
+            res = dataforseo_post(
+                getattr(self, "_billing_org", None),
+                "/v3/serp/google/organic/live/advanced",
+                [{"keyword": keyword, "location_code": 2840, "language_code": "en", "depth": 100}],
                 timeout=15.0,
             )
-            if res.status_code != 200:
+            if res is None or res.status_code != 200:
                 return None
             data = res.json()
             tasks = data.get("tasks") or []

@@ -21,10 +21,47 @@ router = APIRouter(prefix="/reports", tags=["Executive Reports"])
 _RUNS_ROOT = Path(__file__).resolve().parents[2] / "data" / "runs"
 
 
+# Bump when the book template changes so stale cached PDFs are not served.
+BOOK_TEMPLATE_VERSION = "v3"
+_BOOK_FORMATS = ("html", "print", "print_html", "book", "pdf")
+
+
+async def _render_dristik_book(
+    analysis_id: str, report: Any, book_key: str, family: str, fmt: str, download: bool, regenerate: bool
+) -> Response:
+    """Serve one of the five audit books (HTML viewer or two-pass PDF) from the unified renderer."""
+    from app.reports.books.render import render_book_html, render_book_pdf
+
+    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    if fmt.lower() != "pdf":
+        html_out = await asyncio.to_thread(render_book_html, report, family)
+        return Response(content=html_out, media_type="text/html", headers={"X-Dristik-Report-Family": family})
+    pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, book_key)
+    if not pdf_bytes:
+        pdf_bytes = await render_book_pdf(report, family)
+        if pdf_bytes:
+            _write_cached_book_pdf(analysis_id, book_key, pdf_bytes)
+    if not pdf_bytes:
+        raise HTTPException(
+            status_code=503,
+            detail="PDF rendering engine is currently unavailable or timed out. "
+                   "Open the report with ?format=print and use 'Print / Save as PDF' in your browser.",
+        )
+    disposition = "attachment" if download else "inline"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{domain_clean}_{book_key}_audit_book.pdf"',
+            "X-Dristik-Report-Family": family,
+        },
+    )
+
+
 def _book_cache_path(analysis_id: str, book_key: str) -> Path:
     safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "", str(analysis_id or "")) or "unknown"
     safe_key = re.sub(r"[^a-z0-9_-]", "", str(book_key or "").lower()) or "book"
-    return _RUNS_ROOT / safe_id / "books" / f"{safe_key}.pdf"
+    return _RUNS_ROOT / safe_id / "books" / f"{safe_key}.{BOOK_TEMPLATE_VERSION}.pdf"
 
 
 def _read_cached_book_pdf(analysis_id: str, book_key: str) -> Optional[bytes]:
@@ -602,6 +639,9 @@ async def get_complete_seo_report(
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
 
+    if not profile and template.lower() not in ("classic", "legacy") and format.lower() in _BOOK_FORMATS:
+        return await _render_dristik_book(analysis_id, report, "seo", "SEO", format, download, regenerate)
+
     if not profile and format.lower() == "pdf" and template.lower() != "classic":
         profile = "complete_book"
 
@@ -826,6 +866,7 @@ async def export_remediation_tracker_csv(
 async def get_complete_geo_report(
     analysis_id: str,
     format: str = "html",
+    template: str = "book",
     download: bool = False,
     regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
@@ -844,6 +885,9 @@ async def get_complete_geo_report(
             status_code=422,
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
+
+    if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
+        return await _render_dristik_book(analysis_id, report, "geo", "GEO", format, download, regenerate)
 
     from app.geo.reporting.geo_report_generator import geo_report_generator
 
@@ -911,6 +955,7 @@ async def export_geo_remediation_tracker_csv(
 async def get_complete_aeo_report(
     analysis_id: str,
     format: str = "html",
+    template: str = "book",
     download: bool = False,
     regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
@@ -929,6 +974,9 @@ async def get_complete_aeo_report(
             status_code=422,
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
+
+    if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
+        return await _render_dristik_book(analysis_id, report, "aeo", "AEO", format, download, regenerate)
 
     from app.aeo.reporting import aeo_report_generator
 
@@ -964,6 +1012,7 @@ async def get_complete_aeo_report(
 async def get_complete_cro_report(
     analysis_id: str,
     format: str = "html",
+    template: str = "book",
     download: bool = False,
     regenerate: bool = False,
     user: UserIdentity = Depends(get_current_user)
@@ -982,6 +1031,9 @@ async def get_complete_cro_report(
             status_code=422,
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
+
+    if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
+        return await _render_dristik_book(analysis_id, report, "cro", "CRO", format, download, regenerate)
 
     from app.cro import build_from_executive_report, cro_report_generator
 
@@ -1363,6 +1415,12 @@ async def get_adaptive_audit_book(
             status_code=422,
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
+
+    custom_front = any([title, subtitle, classification])
+    fam_req = (profile or "COMPLETE").upper()
+    if not custom_front and fam_req in ("COMPLETE", "SEO", "GEO", "AEO", "CRO") and format.lower() in _BOOK_FORMATS:
+        key = "master" if fam_req == "COMPLETE" else fam_req.lower()
+        return await _render_dristik_book(analysis_id, report, key, fam_req, format, download, regenerate)
 
     from app.reports.adaptive_audit_book import (
         detect_report_family,

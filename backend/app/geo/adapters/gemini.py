@@ -112,7 +112,7 @@ def compute_selection_rate(
 class GeminiAdapter(BaseGeoEngineAdapter):
     engine_id = "gemini"
     display_name = "Google Gemini"
-    default_model = "gemini-2.0-flash"
+    default_model = "gemini-2.5-flash"
     supported_models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-pro"]
     default_testing_mode = GEOTestingMode.API_MODEL_ONLY
     supports_web_search = True

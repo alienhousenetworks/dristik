@@ -3,6 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { ApiError } from '@/api/client';
+import { SsoButtons } from './SsoButtons';
 
 export function LoginPage() {
   const [email, setEmail] = useState('');
@@ -42,6 +43,8 @@ export function LoginPage() {
             <p className="text-[12px] text-ink-secondary">Enterprise Website Intelligence</p>
           </div>
         </div>
+
+        <SsoButtons returnTo={returnTo} />
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4">
           <div>

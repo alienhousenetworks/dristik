@@ -176,6 +176,18 @@ const BillingWorkspacePage = lazy(() =>
     default: m.BillingWorkspacePage,
   })),
 );
+const AdminIntegrationsPage = lazy(() =>
+  import('@/features/admin/AdminIntegrationsPage').then((m) => ({ default: m.AdminIntegrationsPage })),
+);
+const AccountSecurityPage = lazy(() =>
+  import('@/features/account/AccountSecurityPage').then((m) => ({ default: m.AccountSecurityPage })),
+);
+const ForgotPasswordPage = lazy(() =>
+  import('@/features/auth-public/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const ResetPasswordPage = lazy(() =>
+  import('@/features/auth-public/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
 const AdminWorkspacePage = lazy(() =>
   import('@/features/admin/AdminWorkspacePage').then((m) => ({ default: m.AdminWorkspacePage })),
 );
@@ -303,6 +315,8 @@ const protectedRoutes = ROUTE_REGISTRY.filter((r) => !r.public).map((entry) => (
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: withSuspense(<SignupPage />) },
+  { path: '/forgot-password', element: withSuspense(<ForgotPasswordPage />) },
+  { path: '/reset-password', element: withSuspense(<ResetPasswordPage />) },
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },
   { path: '/rubric', element: withSuspense(<RubricPage />) },
   {
@@ -326,6 +340,8 @@ export const router = createBrowserRouter([
       { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },
       { path: '/billing/invoices', element: withSuspense(<BillingWorkspacePage initialTab="invoices" />) },
       { path: '/billing/*', element: withSuspense(<BillingWorkspacePage />) },
+      { path: '/admin/integrations', element: withSuspense(<AdminIntegrationsPage />) },
+      { path: '/account/security', element: withSuspense(<AccountSecurityPage />) },
       { path: '/admin/*', element: withSuspense(<AdminWorkspacePage />) },
       { path: '*', element: <NotFoundPage /> },
     ],

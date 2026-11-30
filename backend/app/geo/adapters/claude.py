@@ -62,7 +62,7 @@ def _extract_anthropic_search_citations(content_blocks: List[Dict[str, Any]]) ->
 class ClaudeAdapter(BaseGeoEngineAdapter):
     engine_id = "claude"
     display_name = "Claude (Anthropic)"
-    default_model = "claude-3-5-haiku-20241022"
+    default_model = "claude-haiku-4-5-20251001"  # keep in sync with config.ANTHROPIC_DEFAULT_FAST
     supported_models = [
         "claude-3-5-haiku-20241022",
         "claude-haiku-4-5-20251001",

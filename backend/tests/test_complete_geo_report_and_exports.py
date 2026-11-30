@@ -232,7 +232,7 @@ def test_geo_report_fastapi_endpoints():
         res_html = client.get("/api/v1/reports/analysis_geo_test_001/geo-report?format=html")
         assert res_html.status_code == 200
         assert "text/html" in res_html.headers["content-type"]
-        assert "GEO Master Audit & AI Citability Report" in res_html.text
+        assert "GEO AI Visibility Audit" in res_html.text
 
         # 2. JSON GEO Report
         res_json = client.get("/api/v1/reports/analysis_geo_test_001/geo-report?format=json")

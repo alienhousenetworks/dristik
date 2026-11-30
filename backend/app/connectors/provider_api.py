@@ -112,7 +112,7 @@ class ProviderApiConnector(BaseConnector):
             url = "https://generativelanguage.googleapis.com/v1beta/models"
             params["key"] = token
         elif provider == ConnectorType.HUBSPOT:
-            url = "https://api.hubapi.com/crm/objects/2026-09/contacts"
+            url = "https://api.hubapi.com/crm/v3/objects/contacts"
             headers["Authorization"] = f"Bearer {token}"
             params["limit"] = "1"
         elif provider == ConnectorType.STRIPE:
@@ -134,8 +134,10 @@ class ProviderApiConnector(BaseConnector):
             headers["Authorization"] = f"Bearer {token}"
             params["fields"] = "open_id,display_name"
         elif provider == ConnectorType.INSTAGRAM:
-            url = "https://graph.facebook.com/v22.0/me"
-            params.update({"fields": "id,username", "access_token": token})
+            # Facebook Login tokens: /me is a Facebook user (no `username` field). The
+            # linked Instagram professional accounts hang off the user's Pages.
+            url = "https://graph.facebook.com/v22.0/me/accounts"
+            params.update({"fields": "id,name,instagram_business_account{id,username}", "access_token": token})
         elif provider == ConnectorType.WHATSAPP_BUSINESS:
             phone_id = (self.credentials.repository or "").strip()
             if not phone_id:
@@ -280,7 +282,12 @@ class ProviderApiConnector(BaseConnector):
                 row = (payload.get("data") or {}).get("user") or {}
                 resources = [{"open_id": row.get("open_id"), "display_name": row.get("display_name")}] if row else []
             elif provider == ConnectorType.INSTAGRAM:
-                resources = [{"id": payload.get("id"), "username": payload.get("username")}] if payload.get("id") else []
+                resources = [
+                    {"page_id": row.get("id"), "page_name": row.get("name"),
+                     "instagram_account_id": (row.get("instagram_business_account") or {}).get("id"),
+                     "username": (row.get("instagram_business_account") or {}).get("username")}
+                    for row in (payload.get("data") or []) if (row.get("instagram_business_account") or {}).get("id")
+                ]
             elif provider == ConnectorType.WHATSAPP_BUSINESS:
                 resources = [{"id": payload.get("id"), "display_phone_number": payload.get("display_phone_number"), "verified_name": payload.get("verified_name")}] if payload.get("id") else []
             elif provider == ConnectorType.TELEGRAM:
@@ -330,7 +337,7 @@ class ProviderApiConnector(BaseConnector):
             }
             if resource not in allowed:
                 return {"status": "NOT_SUPPORTED", "provider": provider.value, "resource": resource, "records": [], "message": "Allowed resources: contacts, companies, deals."}
-            url = f"https://api.hubapi.com/crm/objects/2026-09/{resource}"
+            url = f"https://api.hubapi.com/crm/v3/objects/{resource}"
             params = {"limit": str(bounded_limit), "properties": allowed[resource]}
         elif provider == ConnectorType.STRIPE:
             allowed = {"customers", "subscriptions", "payment_intents"}

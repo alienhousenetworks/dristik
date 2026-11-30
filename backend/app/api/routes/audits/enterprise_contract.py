@@ -4,6 +4,8 @@ Finding Lifecycle, and 3-Stage Publication Gate API Routes.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -27,6 +29,8 @@ from app.report_finding_registry import (
 )
 from app.reports.validation_gate import ValidationGate
 from app.api.routes.audits.analyses import _get_org_run
+
+logger = logging.getLogger("dristik.api.findings")
 
 router = APIRouter(tags=["Enterprise Audit Contract"])
 
@@ -698,10 +702,20 @@ async def get_finding_detail(
 ) -> Dict[str, Any]:
     """Returns a single canonical finding and its 11-part developer ticket."""
     run, finding = _find_finding_across_runs(finding_id, user)
+    evidence_view = None
+    report = getattr(run, "report", None)
+    if report is not None:
+        try:
+            from app.reports.books.data import finding_evidence_view
+
+            evidence_view = await asyncio.to_thread(finding_evidence_view, report, finding_id)
+        except Exception as exc:  # the drill-down must never block the base record
+            logger.warning("evidence_view failed for %s: %s", finding_id, exc)
     return {
         "audit_id": run.analysis_id,
         "finding": finding.model_dump(),
         "developer_ticket": finding.to_developer_ticket(),
+        "evidence_view": evidence_view,
     }
 
 

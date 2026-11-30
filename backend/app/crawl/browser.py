@@ -695,7 +695,13 @@ class BrowserRenderService:
                 pass
 
     @classmethod
-    async def render_pdf(cls, html: str, timeout_ms: int = 90000) -> Optional[bytes]:
+    async def render_pdf(
+        cls,
+        html: str,
+        timeout_ms: int = 90000,
+        header_template: Optional[str] = None,
+        footer_template: Optional[str] = None,
+    ) -> Optional[bytes]:
         """
         Renders standalone HTML to a PDF using headless Chromium.
         Honors the document's CSS @page size/margins and preserves backgrounds.
@@ -731,6 +737,10 @@ class BrowserRenderService:
                     '<span>CONFIDENTIAL &amp; PROPRIETARY</span>'
                     '<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span></div>'
                 )
+                if header_template is not None:
+                    header_html = header_template
+                if footer_template is not None:
+                    footer_html = footer_template
                 pdf_task = asyncio.create_task(page.pdf(
                     prefer_css_page_size=True,
                     print_background=True,

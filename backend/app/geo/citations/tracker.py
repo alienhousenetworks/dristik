@@ -777,7 +777,7 @@ class AiCitationTracker:
         elif provider in ["xai", "grok"]:
             return await self._query_openai_compatible_engine(query, model, api_key, "https://api.x.ai/v1", client=client)
         elif provider in ["moonshot", "kimi"]:
-            return await self._query_openai_compatible_engine(query, model, api_key, "https://api.moonshot.cn/v1", client=client)
+            return await self._query_openai_compatible_engine(query, model, api_key, (os.getenv("MOONSHOT_BASE_URL") or "https://api.moonshot.ai/v1").rstrip("/"), client=client)
         elif provider in ["qwen", "alibaba", "dashscope"]:
             return await self._query_openai_compatible_engine(query, model, api_key, "https://dashscope.aliyuncs.com/compatible-mode/v1", client=client)
         elif provider in ["together", "togetherapi"]:

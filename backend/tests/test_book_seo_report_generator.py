@@ -354,10 +354,10 @@ def test_api_endpoint_format_print():
         res_print = client.get("/api/v1/reports/analysis_book_001/seo-report?format=print")
         assert res_print.status_code == 200
         assert "text/html" in res_print.headers["content-type"]
-        assert "book-cover" in res_print.text
-        assert "Table of Contents" in res_print.text
-        assert "chapter-start" in res_print.text
-        assert "screen-toolbar" in res_print.text
+        assert 'class="cover"' in res_print.text
+        assert "Contents" in res_print.text
+        assert 'class="chapter' in res_print.text
+        assert 'class="viewer"' in res_print.text
         assert "Print / Save as PDF" in res_print.text
         assert "Download PDF File" in res_print.text
 

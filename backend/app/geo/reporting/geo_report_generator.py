@@ -14,6 +14,19 @@ from urllib.parse import quote
 from app.domain.models import ExecutiveReport, Finding, FindingStatus
 
 
+def _esc_text_or_list(value: Any, default: str) -> str:
+    """Escape a narrative field that may be a string or a list of strings (LLM schema uses List[str])."""
+    if isinstance(value, (list, tuple)):
+        items = [str(v).strip() for v in value if v is not None and str(v).strip()]
+        if not items:
+            return html.escape(default)
+        if len(items) == 1:
+            return html.escape(items[0])
+        return "<ul style=\"margin:0;padding-left:18px;\">" + "".join(f"<li>{html.escape(i)}</li>" for i in items) + "</ul>"
+    text = "" if value is None else str(value).strip()
+    return html.escape(text or default)
+
+
 class CompleteGeoReportGenerator:
     """
     Renders the 20-Section Master Generative Engine Optimization (GEO) Report
@@ -827,15 +840,15 @@ class CompleteGeoReportGenerator:
             <div class="field-grid" style="margin-top: 20px;">
                 <div class="field-item">
                     <span class="field-label">What the Site Gets Right for AI Extraction</span>
-                    <span class="field-val">{html.escape(report.what_site_gets_right or 'Deterministic headings and core brand entity declarations detected.')}</span>
+                    <span class="field-val">{_esc_text_or_list(report.what_site_gets_right, 'Deterministic headings and core brand entity declarations detected.')}</span>
                 </div>
                 <div class="field-item">
                     <span class="field-label">What Is Holding It Back From Being Cited</span>
-                    <span class="field-val">{html.escape(report.what_is_holding_it_back or 'Incomplete answer passage boundaries and missing comparative research tables.')}</span>
+                    <span class="field-val">{_esc_text_or_list(report.what_is_holding_it_back, 'Incomplete answer passage boundaries and missing comparative research tables.')}</span>
                 </div>
                 <div class="field-item full-width">
                     <span class="field-label">Primary Strategic Opportunity</span>
-                    <span class="field-val highlight">{html.escape(report.primary_strategic_opportunity or 'Deploy structured llms.txt, definition answer blocks, and entity JSON-LD schema across priority commercial pages.')}</span>
+                    <span class="field-val highlight">{_esc_text_or_list(report.primary_strategic_opportunity, 'Deploy structured llms.txt, definition answer blocks, and entity JSON-LD schema across priority commercial pages.')}</span>
                 </div>
             </div>
         </section>

@@ -69,7 +69,7 @@ class PostHogExperimentsConnector:
     ):
         self.api_key = api_key or getattr(settings, "POSTHOG_API_KEY", None)
         self.project_id = project_id or getattr(settings, "POSTHOG_PROJECT_ID", None)
-        self.host = (host or getattr(settings, "POSTHOG_HOST", "https://app.posthog.com")).rstrip("/")
+        self.host = (host or getattr(settings, "POSTHOG_HOST", "https://us.posthog.com")).rstrip("/")
 
     @property
     def is_configured(self) -> bool:

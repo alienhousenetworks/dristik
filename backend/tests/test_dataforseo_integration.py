@@ -165,14 +165,19 @@ def test_keyword_gap_domain_intersection_mock():
         ]
     }
 
-    with patch("httpx.post", return_value=mock_response):
-        items = engine._query_dataforseo_domain_intersection("dristik.ai", "competitor.com")
+    # Live calls need an organization to bill and its own DataForSEO credentials.
+    with patch("httpx.post", return_value=mock_response), \
+         patch("app.connectors.dataforseo.dataforseo_provider.resolve_dataforseo_credentials",
+               return_value=("org-login", "org-password", "byok")):
+        items = engine._query_dataforseo_domain_intersection("dristik.ai", "competitor.com", "org_gap_test")
         assert len(items) == 1
         assert items[0].keyword == "automated core web vitals"
         assert items[0].search_volume == 1200
         assert items[0].competitor_rank == 3
         assert items[0].gap_type == "MISSING_OPPORTUNITY"
         assert items[0].estimated_monthly_visits_opportunity > 0
+        # Without an organization nothing is called and nothing is returned.
+        assert engine._query_dataforseo_domain_intersection("dristik.ai", "competitor.com") == []
 
 
 @pytest.mark.asyncio

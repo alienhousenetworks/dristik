@@ -82,14 +82,7 @@ class ExternalAuthorityService:
         for provider in all_providers():
             connection = connections.get(provider.provider_id)
             credential_source = (connection or {}).get("credential_source")
-            if connection is None and provider.application_credentials():
-                connection = {
-                    "status": "CONNECTED",
-                    "credential_source": "application",
-                    "token_status": "application",
-                    "account_label": "Application credential",
-                }
-                credential_source = "application"
+            # A platform key is not this organization's connection.
             status = connection.get("status") if connection else "NOT_CONNECTED"
             token_status = (connection or {}).get("token_status") or "missing"
             if status == "CONNECTED" and token_status == "valid":
@@ -439,6 +432,18 @@ class ExternalAuthorityService:
             "records": len(result.records),
         }
 
+    @staticmethod
+    def _catalog_dataforseo(project_id: str) -> Dict[str, Any]:
+        from app.connectors import gateway
+        from app.connectors.dataforseo.dataforseo_provider import resolve_dataforseo_credentials
+
+        login, password, source = resolve_dataforseo_credentials(org_id=project_id)
+        if not (login and password):
+            return {}
+        gateway.charge(project_id, "dataforseo", "authority_collection",
+                       gateway.BUILTIN if source == "env" else gateway.BYOK)
+        return {"login": login, "password": password}
+
     def _context(self, project_id: str, provider, domain: str, period_days: int, mode: str):
         from app.connectors.authority.providers.base import CollectContext
         from app.core.config import settings
@@ -448,10 +453,12 @@ class ExternalAuthorityService:
             if expires <= self.now() + timedelta(seconds=120):
                 secret = provider.refresh_credentials(secret, self.transport)
                 self.store.replace_secret(project_id, provider.provider_id, secret, token_expires_at=secret.get("expires_at"), token_status="valid")
-        if not secret:
-            secret = provider.application_credentials() or {}
-        if provider.provider_id in {"citations", "brand_mentions"} and not secret.get("login"):
-            borrowed = self.store.load_secret(project_id, "dataforseo") or get_provider("dataforseo").application_credentials() or {}
+        # No silent platform fallback. DataForSEO-backed providers may use the
+        # organization's catalog DataForSEO connection (its own key, or the built-in
+        # key it explicitly chose, metered per collection).
+        dataforseo_backed = provider.provider_id in {"citations", "brand_mentions", "serp", "dataforseo"}
+        if dataforseo_backed and not secret.get("login"):
+            borrowed = self.store.load_secret(project_id, "dataforseo") or self._catalog_dataforseo(project_id) or {}
             secret = {**borrowed, **secret}
         connection = self.store.get_public_connection(project_id, provider.provider_id) or {}
         local_profile = self.store.get_profile(project_id, "local_business")

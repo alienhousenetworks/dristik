@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ApiError } from '@/api/client';
 import { useAuth } from './useAuth';
+import { SsoButtons } from './SsoButtons';
 
 export function SignupPage() {
   const [fullName, setFullName] = useState('');
@@ -38,6 +39,8 @@ export function SignupPage() {
       <div className="w-full max-w-sm rounded-card border border-line-subtle bg-surface p-7">
         <h1 className="text-[18px] font-semibold text-ink-primary">Create Dristik Account</h1>
         <p className="mt-1 text-[12px] text-ink-secondary">Start your enterprise intelligence workspace</p>
+
+        <SsoButtons verb="Sign up" />
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-3.5">
           <div>

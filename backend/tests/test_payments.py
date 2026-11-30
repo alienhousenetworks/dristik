@@ -5,7 +5,32 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.core.config import settings
 
-client = TestClient(app)
+import uuid as _uuid
+
+
+def _signed_client():
+    c = TestClient(app, base_url="https://testserver")
+    res = c.post("/api/v1/auth/signup", json={
+        "full_name": "Payments Owner",
+        "email": f"pay_{_uuid.uuid4().hex[:8]}@example.com",
+        "password": "OwnerPass1",
+        "organization_name": "Payments Org",
+    })
+    assert res.status_code == 200, res.text
+    c.org_id = res.json()["user"]["org_id"]
+    return c
+
+
+# Payment routes require a signed-in user; orders belong to that user's organization.
+# A fresh user per test: other suites reset the identity store between tests.
+client = None
+
+
+@pytest.fixture(autouse=True)
+def _fresh_signed_client():
+    global client
+    client = _signed_client()
+    yield
 
 def test_payments_config_endpoint():
     response = client.get("/api/v1/payments/config")
@@ -100,6 +125,11 @@ def test_create_order_and_verify_flow_with_test_mocks(monkeypatch):
     assert voucher_data["plan_id"] == "professional"
     assert voucher_data["target_url"] == "https://supabase.com"
 
+    # Replaying the same verification never grants anything twice.
+    replay = client.post("/api/v1/payments/verify-payment", json=verify_req)
+    assert replay.status_code == 200
+    assert replay.json()["voucher_code"] == voucher_data["voucher_code"]
+
 
 def test_post_analysis_voucher_entitlement_enforcement(monkeypatch):
     """Verifies that POST /analyses strictly validates voucher domain binding and authenticity."""
@@ -144,3 +174,90 @@ def test_post_analysis_voucher_entitlement_enforcement(monkeypatch):
     )
     assert resp_mismatch.status_code == 403
     assert "ENTITLEMENT_VIOLATION" in resp_mismatch.json()["detail"]
+
+
+def _rzp_signature(secret: str, body: bytes) -> str:
+    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def test_razorpay_webhook_verifies_signature_and_grants_credits_once(monkeypatch):
+    import json as _json
+    from app.identity.store import get_store
+    from app.payments.store import payment_store, OrderRecord
+    from app.domain.commercial.tiers import CREDIT_PACKS
+
+    pack = CREDIT_PACKS[0]
+    monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "whsec_test")
+    order_id = f"order_wh_{_uuid.uuid4().hex[:8]}"
+    payment_store.save_order(OrderRecord(
+        order_id=order_id, plan_id=pack["id"], plan_name=pack["name"],
+        amount_inr=int(pack["price_inr"]), amount_paise=int(pack["price_inr"]) * 100,
+        target_url="https://example.com", org_id=client.org_id,
+    ))
+    before = get_store().get_credit_balance(client.org_id)
+    event = {
+        "event": "payment.captured",
+        "payload": {"payment": {"entity": {"id": f"pay_wh_{_uuid.uuid4().hex[:8]}", "order_id": order_id,
+                                           "amount": int(pack["price_inr"]) * 100}}},
+    }
+    body = _json.dumps(event).encode()
+    anon = TestClient(app)
+
+    bad = anon.post("/api/v1/payments/webhooks/razorpay", content=body,
+                    headers={"x-razorpay-signature": "forged", "content-type": "application/json"})
+    assert bad.status_code == 400
+
+    headers = {"x-razorpay-signature": _rzp_signature("whsec_test", body), "x-razorpay-event-id": f"evt_{order_id}",
+               "content-type": "application/json"}
+    ok = anon.post("/api/v1/payments/webhooks/razorpay", content=body, headers=headers)
+    assert ok.status_code == 200 and ok.json()["credits_added"] == int(pack["credits"])
+    assert get_store().get_credit_balance(client.org_id) == before + int(pack["credits"])
+
+    dup = anon.post("/api/v1/payments/webhooks/razorpay", content=body, headers=headers)
+    assert dup.json().get("duplicate") is True
+    assert get_store().get_credit_balance(client.org_id) == before + int(pack["credits"])
+
+
+def test_razorpay_webhook_rejects_amount_mismatch(monkeypatch):
+    import json as _json
+    from app.payments.store import payment_store, OrderRecord
+
+    monkeypatch.setattr(settings, "RAZORPAY_WEBHOOK_SECRET", "whsec_test")
+    order_id = f"order_mm_{_uuid.uuid4().hex[:8]}"
+    payment_store.save_order(OrderRecord(
+        order_id=order_id, plan_id="professional", plan_name="Professional", amount_inr=3499,
+        amount_paise=349900, target_url="https://example.com", org_id=client.org_id,
+    ))
+    body = _json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {
+        "id": "pay_mm", "order_id": order_id, "amount": 100}}}}).encode()
+    res = TestClient(app).post("/api/v1/payments/webhooks/razorpay", content=body, headers={
+        "x-razorpay-signature": _rzp_signature("whsec_test", body), "content-type": "application/json"})
+    assert res.json().get("ignored") == "amount_mismatch"
+    assert payment_store.get_order(order_id).status == "created"
+
+
+def test_verify_payment_credits_the_ordering_org_not_the_requested_one(monkeypatch):
+    from app.identity.store import get_store
+    from app.payments.razorpay import payment_signature
+    from app.payments.store import payment_store, OrderRecord
+    from app.domain.commercial.tiers import CREDIT_PACKS
+
+    pack = CREDIT_PACKS[0]
+    monkeypatch.setattr(settings, "ALLOW_PAYMENT_TEST_MOCKS", False)
+    monkeypatch.setattr(settings, "RAZORPAY_KEY_SECRET", "rzp_secret_test")
+    order_id = f"order_v_{_uuid.uuid4().hex[:8]}"
+    payment_store.save_order(OrderRecord(
+        order_id=order_id, plan_id=pack["id"], plan_name=pack["name"],
+        amount_inr=int(pack["price_inr"]), amount_paise=int(pack["price_inr"]) * 100,
+        target_url="https://example.com", org_id=client.org_id,
+    ))
+    other = _signed_client()
+    other_before = get_store().get_credit_balance(other.org_id)
+    payment_id = f"pay_v_{_uuid.uuid4().hex[:8]}"
+    res = client.post("/api/v1/payments/verify-payment", json={
+        "razorpay_order_id": order_id, "razorpay_payment_id": payment_id,
+        "razorpay_signature": payment_signature("rzp_secret_test", order_id, payment_id),
+        "plan_id": pack["id"], "org_id": other.org_id,
+    })
+    assert res.status_code == 200, res.text
+    assert get_store().get_credit_balance(other.org_id) == other_before

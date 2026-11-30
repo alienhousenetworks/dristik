@@ -148,6 +148,8 @@ export const NAV_GROUPS: NavGroup[] = [
     entry: '/integrations',
     items: [
       { label: 'Connectors & Providers', to: '/integrations' },
+      { label: 'Connected', to: '/integrations/connected' },
+      { label: 'Usage & Credits', to: '/integrations/usage' },
       { label: 'Diagnostic Tools', to: '/tools' },
       { label: 'Scoring Rubric', to: '/rubric' },
     ],
@@ -161,7 +163,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Organisation', to: '/organisation' },
       { label: 'White-Label', to: '/organisation/white-label' },
       { label: 'Billing & Credits', to: '/billing' },
+      { label: 'Sign-in Methods', to: '/account/security' },
       { label: 'System Admin', to: '/admin' },
+      { label: 'Platform Integrations', to: '/admin/integrations' },
     ],
   },
 ];

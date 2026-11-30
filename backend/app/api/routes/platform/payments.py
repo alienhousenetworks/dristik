@@ -2,6 +2,10 @@
 Dristik AI Payment & Razorpay Gateway Integration
 Handles order creation, signature verification, and plan catalog management for India & global pricing.
 """
+import hashlib
+import hmac
+import json
+import logging
 import time
 import uuid
 import httpx
@@ -23,6 +27,8 @@ from app.identity.deps import get_current_user
 from app.identity.store import get_store
 from app.payments.gst_billing import GST_RATE, gst_amount_inr
 from app.payments.razorpay import payment_signature
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/payments", tags=["Payments & Pricing"])
 
@@ -587,7 +593,7 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
                 if res.status_code in (200, 201):
                     data = res.json()
                     order_id = data["id"]
-                    upi_intent = f"upi://pay?pa=dristik@icici&pn=Dristik+AI&am={total_inr}&cu=INR&tn={order_id}"
+                    upi_intent = _upi_intent(total_inr, order_id)
                     
                     # Persist verified order in payment store
                     order_rec = OrderRecord(
@@ -602,6 +608,7 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
                         customer_email=req.customer_email,
                         company_name=req.company_name,
                         gstin=req.gstin,
+                        org_id=user.org_id,
                         status="created"
                     )
                     get_payment_store().save_order(order_rec)
@@ -618,21 +625,23 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
                         is_test_mode=settings.RAZORPAY_KEY_ID.startswith("rzp_test_"),
                         gst_amount_inr=gst_amount_inr(base_price, req.gstin),
                         total_amount_inr=total_inr,
-                        upi_intent_url=upi_intent,
-                        upi_qr_data=upi_intent,
+                        upi_intent_url=upi_intent or "",
+                        upi_qr_data=upi_intent or "",
                         sac_code=""
                     )
                 else:
+                    logger.warning("Razorpay order creation failed with HTTP %s", res.status_code)
                     raise HTTPException(
                         status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=f"PAYMENT_FAILED: Razorpay order creation failed ({res.status_code}): {res.text}"
+                        detail=f"PAYMENT_FAILED: The payment gateway rejected the order (HTTP {res.status_code}). Please try again."
                     )
         except HTTPException:
             raise
         except Exception as e:
+            logger.warning("Razorpay gateway error: %s", type(e).__name__)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"PAYMENT_FAILED: Gateway communication error: {str(e)}"
+                detail="PAYMENT_FAILED: Could not reach the payment gateway. Please try again."
             )
 
     # If test mode is explicitly allowed in non-production environments
@@ -650,11 +659,12 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
             customer_email=req.customer_email,
             company_name=req.company_name,
             gstin=req.gstin,
+            org_id=user.org_id,
             status="created"
         )
         get_payment_store().save_order(order_rec)
 
-        upi_intent = f"upi://pay?pa=dristik@icici&pn=Dristik+AI&am={total_inr}&cu=INR&tn={mock_order_id}"
+        upi_intent = _upi_intent(total_inr, mock_order_id)
         return OrderResponse(
             order_id=mock_order_id,
             amount_inr=base_price,
@@ -667,8 +677,8 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
             is_test_mode=True,
             gst_amount_inr=gst_amount_inr(base_price, req.gstin),
             total_amount_inr=total_inr,
-            upi_intent_url=upi_intent,
-            upi_qr_data=upi_intent,
+            upi_intent_url=upi_intent or "",
+            upi_qr_data=upi_intent or "",
             sac_code=""
         )
 
@@ -728,7 +738,7 @@ async def verify_payment(req: VerifyPaymentRequest):
             req.razorpay_payment_id,
         )
 
-        if generated_signature != req.razorpay_signature:
+        if not hmac.compare_digest(generated_signature, req.razorpay_signature):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="PAYMENT_VERIFICATION_FAILED: Razorpay HMAC payment signature verification failed."
@@ -740,30 +750,19 @@ async def verify_payment(req: VerifyPaymentRequest):
                 detail="PAYMENT_NOT_CONFIGURED: RAZORPAY_KEY_SECRET is not configured for signature verification."
             )
 
-    max_pages = plan.get("limits", {}).get("max_pages", 1)
-
-    # Mark order as paid and issue persisted entitlement voucher
-    store.mark_order_paid(req.razorpay_order_id, req.razorpay_payment_id, req.razorpay_signature)
-    voucher = store.issue_voucher(
-        order_id=req.razorpay_order_id,
-        plan_id=req.plan_id,
-        target_url=req.target_url,
-        payment_id=req.razorpay_payment_id,
-        max_pages=max_pages
+    # Credits always go to the organization that created the order. A client-supplied
+    # org_id is honoured only for unpersisted test-mode orders outside production.
+    credit_org = persisted_order.org_id if persisted_order else (req.org_id if is_test_env else None)
+    if not persisted_order:
+        store.save_order(OrderRecord(
+            order_id=req.razorpay_order_id, plan_id=plan["id"], plan_name=plan["name"],
+            amount_inr=int(plan["price_inr"]), amount_paise=int(plan["price_inr"]) * 100,
+            target_url=req.target_url, org_id=credit_org, status="created",
+        ))
+    voucher, credits_added, new_balance = _fulfil_order(
+        req.razorpay_order_id, req.razorpay_payment_id, req.razorpay_signature,
+        target_url=req.target_url, org_id=credit_org,
     )
-
-    credits_added = 0
-    new_balance: Optional[int] = None
-    pack = get_credit_pack(req.plan_id)
-    if pack and req.org_id:
-        credits_added = int(pack["credits"])
-        new_balance = get_store().add_credits(
-            req.org_id,
-            credits_added,
-            entry_type="PURCHASE",
-            reference_id=req.razorpay_payment_id,
-            note=f"Razorpay purchase: {pack['name']} ({credits_added} credits)",
-        )
 
     return VoucherResponse(
         success=True,
@@ -792,6 +791,10 @@ async def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depe
     store = get_payment_store()
     order = store.get_order(req.order_id)
 
+    # Invoices contain customer details: only the ordering organization may read them.
+    from app.identity.authorizer import Authorizer
+    if order and not Authorizer.is_system(user) and order.org_id != getattr(user, "org_id", None):
+        order = None
     if not order:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -838,3 +841,92 @@ async def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depe
     )
 
 
+def _upi_intent(total_inr: int, order_ref: str) -> Optional[str]:
+    """UPI intent only when a real payee VPA is configured; never a hardcoded address."""
+    vpa = (getattr(settings, "RAZORPAY_UPI_VPA", None) or "").strip()
+    if not vpa:
+        return None
+    from urllib.parse import quote
+    return f"upi://pay?pa={quote(vpa)}&pn=Dristik+AI&am={total_inr}&cu=INR&tn={quote(order_ref)}"
+
+
+def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url: Optional[str], org_id: Optional[str]):
+    """Mark an order paid, issue its voucher and grant credits exactly once.
+
+    Shared by the browser verification callback and the Razorpay webhook. Credits use
+    the payment id as the ledger reference, so a replay never grants them twice.
+    """
+    store = get_payment_store()
+    order, _newly_paid = store.mark_order_paid_once(order_id, payment_id, signature)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PAYMENT_VERIFICATION_FAILED: Unknown order.")
+    all_plans = AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS
+    plan = next((p for p in all_plans if p["id"] == order.plan_id), None) or {}
+    voucher = store.issue_voucher(
+        order_id=order_id,
+        plan_id=order.plan_id,
+        target_url=target_url or order.target_url,
+        payment_id=payment_id,
+        max_pages=(plan.get("limits") or {}).get("max_pages", 1),
+    )
+    credits_added = 0
+    new_balance: Optional[int] = None
+    pack = get_credit_pack(order.plan_id)
+    credit_org = org_id or order.org_id
+    if pack and credit_org:
+        credits_added = int(pack["credits"])
+        new_balance = get_store().add_credits(
+            credit_org,
+            credits_added,
+            entry_type="PURCHASE",
+            reference_id=payment_id,
+            note=f"Razorpay purchase: {pack['name']} ({credits_added} credits)",
+        )
+    return voucher, credits_added, new_balance
+
+
+@router.post("/webhooks/razorpay")
+async def razorpay_webhook(request: Request):
+    """Razorpay webhook: signature-verified, idempotent, and the source of truth for paid orders.
+
+    Configure the webhook in the Razorpay dashboard for `payment.captured` and `order.paid`
+    with the secret in RAZORPAY_WEBHOOK_SECRET.
+    """
+    secret = (settings.RAZORPAY_WEBHOOK_SECRET or "").strip()
+    if not secret:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Razorpay webhooks are not configured.")
+    body = await request.body()
+    supplied = request.headers.get("x-razorpay-signature", "")
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    if not supplied or not hmac.compare_digest(expected, supplied):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature.")
+    try:
+        event = json.loads(body.decode("utf-8"))
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Malformed webhook payload.")
+
+    event_type = str(event.get("event") or "")
+    event_id = request.headers.get("x-razorpay-event-id") or hashlib.sha256(body).hexdigest()
+    store = get_payment_store()
+    if not store.record_webhook_event("razorpay", event_id, event_type):
+        return {"ok": True, "duplicate": True}
+
+    if event_type not in ("payment.captured", "order.paid"):
+        return {"ok": True, "ignored": event_type}
+    payload = event.get("payload") or {}
+    payment = ((payload.get("payment") or {}).get("entity")) or {}
+    order_entity = ((payload.get("order") or {}).get("entity")) or {}
+    order_id = payment.get("order_id") or order_entity.get("id")
+    payment_id = payment.get("id")
+    if not order_id or not payment_id:
+        return {"ok": True, "ignored": "missing_ids"}
+    order = store.get_order(order_id)
+    if order is None:
+        logger.warning("Razorpay webhook for unknown order %s", order_id)
+        return {"ok": True, "ignored": "unknown_order"}
+    amount = payment.get("amount") or order_entity.get("amount_paid")
+    if amount is not None and int(amount) != int(order.amount_paise):
+        logger.error("Razorpay webhook amount mismatch for order %s", order_id)
+        return {"ok": True, "ignored": "amount_mismatch"}
+    _voucher, credits_added, _balance = _fulfil_order(order_id, payment_id, "webhook", target_url=None, org_id=None)
+    return {"ok": True, "order_id": order_id, "credits_added": credits_added}

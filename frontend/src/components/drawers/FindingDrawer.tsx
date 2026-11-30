@@ -1,7 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/api/client';
 import { FindingDetailContent, type ForensicFinding } from './FindingDetailContent';
+import { EvidenceDrilldown, type EvidenceView } from './EvidenceDrilldown';
 
 export function FindingDrawer({
   finding,
@@ -19,6 +22,15 @@ export function FindingDrawer({
   hasNext?: boolean;
 }) {
   const fid = finding?.finding_id ?? finding?.id;
+  // Same normalized drill-down the PDF books render (evidence, capture, fix, verification).
+  const detail = useQuery({
+    queryKey: ['findings', 'detail', fid],
+    queryFn: () => api.get<{ evidence_view?: EvidenceView | null }>(`/findings/${fid}`),
+    enabled: Boolean(fid),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const view = detail.data?.evidence_view ?? null;
 
   return (
     <Dialog.Root open={Boolean(finding)} onOpenChange={(open) => (!open ? onClose() : undefined)}>
@@ -82,6 +94,11 @@ export function FindingDrawer({
           </div>
 
           <div className="flex-1 overflow-y-auto p-4">
+            {view ? (
+              <div className="mb-3">
+                <EvidenceDrilldown view={view} />
+              </div>
+            ) : null}
             {finding ? <FindingDetailContent finding={finding} /> : null}
           </div>
         </Dialog.Content>

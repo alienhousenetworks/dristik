@@ -193,8 +193,8 @@ async def oauth_callback(request: Request, code: str = "", state: str = "", erro
             detail = "state"
         else:
             detail = type(exc).__name__
-        return RedirectResponse(f"{frontend}/?external=error&reason={detail}")
-    return RedirectResponse(f"{frontend}/?external=connected&provider={result['provider']}")
+        return RedirectResponse(f"{frontend}/integrations?external=error&reason={detail}")
+    return RedirectResponse(f"{frontend}/integrations?external=connected&provider={result['provider']}")
 
 
 @router.post("/connect")

@@ -8,10 +8,12 @@ import {
   FindingDetailContent,
   type ForensicFinding,
 } from '@/components/drawers/FindingDetailContent';
+import { EvidenceDrilldown, type EvidenceView } from '@/components/drawers/EvidenceDrilldown';
 
 interface FindingDetailEnvelope {
   audit_id?: string;
   finding?: ForensicFinding;
+  evidence_view?: EvidenceView | null;
   developer_ticket?: {
     ticket_id?: string;
     title?: string;
@@ -55,8 +57,10 @@ export function FindingDetailPage() {
 
       <PageHeader
         title={finding?.title || 'Finding Forensic Record'}
-        description="Complete evidence, algorithm trace, AI analysis, and 11-part developer ticket."
+        description="What was found and why, why it matters, the exact evidence and capture, how to fix it, and the full forensic record."
       />
+
+      {envelope?.evidence_view ? <EvidenceDrilldown view={envelope.evidence_view} /> : null}
 
       {finding ? <FindingDetailContent finding={finding} /> : null}
 

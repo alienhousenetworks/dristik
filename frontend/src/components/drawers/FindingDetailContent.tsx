@@ -52,6 +52,11 @@ export interface ForensicFinding {
     url?: string;
     hash?: string;
     source_method?: string;
+    selector?: string | null;
+    element?: string | null;
+    snippet?: string | null;
+    excerpt?: string | null;
+    visual_snapshot_url?: string | null;
   }>;
   first_detected_at?: string | null;
   last_verified_at?: string | null;
@@ -300,6 +305,15 @@ export function FindingDetailContent({ finding }: { finding: ForensicFinding }) 
             <div key={ev.id ?? i} className="rounded border border-line-subtle bg-elevated p-2.5 font-mono text-[11px]">
               <div className="text-ink-primary">{ev.id ?? `evidence-${i + 1}`}</div>
               {ev.url ? <div className="truncate text-ink-secondary">url: {ev.url}</div> : null}
+              {ev.selector || ev.element ? <div className="text-ink-secondary">selector: {ev.selector ?? ev.element}</div> : null}
+              {ev.snippet || ev.excerpt ? (
+                <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded bg-surface p-2 text-ink-primary">{ev.snippet ?? ev.excerpt}</pre>
+              ) : null}
+              {ev.visual_snapshot_url ? (
+                <a href={ev.visual_snapshot_url} target="_blank" rel="noreferrer" className="text-accent">
+                  open capture
+                </a>
+              ) : null}
               {ev.hash ? <div className="truncate text-ink-muted">sha: {ev.hash}</div> : null}
               {ev.timestamp ? <div className="text-ink-muted">captured: {ev.timestamp}</div> : null}
             </div>

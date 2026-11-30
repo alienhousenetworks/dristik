@@ -146,19 +146,19 @@ class IndexNowClient:
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
                     res = await client.post(endpoint, json=payload, headers={"Content-Type": "application/json; charset=utf-8"})
                     if res.status_code in (200, 202):
-                        state = (
-                            IndexNowState.SUBMISSION_ACCEPTED.value
-                            if res.status_code == 200
-                            else IndexNowState.SUBMISSION_ACCEPTED.value
-                        )
+                        # 200 = received and key validated; 202 = received, key validation pending.
+                        # Neither means the URLs were crawled or indexed (those are separate states).
                         return {
-                            "status": state,
+                            "status": IndexNowState.SUBMISSION_ACCEPTED.value,
+                            "key_validation": "VALIDATED" if res.status_code == 200 else "PENDING",
                             "endpoint_used": endpoint,
                             "http_status": res.status_code,
                             "accepted": True,
+                            "crawled": None,
+                            "indexed": None,
                             "submitted_count": len(valid_urls),
                             "urls": valid_urls,
-                            "message": "URLs accepted for crawling and indexing by IndexNow engines.",
+                            "message": "IndexNow received the submission. This is a notification, not confirmation that the URLs were crawled or indexed.",
                         }
                     if res.status_code == 403:
                         return {

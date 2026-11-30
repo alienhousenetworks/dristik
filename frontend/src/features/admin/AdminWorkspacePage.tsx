@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api, ApiError } from '@/api/client';
+import { isSystemAdmin } from '@/api/types';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { useAuth } from '@/features/auth-public/useAuth';
@@ -8,7 +9,7 @@ import { useAuth } from '@/features/auth-public/useAuth';
 export function AdminWorkspacePage() {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const isStaff = Boolean(user?.is_staff || user?.is_system_admin || user?.role === 'system_admin');
+  const isStaff = isSystemAdmin(user);
 
   const overviewQuery = useQuery({
     queryKey: ['admin', 'system-overview'],

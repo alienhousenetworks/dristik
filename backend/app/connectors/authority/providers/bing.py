@@ -139,7 +139,10 @@ class BingWebmasterProvider(ExternalDataProvider):
         return result
 
     def _get(self, ctx, method: str, headers: Dict[str, str], site: Optional[str]):
-        params = {"siteUrl": site} if site else None
+        params: Optional[Dict[str, Any]] = {"siteUrl": site} if site else None
+        if method == "GetLinkCounts" and params is not None:
+            # GetLinkCounts(siteUrl, page): page is a required zero-based index.
+            params["page"] = 0
         response = ctx.transport.request("GET", f"{API}/{method}", headers=headers, params=params)
         if response.status_code == 403:
             raise ProviderAuthError("Bing Webmaster denied this token.")

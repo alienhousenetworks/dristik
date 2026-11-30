@@ -23,6 +23,29 @@ from app.geo.adapters.openai_search import OpenAISearchAdapter
 from app.geo.adapters.perplexity import PerplexityAdapter
 
 
+
+def _model(*names: str) -> str:
+    """First configured model setting; never a hardcoded, possibly retired id."""
+    import os
+    from app.core.config import settings
+    for name in names:
+        value = (getattr(settings, name, None) or os.getenv(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _anthropic_model() -> str:
+    from app.core.config import ANTHROPIC_DEFAULT_FAST, Settings
+    configured = _model("AI_CITATION_CLAUDE_MODEL", "ANTHROPIC_MODEL")
+    return Settings._coerce_anthropic_model(configured, ANTHROPIC_DEFAULT_FAST)
+
+
+def _groq_model() -> str:
+    from app.core.config import GROQ_DEFAULT_FAST, Settings
+    configured = _model("AI_CITATION_LLAMA_MODEL", "GROQ_MODEL")
+    return Settings._coerce_groq_model(configured, GROQ_DEFAULT_FAST)
+
 def _adapter_from_configured_engine(eng: Dict[str, Any]) -> Optional[BaseGeoEngineAdapter]:
     provider = (eng.get("provider") or "").lower()
     api_key = eng.get("api_key") or ""
@@ -80,17 +103,17 @@ def build_adapter_with_secret(
     if eid in ("chatgpt", "openai"):
         return OpenAISearchAdapter(api_key=api_key, model=model or "gpt-4o-mini")
     if eid in ("gemini", "google"):
-        return GeminiAdapter(api_key=api_key, model=model or "gemini-2.0-flash")
+        return GeminiAdapter(api_key=api_key, model=model or _model("AI_CITATION_GEMINI_MODEL", "GEMINI_MODEL_FAST", "GEMINI_MODEL") or "gemini-2.5-flash")
     if eid in ("claude", "anthropic"):
-        return ClaudeAdapter(api_key=api_key, model=model or "claude-3-5-haiku-20241022")
+        return ClaudeAdapter(api_key=api_key, model=model or _anthropic_model())
     if eid in ("grok", "xai"):
-        return GrokAdapter(api_key=api_key, model=model or "grok-2-latest")
+        return GrokAdapter(api_key=api_key, model=model or _model("AI_CITATION_GROK_MODEL", "XAI_MODEL", "GROK_MODEL") or GrokAdapter.default_model)
     if eid == "deepseek":
         return DeepSeekAdapter(api_key=api_key, model=model or "deepseek-chat")
     if eid in ("copilot", "microsoft_copilot"):
         return CopilotAdapter(api_key=api_key, model=model or "copilot-enterprise", endpoint_url=endpoint_url)
     if eid in ("groq", "llama"):
-        return GroqAdapter(api_key=api_key, model=model or "llama-3.3-70b-versatile")
+        return GroqAdapter(api_key=api_key, model=model or _groq_model())
     if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
         target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", model or "chatgpt")
         return DataForSeoAiAdapter(login=api_key, password=endpoint_url, model=target, engine_id=eid)

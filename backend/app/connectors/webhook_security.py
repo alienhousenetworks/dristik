@@ -36,6 +36,33 @@ def verify_meta_signature(app_secret: str, signature: str, raw_body: bytes) -> b
     return hmac.compare_digest(expected, signature)
 
 
+def verify_stripe_signature(
+    endpoint_secret: str,
+    signature_header: str,
+    raw_body: bytes,
+    now: int | None = None,
+    tolerance_seconds: int = 300,
+) -> bool:
+    """Verify a Stripe-Signature header (t=<ts>,v1=<hmac>) with replay tolerance."""
+    if not endpoint_secret or not signature_header:
+        return False
+    parts: dict[str, list[str]] = {}
+    for item in signature_header.split(","):
+        key, _, value = item.strip().partition("=")
+        if key and value:
+            parts.setdefault(key, []).append(value)
+    try:
+        timestamp = int((parts.get("t") or [""])[0])
+    except ValueError:
+        return False
+    current = int(time.time()) if now is None else int(now)
+    if abs(current - timestamp) > tolerance_seconds:
+        return False
+    signed = f"{timestamp}.".encode() + raw_body
+    expected = hmac.new(endpoint_secret.encode(), signed, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, candidate) for candidate in parts.get("v1", []))
+
+
 def verify_shared_secret(expected_secret: str | None, supplied_secret: str | None) -> bool:
     if not expected_secret or not supplied_secret:
         return False

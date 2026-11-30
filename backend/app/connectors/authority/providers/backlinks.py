@@ -206,7 +206,16 @@ class SemrushProvider(_KeyOrOAuthProvider):
     capabilities = ProviderCapabilities(backlinks=True, referring_domains=True, competitors=True, serp=True)
 
     def current_auth_mode(self) -> str:
-        return "oauth" if self.oauth_application_ready() else "api_key"
+        # The analytics API used here (v3) accepts only API keys (`key=`). Semrush OAuth
+        # tokens work only with v4 APIs, so OAuth is never offered for this provider.
+        return "api_key"
+
+    def oauth_application_ready(self) -> bool:
+        return False
+
+    def _token(self, ctx: CollectContext) -> Optional[str]:
+        # An OAuth access token is not a v3 API key and would be rejected.
+        return ctx.api_key
 
     def _probe_key(self, transport, api_key: str) -> None:
         response = transport.request("GET", "https://api.semrush.com/analytics/v1/", params={

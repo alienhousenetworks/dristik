@@ -21,7 +21,7 @@ from app.core.config import settings
 from app.connectors.store import connector_store
 from app.connectors.oauth_providers import router as oauth_router
 from app.connectors.platform_registry import registry_payload, check_provider_env_readiness
-from app.connectors.webhook_security import body_sha256, verify_meta_signature, verify_shared_secret, verify_slack_signature, webhook_event_key
+from app.connectors.webhook_security import body_sha256, verify_meta_signature, verify_shared_secret, verify_slack_signature, verify_stripe_signature, webhook_event_key
 
 router = APIRouter(prefix="/connectors", tags=["Platform Connectors"])
 router.include_router(oauth_router)
@@ -87,6 +87,82 @@ async def receive_slack_webhook(integration_id: str, request: Request):
         result="VERIFIED" if inserted else "DUPLICATE",
         integration_id=integration_id,
         details={"provider": "slack", "event_type": event_type, "payload_sha256": digest},
+    )
+    return {"ok": True, "verified": True, "duplicate": not inserted}
+
+
+@router.post("/webhooks/github")
+async def receive_github_webhook(request: Request):
+    """GitHub App webhook: verifies X-Hub-Signature-256 and marks removed installations as revoked."""
+    import hashlib as _hashlib
+    import hmac as _hmac
+
+    secret = settings.GITHUB_WEBHOOK_SECRET or ""
+    if not secret:
+        raise HTTPException(status_code=503, detail="GITHUB_WEBHOOK_SECRET is not configured.")
+    raw_body = await request.body()
+    expected = "sha256=" + _hmac.new(secret.encode(), raw_body, _hashlib.sha256).hexdigest()
+    if not _hmac.compare_digest(expected, request.headers.get("x-hub-signature-256", "")):
+        raise HTTPException(status_code=401, detail="GitHub signature is invalid.")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="GitHub webhook body is not valid JSON.")
+    event = request.headers.get("x-github-event", "")
+    installation_id = str((payload.get("installation") or {}).get("id") or "")
+    if event != "installation" or payload.get("action") not in ("deleted", "suspend") or not installation_id:
+        return {"ok": True, "ignored": event or "unknown"}
+    revoked = 0
+    for integ in list(connector_store._integrations.values()):
+        if integ.provider == ConnectorType.GITHUB and str((integ.settings or {}).get("installation_id") or "") == installation_id:
+            integ.settings = {**(integ.settings or {}), "revoked": True, "last_error": "The GitHub App was uninstalled or suspended."}
+            connector_store.persist(integ)
+            connector_store.record_event(org_id=integ.org_id, action="GITHUB_APP_REMOVED", result="REVOKED",
+                                         integration_id=integ.integration_id, details={"installation_id": installation_id})
+            revoked += 1
+    return {"ok": True, "revoked": revoked}
+
+
+@router.post("/webhooks/stripe")
+async def receive_stripe_webhook(request: Request):
+    """Stripe Connect webhook: signature-verified, replay-tolerant, deduplicated and tenant-bound.
+
+    Events are attributed to the organization whose Stripe connection matches the
+    event's connected `account`. Revenue sync from events is not implemented yet; events
+    are verified and recorded only.
+    """
+    secret = settings.STRIPE_WEBHOOK_SECRET or ""
+    if not secret:
+        raise HTTPException(status_code=503, detail="STRIPE_WEBHOOK_SECRET is not configured.")
+    raw_body = await request.body()
+    if not verify_stripe_signature(secret, request.headers.get("stripe-signature", ""), raw_body):
+        raise HTTPException(status_code=400, detail="Stripe signature is invalid or stale.")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Stripe webhook body is not valid JSON.")
+    account = str(payload.get("account") or "")
+    if not account:
+        return {"ok": True, "verified": True, "ignored": "no_connected_account"}
+    match = None
+    for integ in list(connector_store._integrations.values()):
+        if integ.provider != ConnectorType.STRIPE:
+            continue
+        creds = connector_store.get_credentials(integ.integration_id)
+        recorded = (creds.account_id if creds else None) or (integ.settings or {}).get("account_id")
+        if recorded and str(recorded) == account:
+            match = integ
+            break
+    if match is None:
+        return {"ok": True, "verified": True, "ignored": "unknown_account"}
+    event_type = str(payload.get("type") or "unknown")
+    event_key = str(payload.get("id") or webhook_event_key("stripe", payload, raw_body))
+    digest = body_sha256(raw_body)
+    inserted = connector_store.record_webhook_event(match.org_id, "stripe", match.integration_id, event_key, event_type, digest)
+    connector_store.record_event(
+        org_id=match.org_id, action="WEBHOOK_RECEIVED", result="VERIFIED" if inserted else "DUPLICATE",
+        integration_id=match.integration_id,
+        details={"provider": "stripe", "event_type": event_type, "payload_sha256": digest},
     )
     return {"ok": True, "verified": True, "duplicate": not inserted}
 

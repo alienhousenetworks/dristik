@@ -59,6 +59,9 @@ class CrmRevenueConnector(BaseConnector):
         return PatchApplicationResult(
             patch_id=patch.patch_id,
             success=False,
+            provider=ConnectorType.CRM,
+            target_resource="crm:pipeline",
+            rollback_supported=False,
             message="CRM connector is read-only pipeline attribution",
             applied_at=datetime.now(timezone.utc).isoformat(),
         )

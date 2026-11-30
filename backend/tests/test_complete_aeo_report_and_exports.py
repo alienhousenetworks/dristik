@@ -268,7 +268,7 @@ def test_aeo_report_fastapi_endpoints():
         res_html = client.get("/api/v1/reports/analysis_aeo_test_001/aeo-report?format=html")
         assert res_html.status_code == 200
         assert "text/html" in res_html.headers["content-type"]
-        assert "Complete AEO Master Audit" in res_html.text
+        assert "AEO Answer Engine Audit" in res_html.text
 
         # 2. JSON AEO Report
         res_json = client.get("/api/v1/reports/analysis_aeo_test_001/aeo-report?format=json")

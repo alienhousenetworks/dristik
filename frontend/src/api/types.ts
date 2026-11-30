@@ -52,13 +52,24 @@ export type AnalysisStatus = (typeof ANALYSIS_STAGES)[number];
 
 export interface UserIdentity {
   id: string;
+  /** Backend identity id (the API returns user_id). */
+  user_id?: string;
   email: string;
   full_name?: string | null;
   role?: string | null;
   is_staff?: boolean;
   is_system_admin?: boolean;
+  /** Backend flag for platform system users. */
+  is_system?: boolean;
   organization_id?: string | null;
   organization_name?: string | null;
+  org_name?: string | null;
+  auth_provider?: string | null;
+  permissions?: string[];
+}
+
+export function isSystemAdmin(user: UserIdentity | null | undefined): boolean {
+  return Boolean(user?.is_system || user?.is_staff || user?.is_system_admin || user?.role === 'system_admin');
 }
 
 export interface ScoreValue {

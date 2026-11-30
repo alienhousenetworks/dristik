@@ -14,7 +14,7 @@ def mode_of(integ: Integration) -> str:
     raw = str(s.get("credential_mode") or s.get("auth_mode") or "").lower()
     if raw in ("env", "builtin"):
         return cat.BUILTIN
-    if raw in ("oauth2", "oauth"):
+    if raw in ("oauth2", "oauth", "github_app"):
         return cat.OAUTH
     return cat.BYOK
 

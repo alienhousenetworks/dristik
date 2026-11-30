@@ -128,6 +128,7 @@ class ProviderSpec:
                 "needs_shop": bool(self.oauth and self.oauth.needs_shop),
             },
             "live_verification": bool(self.probe),
+            "github_app": {"configured": _github_app_configured()} if self.key == "github" else None,
             "docs_url": self.docs_url,
             "unimplemented": list(self.unimplemented),
         }
@@ -183,8 +184,8 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
         connector_type=ConnectorType.BING_WEBMASTER,
         description="Bing clicks, impressions, crawl and index information.",
         modes=(BYOK,), byok_fields=(_key_field(help="Bing Webmaster Tools → Settings → API access."),),
-        probe="bing_webmaster", docs_url="https://www.bing.com/webmasters/",
-        unimplemented=("oauth",),
+        probe="bing_webmaster", docs_url="https://learn.microsoft.com/en-us/bingwebmaster/",
+        unimplemented=("oauth_sign_in",),
     ),
     ProviderSpec(
         key="indexnow", label="IndexNow", category="search", connector_type=ConnectorType.INDEXNOW,
@@ -196,7 +197,6 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
             CredentialField("key_location", "Key file URL", secret=False, required=False),
         ),
         probe="indexnow", docs_url="https://www.indexnow.org/",
-        unimplemented=("generated_key",),
     ),
     ProviderSpec(
         key="crux", label="Chrome UX Report", category="search", connector_type=ConnectorType.CRUX,
@@ -246,6 +246,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
         key="moz", label="Moz", category="authority", connector_type=ConnectorType.MOZ,
         description="Domain Authority, Page Authority and Spam Score.",
         modes=(BYOK,), byok_fields=(_key_field("API token"),), probe="moz", docs_url="https://moz.com/api",
+        unimplemented=("verified_api_contract",),
     ),
     # --- AI providers -----------------------------------------------------------------
     _llm("openai", "OpenAI", ConnectorType.OPENAI, ("OPENAI_API_KEY",), "https://platform.openai.com/docs",
@@ -315,7 +316,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
             CredentialField("access_token", "Admin API access token", help="From a custom app in your Shopify admin."),
         ),
         probe="shopify", docs_url="https://shopify.dev/docs/api/admin-graphql",
-        unimplemented=("order_sync", "theme_write"),
+        unimplemented=("theme_write",),
     ),
     ProviderSpec(
         key="woocommerce", label="WooCommerce", category="commerce", connector_type=ConnectorType.WOOCOMMERCE,
@@ -327,7 +328,6 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
             CredentialField("consumer_secret", "Consumer secret"),
         ),
         probe="woocommerce", docs_url="https://woocommerce.github.io/woocommerce-rest-api-docs/",
-        unimplemented=("order_sync",),
     ),
     ProviderSpec(
         key="stripe", label="Stripe", category="commerce", connector_type=ConnectorType.STRIPE,
@@ -354,7 +354,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
         description="Repository access for reviewed remediation pull requests.",
         modes=(OAUTH, BYOK), oauth=OAuthSpec("connector", "github", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
         byok_fields=(_key_field("Fine-grained personal access token"),), probe="github",
-        docs_url="https://docs.github.com/en/apps", unimplemented=("github_app",),
+        docs_url="https://docs.github.com/en/apps",
     ),
     ProviderSpec(
         key="webflow", label="Webflow", category="cms", connector_type=ConnectorType.WEBFLOW,
@@ -417,6 +417,14 @@ PLATFORM_SERVICES: Dict[str, Dict[str, Any]] = {
     "razorpay": {"label": "Razorpay billing", "env": ("RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET")},
     "smtp": {"label": "Email (SMTP)", "env": ("SMTP_HOST", "SMTP_FROM")},
 }
+
+
+def _github_app_configured() -> bool:
+    try:
+        from app.connectors.github.app_auth import configured
+        return configured()
+    except Exception:
+        return False
 
 
 def get_spec(key: str) -> Optional[ProviderSpec]:

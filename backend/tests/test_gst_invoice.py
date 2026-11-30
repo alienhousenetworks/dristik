@@ -7,7 +7,32 @@ from app.main import app
 from app.core.config import settings
 from app.payments.store import payment_store, OrderRecord
 
-client = TestClient(app)
+import uuid as _uuid
+
+
+def _signed_client():
+    c = TestClient(app, base_url="https://testserver")
+    res = c.post("/api/v1/auth/signup", json={
+        "full_name": "Payments Owner",
+        "email": f"pay_{_uuid.uuid4().hex[:8]}@example.com",
+        "password": "OwnerPass1",
+        "organization_name": "Payments Org",
+    })
+    assert res.status_code == 200, res.text
+    c.org_id = res.json()["user"]["org_id"]
+    return c
+
+
+# Payment routes require a signed-in user; orders belong to that user's organization.
+# A fresh user per test: other suites reset the identity store between tests.
+client = None
+
+
+@pytest.fixture(autouse=True)
+def _fresh_signed_client():
+    global client
+    client = _signed_client()
+    yield
 
 def test_gst_invoice_generation_intrastate():
     # Save legitimate order record first
@@ -20,7 +45,8 @@ def test_gst_invoice_generation_intrastate():
         target_url="https://bangalorestartup.in",
         customer_email="rohan@bangalorestartup.in",
         customer_name="Rohan Sharma",
-        company_name="Bangalore Tech Pvt Ltd"
+        company_name="Bangalore Tech Pvt Ltd",
+        org_id=client.org_id,
     ))
 
     # Purchase receipt generation - 0% Tax (Section 22 CGST Act Exempt)
@@ -52,7 +78,8 @@ def test_gst_invoice_generation_interstate():
         target_url="https://mumbaisaas.com",
         customer_email="priya@mumbaisaas.com",
         customer_name="Priya Deshmukh",
-        company_name="Mumbai SaaS LLP"
+        company_name="Mumbai SaaS LLP",
+        org_id=client.org_id,
     ))
 
     # Interstate purchase receipt - 0% Tax
@@ -90,10 +117,30 @@ def test_order_creation_contains_upi_payload(monkeypatch):
         "target_url": "https://example.com",
         "customer_name": "Test User"
     }
+    # No UPI payee configured: no intent link is invented.
+    monkeypatch.setattr(settings, "RAZORPAY_UPI_VPA", None)
+    res = client.post("/api/v1/payments/create-order", json=order_req)
+    assert res.status_code == 200
+    assert res.json()["upi_intent_url"] == ""
+
+    monkeypatch.setattr(settings, "RAZORPAY_UPI_VPA", "dristik@icici")
     res = client.post("/api/v1/payments/create-order", json=order_req)
     assert res.status_code == 200
     data = res.json()
     assert "upi_intent_url" in data
-    assert "upi://pay?pa=dristik@icici" in data["upi_intent_url"]
+    assert "upi://pay?pa=dristik%40icici" in data["upi_intent_url"]
     assert data["gst_amount_inr"] == 0
     assert data["total_amount_inr"] == 4999
+
+
+def test_invoice_of_another_organization_is_not_visible():
+    payment_store.save_order(OrderRecord(
+        order_id="foreign_order_789", plan_id="diagnostic", plan_name="Diagnostic Deep-Dive",
+        amount_inr=4999, amount_paise=499900, target_url="https://other.example",
+        customer_email="someone@other.example", org_id="org_someone_else",
+    ))
+    res = client.post("/api/v1/payments/invoice", json={
+        "order_id": "foreign_order_789", "customer_name": "x", "customer_email": "x@example.com",
+        "state_code": "29", "address": "x",
+    })
+    assert res.status_code == 404

@@ -133,6 +133,8 @@ def forgot_password(body: ForgotBody):
             "message": "Password reset email delivery is not configured on this instance. Please contact your administrator.",
         }
         if token and settings.DEBUG:
+            # Development only: lets a developer reset without an email server.
+            payload["reset_token"] = token
             payload["reset_path"] = f"/reset-password?token={token}"
         return payload
 

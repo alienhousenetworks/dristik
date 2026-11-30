@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.connectors import catalog as cat
@@ -225,6 +225,16 @@ async def _verify(spec: cat.ProviderSpec, integ: Integration) -> probes.ProbeRes
         return await _google_oauth_probe(
             integ, "https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=1", "Google Analytics"
         )
+    if (integ.settings or {}).get("auth_mode") == "github_app":
+        from app.connectors.github import app_auth
+        import asyncio
+        try:
+            installation = await asyncio.to_thread(app_auth.get_installation, str((integ.settings or {}).get("installation_id") or ""))
+        except app_auth.GitHubAppError as exc:
+            return probes.ProbeResult(False, probes.AUTH_FAILED, str(exc))
+        if installation.get("suspended_at"):
+            return probes.ProbeResult(False, probes.AUTH_FAILED, "The GitHub App installation is suspended.")
+        return probes.ProbeResult(True, probes.OK, "GitHub confirmed the app installation.")
     token = _oauth_token_payload(integ).get("access_token") or ""
     if spec.key in ("github", "hubspot"):
         return await probes.run_probe(spec.key, {"api_key": token})
@@ -571,3 +581,213 @@ async def probe_platform_key(provider: str, user: UserIdentity = Depends(get_cur
         )
         conn.commit()
     return {"provider": spec.key, "verification": result.as_dict()}
+
+
+# ---------------------------------------------------------------------------
+# Data pulls (read-only). A successful pull records a sync -> OPERATIONAL.
+# ---------------------------------------------------------------------------
+
+_DATA_RESOURCES = {"shopify": "orders", "woocommerce": "orders", "webflow": "pages", "google_analytics_4": "ai_referrals"}
+
+
+async def _ga4_ai_referrals(integ: Integration, days: int) -> Dict[str, Any]:
+    from app.connectors import commerce_reads
+    from app.connectors.google.ai_referrals import fetch_ai_referrals
+    import asyncio
+
+    payload = _oauth_token_payload(integ)
+    prop = str((integ.settings or {}).get("property_id") or payload.get("property_id") or "")
+    if not prop:
+        raise commerce_reads.ReadError("Choose a GA4 property for this connection first.", "INVALID_INPUT")
+    token, refresh = payload.get("access_token") or "", payload.get("refresh_token") or ""
+    try:
+        if not token:
+            raise PermissionError("401")
+        return await fetch_ai_referrals(token, prop, days)
+    except PermissionError:
+        if not refresh:
+            raise commerce_reads.ReadError("Google Analytics authorization expired. Reconnect.", "AUTH_FAILED")
+        from app.connectors.google.google_api import refresh_google_access_token
+        try:
+            token = await asyncio.to_thread(refresh_google_access_token, refresh)
+        except Exception as exc:
+            raise commerce_reads.ReadError("Google Analytics authorization expired. Reconnect.", "AUTH_FAILED") from exc
+        payload["access_token"] = token
+        creds = connector_store.get_credentials(integ.integration_id)
+        if creds is not None:
+            creds.api_key = json.dumps(payload)
+        try:
+            return await fetch_ai_referrals(token, prop, days)
+        except PermissionError as exc:
+            raise commerce_reads.ReadError("Google Analytics rejected the authorization.", "AUTH_FAILED") from exc
+    except RuntimeError as exc:
+        raise commerce_reads.ReadError(str(exc)) from exc
+
+
+@router.get("/connections/{integration_id}/data")
+async def pull_connection_data(
+    integration_id: str,
+    days: int = Query(30, ge=1, le=365),
+    site_id: Optional[str] = None,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    from app.connectors import commerce_reads
+
+    org_id = require_org_context(user)
+    integ = _owned(org_id, integration_id)
+    spec = cat.spec_for_connector_type(integ.provider)
+    if spec is None or spec.key not in _DATA_RESOURCES:
+        raise HTTPException(status_code=404, detail="No data pull is implemented for this provider yet.")
+    creds = connector_store.get_credentials(integ.integration_id)
+    extra = dict((creds.extra or {}) if creds else {})
+    token = extra.get("access_token") or _oauth_token_payload(integ).get("access_token") or ""
+    try:
+        if spec.key == "shopify":
+            shop = extra.get("shop") or (integ.target_url or "").replace("https://", "").replace("http://", "").split("/")[0]
+            data = await commerce_reads.shopify_orders(shop, token, days=days)
+        elif spec.key == "woocommerce":
+            data = await commerce_reads.woocommerce_orders(
+                extra.get("site_url", ""), extra.get("consumer_key", ""), extra.get("consumer_secret", ""), days=days,
+            )
+        elif spec.key == "google_analytics_4":
+            data = await _ga4_ai_referrals(integ, days)
+        else:
+            chosen = site_id or (integ.settings or {}).get("site_id")
+            data = await commerce_reads.webflow_pages(token, chosen)
+            if data.get("site_id"):
+                integ.settings = {**(integ.settings or {}), "site_id": data["site_id"]}
+    except commerce_reads.ReadError as exc:
+        s = dict(integ.settings or {})
+        s["last_error"] = str(exc)
+        s["last_error_code"] = exc.code
+        integ.settings = s
+        connector_store.persist(integ)
+        raise HTTPException(status_code=429 if exc.code == probes.RATE_LIMITED else 502, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    s = dict(integ.settings or {})
+    s["last_sync_ok_at"] = _now()
+    s.pop("last_error", None)
+    s.pop("last_error_code", None)
+    integ.settings = s
+    connector_store.persist(integ)
+    gateway.record_usage(org_id, spec.key, f"data:{_DATA_RESOURCES[spec.key]}", _mode_of(integ))
+    data["retrieved_at"] = _now()
+    return {"connection": _public_connection(integ), "data": data}
+
+
+# ---------------------------------------------------------------------------
+# IndexNow: per-site key generation
+# ---------------------------------------------------------------------------
+
+class IndexNowKeyRequest(BaseModel):
+    site_url: str
+
+
+@router.post("/indexnow/generate-key")
+def generate_indexnow_key(body: IndexNowKeyRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+    """Generate an IndexNow key for one site. Host the file, then connect IndexNow to verify it."""
+    import secrets as _secrets
+
+    _require_manager(user)
+    raw = (body.site_url or "").strip().rstrip("/")
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if not parsed.netloc or "." not in parsed.netloc:
+        raise HTTPException(status_code=400, detail="Enter the site's address, for example https://example.com.")
+    key = _secrets.token_hex(16)  # 32 hex chars; IndexNow allows 8-128 of [a-zA-Z0-9-]
+    site = f"https://{parsed.netloc}"
+    return {
+        "key": key,
+        "site_url": site,
+        "file_name": f"{key}.txt",
+        "file_content": key,
+        "key_location": f"{site}/{key}.txt",
+        "instructions": (
+            f"Create a file named {key}.txt at the root of {site} containing only the key, "
+            "then connect IndexNow with this key and site URL. Dristik checks the hosted file before saving."
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# GitHub App installation (repository remediation with scoped permissions)
+# Register the app's "Setup URL" as <backend>/api/v1/integrations/github-app/callback
+# ---------------------------------------------------------------------------
+
+@router.get("/github-app/start")
+def github_app_start(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+    from app.connectors.github import app_auth
+    from app.connectors.oauth_providers import _sign
+
+    org_id = _require_manager(user)
+    if not app_auth.configured():
+        raise HTTPException(status_code=503, detail="The Dristik GitHub App is not configured on this deployment.")
+    state = _sign({"provider": "github_app", "org_id": org_id, "user_id": user.user_id})
+    slug = (settings.GITHUB_APP_SLUG or "").strip()
+    return {"method": "GET", "url": f"https://github.com/apps/{urllib.parse.quote(slug)}/installations/new?state={urllib.parse.quote(state)}"}
+
+
+@router.get("/github-app/callback", include_in_schema=False)
+async def github_app_callback(
+    request: Request,
+    installation_id: str = "",
+    setup_action: str = "",
+    state: str = "",
+):
+    from fastapi.responses import RedirectResponse
+    from app.connectors.github import app_auth
+    from app.connectors.oauth_providers import _unsign
+    from app.identity.security import SESSION_COOKIE
+    from app.identity.store import get_store
+
+    frontend = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
+
+    def _back(outcome: str, reason: str = "") -> RedirectResponse:
+        q = f"?connector={outcome}&provider=github" + (f"&reason={urllib.parse.quote(reason)}" if reason else "")
+        return RedirectResponse(f"{frontend}/integrations{q}", status_code=302)
+
+    if not installation_id or not state:
+        return _back("error", "missing")
+    try:
+        saved = _unsign(state)
+    except HTTPException:
+        return _back("error", "state")
+    session_token = request.cookies.get(SESSION_COOKIE)
+    session_user = get_store().user_from_session(session_token) if session_token else None
+    if (saved.get("provider") != "github_app" or session_user is None
+            or session_user.user_id != saved.get("user_id") or session_user.org_id != saved.get("org_id")):
+        return _back("error", "session")
+    try:
+        import asyncio
+        installation = await asyncio.to_thread(app_auth.get_installation, installation_id)
+    except app_auth.GitHubAppError:
+        return _back("error", "installation")
+    org_id = saved["org_id"]
+    account = (installation.get("account") or {}).get("login") or ""
+    spec = cat.get_spec("github")
+    creds = ConnectorCredentials(provider=spec.connector_type, credential_mode="github_app",
+                                 extra={"installation_id": str(installation_id)})
+    settings_dict = {
+        "catalog_key": "github", "auth_mode": "github_app", "installation_id": str(installation_id),
+        "account_login": account, "repository_selection": installation.get("repository_selection"),
+        "permissions": installation.get("permissions") or {}, "connected_by": session_user.user_id,
+    }
+    existing = _org_connection(org_id, "github")
+    if existing is not None:
+        connector_store.update_credentials(existing.integration_id, creds)
+        existing.settings = {**(existing.settings or {}), **settings_dict}
+        integ = existing
+    else:
+        integ = connector_store.add_integration(
+            provider=spec.connector_type, name=f"GitHub App ({account})" if account else "GitHub App",
+            target_url=f"https://github.com/{account}" if account else "https://github.com",
+            credentials=creds, org_id=org_id, settings=settings_dict,
+        )
+    # Installation confirmed by GitHub with the app's own JWT: this is a live verification.
+    _apply_result(integ, probes.ProbeResult(True, probes.OK, f"GitHub App installed on {account or 'the account'}."))
+    connector_store.record_event(org_id=org_id, action="GITHUB_APP_INSTALLED", result="VERIFIED",
+                                 integration_id=integ.integration_id, actor_id=session_user.user_id,
+                                 details={"installation_id": str(installation_id), "setup_action": setup_action[:40]})
+    return _back("connected")

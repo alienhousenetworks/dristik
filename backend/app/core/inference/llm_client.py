@@ -346,14 +346,19 @@ class LLMClient:
         temperature: float,
         max_tokens: int,
         timeout: Optional[int] = None,
+        api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Native Anthropic Messages API via the official SDK."""
+        """Native Anthropic Messages API via the official SDK.
+
+        ``api_key`` must be the Anthropic key resolved for this attempt; in a fallback
+        cascade ``self.api_key`` belongs to the primary provider and is wrong here.
+        """
         import anthropic
 
         call_timeout = timeout or self.timeout
         # max_retries=0 disables SDK's internal sub-second retry storm so LLMClient coordinates retries with true backoff
         client = anthropic.AsyncAnthropic(
-            api_key=self.api_key,
+            api_key=api_key or self.api_key,
             timeout=float(call_timeout),
             max_retries=0,
         )
@@ -677,7 +682,8 @@ class LLMClient:
                 curr_model = "meta-llama/Llama-3.3-70B-Instruct-Turbo" if "reason" in model.lower() or "120b" in model.lower() else "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
             elif current_prov == "openrouter":
                 curr_api_key = settings.OPENROUTER_API_KEY
-                curr_base_url = settings.LLM_BASE_URL or "https://openrouter.ai/api/v1"
+                # LLM_BASE_URL belongs to the primary provider; OpenRouter always uses its own host.
+                curr_base_url = "https://openrouter.ai/api/v1"
                 curr_headers = {
                     "HTTP-Referer": settings.OPENROUTER_SITE_URL or "https://dristik.ai",
                     "X-Title": settings.OPENROUTER_SITE_NAME or "Dristik AI"
@@ -752,6 +758,7 @@ class LLMClient:
                                 temperature=temperature,
                                 max_tokens=max_tokens,
                                 timeout=call_timeout,
+                                api_key=curr_api_key,
                             )
                             if cache_key and anthropic_res:
                                 _put_cached_response(cache_key, anthropic_res)

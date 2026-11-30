@@ -21,7 +21,7 @@ DEFAULT_TIMEOUT_SECONDS = 10.0
 class GroqAdapter(BaseGeoEngineAdapter):
     engine_id = "groq"
     display_name = "Meta Llama 3.3 (Groq)"
-    default_model = "llama-3.3-70b-versatile"
+    default_model = "openai/gpt-oss-20b"  # keep in sync with config.GROQ_DEFAULT_FAST
 
     async def execute_query(
         self,

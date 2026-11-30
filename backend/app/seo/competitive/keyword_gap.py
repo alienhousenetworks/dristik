@@ -73,11 +73,15 @@ class KeywordGapEngine:
             opportunities.extend(db_opps)
 
         # 2. Check if live DataForSEO domain intersection can be queried
-        has_dataforseo = bool(
-            (settings.DATAFORSEO_LOGIN or "") and (settings.DATAFORSEO_PASSWORD or "")
-        )
+        # Live data needs an organization to bill (project == organization) and its own
+        # DataForSEO connection or its chosen, metered built-in key.
+        has_dataforseo = False
+        if project_id:
+            from app.connectors.dataforseo.dataforseo_provider import resolve_dataforseo_credentials
+            _login, _password, _src = resolve_dataforseo_credentials(org_id=project_id)
+            has_dataforseo = bool(_login and _password)
         if has_dataforseo and clean_comps:
-            live_opps = self._query_dataforseo_domain_intersection(clean_target, clean_comps[0])
+            live_opps = self._query_dataforseo_domain_intersection(clean_target, clean_comps[0], project_id)
             for item in live_opps:
                 if not any(o.keyword.lower() == item.keyword.lower() for o in opportunities):
                     opportunities.append(item)
@@ -198,6 +202,7 @@ class KeywordGapEngine:
         self,
         target_domain: str,
         competitor_domain: str,
+        org_id: Optional[str] = None,
     ) -> List[KeywordGapItem]:
         import httpx
         items: List[KeywordGapItem] = []
@@ -211,13 +216,9 @@ class KeywordGapEngine:
                 "limit": 30,
                 "order_by": ["1.keyword_data.keyword_info.search_volume,desc"],
             }]
-            res = httpx.post(
-                "https://api.dataforseo.com/v3/dataforseo_labs/google/domain_intersection/live",
-                json=payload,
-                auth=(settings.DATAFORSEO_LOGIN or "", settings.DATAFORSEO_PASSWORD or ""),
-                timeout=20.0,
-            )
-            if res.status_code != 200:
+            from app.connectors.dataforseo.dataforseo_provider import dataforseo_post
+            res = dataforseo_post(org_id, "/v3/dataforseo_labs/google/domain_intersection/live", payload, timeout=20.0)
+            if res is None or res.status_code != 200:
                 return []
             data = res.json()
             tasks = data.get("tasks") or []

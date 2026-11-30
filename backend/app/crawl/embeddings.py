@@ -95,7 +95,11 @@ class EmbeddingService:
                 except Exception as exc:
                     logger.error("[EmbeddingService] Local embedding generation failed: %s", exc)
 
-        # 2. OpenRouter / Remote Provider
+            # Local provider failed: report unavailable. Sending the text to a remote
+            # API under a local model id is not a substitute and leaks page content.
+            return []
+
+        # 2. Remote provider, only when explicitly configured
         res = self._embed_remote_sync(prefixed)
         return res if res is not None else []
 
@@ -125,8 +129,8 @@ class EmbeddingService:
                 except Exception as exc:
                     logger.error("[EmbeddingService] Local query embedding failed: %s", exc)
 
-        # 2. Remote OpenRouter if local failed or remote configured
-        if not vector:
+        # 2. Remote provider only when explicitly configured (never as a silent fallback)
+        if not vector and provider not in ("huggingface", "local"):
             remote_vecs = self._embed_remote_sync(prefixed)
             if remote_vecs:
                 vector = remote_vecs[0]

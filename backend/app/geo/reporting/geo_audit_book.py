@@ -55,6 +55,17 @@ _SEPARATION = (
 def _esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
+def _esc_text_or_list(value: Any, default: str) -> str:
+    if isinstance(value, (list, tuple)):
+        items = [str(v).strip() for v in value if v is not None and str(v).strip()]
+        if not items:
+            return _esc(default)
+        if len(items) == 1:
+            return _esc(items[0])
+        return "<ul style=\"margin:0;padding-left:18px;\">" + "".join(f"<li>{_esc(i)}</li>" for i in items) + "</ul>"
+    text = "" if value is None else str(value).strip()
+    return _esc(text or default)
+
 def _get(obj: Any, name: str, default: Any = None) -> Any:
     if obj is None:
         return default
@@ -616,8 +627,8 @@ def render_geo_audit_book(report: Any) -> str:
     score_disp = f"{score_val}" if score_val is not None else "—"
     canon_geo_html = render_canonical_scorecard_html(canon_card, pillar_filter="GEO")
     story = _esc(_get(report, "story_summary", "") or "Comprehensive Generative Engine Optimization audit.")
-    rights = _esc(_get(report, "what_site_gets_right", "") or "No strengths recorded in executive summary.")
-    holding = _esc(_get(report, "what_is_holding_it_back", "") or "Direct passage extraction gaps and competitor comparison presence.")
+    rights = _esc_text_or_list(_get(report, "what_site_gets_right", ""), "No strengths recorded in executive summary.")
+    holding = _esc_text_or_list(_get(report, "what_is_holding_it_back", ""), "Direct passage extraction gaps and competitor comparison presence.")
     opp = _esc(_get(report, "primary_strategic_opportunity", "") or "Deploy concise modular definition passages and structured comparison hubs.")
     geo_provenance_bar = render_snapshot_provenance_bar(
         snap,

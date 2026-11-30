@@ -151,7 +151,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
         "connector": ConnectorType.SHOPIFY,
         "client_id": "SHOPIFY_CLIENT_ID",
         "client_secret": "SHOPIFY_CLIENT_SECRET",
-        "scope": "read_content,read_themes",
+        "scope": "read_orders,read_products,read_content,read_themes",
         "needs_shop": True,
     },
     "webflow": {
@@ -161,7 +161,7 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
         "client_secret": "WEBFLOW_CLIENT_SECRET",
         "authorize": "https://webflow.com/oauth/authorize",
         "token": "https://api.webflow.com/oauth/access_token",
-        "scope": "sites:read custom_code:read custom_code:write",
+        "scope": "sites:read pages:read custom_code:read custom_code:write",
     },
     "hubspot": {
         "label": "HubSpot",
@@ -469,7 +469,7 @@ def _oauth_fail(detail: str) -> HTMLResponse:
     return _page(
         "Sign-in failed",
         html.escape(text),
-        script=_fallback_return("/?connector=error&reason=rejected"),
+        script=_fallback_return("/integrations?connector=error&reason=rejected"),
         success=False,
     )
 
@@ -479,7 +479,7 @@ def _page(title: str, body: str, script: str = "", success: bool = True) -> HTML
     icon = "✓" if success else "✕"
     icon_color = "#137547" if success else "#c53030"
     if not script:
-        script = _fallback_return("/?connector=connected" if success else "/?connector=error")
+        script = _fallback_return("/integrations?connector=connected" if success else "/integrations?connector=error")
     return HTMLResponse(content=f"""<!DOCTYPE html>
 <html>
 <head>
@@ -622,14 +622,14 @@ async def oauth_callback(
         return _page(
             "Sign-in cancelled",
             html.escape(error),
-            script=_fallback_return("/?connector=error&reason=cancelled"),
+            script=_fallback_return("/integrations?connector=error&reason=cancelled"),
             success=False,
         )
     if not code or not state or code.startswith("mock_"):
         return _page(
             "Sign-in failed",
             "The consent screen did not return a real authorization code.",
-            script=_fallback_return("/?connector=error&reason=missing"),
+            script=_fallback_return("/integrations?connector=error&reason=missing"),
             success=False,
         )
     try:
@@ -765,7 +765,7 @@ async def oauth_callback(
         )
 
     safe_target = html.escape(str(target))
-    return_path = "/?connector=connected&provider=" + urllib.parse.quote(provider)
+    return_path = "/integrations?connector=connected&provider=" + urllib.parse.quote(provider)
     script = """
     <script>
       function done() {

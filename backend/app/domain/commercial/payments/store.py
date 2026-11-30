@@ -1,12 +1,28 @@
 """
 Dristik AI Payment & Entitlement Store
-Persists orders, verified payment receipts, and audit entitlement vouchers.
-Guarantees server-side validation for paid audit tiers and prevents fake voucher minting.
+
+Persists orders, verified payment receipts, entitlement vouchers and processed
+webhook events in SQLite, so payment verification and delayed provider webhooks
+work across restarts and across worker processes.
+
+- An order records the organization that created it; credits for a verified
+  payment always go to that organization, never to one named by the client.
+- Marking an order paid is atomic and reports whether this call did it, so
+  credits are granted exactly once even if the browser callback and the
+  webhook race.
+- Webhook event ids are recorded once (idempotent processing).
 """
+from __future__ import annotations
+
+import os
+import sqlite3
+import threading
 import time
 import uuid
-from typing import Dict, Optional, Any, List
+from typing import Any, Dict, List, Optional, Tuple
+
 from pydantic import BaseModel, Field
+
 
 class OrderRecord(BaseModel):
     order_id: str
@@ -16,6 +32,7 @@ class OrderRecord(BaseModel):
     amount_paise: int
     currency: str = "INR"
     target_url: str
+    org_id: Optional[str] = None
     customer_name: Optional[str] = None
     customer_email: Optional[str] = None
     company_name: Optional[str] = None
@@ -24,6 +41,7 @@ class OrderRecord(BaseModel):
     status: str = "created"  # created | paid | failed
     payment_id: Optional[str] = None
     signature: Optional[str] = None
+
 
 class VoucherRecord(BaseModel):
     voucher_code: str
@@ -35,85 +53,164 @@ class VoucherRecord(BaseModel):
     created_at: float = Field(default_factory=time.time)
     redeemed_count: int = 0
 
-class PaymentStore:
-    """
-    In-memory / persistent ledger of verified commercial orders and vouchers.
-    Singleton accessible across API routes.
-    """
-    def __init__(self):
-        self._orders: Dict[str, OrderRecord] = {}
-        self._vouchers: Dict[str, VoucherRecord] = {}
 
+_ORDER_FIELDS = list(OrderRecord.model_fields.keys())
+_VOUCHER_FIELDS = list(VoucherRecord.model_fields.keys())
+
+
+class PaymentStore:
+    def __init__(self, db_path: Optional[str] = None):
+        self._explicit_path = db_path
+        self._lock = threading.Lock()
+        self._init()
+
+    def _path(self) -> str:
+        if self._explicit_path:
+            return self._explicit_path
+        from app.core.config import data_path, settings
+        return settings.AUTH_DATABASE_PATH or data_path("dristik.db")
+
+    def _connect(self) -> sqlite3.Connection:
+        path = self._path()
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init(self) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_orders (
+                    order_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, plan_name TEXT NOT NULL,
+                    amount_inr INTEGER NOT NULL, amount_paise INTEGER NOT NULL, currency TEXT NOT NULL,
+                    target_url TEXT NOT NULL, org_id TEXT, customer_name TEXT, customer_email TEXT,
+                    company_name TEXT, gstin TEXT, created_at REAL NOT NULL, status TEXT NOT NULL,
+                    payment_id TEXT, signature TEXT)"""
+            )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_vouchers (
+                    voucher_code TEXT PRIMARY KEY, order_id TEXT NOT NULL, plan_id TEXT NOT NULL,
+                    target_url TEXT NOT NULL, payment_id TEXT NOT NULL, max_pages INTEGER NOT NULL,
+                    created_at REAL NOT NULL, redeemed_count INTEGER NOT NULL DEFAULT 0)"""
+            )
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_vouchers_order ON payment_vouchers(order_id)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_webhook_events (
+                    provider TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                    received_at REAL NOT NULL, PRIMARY KEY (provider, event_id))"""
+            )
+            conn.commit()
+
+    # -- orders -----------------------------------------------------------------
     def save_order(self, order: OrderRecord) -> OrderRecord:
-        self._orders[order.order_id] = order
+        data = order.model_dump()
+        cols = ", ".join(_ORDER_FIELDS)
+        marks = ", ".join("?" for _ in _ORDER_FIELDS)
+        with self._lock, self._connect() as conn:
+            conn.execute(f"INSERT OR REPLACE INTO payment_orders ({cols}) VALUES ({marks})",
+                         [data[f] for f in _ORDER_FIELDS])
+            conn.commit()
         return order
 
     def get_order(self, order_id: str) -> Optional[OrderRecord]:
-        return self._orders.get(order_id)
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
+        return OrderRecord(**{k: row[k] for k in _ORDER_FIELDS}) if row else None
 
     def mark_order_paid(self, order_id: str, payment_id: str, signature: str) -> Optional[OrderRecord]:
-        order = self._orders.get(order_id)
-        if order:
-            order.status = "paid"
-            order.payment_id = payment_id
-            order.signature = signature
+        order, _ = self.mark_order_paid_once(order_id, payment_id, signature)
         return order
 
-    def issue_voucher(
-        self,
-        order_id: str,
-        plan_id: str,
-        target_url: str,
-        payment_id: str,
-        max_pages: int
-    ) -> VoucherRecord:
-        # Generate clean standardized voucher code
-        voucher_code = f"DRISTIK-{plan_id.upper()}-{uuid.uuid4().hex[:8].upper()}"
+    def mark_order_paid_once(self, order_id: str, payment_id: str, signature: str) -> Tuple[Optional[OrderRecord], bool]:
+        """Mark paid atomically. Returns (order, newly_paid)."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE payment_orders SET status = 'paid', payment_id = ?, signature = ? WHERE order_id = ? AND status != 'paid'",
+                (payment_id, signature, order_id),
+            )
+            conn.commit()
+            newly = cur.rowcount == 1
+        return self.get_order(order_id), newly
+
+    # -- vouchers ---------------------------------------------------------------
+    def issue_voucher(self, order_id: str, plan_id: str, target_url: str, payment_id: str, max_pages: int) -> VoucherRecord:
+        existing = self.voucher_for_order(order_id)
+        if existing:
+            return existing
         rec = VoucherRecord(
-            voucher_code=voucher_code,
-            order_id=order_id,
-            plan_id=plan_id,
-            target_url=target_url,
-            payment_id=payment_id,
-            max_pages=max_pages
+            voucher_code=f"DRISTIK-{plan_id.upper()}-{uuid.uuid4().hex[:8].upper()}",
+            order_id=order_id, plan_id=plan_id, target_url=target_url,
+            payment_id=payment_id, max_pages=max_pages,
         )
-        self._vouchers[voucher_code] = rec
-        return rec
+        data = rec.model_dump()
+        cols = ", ".join(_VOUCHER_FIELDS)
+        marks = ", ".join("?" for _ in _VOUCHER_FIELDS)
+        with self._lock, self._connect() as conn:
+            try:
+                conn.execute(f"INSERT INTO payment_vouchers ({cols}) VALUES ({marks})", [data[f] for f in _VOUCHER_FIELDS])
+                conn.commit()
+            except sqlite3.IntegrityError:
+                pass
+        return self.voucher_for_order(order_id) or rec
+
+    def voucher_for_order(self, order_id: str) -> Optional[VoucherRecord]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM payment_vouchers WHERE order_id = ?", (order_id,)).fetchone()
+        return VoucherRecord(**{k: row[k] for k in _VOUCHER_FIELDS}) if row else None
 
     def get_voucher(self, voucher_code: str) -> Optional[VoucherRecord]:
-        return self._vouchers.get(voucher_code.strip().upper())
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM payment_vouchers WHERE voucher_code = ?",
+                               (voucher_code.strip().upper(),)).fetchone()
+        return VoucherRecord(**{k: row[k] for k in _VOUCHER_FIELDS}) if row else None
 
     def validate_entitlement(self, voucher_code: Optional[str], target_url: str, requested_pages: int) -> tuple[bool, str, int]:
-        """
-        Validates whether a voucher is legitimate and covers requested crawl depth.
-        Returns: (is_valid, reason, allowed_pages)
-        """
+        """Validate a voucher for a target and crawl depth. Returns (is_valid, reason, allowed_pages)."""
         if not voucher_code:
             return False, "No voucher code provided.", 1
-
         voucher = self.get_voucher(voucher_code)
         if not voucher:
             return False, f"Voucher '{voucher_code}' not found or invalid.", 1
-
-        # Check domain/url match
         v_domain = voucher.target_url.replace("https://", "").replace("http://", "").split("/")[0].lower()
         t_domain = target_url.replace("https://", "").replace("http://", "").split("/")[0].lower()
         if v_domain and t_domain and v_domain != t_domain:
             return False, f"Voucher is issued for '{voucher.target_url}', not '{target_url}'.", 1
-
         if requested_pages > voucher.max_pages:
             return False, f"Voucher allows up to {voucher.max_pages} pages, but {requested_pages} were requested.", voucher.max_pages
-
-        voucher.redeemed_count += 1
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE payment_vouchers SET redeemed_count = redeemed_count + 1 WHERE voucher_code = ?",
+                         (voucher.voucher_code,))
+            conn.commit()
         return True, "Valid entitlement", voucher.max_pages
 
-    def clear(self):
+    # -- webhooks ---------------------------------------------------------------
+    def record_webhook_event(self, provider: str, event_id: str, event_type: str) -> bool:
+        """Record a provider webhook event once. False means it was already processed."""
+        with self._lock, self._connect() as conn:
+            try:
+                conn.execute(
+                    "INSERT INTO payment_webhook_events (provider, event_id, event_type, received_at) VALUES (?, ?, ?, ?)",
+                    (provider, event_id, event_type[:120], time.time()),
+                )
+                conn.commit()
+                return True
+            except sqlite3.IntegrityError:
+                return False
+
+    def clear(self) -> None:
         """For testing purposes."""
-        self._orders.clear()
-        self._vouchers.clear()
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM payment_orders")
+            conn.execute("DELETE FROM payment_vouchers")
+            conn.execute("DELETE FROM payment_webhook_events")
+            conn.commit()
+
 
 _payment_store_instance = PaymentStore()
 payment_store = _payment_store_instance
+
 
 def get_payment_store() -> PaymentStore:
     return _payment_store_instance

@@ -437,7 +437,16 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: Optional[str] = Field(default=None, description="Razorpay Key ID (e.g. rzp_test_xxx or rzp_live_xxx)")
     RAZORPAY_KEY_SECRET: Optional[str] = Field(default=None, description="Razorpay Key Secret")
     RAZORPAY_WEBHOOK_SECRET: Optional[str] = Field(default=None, description="Razorpay Webhook Secret")
+    # GitHub App (repository remediation with narrowly scoped installation permissions)
+    GITHUB_APP_ID: Optional[str] = None
+    GITHUB_APP_SLUG: Optional[str] = None
+    GITHUB_PRIVATE_KEY: Optional[str] = None  # PEM; literal "\\n" sequences are accepted
+    GITHUB_WEBHOOK_SECRET: Optional[str] = None
     RAZORPAY_CURRENCY: str = "INR"
+    # Shopify Admin API version used for reads (update as Shopify retires versions).
+    SHOPIFY_API_VERSION: str = "2025-01"
+    # Optional UPI payee address for UPI intent links. No intent link is offered when unset.
+    RAZORPAY_UPI_VPA: Optional[str] = None
 
     # Crawl resource safety. Enforced against decoded response bytes per URL.
     CRAWL_MAX_RESPONSE_BYTES: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
@@ -498,7 +507,7 @@ class Settings(BaseSettings):
     # Session Replay & Behavioral Heatmaps (Zero-Fake Policy: unset => NOT_CONNECTED)
     POSTHOG_API_KEY: Optional[str] = None
     POSTHOG_PROJECT_ID: Optional[str] = None
-    POSTHOG_HOST: str = "https://app.posthog.com"
+    POSTHOG_HOST: str = "https://us.posthog.com"  # EU projects: https://eu.posthog.com
     CLARITY_API_TOKEN: Optional[str] = None
     CLARITY_PROJECT_ID: Optional[str] = None
 
@@ -547,9 +556,11 @@ class Settings(BaseSettings):
     BING_OAUTH_CLIENT_ID: Optional[str] = None
     BING_OAUTH_CLIENT_SECRET: Optional[str] = None
     BING_OAUTH_REDIRECT_URI: Optional[str] = None
-    BING_OAUTH_AUTHORIZE_URL: str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-    BING_OAUTH_TOKEN_URL: str = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-    BING_OAUTH_SCOPE: str = "offline_access https://ssl.bing.com/webmaster/api/.default"
+    # Bing Webmaster has its own OAuth service (not Microsoft Entra / Graph).
+    # https://learn.microsoft.com/en-us/bingwebmaster/oauth2
+    BING_OAUTH_AUTHORIZE_URL: str = "https://www.bing.com/webmasters/oauth/authorize"
+    BING_OAUTH_TOKEN_URL: str = "https://www.bing.com/webmasters/oauth/token"
+    BING_OAUTH_SCOPE: str = "webmaster.read"
 
     AHREFS_ENABLED: bool = True
     AHREFS_CLIENT_ID: Optional[str] = None
@@ -570,7 +581,8 @@ class Settings(BaseSettings):
     MAJESTIC_ENABLED: bool = True
     MAJESTIC_API_KEY: Optional[str] = None
 
-    MOZ_ENABLED: bool = True
+    # Disabled by default: the Moz v3 request shape has not been verified against current docs.
+    MOZ_ENABLED: bool = False
     MOZ_API_KEY: Optional[str] = None
 
     COMMONCRAWL_GRAPH_ENABLED: bool = True
