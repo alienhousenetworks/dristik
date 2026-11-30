@@ -413,8 +413,8 @@ class Settings(BaseSettings):
     AUDIT_PER_PAGE_USD_TIER2: float = Field(default=0.24, ge=0.0, description="Per-page AI budget for pages 21-50 (~₹20.4/page)")
     AUDIT_PER_PAGE_USD_TIER3: float = Field(default=0.18, ge=0.0, description="Per-page AI budget for pages 51+ (~₹15.3/page volume taper)")
     USD_TO_INR_RATE: float = Field(default=85.0, gt=0.0, description="USD to INR display conversion rate")
-    ANALYSIS_MAX_COST_USD: float = 2.50
-    ANALYSIS_MAX_MODEL_CALLS: int = 150
+    ANALYSIS_MAX_COST_USD: float = 5
+    ANALYSIS_MAX_MODEL_CALLS: int = 300
     ANALYSIS_MAX_REASONING_CALLS: int = 40
     ANALYSIS_TIMEOUT_SECONDS: int = 300
 
