@@ -97,21 +97,36 @@ class LiveAnswerEvaluationEngine:
             citations = item.get("citations", [])
 
             # 1. Direct Answer Generated
-            is_direct = len(resp.strip()) > 30 and not resp.lower().startswith("i cannot answer")
+            refusal_prefixes = (
+                "i cannot answer",
+                "i don't have",
+                "i do not have",
+                "as an ai",
+                "i'm unable to",
+                "unable to verify",
+            )
+            resp_stripped = resp.strip()
+            resp_low = resp_stripped.lower()
+            is_direct = len(resp_stripped) > 30 and not any(resp_low.startswith(p) for p in refusal_prefixes)
             if is_direct:
                 direct_count += 1
 
-            # 2. Brand Factual Accuracy
-            brand_in_resp = brand_name.lower() in resp.lower()
+            # 2. Brand Factual Accuracy & Hallucination Detection
+            brand_in_resp = brand_name.lower() in resp_low
             acc = brand_in_resp
 
-            # Check if any expected fact is contradicted
+            # Detect contradicted facts across currencies, SLAs, percentages, and durations
+            assertive_claim_re = re.compile(
+                r'(?:[\$₹€£]\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?%|\b\d+\s*[- ]?(?:day|days|month|months|year|years|hour|hours)\b)',
+                re.I,
+            )
             has_hallucination = False
             for fact_k, fact_v in facts.items():
-                if fact_k.lower() in q_text.lower():
-                    if fact_v.lower() not in resp.lower() and re.search(r'\$\d+', resp):
+                if fact_k.lower() in q_text.lower() or fact_k.lower() in resp_low:
+                    if fact_v.lower() not in resp_low and assertive_claim_re.search(resp_stripped):
                         has_hallucination = True
                         hallucination_count += 1
+                        break
 
             # 3. Citation Correctness
             has_fp = any(clean_domain in c.lower() for c in citations)
@@ -123,8 +138,19 @@ class LiveAnswerEvaluationEngine:
             else:
                 cit_status = "NO_CITATION"
 
-            # 4. Answer Completeness
-            comp = 100.0 if (is_direct and acc and not has_hallucination) else (60.0 if is_direct else 0.0)
+            # 4. Granular Answer Completeness (Direct=30, Brand=25, Fact-consistent=25, Citation=20)
+            if not is_direct:
+                comp = 0.0
+            else:
+                comp = 30.0
+                if acc:
+                    comp += 25.0
+                if not has_hallucination:
+                    comp += 25.0
+                if cit_status == "FIRST_PARTY_CANONICAL":
+                    comp += 20.0
+                elif cit_status == "THIRD_PARTY_ONLY":
+                    comp += 10.0
             total_comp += comp
 
             # 5. Competitors detected (dynamically from tracked pool, not hardcoded)

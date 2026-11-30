@@ -1236,7 +1236,7 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     cro_ex = (d.enterprise_extras or {}).get("cro") or {}
     if cro_ex:
         pm = ", ".join(cro_ex.get("payment_methods") or []) or "None detected"
-        out.append(S.h("6", "E-commerce cart/checkout funnel & PDP persuasion"))
+        out.append(S.h("9", "E-commerce cart/checkout funnel & PDP persuasion"))
         out.append(table([("Enterprise CRO signal", "width:30%"), ("Observed", "width:22%"), ("Detail", "")], [
             tr("<b>Cart &amp; checkout friction</b>", f"Guest: {'yes' if cro_ex.get('guest_checkout') else 'no'} · Coupon: {esc(cro_ex.get('coupon_friction', 'NONE'))}",
                f"Payments: {esc(pm)} · COD/BNPL: {'yes' if cro_ex.get('cod_or_bnpl') else 'no'} · Free-shipping bar: {'yes' if cro_ex.get('free_shipping_bar') else 'no'}"),

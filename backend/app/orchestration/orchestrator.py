@@ -639,6 +639,7 @@ class AnalysisOrchestrator:
         crawl_depth: Optional[int] = None,
         credit_reference_id: Optional[str] = None,
         competitors: Optional[List[str]] = None,
+        audit_depth: Optional[str] = "light",
     ):
         """
         Cognitive OS mission execution across all 4 cognitive levels.
@@ -676,6 +677,7 @@ class AnalysisOrchestrator:
                 crawl_depth=crawl_depth,
                 credit_reference_id=credit_reference_id,
                 competitors=competitors,
+                audit_depth=audit_depth,
             )
 
     async def _enrich_findings_with_ai(
@@ -855,6 +857,16 @@ class AnalysisOrchestrator:
         return enriched_count
 
     @staticmethod
+    def _pack_allowance(tier_id: Optional[str], pages: Optional[int], key: str) -> Optional[int]:
+        """An Enterprise page-pack allowance (None for other tiers)."""
+        from app.domain.commercial.enterprise_packs import is_enterprise_tier, resolve_pack_allowances
+
+        if not is_enterprise_tier(tier_id):
+            return None
+        value = resolve_pack_allowances(int(pages or 1)).get(key)
+        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    @staticmethod
     def _normalize_competitors(competitors: Optional[List[str]], website_url: str) -> List[str]:
         """Clean declared competitor domains: hostnames only, no duplicates, never the audited site itself."""
         own = urlparse(website_url if "://" in (website_url or "") else f"https://{website_url}").netloc.lower().replace("www.", "")
@@ -968,6 +980,17 @@ class AnalysisOrchestrator:
         intl_seo_rep, intl_findings = analyze_international_seo(eval_pages, target_domain=domain)
         topical_auth_rep, topical_findings = analyze_topical_authority(eval_pages, target_domain=domain)
         ecom_seo_rep, ecom_findings = analyze_ecommerce_seo(eval_pages, target_domain=domain)
+        try:
+            from app.seo.analyzers.catalog_scale import analyze_catalog_scale
+
+            catalog_scale_findings = analyze_catalog_scale(
+                manifest,
+                eval_pages,
+                country=getattr(blackboard, "country", None) or (blackboard.blackboard_state or {}).get("country"),
+            )
+        except Exception as exc:
+            logger.warning("Catalog scale findings skipped: %s", exc)
+            catalog_scale_findings = []
         serp_app_rep, serp_findings = analyze_serp_appearance(eval_pages, target_domain=domain)
 
         indexation_rollup_rep, indexation_findings = indexation_classifier.audit(
@@ -1083,6 +1106,7 @@ class AnalysisOrchestrator:
             intl_findings,
             topical_findings,
             ecom_findings,
+            catalog_scale_findings,
             serp_findings,
             indexation_findings,
         ]
@@ -1366,6 +1390,7 @@ class AnalysisOrchestrator:
         crawl_depth: Optional[int] = None,
         credit_reference_id: Optional[str] = None,
         competitors: Optional[List[str]] = None,
+        audit_depth: Optional[str] = "light",
     ):
         from app.domain.commercial.tiers import get_tier_spec, normalize_tier_id
         tier_id = normalize_tier_id(audit_tier, default="premium")
@@ -1409,8 +1434,13 @@ class AnalysisOrchestrator:
 
         blackboard.user_declared_site_type = site_type
         blackboard.user_declared_site_type_notes = declared_site_type_notes
+        if country:
+            blackboard.blackboard_state["country"] = country
         # User-declared competitors feed the competitor specialists, the parity matrix and CRO comparisons.
         declared_competitors = self._normalize_competitors(competitors, website_url)
+        competitor_cap = self._pack_allowance(tier_id, max_pages, "competitors")
+        if competitor_cap is not None:
+            declared_competitors = declared_competitors[:competitor_cap]
         if declared_competitors:
             blackboard.blackboard_state["competitors"] = declared_competitors
             if blackboard.business_profile is not None and not blackboard.business_profile.competitors:
@@ -1508,6 +1538,9 @@ class AnalysisOrchestrator:
                     excluded_path_regexes=excluded_paths,
                     run_id=analysis_id,
                     visual_callback=on_page_visual_captured,
+                    site_type=site_type,
+                    audit_tier=tier_id,
+                    audit_depth=audit_depth,
                 )
                 blackboard.pages = manifest.pages
                 blackboard.crawl_manifest = manifest
@@ -1988,6 +2021,10 @@ class AnalysisOrchestrator:
                 await self._emit_event(analysis_id, stage, progress, message, data)
 
             t_pool_start = time.perf_counter()
+            from app.orchestration.agent_pool import LIVE_DATA_AGENTS
+
+            # Pass 1: every specialist except the live-data GEO/AEO ones, which run after the
+            # live AI-visibility stage (see "Pass 2" below) because their data does not exist yet.
             pool_summary = await agent_pool.execute_all(
                 blackboard,
                 progress_cb=_agent_progress,
@@ -1995,6 +2032,7 @@ class AnalysisOrchestrator:
                 end_progress=78,
                 active_pillars=effective_pillars,
                 audit_tier=tier_id,
+                exclude=LIVE_DATA_AGENTS,
             )
             pool_elapsed_ms = max(50, int((time.perf_counter() - t_pool_start) * 1000))
             pillar_dur_ms = max(10, int(pool_elapsed_ms / 4))
@@ -2014,7 +2052,7 @@ class AnalysisOrchestrator:
                 "node_specialist_wave_4",
                 "success",
                 "specialists.complete",
-                f"{len(agent_pool)} specialists finished: {pool_summary['completed']} completed, {pool_summary.get('skipped', 0)} skipped, {pool_summary['unavailable']} unavailable, {pool_summary['errors']} errors."
+                f"{pool_summary['agents_ran']} of {len(agent_pool)} specialists finished ({len(LIVE_DATA_AGENTS)} live-data GEO/AEO specialists run after the live AI-visibility stage): {pool_summary['completed']} completed, {pool_summary.get('not_applicable', 0)} not applicable, {pool_summary.get('skipped', 0)} skipped, {pool_summary['unavailable'] + pool_summary.get('unmeasured', 0)} unavailable, {pool_summary['errors']} errors."
             )
 
             await self._emit_event(
@@ -2022,7 +2060,7 @@ class AnalysisOrchestrator:
                 "specialist_execution",
                 78,
                 (
-                    f"{len(agent_pool)} specialists finished: {pool_summary['completed']} completed, "
+                    f"{pool_summary['agents_ran']} of {len(agent_pool)} specialists finished (live-data GEO/AEO specialists follow later): {pool_summary['completed']} completed, {pool_summary.get('not_applicable', 0)} not applicable, "
                     f"{pool_summary.get('skipped', 0)} skipped, "
                     f"{pool_summary['unavailable']} unavailable (no invented fill), "
                     f"{pool_summary['errors']} errors."
@@ -2151,7 +2189,8 @@ class AnalysisOrchestrator:
             # Stage 3: Commercial AI Query Simulation, Entity Graph, Live AI Visibility,
             # GEO Readiness, Competitive Intelligence, External Authority & 100-Q AEO Sandbox
             # (Runs BEFORE PageIntelligenceAgent copywriting & Adversarial Critic so
-            #  copywriting sees all 4-pillar gaps + 100-Q AEO gaps, and Critic audits all claims)
+            #  copywriting sees all 4-pillar gaps + 100-Q AEO gaps, and every claim is verified: the AI critic
+            #  reviews judgement claims, measured counts are checked against their evidence)
             # -----------------------------------------------------------------
             eval_pages = (manifest.pages if manifest else None) or blackboard.pages or []
             if not det_bundle:
@@ -2256,6 +2295,7 @@ class AnalysisOrchestrator:
                         locations=[profile.geography] if getattr(profile, "geography", None) else None,
                         audience=getattr(profile, "target_audience", None),
                         max_pages=max_pages,
+                        max_queries_override=self._pack_allowance(tier_id, max_pages, "geo_questions"),
                     )
                     if isinstance(vis_res, tuple):
                         monitored, geo_bench_obj = vis_res
@@ -2302,6 +2342,46 @@ class AnalysisOrchestrator:
 
             blackboard.blackboard_state["geo_benchmark_report"] = geo_bench_report
             blackboard.blackboard_state["ai_citation_dashboard"] = ai_citation_dash
+            # Hand the live monitor's scorecard to the specialists (it used to stay in a local variable).
+            blackboard.ai_visibility_scorecard = ai_visibility_scorecard
+            blackboard.blackboard_state["ai_visibility_scorecard"] = (
+                ai_visibility_scorecard.model_dump(mode="json") if hasattr(ai_visibility_scorecard, "model_dump") else ai_visibility_scorecard
+            )
+
+            # GA4 AI referrals and Search Console, for the attribution specialists in pass 2.
+            if getattr(tier_features, "enable_ga4_gsc", False):
+                try:
+                    from app.connectors.google.ai_referrals import load_ai_referrals_for_org
+                    blackboard.blackboard_state["ga4_ai_referrals"] = await load_ai_referrals_for_org(run.org_id)
+                except Exception as ga_exc:
+                    logger.info("GA4 AI referral pull skipped: %s", ga_exc)
+                    blackboard.blackboard_state["ga4_ai_referrals"] = {"state": "FETCH_FAILED"}
+                try:
+                    from app.connectors.google.google_report import collect_google_performance
+                    blackboard.blackboard_state["google_performance"] = await asyncio.to_thread(
+                        collect_google_performance, domain, None, None, run.org_id
+                    )
+                except Exception as gp_exc:
+                    logger.info("Google performance pull skipped: %s", gp_exc)
+            else:
+                blackboard.blackboard_state["ga4_ai_referrals"] = {"state": "LOCKED_BY_TIER"}
+
+            # Pass 2: live-data GEO/AEO specialists, now that the simulation, live monitor,
+            # citation tracker and GA4 data are on the blackboard.
+            model_router.set_active_stage("specialist_execution", "Live-Data GEO/AEO Specialists")
+            model_router.set_active_sub_stage("live_data_specialists", "Live AI Visibility & Attribution Specialists")
+            pool_summary = await agent_pool.execute_all(
+                blackboard,
+                progress_cb=_agent_progress,
+                base_progress=79,
+                end_progress=80,
+                active_pillars=effective_pillars,
+                audit_tier=tier_id,
+                only=LIVE_DATA_AGENTS,
+            )
+            blackboard.blackboard_state["agent_pool_summary_final"] = {
+                k: pool_summary.get(k) for k in ("agents_declared", "agents_ran", "completed", "not_applicable", "unavailable", "unmeasured", "skipped", "errors")
+            }
 
             geo_readiness = evaluate_geo_readiness(
                 website_url=website_url,
@@ -2565,7 +2645,7 @@ class AnalysisOrchestrator:
             # (Runs AFTER Specialists, AEO 100-Q, and Copywriting)
             # -----------------------------------------------------------------
             controller.mark_node_status("node_adversarial_critic", GraphNodeStatus.RUNNING)
-            controller.log_activity("node_adversarial_critic", "running", "critic.audit", "Adversarial critic testing 100% of claims against ground truth...")
+            controller.log_activity("node_adversarial_critic", "running", "critic.audit", "Verifying every claim: AI critic for judgement claims, evidence check for code-measured counts...")
 
             model_router.set_active_stage("adversarial_verification", "Adversarial Verification & Integrity Gate")
             model_router.set_active_sub_stage("critic_verification", "Adversarial Critic & Ground Truth Gate")
@@ -3100,7 +3180,8 @@ class AnalysisOrchestrator:
 
             try:
                 from app.connectors.google.google_report import collect_google_performance
-                google_performance = collect_google_performance(domain, org_id=run.org_id)
+                # Already fetched before the live-data specialists; fetch only if that step was skipped.
+                google_performance = blackboard.blackboard_state.get("google_performance") or collect_google_performance(domain, org_id=run.org_id)
             except Exception:
                 logger.info("google performance seal skipped")
                 google_performance = {
@@ -3243,7 +3324,11 @@ class AnalysisOrchestrator:
                         )
                     return ch["id"], ch_num, narr
 
-                ch_results = await asyncio.gather(*[_synth_ch(i, ch) for i, ch in enumerate(CORE_CHAPTERS)])
+                from app.core.inference.llm_client import report_batch_mode
+
+                # REPORTS_VIA_BATCH: book chapters are generated through Message Batches at half price.
+                with report_batch_mode():
+                    ch_results = await asyncio.gather(*[_synth_ch(i, ch) for i, ch in enumerate(CORE_CHAPTERS)])
                 for ch_id, ch_num, narr in ch_results:
                     chapter_narratives_map[ch_id] = narr
                     chapter_narratives_map[ch_num] = narr
@@ -3366,12 +3451,25 @@ class AnalysisOrchestrator:
                 from app.aeo.intelligence import run_aeo_intelligence_suite
                 bp = blackboard.business_profile
                 aeo_products = (list(getattr(bp, "products", None) or []) + list(getattr(bp, "services", None) or [])) if bp else []
+                ai_evals = getattr(blackboard, "ai_search_evaluations", None) or []
+                tested_queries = [
+                    {
+                        "question_id": getattr(ev, "query_id", None) or f"Q-{idx + 1:03d}",
+                        "question": getattr(ev, "query", None) or getattr(ev, "prompt", "") or "",
+                        "surface": getattr(ev, "engine", None) or getattr(ev, "surface", "AI Synthesizer"),
+                        "response": getattr(ev, "response", None) or getattr(ev, "answer", "") or "",
+                        "citations": list(getattr(ev, "citations", None) or []),
+                    }
+                    for idx, ev in enumerate(ai_evals)
+                    if (getattr(ev, "response", None) or getattr(ev, "answer", None))
+                ]
                 aeo_intelligence_rep = run_aeo_intelligence_suite(
                     domain=domain,
                     brand_name=(getattr(bp, "business_name", None) if bp else None) or domain,
                     category=(getattr(bp, "industry", None) or getattr(bp, "niche", None) or "") if bp else "",
                     pages=(manifest.pages if manifest and getattr(manifest, "pages", None) else blackboard.pages),
                     products=aeo_products or None,
+                    tested_queries=tested_queries or None,
                 )
             except Exception as aeo_intel_err:
                 logger.warning("AEO intelligence suite failed for %s: %s", analysis_id, type(aeo_intel_err).__name__)
@@ -4405,6 +4503,7 @@ class AnalysisOrchestrator:
             "excluded_paths": payload.get("excluded_paths") or [],
             "max_pagination_depth": payload.get("max_pagination_depth") or 25,
             "crawl_depth": payload.get("crawl_depth") or 5,
+            "audit_depth": payload.get("audit_depth") or "light",
             "model_provider_id": payload.get("model_provider_id"),
             "credits_charged": int(payload.get("credits_charged") or getattr(run, "credits_charged", 0) or 0),
         }
@@ -4561,11 +4660,43 @@ class AnalysisOrchestrator:
             return await self._run_node_agents(agent_ids, blackboard, ctx, env)
         raise RuntimeError(f"No standalone executor is registered for step '{node_id}'.")
 
+    async def _hydrate_live_data(self, blackboard: CognitiveBlackboard, ctx: Dict[str, Any], env: Dict[str, Any]) -> None:
+        """
+        Give a re-run of a live-data GEO/AEO step the live results the full run produced. A
+        blackboard rebuilt from storage has pages, evidence and claims but not these, so the
+        agents would otherwise report the data as missing.
+        """
+        state = blackboard.blackboard_state
+        run = self.get_run(blackboard.run_id) if getattr(blackboard, "run_id", None) else None
+        report = getattr(run, "report", None) if run is not None else None
+        if getattr(blackboard, "ai_visibility_scorecard", None) is None and report is not None:
+            card = getattr(report, "ai_visibility_scorecard", None)
+            if card is not None:
+                blackboard.ai_visibility_scorecard = card
+                state["ai_visibility_scorecard"] = card.model_dump(mode="json") if hasattr(card, "model_dump") else card
+        if not state.get("ai_citation_dashboard") and report is not None and getattr(report, "ai_citation_dashboard", None):
+            state["ai_citation_dashboard"] = report.ai_citation_dashboard
+        if not getattr(blackboard, "commercial_evaluations", None) and report is not None and getattr(report, "commercial_evaluations", None):
+            blackboard.commercial_evaluations = list(report.commercial_evaluations)
+        tier_features = env.get("tier_features")
+        if "ga4_ai_referrals" not in state:
+            if tier_features is not None and getattr(tier_features, "enable_ga4_gsc", False):
+                try:
+                    from app.connectors.google.ai_referrals import load_ai_referrals_for_org
+                    state["ga4_ai_referrals"] = await load_ai_referrals_for_org(ctx.get("org_id"))
+                except Exception:
+                    state["ga4_ai_referrals"] = {"state": "FETCH_FAILED"}
+            else:
+                state["ga4_ai_referrals"] = {"state": "LOCKED_BY_TIER"}
+
     async def _run_node_agents(
         self, agent_ids: List[str], blackboard: CognitiveBlackboard, ctx: Dict[str, Any], env: Dict[str, Any]
     ) -> Dict[str, Any]:
         if not agent_ids:
             return {"summary": "No specialists assigned to this step."}
+        from app.orchestration.agent_pool import LIVE_DATA_AGENTS
+        if LIVE_DATA_AGENTS.intersection(agent_ids):
+            await self._hydrate_live_data(blackboard, ctx, env)
         pool = AgentPool(env["model_router"])
         res = await pool.run_agents(
             agent_ids, blackboard, active_pillars=ctx["active_pillars"], audit_tier=env["tier_id"]
@@ -4578,7 +4709,7 @@ class AnalysisOrchestrator:
             raise RuntimeError(f"All {attempted} specialist(s) failed ({reasons})")
         return {
             "summary": (
-                f"{res['requested']} specialists: {res['completed']} completed, {res['partial']} partial, "
+                f"{res['requested']} specialists: {res['completed']} completed, {res.get('not_applicable', 0)} not applicable, {res['partial']} partial, "
                 f"{res['unavailable'] + res['unmeasured']} unavailable, {res['skipped']} skipped, {res['errors']} errors."
             )
         }
@@ -4596,6 +4727,9 @@ class AnalysisOrchestrator:
             max_pagination_depth=ctx["max_pagination_depth"],
             excluded_path_regexes=ctx["excluded_paths"],
             run_id=analysis_id,
+            site_type=ctx.get("site_type"),
+            audit_tier=env.get("tier_id"),
+            audit_depth=ctx.get("audit_depth") or "light",
         )
         if not manifest.pages:
             raise RuntimeError(f"No pages could be crawled from {ctx['website_url']}.")

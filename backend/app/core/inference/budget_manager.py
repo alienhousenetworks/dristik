@@ -27,6 +27,7 @@ class AuditBudgetPlan:
     max_model_calls: int
     frontier_copy_page_cap: int
     per_page_token_cap: int
+    template_copy_slots: int = 0
 
 
 @dataclass
@@ -83,9 +84,11 @@ class BudgetManager:
                 per_page_token_cap=0,
             )
 
+        template_slots = 0
         mode = (depth_mode or getattr(settings, "AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
         if norm_tier == "enterprise" and not depth_mode:
-            mode = "frontier_all"
+            # Enterprise page packs: Sonnet for strategy + the copy quota, Luna for page fan-out.
+            mode = (getattr(settings, "ENTERPRISE_AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
         elif norm_tier == "starter" and not depth_mode:
             mode = "fast_tier"
 
@@ -107,13 +110,34 @@ class BudgetManager:
             total_usd = round(0.35 + (n * 0.15), 4)
             max_calls = max(70, min(260, 45 + (n * 2)))
             frontier_copy_cap = min(n, 5)
-        elif norm_tier == "enterprise" or mode == "frontier_all":
-            total_usd = round(total_usd * 1.45, 4)
-            # 4-pillar enterprise runs (SEO+GEO+AEO+CRO + copywriting + critic + narrative) exceed 180 calls before Phase 4.
-            max_calls = max(350, min(900, 220 + (n * 8)))
+        elif norm_tier == "enterprise":
+            from app.domain.commercial.enterprise_packs import resolve_pack_pricing
+
+            pricing = resolve_pack_pricing(n)
+            pack = pricing["pack"]
+            floor_usd = float(getattr(settings, "AUDIT_ENTERPRISE_MIN_BUDGET_USD", 12.0)) + n * float(
+                getattr(settings, "AUDIT_ENTERPRISE_MIN_PER_PAGE_USD", 0.20)
+            )
+            # Hard ceiling: the AI may spend at most `ai_budget_share` of what the customer paid.
+            cap_usd = (pricing["price_inr"] * pack.ai_budget_share) / max(fx, 1.0)
+            total_usd = round(max(floor_usd, min(total_usd * 1.45, cap_usd)), 4)
+            # Site-level work (~520 calls) + per-page analysis + Sonnet copy quota, with retry headroom.
+            max_calls = max(650, min(4000, 360 + (n * 6)))
+            frontier_copy_cap = n if mode == "frontier_all" else min(n, pack.sonnet_copy_pages)
+            template_slots = pack.template_copy_slots
+        elif mode == "frontier_all":
+            # A full enterprise run has ~$8-10 of fixed AI work (103 specialists, AEO 100-Q, critic,
+            # 10 report narratives, 44 book chapters) before any per-page copywriting. The page-scaled
+            # budget alone ($5.00 at 10 pages) stopped small audits part-way, so apply a floor.
+            floor_usd = float(getattr(settings, "AUDIT_ENTERPRISE_MIN_BUDGET_USD", 12.0)) + n * float(
+                getattr(settings, "AUDIT_ENTERPRISE_MIN_PER_PAGE_USD", 0.20)
+            )
+            total_usd = round(max(total_usd * 1.45, floor_usd), 4)
+            # 4-pillar enterprise runs need ~520 calls at 10p and ~1,330 at 500p, plus retry headroom.
+            max_calls = max(650, min(1600, 360 + (n * 10)))
             frontier_copy_cap = n
         else:
-            # Default / premium tiered_frontier (₹20–₹30/page target, with full 35-agent + AEO + reporting call headroom)
+            # Default / premium tiered_frontier (₹20–₹30/page target, with headroom for every registered specialist + AEO + reporting)
             total_usd = round(total_usd, 4)
             base_floor = int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150) or 150)
             max_calls = max(base_floor, min(600, 140 + (n * 4)))
@@ -121,6 +145,9 @@ class BudgetManager:
 
         per_page_usd = round(total_usd / n, 4)
         per_page_tokens = 12000 if n <= 20 else (8000 if n <= 50 else 5000)
+        if norm_tier == "enterprise":
+            # One page credit covers 8,000 words (~12k tokens); Luna keeps this cheap at any pack size.
+            per_page_tokens = 12000
 
         return AuditBudgetPlan(
             pages_count=n,
@@ -132,6 +159,7 @@ class BudgetManager:
             max_model_calls=max_calls,
             frontier_copy_page_cap=frontier_copy_cap,
             per_page_token_cap=per_page_tokens,
+            template_copy_slots=template_slots,
         )
 
     def check_budget(self, telemetry: TelemetryData) -> BudgetStatus:

@@ -400,7 +400,8 @@ async def start_analysis(
 
     allowed_pages = requested_pages
     credits_charged = 0
-    quote = estimate_audit_quote(tier_id, requested_pages)
+    audit_depth = "deep" if str(getattr(request, "audit_depth", "light") or "light").lower() == "deep" else "light"
+    quote = estimate_audit_quote(tier_id, requested_pages, audit_depth=audit_depth)
     required_credits = int(quote["required_credits"])
     role = getattr(getattr(user, "role", None), "value", getattr(user, "role", None))
     is_admin = role == "system_admin" or bool(getattr(user, "is_system", False))
@@ -458,7 +459,7 @@ async def start_analysis(
             reference_id=run.analysis_id,
             audit_tier=tier_id,
             pages_count=allowed_pages,
-            note=f"{tier_spec.name} audit ({allowed_pages} pages) — {url}",
+            note=f"{tier_spec.name} {audit_depth.title()} audit ({allowed_pages} pages) — {url}",
         )
         if not ok:
             orchestrator.runs.pop(run.analysis_id, None)
@@ -512,6 +513,7 @@ async def start_analysis(
         "max_pagination_depth": request.max_pagination_depth or 25,
         "crawl_depth": request.crawl_depth or 5,
         "competitors": [c.strip() for c in (request.competitors or []) if c and c.strip()][:10],
+        "audit_depth": audit_depth,
     }
     task_queue.enqueue_job(
         "audit.execute",

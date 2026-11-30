@@ -31,6 +31,7 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
     crawl_depth = payload.get("crawl_depth")
     credit_reference_id = payload.get("credit_reference_id") or None
     competitors = list(payload.get("competitors") or [])
+    audit_depth = str(payload.get("audit_depth") or "light")
 
     from app.workers.audit_status import persist_pipeline_result
 
@@ -55,6 +56,7 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
                     crawl_depth=crawl_depth,
                     credit_reference_id=credit_reference_id,
                     competitors=competitors,
+                    audit_depth=audit_depth,
                 )
 
         with use_tenant_context(org_id or "__global__"):
@@ -76,6 +78,7 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
                 crawl_depth=crawl_depth,
                 credit_reference_id=credit_reference_id,
                 competitors=competitors,
+                audit_depth=audit_depth,
             )
     finally:
         persist_pipeline_result(analysis_id)

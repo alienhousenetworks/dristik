@@ -469,11 +469,17 @@ def classify_pillars(category: str, title: str) -> Tuple[str, Tuple[str, ...]]:
             extra.append("SEO")
     elif cat == "UX_CONVERSION":
         primary = "CRO"
+    elif cat == "TRUST_AUTHORITY":
+        primary = "CRO"
+        extra.append("GEO")
+    elif cat == "EXTERNAL_AUTHORITY":
+        primary = "GEO"
+        extra += ["SEO", "AEO"]
     elif cat == "GEO":
         primary = "GEO"
         extra.append("AEO")
     elif cat == "AI_SEARCH":
-        if "faq" in t or "question" in t:
+        if any(k in t for k in ("faq", "question", "answer", "voice", "conversational", "citation", "snippet", "contradiction", "grounding")):
             primary = "AEO"
             extra.append("GEO")
         else:
@@ -523,6 +529,10 @@ def route_owner(raw_owner: str, pillar: str, category: str, title: str) -> str:
         return "Content / SEO"
     if cat == "UX_CONVERSION":
         return "Product / Design"
+    if cat == "TRUST_AUTHORITY":
+        return "Marketing / Content"
+    if cat == "EXTERNAL_AUTHORITY":
+        return "Content / SEO"
     return owner or "Engineering"
 
 
@@ -988,6 +998,7 @@ def _checks(report: Any) -> List[Check]:
     cat_pillar = {
         "TECHNICAL_SEO": "SEO", "ON_PAGE_SEO": "SEO", "CONTENT": "SEO", "SCHEMA": "SEO",
         "GEO": "GEO", "AI_SEARCH": "AEO", "UX_CONVERSION": "CRO", "TRUST_AUTHORITY": "CRO",
+        "EXTERNAL_AUTHORITY": "GEO", "COMPETITIVE": "GEO",
     }
     status_map = {"PASS": "pass", "DEFICIT": "broken", "FAIL": "broken", "PARTIAL": "risk", "WARNING": "risk"}
     out: List[Check] = []
@@ -1183,6 +1194,9 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
     from app.reports.snapshot_provenance import format_audit_execution_metadata
 
     snap = format_audit_execution_metadata(report)
+    # Extract lightweight per-page records from crawl_manifest before _as_view strips it.
+    _raw_manifest = g(report, "crawl_manifest")
+    _manifest_pages = list(g(_raw_manifest, "pages", []) or []) if _raw_manifest is not None else []
     report = _as_view(report)
     domain = str(g(report, "domain", "") or snap.domain)
     bp = g(report, "business_profile") or {}
@@ -1322,7 +1336,14 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
     industry = clean(g(bp, "industry") or g(sb, "industry"))
     market = clean(g(bp, "market_country") or g(bp, "country") or g(g(report, "geo_readiness"), "market_country"))
     pages_list = _pages(report, findings, domain)
-    raw_pages = g(report, "pages_analyzed", []) or g(report, "pages", []) or []
+    raw_pages = (
+        _manifest_pages
+        or g(report, "pages_analyzed", [])
+        or g(report, "pages", [])
+        or g(report, "page_level_assessments", [])
+        or g(report, "page_reports", [])
+        or []
+    )
 
     def _template_kind(url_str: str) -> str:
         path = (urlparse(str(url_str or "")).path or "/").lower()
@@ -1362,27 +1383,77 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
 
     seo_tech = g(report, "seo_technical_audit") or g(report, "technical_seo") or {}
     link_graph = g(report, "internal_linking_graph") or g(seo_tech, "internal_linking_graph") or {}
-    orphan_pages = g(link_graph, "orphan_pages", []) or []
-    broken_links = g(link_graph, "broken_internal_links", []) or []
+    orphan_rep = g(report, "orphan_pages") or {}
+    orphan_pages = g(link_graph, "orphan_pages", None)
+    if orphan_pages is None:
+        orphan_pages_count = int(g(orphan_rep, "orphan_count", 0) or len(g(orphan_rep, "orphan_urls", []) or []))
+    else:
+        orphan_pages_count = len(orphan_pages) if isinstance(orphan_pages, list) else int(orphan_pages or 0)
+    broken_links = g(link_graph, "broken_internal_links", None)
+    if broken_links is None:
+        http_bd = g(report, "http_status_breakdown") or {}
+        broken_links_count = int(g(http_bd, "count_4xx", 0) or 0) + int(g(http_bd, "count_5xx", 0) or 0)
+    else:
+        broken_links_count = len(broken_links) if isinstance(broken_links, list) else int(broken_links or 0)
+
     geo_read = g(report, "geo_readiness") or {}
+    geo_bench = g(report, "geo_benchmark_report") or {}
     cit_pass = g(report, "citation_passages") or g(geo_read, "citation_passages") or {}
-    crawler_acc = g(geo_read, "crawler_accessibility") or g(g(geo_read, "department_e"), "crawler_accessibility") or {}
+    crawler_acc = (
+        g(geo_read, "crawler_accessibility")
+        or g(g(geo_read, "department_e"), "crawler_accessibility")
+        or g(geo_bench, "crawler_accessibility")
+        or {}
+    )
     ai_ua_probe = g(crawler_acc, "ai_ua_probe") or {}
-    aeo_obj = g(report, "aeo_audit") or g(report, "aeo") or {}
+    ext_auth = g(report, "external_authority") or {}
+    offsite_corrob = int(g(ext_auth, "total_corroborating_sources", 0) or 0)
+    if not offsite_corrob:
+        cov_items = g(ext_auth, "coverage", []) or g(ext_auth, "sources", []) or []
+        offsite_corrob = sum(
+            1 for c in cov_items
+            if str(g(c, "status", "") or g(c, "data_state", "")).upper() in ("MEASURED", "PARTIALLY_MEASURED", "CONNECTED", "OK", "FRESH")
+        )
+    geo_claims = g(geo_read, "claims_analysis") or {}
+    has_verif_stats = bool(g(geo_read, "has_verifiable_stats", False)) or bool(int(g(geo_claims, "citable_claims_count", 0) or 0) > 0)
+
+    aeo_obj = g(report, "aeo_intelligence") or g(report, "aeo_audit") or g(report, "aeo") or {}
+    aeo_summary = g(aeo_obj, "summary") or {}
     live_aeo = g(aeo_obj, "live_answer_evaluation") or g(report, "live_answer_evaluation") or {}
     conv_voice = g(aeo_obj, "conversational_voice") or g(report, "conversational_voice") or {}
+    conv_score = g(aeo_summary, "avg_conversational_readiness_score")
+    if conv_score is None:
+        if isinstance(conv_voice, dict):
+            conv_score = g(conv_voice, "conversational_readiness_score")
+        elif isinstance(conv_voice, list) and conv_voice:
+            vals = [float(g(v, "conversational_readiness_score")) for v in conv_voice if g(v, "conversational_readiness_score") is not None]
+            conv_score = round(sum(vals) / len(vals), 1) if vals else None
+    voice_status = (
+        clean(g(aeo_summary, "voice_testing_status"))
+        or (clean(g(conv_voice, "voice_testing_status")) if isinstance(conv_voice, dict) else "")
+        or "VOICE_SURFACE_UNTESTED"
+    )
     serp_feat = g(report, "serp_features") or g(aeo_obj, "serp_features") or {}
+
     cro_obj = g(report, "cro_audit") or g(report, "cro") or {}
-    ecom_flow = g(cro_obj, "ecommerce_audit") or g(cro_obj, "ecommerce_flow") or g(report, "ecommerce_audit") or {}
+    cro_intel = g(cro_obj, "intelligence") or {}
+    comm_intel = g(cro_intel, "commercial_intelligence") or {}
+    ecom_flow = (
+        g(comm_intel, "ecommerce_audit")
+        or g(cro_obj, "ecommerce_audit")
+        or g(cro_obj, "ecommerce_flow")
+        or g(report, "ecommerce_audit")
+        or {}
+    )
 
     enterprise_extras: Dict[str, Any] = {
         "seo": {
             "js_disparity_count": js_disparity_count,
             "pages_checked": len(raw_pages),
-            "orphan_pages_count": len(orphan_pages) if isinstance(orphan_pages, list) else int(orphan_pages or 0),
+            "orphan_pages_count": orphan_pages_count,
             "param_traps": param_traps[:8],
             "pagination_traps": pagination_traps[:8],
-            "broken_internal_links_count": len(broken_links) if isinstance(broken_links, list) else int(broken_links or 0),
+            "broken_internal_links_count": broken_links_count,
             "template_cwv": {
                 tk: {
                     "lcp_ms": round(sum(m["lcp"]) / len(m["lcp"]), 0) if m["lcp"] else None,
@@ -1400,17 +1471,17 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
             "rewrite_status_detail": clean(g(cit_pass, "rewrite_status_detail")),
             "has_medical_reviewer": bool(g(geo_read, "has_medical_or_expert_reviewer", False)),
             "has_clinical_citations": bool(g(geo_read, "has_clinical_or_doi_citations", False)),
-            "has_verifiable_stats": bool(g(geo_read, "has_verifiable_stats", False)),
-            "offsite_corroboration_count": int(g(g(report, "external_authority"), "total_corroborating_sources", 0) or 0),
+            "has_verifiable_stats": has_verif_stats,
+            "offsite_corroboration_count": offsite_corrob,
         },
         "aeo": {
-            "live_connection_status": clean(g(live_aeo, "connection_status")) or "CREDENTIALS_NOT_CONFIGURED",
+            "live_connection_status": clean(g(live_aeo, "connection_status")) or clean(g(aeo_summary, "live_evaluation_status")) or "CREDENTIALS_NOT_CONFIGURED",
             "live_tested": int(g(live_aeo, "total_questions_tested", 0) or 0),
             "live_citation_rate": g(live_aeo, "citation_correctness_rate_pct"),
             "live_hallucination_rate": g(live_aeo, "hallucination_rate_pct"),
             "serp_features": serp_feat if isinstance(serp_feat, dict) else {},
-            "conversational_score": g(conv_voice, "conversational_readiness_score"),
-            "voice_status": clean(g(conv_voice, "voice_testing_status")) or "VOICE_SURFACE_UNTESTED",
+            "conversational_score": conv_score,
+            "voice_status": voice_status,
         },
         "cro": {
             "guest_checkout": g(ecom_flow, "guest_checkout_supported"),

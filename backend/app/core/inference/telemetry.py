@@ -54,12 +54,33 @@ class TelemetryTracker:
             "total_tokens": self.telemetry.total_tokens,
             "input_tokens": self.telemetry.input_tokens,
             "output_tokens": self.telemetry.output_tokens,
+            "thinking_tokens": self.telemetry.thinking_tokens,
+            "cache_read_tokens": self.telemetry.cache_read_tokens,
+            "cache_write_tokens": self.telemetry.cache_write_tokens,
+            "json_reask_count": self.telemetry.json_reask_count,
             "model_calls_count": self.telemetry.model_calls_count,
             "active_stage": self.current_stage,
             "active_stage_display": self.current_stage_display,
             "active_stage_cost_usd": self.get_current_stage_cost(),
             "stage_costs": [s.model_dump() for s in self.telemetry.stage_costs.values()],
         }
+
+    def record_json_reask(self, capability: str = "general") -> None:
+        self.telemetry.json_reask_count += 1
+        if self.current_stage not in self.telemetry.stage_costs:
+            self.telemetry.stage_costs[self.current_stage] = StageCostRecord(
+                stage=self.current_stage,
+                display_name=self.current_stage_display,
+            )
+        stage_rec = self.telemetry.stage_costs[self.current_stage]
+        stage_rec.json_reask_count += 1
+        if self.current_sub_step not in stage_rec.sub_steps:
+            stage_rec.sub_steps[self.current_sub_step] = SubStepCostRecord(
+                sub_step=self.current_sub_step,
+                display_name=self.current_sub_step_display,
+                capability=capability,
+            )
+        stage_rec.sub_steps[self.current_sub_step].json_reask_count += 1
 
     def record_call(
         self,
@@ -74,10 +95,19 @@ class TelemetryTracker:
         prompt_template_sha256: Optional[str] = None,
         agent_id: Optional[str] = None,
         provider_cost_usd: Optional[float] = None,
+        thinking_tokens: int = 0,
+        cache_read_tokens: int = 0,
+        cache_write_tokens: int = 0,
     ):
         del is_reasoning  # Pricing follows the model that ran, not the fast/reasoning bucket.
+        thinking_tokens = max(0, int(thinking_tokens or 0))
+        cache_read_tokens = max(0, int(cache_read_tokens or 0))
+        cache_write_tokens = max(0, int(cache_write_tokens or 0))
         self.telemetry.input_tokens += input_tokens
         self.telemetry.output_tokens += output_tokens
+        self.telemetry.thinking_tokens += thinking_tokens
+        self.telemetry.cache_read_tokens += cache_read_tokens
+        self.telemetry.cache_write_tokens += cache_write_tokens
         self.telemetry.total_tokens += (input_tokens + output_tokens)
         self.telemetry.total_latency_ms += latency_ms
         self.telemetry.model_calls_count += 1
@@ -90,6 +120,8 @@ class TelemetryTracker:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             provider_cost_usd=provider_cost_usd,
+            cache_read_tokens=cache_read_tokens,
+            cache_write_tokens=cache_write_tokens,
         )
         if quote.cost_usd is None:
             self.telemetry.unpriced_calls += 1
@@ -117,6 +149,9 @@ class TelemetryTracker:
         stage_rec.calls_count += 1
         stage_rec.input_tokens += input_tokens
         stage_rec.output_tokens += output_tokens
+        stage_rec.thinking_tokens += thinking_tokens
+        stage_rec.cache_read_tokens += cache_read_tokens
+        stage_rec.cache_write_tokens += cache_write_tokens
         stage_rec.total_tokens += (input_tokens + output_tokens)
         stage_rec.latency_ms = round(stage_rec.latency_ms + latency_ms, 1)
         if quote.cost_usd is not None:
@@ -135,6 +170,9 @@ class TelemetryTracker:
         sub_rec.calls_count += 1
         sub_rec.input_tokens += input_tokens
         sub_rec.output_tokens += output_tokens
+        sub_rec.thinking_tokens += thinking_tokens
+        sub_rec.cache_read_tokens += cache_read_tokens
+        sub_rec.cache_write_tokens += cache_write_tokens
         sub_rec.total_tokens += (input_tokens + output_tokens)
         sub_rec.latency_ms = round(sub_rec.latency_ms + latency_ms, 1)
         if quote.cost_usd is not None:
@@ -166,6 +204,9 @@ class TelemetryTracker:
             called_at=datetime.now(timezone.utc).isoformat(),
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            thinking_tokens=thinking_tokens,
+            cache_read_tokens=cache_read_tokens,
+            cache_write_tokens=cache_write_tokens,
             latency_ms=latency_ms,
             cost_usd=quote.cost_usd,
             cost_basis=quote.basis,
@@ -194,4 +235,37 @@ class TelemetryTracker:
 
     def get_data(self) -> TelemetryData:
         return self.telemetry
+
+    def export_stage_ledger(self, target_cost_usd: Optional[float] = None) -> Dict[str, Any]:
+        """Export per-stage cost/token ledger with cache-read share and optional cost-target alert."""
+        stages: List[Dict[str, Any]] = []
+        for s in self.telemetry.stage_costs.values():
+            cache_share = round(100.0 * s.cache_read_tokens / max(1, s.input_tokens), 2) if s.input_tokens else 0.0
+            stages.append({
+                "stage": s.stage,
+                "display_name": s.display_name,
+                "calls": s.calls_count,
+                "input_tokens": s.input_tokens,
+                "output_tokens": s.output_tokens,
+                "thinking_tokens": s.thinking_tokens,
+                "cache_read_tokens": s.cache_read_tokens,
+                "cache_write_tokens": s.cache_write_tokens,
+                "cache_read_share_pct": cache_share,
+                "json_reask_count": s.json_reask_count,
+                "cost_usd": round(s.cost_usd, 6),
+            })
+        total_cost = round(self.telemetry.estimated_cost_usd, 6)
+        overall_cache_share = (
+            round(100.0 * self.telemetry.cache_read_tokens / max(1, self.telemetry.input_tokens), 2)
+            if self.telemetry.input_tokens
+            else 0.0
+        )
+        return {
+            "total_cost_usd": total_cost,
+            "target_cost_usd": target_cost_usd,
+            "above_target": bool(target_cost_usd is not None and total_cost > target_cost_usd),
+            "overall_cache_read_share_pct": overall_cache_share,
+            "total_json_reasks": self.telemetry.json_reask_count,
+            "stages": stages,
+        }
 

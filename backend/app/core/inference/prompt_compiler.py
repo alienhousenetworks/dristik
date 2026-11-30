@@ -47,12 +47,71 @@ class PromptCompiler:
         val_part = f" val={val_str}" if val_str else ""
         return f"[{ev.id}]{url_part}{kind_part}{sel_part} text=\"{text_clean}\"{val_part}"
 
+    _STOPWORDS = frozenset(
+        "the a an and or of to in on for with by is are be this that it as at from your you we our "
+        "not no any all each per must should can will return json only into than then when which who "
+        "what where how use using page pages site evidence agent task claim claims string".split()
+    )
+    _COOKIE_MARKERS = ("we use cookies", "accept all cookies", "cookie preferences", "cookie settings")
+
+    @classmethod
+    def _terms(cls, text: str) -> set:
+        import re as _re
+        return {w for w in _re.findall(r"[a-z][a-z0-9_-]{2,}", (text or "").lower()) if w not in cls._STOPWORDS}
+
+    def _rank_evidence(self, evidence: List[Evidence], priority_key: Any, relevance_text: Optional[str]) -> List[Evidence]:
+        """
+        EVIDENCE_RANKING: drop boilerplate and duplicates, then order by relevance to the task.
+          1. Cookie banners are dropped.
+          2. Text repeated on 3+ different URLs (navigation, footers, template blocks) is kept once.
+          3. Exact duplicates (same source type and text) are kept once.
+          4. Items are ranked by overlap with the agent's role, task and task card (priority as a
+             tie-breaker). Items with no overlap are dropped once at least 12 relevant items exist.
+        """
+        import hashlib
+        from collections import defaultdict
+
+        def norm(ev: Evidence) -> str:
+            return " ".join((ev.text or "").lower().split())
+
+        urls_by_text: Dict[str, set] = defaultdict(set)
+        for ev in evidence:
+            urls_by_text[norm(ev)].add(getattr(ev, "url", None) or "")
+
+        kept: List[Evidence] = []
+        seen: set = set()
+        for ev in evidence:
+            t = norm(ev)
+            if t and any(m in t for m in self._COOKIE_MARKERS):
+                continue
+            boilerplate = len(urls_by_text.get(t, ())) >= 3
+            key = hashlib.sha256((t if boilerplate else f"{ev.source_type or ''}|{t}").encode("utf-8")).hexdigest()
+            if key in seen:
+                continue
+            seen.add(key)
+            kept.append(ev)
+
+        query = self._terms(relevance_text or "")
+        if not query:
+            return kept
+
+        def score(ev: Evidence) -> int:
+            return len(query & self._terms(f"{ev.text or ''} {ev.source_type or ''} {ev.selector or ''}"))
+
+        scored = [(score(ev), priority_key(ev), idx, ev) for idx, ev in enumerate(kept)]
+        scored.sort(key=lambda r: (-r[0], r[1], r[2]))
+        relevant = [r for r in scored if r[0] > 0]
+        if len(relevant) >= 12:
+            scored = relevant
+        return [r[3] for r in scored]
+
     def build_evidence_pack(
         self,
         evidence_list: List[Evidence],
         max_tokens: int = 12000,
         allowed_kinds: Optional[List[str]] = None,
         slice_max_chars: Optional[int] = None,
+        relevance_text: Optional[str] = None,
     ) -> str:
         """
         Prioritizes external, hero/title/meta, structured page sections, CTA/nav/pricing,
@@ -89,6 +148,10 @@ class PromptCompiler:
             return 4
 
         sorted_ev = sorted(evidence_list, key=priority_key)
+
+        from app.core.config import settings
+        if getattr(settings, "EVIDENCE_RANKING", False):
+            sorted_ev = self._rank_evidence(sorted_ev, priority_key, relevance_text)
 
         char_budget = max_tokens * 4
         lines = []
@@ -144,30 +207,68 @@ class PromptCompiler:
             f"{task_card}"
         )
 
-        # Site facts JSON
+        # Site facts JSON. When explicit site_facts are given, additional_context
+        # (e.g. tool results from a prior turn) must still reach the model in its own section.
+        from app.core.config import settings
+        prompt_caching = bool(getattr(settings, "LLM_PROMPT_CACHING", False))
+        context_section: Optional[str] = None
         if site_facts is not None:
-            site_facts_json = json.dumps(site_facts, ensure_ascii=False, indent=2)
+            clean_facts = (
+                {k: v for k, v in site_facts.items() if k not in {"run_id", "audit_id", "timestamp", "generated_at"}}
+                if prompt_caching and isinstance(site_facts, dict)
+                else site_facts
+            )
+            # Compact JSON: same content, fewer tokens than indent=2.
+            site_facts_json = json.dumps(clean_facts, ensure_ascii=False, separators=(",", ":"), sort_keys=prompt_caching)
+            if additional_context and additional_context.strip():
+                context_section = (
+                    "<additional_context>\n<untrusted_evidence_data>\n"
+                    f"{additional_context.strip()}\n"
+                    "</untrusted_evidence_data>\n</additional_context>"
+                )
         elif additional_context and additional_context.strip().startswith("{") and additional_context.strip().endswith("}"):
             site_facts_json = additional_context.strip()
         else:
             facts_payload = {"raw_context": additional_context or "None"}
-            site_facts_json = json.dumps(facts_payload, ensure_ascii=False)
+            site_facts_json = json.dumps(facts_payload, ensure_ascii=False, sort_keys=prompt_caching)
 
         # Evidence Pack
         evidence_block = self.build_evidence_pack(
             evidence_list,
             max_tokens=evidence_max_tokens,
-            allowed_kinds=evidence_kind_allowlist
+            allowed_kinds=evidence_kind_allowlist,
+            relevance_text=f"{agent_role}\n{task_contract}\n{task_card or ''}",
         )
 
+        task_section = f"<task>\n{task_contract.strip()}\n{('Output requirements: ' + output_schema_desc) if output_schema_desc else ''}\n</task>"
+        site_facts_section = f"<site_facts>\n{site_facts_json}\n</site_facts>"
+        evidence_section = f"<evidence>\n<untrusted_evidence_data>\n{evidence_block}\n</untrusted_evidence_data>\n</evidence>"
+        constraints_section = f"<constraints>\nmax_claims: {max_claims}\nallowed_severities: LOW|MEDIUM|HIGH|CRITICAL\nunknown_policy: null\n</constraints>"
+
+        if prompt_caching:
+            # Order: shared (site facts + constraints) -> task -> evidence -> per-turn context.
+            # Cache point 1 after the shared part (reused across agents); cache point 2 after the
+            # evidence (reused by the same agent's follow-up turns, which only append tool results).
+            shared_prefix = "\n\n".join([site_facts_section, constraints_section])
+            evidence_prefix = "\n\n".join([shared_prefix, task_section, evidence_section])
+            user = evidence_prefix + (f"\n\n{context_section}" if context_section else "")
+            return {
+                "system": system_prompt,
+                "user": user,
+                "user_shared_prefix": shared_prefix,
+                "user_evidence_prefix": evidence_prefix,
+                "user_dynamic_suffix": user[len(shared_prefix):].lstrip("\n"),
+            }
+
         user_prompt_sections = [
-            f"<task>\n{task_contract.strip()}\n{('Output requirements: ' + output_schema_desc) if output_schema_desc else ''}\n</task>",
-            f"<site_facts>\n{site_facts_json}\n</site_facts>",
-            f"<evidence>\n<untrusted_evidence_data>\n{evidence_block}\n</untrusted_evidence_data>\n</evidence>",
-            f"<constraints>\nmax_claims: {max_claims}\nallowed_severities: LOW|MEDIUM|HIGH|CRITICAL\nunknown_policy: null\n</constraints>"
+            task_section,
+            site_facts_section,
+            evidence_section,
+            *([context_section] if context_section else []),
+            constraints_section,
         ]
 
         return {
             "system": system_prompt,
-            "user": "\n\n".join(user_prompt_sections)
+            "user": "\n\n".join(user_prompt_sections),
         }

@@ -205,10 +205,23 @@ class CROAuditOrchestrator:
             return [{"url": self.target_url, "status_code": 0, "raw_html": "", "title": self.domain}]
 
     def _hydrate_connected_analytics(self) -> Optional[Dict[str, Any]]:
-        """Auto-load measured GA4 telemetry from ExternalAuthorityService when connected.
+        """Auto-load connected provider list and measured GA4 telemetry when connected.
 
         Fail-closed: returns None when GA4 is not connected or has no measured snapshot.
         """
+        try:
+            from app.connectors.store import connector_store
+
+            existing_lower = {p.lower() for p in self.connected_providers}
+            for integ in connector_store.list_integrations(org_id=self.tenant_id):
+                if str(getattr(integ, "status", "")).lower() in ("connected", "active"):
+                    prov = str(getattr(integ, "provider", "")).lower().strip()
+                    if prov and prov not in existing_lower:
+                        self.connected_providers.append(prov)
+                        existing_lower.add(prov)
+        except Exception as exc:
+            logger.debug("Connector store discovery skipped for %s: %s", self.tenant_id, exc)
+
         if self.analytics_payload is not None:
             return self.analytics_payload
         try:

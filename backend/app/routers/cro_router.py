@@ -13,6 +13,7 @@ Enforces:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
@@ -29,6 +30,7 @@ from app.cro.experimentation_engine import (
     format_hypothesis_statement,
 )
 from app.cro.models import (
+    CROAuditStatus,
     CROBusinessModelType,
     CROBusinessProfile,
     CROExperiment,
@@ -52,6 +54,8 @@ from app.db.cro_schema import get_cro_store
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_permission
 
+logger = logging.getLogger("dristik.cro.router")
+
 router = APIRouter(prefix="/cro", tags=["CRO Enterprise Intelligence"])
 
 # Active orchestrators indexed by (tenant_id, audit_id) for live SSE streaming, cancel & resume
@@ -73,7 +77,14 @@ def _audit_log(user: UserIdentity, action: str, resource_type: str, resource_id:
             payload=payload,
         )
     except Exception:
-        pass
+        logger.error(
+            "CRO enterprise audit log failed (action=%s, resource=%s:%s, org=%s)",
+            action,
+            resource_type,
+            resource_id,
+            _tenant(user),
+            exc_info=True,
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -93,7 +104,7 @@ class CreateCROAuditRequest(BaseModel):
     connected_providers: List[str] = Field(default_factory=list)
     seed_pages: Optional[List[Dict[str, Any]]] = None
     safe_mode: bool = True
-    use_live_browser: bool = False
+    use_live_browser: bool = True
     run_async: bool = False
 
 
@@ -251,18 +262,24 @@ async def create_cro_audit(
         idempotency_key=idempotency_key,
         store=store,
     )
-    ACTIVE_CRO_ORCHESTRATORS[f"{tenant}:{orch.audit_id}"] = orch
+    orch_key = f"{tenant}:{orch.audit_id}"
+    ACTIVE_CRO_ORCHESTRATORS[orch_key] = orch
     _audit_log(user, "cro.audit.create", "cro_audit", orch.audit_id, {"target_url": req.target_url, "mode": req.mode})
 
+    async def _run_and_cleanup() -> Dict[str, Any]:
+        try:
+            return await orch.run()
+        finally:
+            ACTIVE_CRO_ORCHESTRATORS.pop(orch_key, None)
+
     if req.run_async:
-        background_tasks.add_task(orch.run)
+        background_tasks.add_task(_run_and_cleanup)
         return {
             "audit": orch.audit.model_dump(),
             "progress_url": f"/api/v1/cro/audits/{orch.audit_id}/progress",
         }
 
-    result = await orch.run()
-    return result
+    return await _run_and_cleanup()
 
 
 @router.get("/audits")
@@ -310,19 +327,48 @@ async def stream_cro_audit_progress(audit_id: str, user: UserIdentity = Depends(
 
 @router.post("/audits/{audit_id}/cancel")
 async def cancel_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
-    orch = ACTIVE_CRO_ORCHESTRATORS.get(f"{_tenant(user)}:{audit_id}")
-    if not orch:
-        raise HTTPException(status_code=404, detail="Active CRO audit not found.")
-    orch.cancel()
+    tenant = _tenant(user)
+    orch_key = f"{tenant}:{audit_id}"
+    orch = ACTIVE_CRO_ORCHESTRATORS.get(orch_key)
+    if orch:
+        orch.cancel()
+        ACTIVE_CRO_ORCHESTRATORS.pop(orch_key, None)
+    else:
+        store = get_cro_store()
+        audit = store.get_audit(tenant, audit_id)
+        if not audit:
+            raise HTTPException(status_code=404, detail="CRO audit not found.")
+        audit.status = CROAuditStatus.CANCELLED.value
+        store.save_audit(audit)
+    _audit_log(user, "cro.audit.cancel", "cro_audit", audit_id, {})
     return {"audit_id": audit_id, "status": "cancelled"}
 
 
 @router.post("/audits/{audit_id}/resume")
 async def resume_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
-    orch = ACTIVE_CRO_ORCHESTRATORS.get(f"{_tenant(user)}:{audit_id}")
+    tenant = _tenant(user)
+    orch_key = f"{tenant}:{audit_id}"
+    orch = ACTIVE_CRO_ORCHESTRATORS.get(orch_key)
     if not orch:
-        raise HTTPException(status_code=404, detail="Active CRO audit not found.")
-    return await orch.resume()
+        store = get_cro_store()
+        audit = store.get_audit(tenant, audit_id)
+        if not audit:
+            raise HTTPException(status_code=404, detail="CRO audit not found.")
+        orch = CROAuditOrchestrator(
+            tenant_id=tenant,
+            target_url=audit.target_url,
+            mode=audit.mode,
+            safe_mode=audit.safe_mode,
+            use_live_browser=audit.browser_testing_enabled,
+            audit_id=audit.audit_id,
+            store=store,
+        )
+        ACTIVE_CRO_ORCHESTRATORS[orch_key] = orch
+    _audit_log(user, "cro.audit.resume", "cro_audit", audit_id, {})
+    try:
+        return await orch.resume()
+    finally:
+        ACTIVE_CRO_ORCHESTRATORS.pop(orch_key, None)
 
 
 def _require_audit(tenant: str, audit_id: str):

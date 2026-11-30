@@ -42,6 +42,7 @@ async def run_audit_visibility(
     locations: Optional[List[str]] = None,
     audience: Optional[str] = None,
     max_pages: Optional[int] = None,
+    max_queries_override: Optional[int] = None,
 ) -> Tuple[Optional[AiVisibilityScorecard], Optional[GeoBenchmarkReport]]:
     if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("DRISTIK_AI_MONITOR_IN_TESTS") != "1":
         return None, None
@@ -57,6 +58,9 @@ async def run_audit_visibility(
         )
 
     max_queries, repeats, _engine_cap = tier_budget(max_pages)
+    if max_queries_override and int(max_queries_override) > 0:
+        # Enterprise page packs buy a fixed number of live GEO questions.
+        max_queries = int(max_queries_override)
     repeat_override = os.environ.get("DRISTIK_AI_MONITOR_REPEATS")
     if repeat_override and repeat_override.isdigit():
         repeats = max(1, min(int(repeat_override), 5))

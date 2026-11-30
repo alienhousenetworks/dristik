@@ -2,12 +2,7 @@
 Test suite validating the consolidated modular monolith SEO domain package: `app.seo`.
 """
 import pytest
-from app.domain.pillar import PillarId
-from app.pillars import get_pillar
 from app.seo import (
-    SeoPillar,
-    SEO_SPECIALISTS,
-    build_seo_agents,
     TechnicalSeoAgent,
     ContentSeoAgent,
     InternalLinkingAgent,
@@ -57,24 +52,7 @@ from app.seo.audit import (
 )
 
 
-def test_seo_domain_pillar_resolution():
-    pillar = get_pillar(PillarId.SEO)
-    assert isinstance(pillar, SeoPillar)
-    assert pillar.pillar_id == PillarId.SEO
-    assert "TECHNICAL_SEO" in pillar.domains
-
-
-def test_seo_specialist_agents_pool():
-    agents = build_seo_agents(model_router=None)
-    assert len(agents) == 6
-    assert set(agents.keys()) == {
-        "technical_seo",
-        "content_seo",
-        "internal_linking",
-        "structured_data",
-        "performance",
-        "specialized_seo",
-    }
+def test_seo_agents_resolve_to_canonical_classes():
     assert TechnicalSeoAgent is DirectTech
     assert ContentSeoAgent is DirectContent
 

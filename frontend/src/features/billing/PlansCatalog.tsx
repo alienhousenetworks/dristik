@@ -21,6 +21,31 @@ export interface AuditTier {
   features?: Record<string, FeatureValue>;
   included_highlights?: string[];
   locked_highlights?: string[];
+  pricing_model?: string;
+  page_packs?: EnterprisePagePack[];
+  overage_inr_per_page?: number;
+}
+
+export interface EnterprisePagePack {
+  pages: number;
+  name: string;
+  price_inr: number;
+  price_display?: string;
+  deep_price_inr?: number;
+  per_page_inr?: number;
+  credits?: number;
+  allowances?: {
+    sonnet_full_rewrites?: number;
+    sonnet_section_fixes?: number;
+    template_copy_slots?: number;
+    geo_questions?: number;
+    competitors?: number;
+    competitor_pages_each?: number;
+    light_checks?: number;
+    inventory_cap?: number;
+    deep_pdfs?: number;
+    template_sampling?: boolean;
+  };
 }
 
 export interface CreditPack {
@@ -47,7 +72,13 @@ export interface CatalogPlan {
   deliverables?: string[];
 }
 
+export interface DepthCatalog {
+  light?: { name?: string; price?: string; description?: string };
+  deep?: { name?: string; price?: string; description?: string };
+}
+
 export interface PlansResponse {
+  audit_depths?: DepthCatalog;
   audit_tiers?: AuditTier[];
   credit_packs?: CreditPack[];
   one_time_audits?: CatalogPlan[];
@@ -77,6 +108,7 @@ const KNOWN: Record<string, string> = {
   exec_pdf_template: 'Executive PDF',
   full_5_5_deep: 'All 5 books, deep',
   frontier_all: 'Frontier models',
+  tiered_frontier: 'Frontier strategy + fast page analysis',
   exec_pair_ai: 'Executive PDF + deck',
   full_5_5_standard: 'All 5 books, standard',
   ai_patch_pack: 'AI patch pack',
@@ -159,6 +191,24 @@ function TierCard({ tier }: { tier: AuditTier }) {
       <h3 className="mt-0.5 text-[15px] font-semibold text-ink-primary">{tier.name}</h3>
       {tier.tagline ? <p className="mt-1 min-h-[48px] text-[12px] leading-snug text-ink-secondary">{tier.tagline}</p> : null}
 
+      {tier.pricing_model === 'enterprise_page_pack' && tier.page_packs?.length ? (
+        <div className="mt-3 border-t border-line-subtle pt-3">
+          <div className="text-[12px] text-ink-secondary">Fixed-price page packs</div>
+          <ul className="mt-1 space-y-0.5 text-[12px]">
+            {tier.page_packs.map((p) => (
+              <li key={p.pages} className="flex justify-between gap-2 tabular-nums">
+                <span className="text-ink-secondary">{p.pages.toLocaleString('en-IN')} pages</span>
+                <b className="text-ink-primary">{p.price_display ?? inr(p.price_inr)}</b>
+              </li>
+            ))}
+          </ul>
+          {typeof tier.overage_inr_per_page === 'number' ? (
+            <div className="mt-1.5 rounded-control bg-elevated px-2 py-1 text-[11.5px] text-ink-secondary">
+              Extra pages {inr(tier.overage_inr_per_page)} each, or the next pack if cheaper
+            </div>
+          ) : null}
+        </div>
+      ) : (
       <div className="mt-3 border-t border-line-subtle pt-3">
         <div className="flex items-baseline gap-1">
           <span className="text-[22px] font-semibold tabular-nums text-ink-primary">{tier.base_credits ?? '—'}</span>
@@ -174,6 +224,7 @@ function TierCard({ tier }: { tier: AuditTier }) {
           </div>
         ) : null}
       </div>
+      )}
 
       {tier.included_highlights?.length ? (
         <ul className="mt-3 space-y-1.5 text-[12px] text-ink-primary">
@@ -222,6 +273,56 @@ function ComparisonTable({ tiers }: { tiers: AuditTier[] }) {
               {tiers.map((t) => (
                 <td key={t.id} className="px-3 py-2 text-center">
                   <FeatureCell value={t.features?.[r.key]} fmt={r.fmt} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function EnterprisePacksTable({ packs }: { packs: EnterprisePagePack[] }) {
+  const n = (v?: number) => (typeof v === 'number' ? v.toLocaleString('en-IN') : '—');
+  const rows: Array<{ label: string; value: (p: EnterprisePagePack) => string }> = [
+    { label: 'Light price (excl. GST)', value: (p) => p.price_display ?? inr(p.price_inr) },
+    { label: 'Deep price (excl. GST)', value: (p) => inr(p.deep_price_inr) },
+    { label: 'Per page', value: (p) => inr(p.per_page_inr) },
+    { label: 'Credits', value: (p) => n(p.credits) },
+    { label: 'Sonnet full rewrites', value: (p) => n(p.allowances?.sonnet_full_rewrites) },
+    { label: 'Sonnet section fixes', value: (p) => n(p.allowances?.sonnet_section_fixes) },
+    { label: 'Template copy (Sonnet writes, Luna fills)', value: (p) => n(p.allowances?.template_copy_slots) },
+    { label: 'Live GEO questions (6 engines)', value: (p) => n(p.allowances?.geo_questions) },
+    {
+      label: 'Competitors',
+      value: (p) => `${n(p.allowances?.competitors)} × ${n(p.allowances?.competitor_pages_each)} pages`,
+    },
+    { label: 'Deep only: light checks (HTTP only)', value: (p) => n(p.allowances?.light_checks) },
+    { label: 'Deep only: URL inventory', value: (p) => n(p.allowances?.inventory_cap) },
+    { label: 'Deep only: deep-audited PDFs', value: (p) => n(p.allowances?.deep_pdfs) },
+    { label: 'Deep only: template sampling', value: () => 'Yes' },
+  ];
+  return (
+    <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
+      <table className="w-full min-w-[720px] border-collapse text-[12px]">
+        <thead>
+          <tr className="border-b border-line-subtle text-left">
+            <th className="sticky left-0 bg-surface px-4 py-2.5 font-medium text-ink-muted">Pack</th>
+            {packs.map((p) => (
+              <th key={p.pages} className="px-3 py-2.5 text-center font-semibold text-ink-primary">
+                {p.pages.toLocaleString('en-IN')} pages
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line-subtle">
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td className="sticky left-0 bg-surface px-4 py-2 text-ink-secondary">{r.label}</td>
+              {packs.map((p) => (
+                <td key={p.pages} className="px-3 py-2 text-center tabular-nums text-ink-primary">
+                  {r.value(p)}
                 </td>
               ))}
             </tr>
@@ -296,6 +397,7 @@ function PlanList({ plans }: { plans: CatalogPlan[] }) {
 
 export function PlansCatalog({ data }: { data: PlansResponse }) {
   const tiers = [...(data.audit_tiers ?? [])].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
+  const enterprise = tiers.find((t) => t.pricing_model === 'enterprise_page_pack');
   const gst = typeof data.gst_rate === 'number' && data.gst_rate > 0 ? `Prices exclude ${Math.round(data.gst_rate * 100)}% GST.` : null;
 
   return (
@@ -322,6 +424,34 @@ export function PlansCatalog({ data }: { data: PlansResponse }) {
         <section>
           <SectionTitle title="Compare tiers" hint="What each tier unlocks in a single audit." />
           <ComparisonTable tiers={tiers} />
+        </section>
+      ) : null}
+
+      {enterprise?.page_packs?.length ? (
+        <section>
+          <SectionTitle
+            title="Enterprise page packs"
+            hint={`Pack prices are the Light version; Deep is +40% and switches on the deep-only rows. Pages over 8,000 words use 1 extra page credit per 8,000 words (max 3); failed pages are free. Extra pages ${inr(enterprise.overage_inr_per_page)} each. Prices exclude 18% GST.`}
+          />
+          <EnterprisePacksTable packs={enterprise.page_packs} />
+        </section>
+      ) : null}
+
+      {data.audit_depths?.light || data.audit_depths?.deep ? (
+        <section>
+          <SectionTitle title="Light or Deep" hint="Every tier is available in two versions." />
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {(['light', 'deep'] as const).map((k) => {
+              const d = data.audit_depths?.[k];
+              return d ? (
+                <div key={k} className="rounded-card border border-line-subtle bg-surface p-4">
+                  <h3 className="text-[14px] font-semibold text-ink-primary">{d.name}</h3>
+                  <div className="mt-1 text-[14px] font-medium text-ink-primary">{d.price}</div>
+                  <p className="mt-1.5 text-[12px] leading-snug text-ink-secondary">{d.description}</p>
+                </div>
+              ) : null;
+            })}
+          </div>
         </section>
       ) : null}
 

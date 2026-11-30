@@ -1,5 +1,6 @@
 """Representative sampling, grounded query matrix, and repeated live-visibility rates."""
 import pytest
+from app.geo.models import GEOTestingMode
 
 from app.crawl.crawler import CrawlerService
 from app.domain.enums import Category, EvidenceClass, Severity
@@ -215,6 +216,7 @@ class SequenceAdapter(BaseGeoEngineAdapter):
             status_code=200,
             latency_ms=10,
             is_live=True,
+            testing_mode=GEOTestingMode.API_WITH_SEARCH,  # live search engine fixture
         )
 
 
@@ -249,6 +251,7 @@ class TimeoutThenMentionAdapter(BaseGeoEngineAdapter):
             status_code=200,
             latency_ms=20,
             is_live=True,
+            testing_mode=GEOTestingMode.API_WITH_SEARCH,  # live search engine fixture
         )
 
 

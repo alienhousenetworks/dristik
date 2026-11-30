@@ -707,11 +707,22 @@ def _apply_column_migrations(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
 
 
-def init_seo_orchestrator_schema(db_path: Optional[str] = None) -> None:
-    """Idempotently initializes all 26 orchestrator tables, migrations, and indexes."""
+def connect_seo_db(db_path: Optional[str] = None) -> sqlite3.Connection:
+    """Open a WAL-hardened SQLite connection with busy timeout and foreign keys enabled."""
     resolved = db_path or default_seo_db_path()
     os.makedirs(os.path.dirname(resolved) if os.path.dirname(resolved) else ".", exist_ok=True)
-    conn = sqlite3.connect(resolved)
+    conn = sqlite3.connect(resolved, timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_seo_orchestrator_schema(db_path: Optional[str] = None) -> None:
+    """Idempotently initializes all 26 orchestrator tables, migrations, and indexes."""
+    conn = connect_seo_db(db_path)
     try:
         conn.executescript(SEO_ORCHESTRATOR_SQLITE_SCHEMA)
         _apply_column_migrations(conn)

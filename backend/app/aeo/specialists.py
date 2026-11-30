@@ -757,23 +757,3 @@ class AeoSpecialistRegistry:
                 )
             results.append(res)
         return results
-
-
-# Domain Specialist Agent Map & Builder
-from app.aeo.agents import (
-    DirectAnswerAgent,
-    ConversationalIntentAgent,
-    EntityConsensusAgent,
-)
-
-AEO_SPECIALISTS = {
-    "direct_answer": DirectAnswerAgent,
-    "conversational_intent": ConversationalIntentAgent,
-    "entity_consensus": EntityConsensusAgent,
-}
-
-
-def build_aeo_agents(model_router: Optional[Any]) -> dict:
-    if model_router is None:
-        return {agent_id: None for agent_id in AEO_SPECIALISTS}
-    return {agent_id: cls(model_router) for agent_id, cls in AEO_SPECIALISTS.items()}

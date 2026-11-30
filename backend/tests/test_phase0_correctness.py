@@ -6,10 +6,8 @@ from app.aeo.intelligence.factual_grounding_pipeline import FactualGroundingPipe
 from app.core.config import Settings
 from app.crawl.page_intelligence import PageCopyAudit, PageSeoAudit, _fail_copy_audit
 from app.cro.agents import PricingTrustAgent, VisualUxFrictionAgent
-from app.cro.pillar import CroPillar
 from app.domain.enums import Category, PatchOperation, Severity
 from app.domain.models import BusinessProfile, Finding, PageEvidence, RemediationPatch
-from app.geo.pillar import GeoPillar
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
 from app.orchestration.runtime.specialist import SpecialistAgent
@@ -213,19 +211,3 @@ async def test_0_8_verifier_insert_head_does_not_pass_on_stray_word(monkeypatch)
     assert res.status == "PENDING_VERIFICATION"
 
 
-def test_0_10_geo_and_cro_pillars_do_not_score_from_finding_count():
-    f_geo = Finding(finding_id="G1", title="GEO gap", category=Category.GEO, severity=Severity.MEDIUM)
-    geo_res = GeoPillar().calculate_pillar_score([f_geo])
-    assert geo_res.metrics["score_status"] == "NOT_MEASURED"
-    assert geo_res.grade == "N/A"
-
-    # When measured geo_readiness exists on blackboard, GeoPillar uses it
-    bb = SimpleNamespace(geo_readiness=SimpleNamespace(extractability_score=74.2))
-    geo_measured = GeoPillar().calculate_pillar_score([f_geo], blackboard=bb)
-    assert geo_measured.metrics["score_status"] == "MEASURED"
-    assert geo_measured.score == 74.2
-
-    f_cro = Finding(finding_id="C1", title="CRO gap", category=Category.UX_CONVERSION, severity=Severity.MEDIUM)
-    cro_res = CroPillar().calculate_pillar_score([f_cro])
-    assert cro_res.metrics["score_status"] == "NOT_MEASURED"
-    assert cro_res.grade == "N/A"

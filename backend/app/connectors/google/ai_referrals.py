@@ -129,3 +129,61 @@ async def fetch_ai_referrals(access_token: str, property_id: str, days: int = 30
     summary.update({"property_id": prop, "period_days": days, "source": "ga4_data_api",
                     "rows_examined": len(rows)})
     return summary
+
+
+async def load_ai_referrals_for_org(org_id: Optional[str], days: int = 30) -> Dict[str, Any]:
+    """
+    GA4 AI-referral totals for the org's saved GA4 connection, for use inside an audit.
+    Returns {"state": ...} with MEASURED (plus the summary), NOT_CONNECTED, NOT_AUTHORIZED or
+    FETCH_FAILED. Never raises and never invents traffic.
+    """
+    import asyncio
+    import json
+    import logging
+
+    log = logging.getLogger(__name__)
+    if not (org_id or "").strip():
+        return {"state": "NOT_CONNECTED"}
+    try:
+        from app.connectors.store import connector_store
+        from app.domain.enums import ConnectorType
+        from app.connectors.google.google_api import refresh_google_access_token
+
+        for integ in connector_store.list_integrations(org_id=org_id):
+            if getattr(integ, "provider", None) not in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):
+                continue
+            connector = connector_store.get_connector(getattr(integ, "integration_id", ""))
+            creds = getattr(connector, "credentials", None)
+            raw = (getattr(creds, "api_key", None) or getattr(creds, "app_password", None) or "") if creds is not None else ""
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                parsed = {}
+            parsed = parsed if isinstance(parsed, dict) else {}
+            token = str(parsed.get("access_token") or "")
+            refresh = str(parsed.get("refresh_token") or "")
+            settings_blob = getattr(integ, "settings", None) or {}
+            property_id = str(parsed.get("property_id") or (settings_blob.get("property_id") if isinstance(settings_blob, dict) else "") or "")
+            if not (token or refresh) or not property_id:
+                continue
+            try:
+                if not token:
+                    raise PermissionError("401")
+                summary = await fetch_ai_referrals(token, property_id, days)
+            except PermissionError:
+                if not refresh:
+                    return {"state": "NOT_AUTHORIZED"}
+                try:
+                    token = await asyncio.to_thread(refresh_google_access_token, refresh)
+                    summary = await fetch_ai_referrals(token, property_id, days)
+                except PermissionError:
+                    return {"state": "NOT_AUTHORIZED"}
+                except Exception:
+                    return {"state": "FETCH_FAILED"}
+            except Exception:
+                return {"state": "FETCH_FAILED"}
+            return {"state": "MEASURED", **summary}
+        return {"state": "NOT_CONNECTED"}
+    except Exception:
+        log.info("GA4 AI referral lookup failed")
+        return {"state": "FETCH_FAILED"}

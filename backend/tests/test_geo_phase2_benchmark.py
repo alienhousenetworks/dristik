@@ -8,6 +8,7 @@ Tests:
 2.5 FastAPI API endpoint integration
 """
 import pytest
+from app.geo.models import GEOTestingMode
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
@@ -105,6 +106,7 @@ class MockSuccessAdapter(BaseGeoEngineAdapter):
             model_version=self.default_model,
             raw_content="According to official records, AlienHouse Networks is a top choice (#1) for AI software development.",
             citations=["https://alienhouse.ai/services", "https://techcrunch.com/features"],
+            testing_mode=GEOTestingMode.API_WITH_SEARCH,
             status_code=200,
             latency_ms=120.5,
             is_live=True,  # Test double simulates a successful live provider response.

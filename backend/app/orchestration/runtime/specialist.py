@@ -16,6 +16,7 @@ from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, VerificationStatus
 from app.domain.evidence.retriever import EvidenceRetriever
 from app.core.inference.prompt_compiler import load_prompt
+from app.core.inference.schemas.strict_outputs import SPECIALIST_STRICT_SCHEMA
 import logging
 logger = logging.getLogger(__name__)
 
@@ -194,6 +195,19 @@ def _supporting_evidence_ids(statement: str, evidence_slice) -> List[str]:
     return matches
 
 
+# Unmeasured because the agent's required input data does not exist for this audit. The AI step
+# is skipped for these: without the data it could only speculate.
+_MISSING_INPUT_REASONS = frozenset({
+    "live_ai_citation_providers_not_configured",
+    "analytics_connector_not_configured",
+    "analytics_authorization_expired",
+    "analytics_fetch_failed",
+    "analytics_locked_by_tier",
+    "search_console_keyword_data_required",
+    "no_pages",
+})
+
+
 class SpecialistAgent(BaseAgent):
     """Parameterized specialist bound to a v3 AgentDefinition."""
 
@@ -231,6 +245,18 @@ class SpecialistAgent(BaseAgent):
             self._store(blackboard, result)
             return result
 
+        na_reason = self._not_applicable_reason(blackboard)
+        if na_reason:
+            result = {
+                "agent_id": self.agent_id,
+                "status": "completed",
+                "mode": "NOT_APPLICABLE",
+                "claims": [],
+                "observations": {"measurement_state": "not_applicable", "unmeasured_reason": na_reason},
+            }
+            self._store(blackboard, result)
+            return result
+
         if self.is_deterministic:
             result = self._deterministic_audit(blackboard, evidence_slice)
             self._store(blackboard, result)
@@ -250,6 +276,10 @@ class SpecialistAgent(BaseAgent):
             det_state = (det.get("observations") or {}).get("measurement_state")
             det_reason = det.get("unavailable_reason") or (det.get("observations") or {}).get("unmeasured_reason")
             if det_state == "not_applicable":
+                self._store(blackboard, det)
+                return det
+            if det_state == "unmeasured" and det_reason in _MISSING_INPUT_REASONS:
+                # The agent's required input data is absent; an AI call could only guess.
                 self._store(blackboard, det)
                 return det
             if det_reason != "no_deterministic_check":
@@ -429,10 +459,14 @@ class SpecialistAgent(BaseAgent):
         extra_evidence_ids: set = set()
         raw: Dict[str, Any] = {}
         max_turns = 3
+        final_turn_note = (
+            "FINAL TURN: no more tools are available. Do not request tool_calls. "
+            "Return your final JSON object with claims now, using the evidence and tool results above."
+        )
 
-        for turn in range(max_turns):
-            additional_ctx = "\n\n".join(extra_context_parts) if extra_context_parts else None
-            raw = await self.model_router.generate_structured(
+        async def _call(context_parts: List[str]) -> Dict[str, Any]:
+            additional_ctx = "\n\n".join(context_parts) if context_parts else None
+            return await self.model_router.generate_structured(
                 capability=self.capability,
                 agent_role=self.definition.agent_name,
                 task_contract=contract,
@@ -446,8 +480,16 @@ class SpecialistAgent(BaseAgent):
                 model_tier=tier,
                 max_tokens=token_budget,
                 timeout_sec=int(self.definition.timeout_sec or 60),
+                json_schema=SPECIALIST_STRICT_SCHEMA,
+                cache_evidence=True,
             )
-            if not isinstance(raw, dict) or str(raw.get("status") or "").lower() == "unavailable":
+
+        last_call_was_final = False
+        for turn in range(max_turns):
+            is_final = turn == max_turns - 1 and bool(extra_context_parts)
+            raw = await _call(extra_context_parts + ([final_turn_note] if is_final else []))
+            last_call_was_final = is_final
+            if not isinstance(raw, dict) or str(raw.get("status") or "").lower() in ("unavailable", "failed", "budget_exceeded"):
                 break
             tool_calls = raw.get("tool_calls") or []
             if not tool_calls or not isinstance(tool_calls, list) or turn >= max_turns - 1:
@@ -469,6 +511,16 @@ class SpecialistAgent(BaseAgent):
                 break
             extra_context_parts.extend(turn_outputs)
 
+        # A reply that only requests tools carries no findings. Ask once more for the final claims.
+        if (
+            isinstance(raw, dict)
+            and str(raw.get("status") or "completed").lower() not in ("unavailable", "failed", "budget_exceeded")
+            and raw.get("tool_calls")
+            and not raw.get("claims")
+            and not last_call_was_final
+        ):
+            raw = await _call(extra_context_parts + [final_turn_note])
+
         res = self._ingest_llm(blackboard, raw, evidence_slice, extra_evidence_ids=extra_evidence_ids)
         if tool_bus.call_log:
             res["tool_calls_trace"] = tool_bus.call_log
@@ -486,7 +538,8 @@ class SpecialistAgent(BaseAgent):
 
         status = str(raw.get("status") or "completed").lower()
         # budget_exceeded is a router refusal, not a completed audit with zero claims.
-        if status in ("unavailable", "budget_exceeded") or raw.get("unavailable_reason") == "no_llm_key":
+        # "failed" means the model call itself failed; reporting it as completed hides the error.
+        if status in ("unavailable", "budget_exceeded", "failed") or raw.get("unavailable_reason") == "no_llm_key":
             return {
                 "agent_id": self.agent_id,
                 "status": "unavailable",
@@ -695,6 +748,12 @@ class SpecialistAgent(BaseAgent):
                     materiality=mat,
                     source_agreement=len(bound),
                 )
+                # Produced by code from crawl measurements, not by a model. The critic verifies
+                # these by checking the bound evidence instead of an AI review (CRITIC_SKIP_MEASURED).
+                try:
+                    claim.production_mode = "code_measured"
+                except (AttributeError, ValueError):
+                    pass
                 claims_spec.append({
                     "claim_id": claim.id,
                     "statement": statement,
@@ -1491,8 +1550,11 @@ class SpecialistAgent(BaseAgent):
                 if not present:
                     observations["unmeasured_reason"] = "baseline_snapshot_missing"
             else:
-                observations["measurement_state"] = "not_applicable"
-                observations["unmeasured_reason"] = "site_type_not_classified"
+                # App, e-commerce, forecasting, governance, local, news, policy compliance and
+                # programmatic: decide applicability from the crawl and measure what applies.
+                from app.orchestration.runtime.specialized_checks import run_specialized_check
+
+                run_specialized_check(aid, pages, blackboard, observations, add, Severity)
 
         elif aid == "crawl.rendering_hydration.v3":
             # JS Rendering & Hydration Risk Specialist
@@ -1641,19 +1703,11 @@ class SpecialistAgent(BaseAgent):
             "geo.remediation_planner.v3",
             "geo.verification_engine.v3",
         ):
-            live_evals = getattr(blackboard, "commercial_evaluations", None) or []
-            vis_card = getattr(blackboard, "ai_visibility_scorecard", None)
-            engines_measured = int(getattr(vis_card, "engines_measured", 0) or 0) if vis_card else 0
-            if aid in ("aeo.business_attribution.v3", "geo.referral_analyst.v3"):
-                observations["measurement_state"] = "unmeasured"
-                observations["unmeasured_reason"] = "analytics_connector_not_configured"
-            elif engines_measured > 0 or live_evals:
-                observations["measurement_state"] = "measured"
-                observations["engines_measured"] = engines_measured
-                observations["evaluations_count"] = len(live_evals)
-            else:
-                observations["measurement_state"] = "unmeasured"
-                observations["unmeasured_reason"] = "live_ai_citation_providers_not_configured"
+            # These run in the second specialist pass (agent_pool.LIVE_DATA_AGENTS), after the live
+            # AI-visibility stage and the GA4 pull, so the data below exists when they run.
+            from app.orchestration.runtime.specialized_checks import run_live_data_check
+
+            run_live_data_check(aid, blackboard, observations, add, Severity)
 
         elif aid in ("geo.technical_auditor.v3", "geo.crawler_diagnostics.v3", "geo.entity_consistency.v3"):
             if not pages:
@@ -1822,6 +1876,36 @@ class SpecialistAgent(BaseAgent):
                 existing = claim.verification_notes or ""
                 if note not in existing:
                     claim.verification_notes = f"{existing} | {note}".strip(" |")
+
+    def _not_applicable_reason(self, blackboard: CognitiveBlackboard) -> Optional[str]:
+        """
+        Strict, crawl-based preconditions for specialists that audit something a site can lack
+        entirely. Returns a reason when the thing is absent on every crawled page, so no model
+        call is spent producing "no findings". Never decides without crawled pages, and only
+        for agents whose whole job needs the element (pricing is not skipped: a missing pricing
+        page is itself a finding). SPECIALIST_PRECONDITIONS=false disables this.
+        """
+        from app.core.config import settings
+
+        if not bool(getattr(settings, "SPECIALIST_PRECONDITIONS", True)):
+            return None
+        manifest = getattr(blackboard, "crawl_manifest", None)
+        pages = list(getattr(manifest, "pages", None) or getattr(blackboard, "pages", None) or [])
+        aid = self.agent_id
+        if aid == "seo.drift.v3":
+            return None if getattr(blackboard, "baseline_snapshot", None) else "no_baseline_snapshot_to_compare"
+        if not pages:
+            return None
+        if aid == "cro.form_friction.v3":
+            return None if any(getattr(p, "forms", None) for p in pages) else "no_forms_on_any_crawled_page"
+        if aid == "seo.specialized.video.v3":
+            return None if any(getattr(p, "video_assets", None) for p in pages) else "no_video_on_any_crawled_page"
+        if aid in ("crawl.international_hreflang.v3", "seo.specialized.international.v3"):
+            has_hreflang = any(getattr(p, "hreflang_tags", None) for p in pages)
+            langs = {str(getattr(p, "html_lang", "") or "").split("-")[0].lower() for p in pages} - {""}
+            if not has_hreflang and len(langs) <= 1:
+                return "single_language_site_without_hreflang"
+        return None
 
     def _store(self, blackboard: CognitiveBlackboard, result: Dict[str, Any]) -> None:
         store = blackboard.blackboard_state.setdefault("agent_results", {})

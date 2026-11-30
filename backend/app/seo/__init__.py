@@ -2,7 +2,6 @@
 Dristik Modular Monolith: SEO Intelligence Domain.
 
 Consolidates all SEO capabilities:
-- Domain Pillar: SeoPillar, SEO_SPECIALISTS, build_seo_agents
 - Specialist Agents: TechnicalSeoAgent, ContentSeoAgent, InternalLinkingAgent,
   StructuredDataAgent, PerformanceAgent, SpecializedSeoAgent
 - Algorithmic Analyzers: Canonical, Headings, Redirects, HTTP Status, Link Depth,
@@ -11,8 +10,6 @@ Consolidates all SEO capabilities:
   render_seo_audit_book, print reports, and Jinja2 report templates
 - Audit Engine: SEOAuditOrchestrator, AuditDAG, ScoreEngine
 """
-from app.seo.pillar import SeoPillar
-from app.seo.specialists import SEO_SPECIALISTS, build_seo_agents
 from app.seo.agents import (
     TechnicalSeoAgent,
     ContentSeoAgent,
@@ -49,10 +46,6 @@ from app.seo.audit import (
 )
 
 __all__ = [
-    # Pillar
-    "SeoPillar",
-    "SEO_SPECIALISTS",
-    "build_seo_agents",
     # Agents
     "TechnicalSeoAgent",
     "ContentSeoAgent",

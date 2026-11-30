@@ -15,6 +15,22 @@ from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
 
+def _premium_specialist_highlight() -> str:
+    """
+    Premium highlight with the real number of registered specialists, read from the registry so
+    it cannot drift. (The tier's specialist_limit of 35 is an unlock threshold: any limit of 35
+    or more unlocks every registered specialist.) Premium runs tiered routing, where some
+    specialists use the fast model, so the line does not say "Frontier".
+    """
+    verified = "every claim verified (AI critic for judgement, evidence check for measured counts)"
+    try:
+        from app.orchestration.runtime.registry import specialist_count
+
+        return f"All 4 pillars & all {specialist_count()} AI specialists + {verified}"
+    except Exception:  # pragma: no cover - only if the registry cannot be imported here
+        return f"All 4 pillars & every AI specialist + {verified}"
+
+
 CREDIT_LIST_PRICE_INR: int = 10
 CREDIT_LIST_PRICE_USD: float = 0.12
 RAZORPAY_FEE_PCT: float = 0.0236  # 2% + 18% GST on gateway fee
@@ -295,7 +311,7 @@ AUDIT_TIERS: Dict[str, AuditTierSpec] = {
             render_inr=15.0,
         ),
         included_highlights=(
-            "All 4 pillars & all 35 Frontier AI specialists + 100% Critic",
+            _premium_specialist_highlight(),
             "100-Question AEO Hybrid RAG + GEO citation readiness",
             "GA4, GSC, PageSpeed Insights & CrUX connectors",
             "Per-page AI copywriting + Developer Patch Pack (ZIP)",
@@ -310,13 +326,13 @@ AUDIT_TIERS: Dict[str, AuditTierSpec] = {
         id="enterprise",
         rank=5,
         name="Enterprise Command",
-        tagline="Maximum reasoning models everywhere, Live GEO citations, 3-Competitor Bake-Off & White-Label.",
+        tagline="Fixed-price page packs (10–1000 pages): Luna-driven page analysis, Sonnet copywriting, live GEO citations, e-commerce mode & White-Label.",
         badge="Agency & Enterprise",
         popular=False,
         base_credits=90,
         credits_per_page=10,
         features=TierFeatureFlags(
-            max_pages=500,
+            max_pages=1000,
             enable_ai_verifier=True,
             specialist_limit=35,
             aeo_question_count=100,
@@ -330,7 +346,7 @@ AUDIT_TIERS: Dict[str, AuditTierSpec] = {
             report_documents_mode="full_5_5_deep",
             report_sizing_mode="deep",
             white_label_enabled=True,
-            ai_depth_mode="frontier_all",
+            ai_depth_mode="tiered_frontier",
             enable_patch_pack_download=True,
             enable_pptx_download=True,
         ),
@@ -345,7 +361,9 @@ AUDIT_TIERS: Dict[str, AuditTierSpec] = {
             render_inr=25.0,
         ),
         included_highlights=(
-            "Everything in Premium with top reasoning models (frontier_all)",
+            "Fixed-price page packs: 10 / 20 / 50 / 100 / 500 / 1000 pages, ₹100 per extra page",
+            "Sonnet for strategy & copywriting quota, Luna for page-by-page analysis",
+            "E-commerce mode: URL inventory, light checks, template sampling, PDF audit",
             "Cross-provider Adversarial Critic verification",
             "Live GEO citation probes (ChatGPT, Perplexity, Claude)",
             "Head-to-head 3-Competitor Bake-Off & battlecard",
@@ -454,10 +472,60 @@ def recommend_pack_for_shortfall(shortfall_credits: int) -> Dict[str, Any]:
     return CREDIT_PACKS[-1]
 
 
-def estimate_audit_quote(tier_id: Optional[str], pages: int) -> Dict[str, Any]:
-    """Compute credit cost, INR/USD list price, all-in COGS breakdown, and gross margin."""
+def estimate_audit_quote(
+    tier_id: Optional[str],
+    pages: int,
+    *,
+    audit_depth: Optional[str] = "light",
+) -> Dict[str, Any]:
+    """Compute credit cost, INR/USD list price, all-in COGS breakdown, and gross margin.
+
+    Every tier is sold as Light (tier price) or Deep (+40%: light checks, PDF audit,
+    template sampling, large URL inventory).
+    """
     spec = get_tier_spec(tier_id)
     n = max(1, int(pages or 1))
+    if spec.id == AuditTierId.ENTERPRISE.value:
+        base = _estimate_enterprise_pack_quote(spec, n)
+    else:
+        base = _estimate_credit_formula_quote(spec, n)
+    return _with_depth(base, spec.id, n, audit_depth)
+
+
+def _with_depth(quote: Dict[str, Any], tier_id: str, pages: int, audit_depth: Optional[str]) -> Dict[str, Any]:
+    from app.domain.commercial.enterprise_packs import (
+        deep_surcharge_credits,
+        estimate_deep_layer_cost_inr,
+        normalize_depth,
+        resolve_crawl_allowances,
+    )
+
+    depth = normalize_depth(audit_depth)
+    base_credits = int(quote["required_credits"])
+    surcharge = deep_surcharge_credits(base_credits)
+    quote["audit_depth"] = depth
+    quote["light_price_inr"] = int(quote["price_inr_est"])
+    quote["deep_price_inr"] = int(quote["price_inr_est"]) + surcharge * CREDIT_LIST_PRICE_INR
+    quote["deep_surcharge_credits"] = surcharge
+    quote["crawl_allowances"] = {
+        k: v for k, v in resolve_crawl_allowances(tier_id, pages, depth).items() if k not in ("page_caps", "commerce_caps")
+    }
+    if depth == "deep":
+        quote["base_required_credits"] = base_credits
+        quote["required_credits"] = base_credits + surcharge
+        quote["price_inr_est"] = quote["deep_price_inr"]
+        quote["price_usd_est"] = round(int(quote["required_credits"]) * CREDIT_LIST_PRICE_USD, 2)
+        deep_cost = estimate_deep_layer_cost_inr(tier_id, pages)
+        cogs = dict(quote.get("cogs_breakdown_inr") or {})
+        cogs["deep_layer_inr"] = deep_cost
+        cogs["total_cogs_inr"] = round(float(cogs.get("total_cogs_inr") or 0.0) + deep_cost, 2)
+        quote["cogs_breakdown_inr"] = cogs
+        price = float(quote["price_inr_est"] or 0)
+        quote["estimated_gross_margin_pct"] = round((price - cogs["total_cogs_inr"]) / price * 100.0, 1) if price else 0.0
+    return quote
+
+
+def _estimate_credit_formula_quote(spec: AuditTierSpec, n: int) -> Dict[str, Any]:
     required_credits = spec.base_credits + (n * spec.credits_per_page)
     price_inr = required_credits * CREDIT_LIST_PRICE_INR
     price_usd = round(required_credits * CREDIT_LIST_PRICE_USD, 2)
@@ -502,6 +570,33 @@ def estimate_audit_quote(tier_id: Optional[str], pages: int) -> Dict[str, Any]:
     }
 
 
+def _estimate_enterprise_pack_quote(spec: AuditTierSpec, n: int) -> Dict[str, Any]:
+    """Enterprise is sold as fixed-price page packs, not base + per-page credits."""
+    from app.domain.commercial.enterprise_packs import quote_enterprise_pages
+
+    pack_quote = quote_enterprise_pages(n)
+    price_inr = int(pack_quote["price_inr"])
+    cogs = pack_quote["cogs_estimate_inr"]
+    return {
+        "tier_id": spec.id,
+        "tier_name": spec.name,
+        "pages": n,
+        "max_pages_allowed": spec.features.max_pages,
+        "exceeds_max_pages": n > spec.features.max_pages,
+        "base_credits": 0,
+        "credits_per_page": 0,
+        "required_credits": int(pack_quote["required_credits"]),
+        "price_inr_est": price_inr,
+        "price_usd_est": round(int(pack_quote["required_credits"]) * CREDIT_LIST_PRICE_USD, 2),
+        "cogs_breakdown_inr": cogs,
+        "estimated_gross_margin_pct": cogs["estimated_gross_margin_pct"],
+        "features": asdict(spec.features),
+        "included_highlights": list(spec.included_highlights),
+        "locked_highlights": list(spec.locked_highlights),
+        "enterprise_pack": pack_quote,
+    }
+
+
 def is_feature_enabled(tier_id: Optional[str], feature_name: str) -> bool:
     spec = get_tier_spec(tier_id)
     val = getattr(spec.features, feature_name, False)
@@ -516,7 +611,17 @@ def is_feature_enabled(tier_id: Optional[str], feature_name: str) -> bool:
 
 def serialize_tier(spec: AuditTierSpec) -> Dict[str, Any]:
     sample_10 = estimate_audit_quote(spec.id, 10)
+    extra: Dict[str, Any] = {}
+    if spec.id == AuditTierId.ENTERPRISE.value:
+        from app.domain.commercial.enterprise_packs import OVERAGE_INR_PER_PAGE, serialize_packs
+
+        extra = {
+            "pricing_model": "enterprise_page_pack",
+            "page_packs": serialize_packs(),
+            "overage_inr_per_page": OVERAGE_INR_PER_PAGE,
+        }
     return {
+        **extra,
         "id": spec.id,
         "rank": spec.rank,
         "name": spec.name,

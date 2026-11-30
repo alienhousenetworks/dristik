@@ -227,7 +227,11 @@ class AeoMetricsCalculator:
                 else getattr(p, "is_crawlable", None)
                 for p in page_reports
             ]
-            known_statuses = [t.http_status for t in telemetries]
+            known_statuses = [
+                getattr(p, "status_code", None) if getattr(p, "status_code", None) is not None
+                else getattr(p, "http_status", None)
+                for p in page_reports
+            ]
             known_indexability = [getattr(p, "is_indexable", None) for p in page_reports]
             known_schema_validity = [getattr(p, "schema_valid", None) for p in page_reports]
             known_discovery = [getattr(p, "internal_discovery_verified", None) for p in page_reports]

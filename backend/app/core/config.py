@@ -398,6 +398,20 @@ class Settings(BaseSettings):
     AI_DEPTH_MODE: str = Field(default="tiered_frontier", description="tiered_frontier (default) | frontier_all")
     AI_SLICE_MAX_CHARS: int = Field(default=1200, ge=200, le=8000, description="Max chars per evidence slice sent to LLM")
     AI_EVIDENCE_MAX_TOKENS: int = Field(default=12000, ge=1600, le=64000, description="Evidence token budget for non-Groq frontier providers")
+    LLM_PROMPT_CACHING: bool = Field(default=False, description="Enable shared-prefix prompt ordering and provider cache_control breakpoints")
+    LLM_STRICT_SCHEMA: bool = Field(default=False, description="Enable strict JSON Schema output enforcement on supported models")
+    SPECIALIST_PRECONDITIONS: bool = Field(default=True, description="Skip specialists whose subject is absent on every crawled page (no forms, no video, single-language without hreflang, no drift baseline)")
+    CRITIC_DEDUPE_CLAIMS: bool = Field(default=True, description="Review near-exact duplicate claims (same evidence, same severity, >=85% word overlap) once and share the verdict")
+    CRITIC_SKIP_MEASURED: bool = Field(default=False, description="Verify code-measured claims deterministically instead of sending them to the AI critic")
+    LLM_EFFORT_OVERRIDES: str = Field(default="{}", description="JSON map of capability -> low|medium|high thinking effort override")
+    EVIDENCE_RANKING: bool = Field(default=False, description="Enable boilerplate stripping, deduplication, and relevance pruning in evidence packing")
+    COPY_TEMPLATE_ADAPT: bool = Field(default=False, description="Enable template-based copywriting adaptation for large page groups")
+    REPORTS_VIA_BATCH: bool = Field(default=False, description="Submit report narratives and chapters through Anthropic Message Batches API")
+    REPORTS_BATCH_TIMEOUT_SECONDS: int = Field(default=1800, ge=60, description="Max wait for a report batch before falling back to a live call")
+    OPENROUTER_CLAUDE_PROVIDER_ORDER: str = Field(default="Anthropic", description="Preferred OpenRouter provider(s) for Claude when prompt caching is on, so follow-up turns hit the same cache")
+    REPORTS_BATCH_POLL_SECONDS: int = Field(default=20, ge=1, description="Batch status poll interval")
+    AI_CITATION_REASONING_CAPS: str = Field(default="", description="Per-model reasoning token caps for citation calls, e.g. 'qwen/qwen3.8-flash=400'")
+    GEO_DISCOVERY_CACHE_DB: Optional[str] = Field(default=None, description="SQLite path for the shared discovery-answer cache when REDIS_URL is unset")
     AI_DEDUPLICATE_TEMPLATES: bool = Field(default=True, description="Cluster repetitive templates on large sites while keeping 100% deterministic coverage")
     CRITIC_PROVIDER_OVERRIDE: Optional[str] = Field(default=None, description="Optional independent LLM provider for adversarial critic")
     # Stage 7b: AI Report & Deck Narrative Synthesis (5 PDFs + 5 PPTXs)
@@ -413,6 +427,14 @@ class Settings(BaseSettings):
     AUDIT_PER_PAGE_USD_TIER2: float = Field(default=0.24, ge=0.0, description="Per-page AI budget for pages 21-50 (~₹20.4/page)")
     AUDIT_PER_PAGE_USD_TIER3: float = Field(default=0.18, ge=0.0, description="Per-page AI budget for pages 51+ (~₹15.3/page volume taper)")
     USD_TO_INR_RATE: float = Field(default=85.0, gt=0.0, description="USD to INR display conversion rate")
+    AUDIT_ENTERPRISE_MIN_BUDGET_USD: float = Field(default=12.0, ge=0.0, description="Enterprise AI budget floor (fixed part) so small full-depth audits are not cut off")
+    AUDIT_ENTERPRISE_MIN_PER_PAGE_USD: float = Field(default=0.20, ge=0.0, description="Enterprise AI budget floor (per-page part)")
+    ENTERPRISE_AI_DEPTH_MODE: str = Field(default="tiered_frontier", description="Routing for Enterprise page packs: tiered_frontier (Sonnet strategy + copy quota, Luna page fan-out) or frontier_all (Sonnet everywhere, much higher cost)")
+    CRAWL_SCALE_RULES_ENABLED: bool = Field(default=True, description="All tiers: per-page caps and e-commerce deep/light routing (pagination 2+, variants, search, account pages never use a deep page)")
+    PAGE_CREDIT_WEIGHTING: bool = Field(default=True, description="All tiers: pages longer than 8,000 words use extra page credits (max 3 per URL)")
+    ECOMMERCE_LIGHT_CHECKS_ENABLED: bool = Field(default=True, description="Run HTTP-only light checks (Enterprise pack allowance + paid add-on) on URLs that were not deep-analysed")
+    LIGHT_CHECK_REQUESTS_PER_SECOND: float = Field(default=6.0, ge=0.5, le=20.0, description="Request rate for HTTP-only light checks (30,000 checks at 6 rps take ~85 minutes)")
+    PDF_AUDIT_ENABLED: bool = Field(default=True, description="Inventory linked PDFs and deep-audit the top ones within the pack allowance")
     ANALYSIS_MAX_COST_USD: float = 5
     ANALYSIS_MAX_MODEL_CALLS: int = 300
     ANALYSIS_MAX_REASONING_CALLS: int = 40
@@ -916,8 +938,8 @@ class Settings(BaseSettings):
             api_key = self.OPENROUTER_API_KEY or self.LLM_API_KEY
             base_url = self.LLM_BASE_URL or "https://openrouter.ai/api/v1"
             model_override = self.LLM_MODEL or self.OPENROUTER_MODEL
-            fast_model = self.OPENROUTER_MODEL_FAST or self.LLM_MODEL_FAST or model_override or "google/gemini-2.5-flash"
-            reasoning_model = self.OPENROUTER_MODEL_REASONING or self.LLM_MODEL_REASONING or model_override or "anthropic/claude-sonnet-4-6"
+            fast_model = self.OPENROUTER_MODEL_FAST or self.LLM_MODEL_FAST or model_override or "openai/gpt-6-luna"
+            reasoning_model = self.OPENROUTER_MODEL_REASONING or self.LLM_MODEL_REASONING or model_override or "anthropic/claude-sonnet-5.5"
             site_url = self.OPENROUTER_SITE_URL or "https://dristik.ai"
             site_name = self.OPENROUTER_SITE_NAME or "Dristik AI"
             return {

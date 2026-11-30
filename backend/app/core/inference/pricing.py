@@ -301,9 +301,44 @@ def parse_operator_rates(raw: Optional[str]) -> Dict[Tuple[str, str], Tuple[floa
     return table
 
 
-def _tokens_cost(input_tokens: int, output_tokens: int, rates: Tuple[float, float]) -> float:
+# Cache-read price as a share of the input price. Claude 5.5-generation models list cache reads
+# at 5% of input (Sonnet 5.5: $0.10 vs $2.00, measured live 2026-11-30; Opus 5.5: $0.20 vs $4.00).
+# Other models default to the common 10%.
+_CACHE_READ_MULTIPLIERS = (
+    ("sonnet-5.5", 0.05), ("sonnet-5-5", 0.05),
+    ("opus-5.5", 0.05), ("opus-5-5", 0.05),
+)
+
+
+def cache_read_multiplier(model: Optional[str]) -> float:
+    m = (model or "").lower()
+    for key, mult in _CACHE_READ_MULTIPLIERS:
+        if key in m:
+            return mult
+    return 0.10
+
+
+def _tokens_cost(
+    input_tokens: int,
+    output_tokens: int,
+    rates: Tuple[float, float],
+    *,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+    model: Optional[str] = None,
+) -> float:
     incoming, outgoing = rates
-    cost = (max(input_tokens, 0) / 1_000_000) * incoming + (max(output_tokens, 0) / 1_000_000) * outgoing
+    reads = max(cache_read_tokens, 0)
+    writes = max(cache_write_tokens, 0)
+    # input_tokens is the total (uncached + cache reads + cache writes). Uncached input pays 1.0x,
+    # cache writes 1.25x, cache reads the model's cache-read rate.
+    uncached_in = max(max(input_tokens, 0) - reads - writes, 0)
+    cost = (
+        (uncached_in / 1_000_000) * incoming
+        + (reads / 1_000_000) * (incoming * cache_read_multiplier(model))
+        + (writes / 1_000_000) * (incoming * 1.25)
+        + (max(output_tokens, 0) / 1_000_000) * outgoing
+    )
     return round(cost, 8)
 
 
@@ -317,6 +352,8 @@ def price_call(
     operator_rates: Optional[Dict[Tuple[str, str], Tuple[float, float]]] = None,
     blanket_input_per_million: Optional[float] = None,
     blanket_output_per_million: Optional[float] = None,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> PriceQuote:
     billed = _finite_nonnegative(provider_cost_usd)
     if billed is not None:
@@ -331,7 +368,11 @@ def price_call(
     specific = table.get((provider_name, model_name)) or table.get(("", model_name))
     if specific:
         return PriceQuote(
-            cost_usd=_tokens_cost(input_tokens, output_tokens, specific),
+            cost_usd=_tokens_cost(
+                input_tokens, output_tokens, specific,
+                cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+                model=model_name,
+            ),
             basis="operator_rate",
             is_actual=False,
         )
@@ -340,7 +381,11 @@ def price_call(
     blanket_out = _finite_nonnegative(blanket_output_per_million)
     if blanket_in is not None and blanket_out is not None:
         return PriceQuote(
-            cost_usd=_tokens_cost(input_tokens, output_tokens, (blanket_in, blanket_out)),
+            cost_usd=_tokens_cost(
+                input_tokens, output_tokens, (blanket_in, blanket_out),
+                cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+                model=model_name,
+            ),
             basis="operator_rate",
             is_actual=False,
         )
@@ -349,7 +394,11 @@ def price_call(
     listed = _LIST_USD_PER_MILLION.get((provider_name, model_name))
     if listed:
         return PriceQuote(
-            cost_usd=_tokens_cost(input_tokens, output_tokens, listed),
+            cost_usd=_tokens_cost(
+                input_tokens, output_tokens, listed,
+                cache_read_tokens=cache_read_tokens, cache_write_tokens=cache_write_tokens,
+                model=model_name,
+            ),
             basis="list_price",
             is_actual=False,
         )
@@ -364,6 +413,8 @@ def price_call_from_settings(
     input_tokens: int,
     output_tokens: int,
     provider_cost_usd: Optional[float] = None,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> PriceQuote:
     from app.core.config import settings
 
@@ -376,4 +427,6 @@ def price_call_from_settings(
         operator_rates=parse_operator_rates(getattr(settings, "LLM_MODEL_PRICES", None)),
         blanket_input_per_million=getattr(settings, "LLM_COST_INPUT_PER_MILLION", None),
         blanket_output_per_million=getattr(settings, "LLM_COST_OUTPUT_PER_MILLION", None),
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
     )

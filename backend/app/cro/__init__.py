@@ -2,14 +2,12 @@
 Dristik Modular Monolith: Conversion Rate Optimization (CRO) & UX Intelligence Domain.
 
 Consolidates all CRO capabilities:
-- Domain Pillar: CroPillar, CRO_SPECIALISTS, build_cro_agents, evaluate_friction
 - Specialist Agents: CroConversionAgent, VisualUxFrictionAgent, FormAbandonmentAgent, PricingTrustAgent
 - Algorithmic Analyzers: CroAnalyzer, analyze_cro, generate_agentic_cta_rewrite
 - Intelligence & Engine: build_cro_intelligence, build_from_executive_report, CroIntelligenceReport
 - Master Taxonomy & Metrics: catalog, PARTS, SPECIALISTS, APPENDICES, EVIDENCE_STATES, METRIC_CATALOG, rate
 - Reporting: CroReportGenerator, cro_report_generator, render_cro_audit_book
 """
-from app.cro.pillar import CroPillar, CRO_SPECIALISTS, build_cro_agents, evaluate_friction
 from app.cro.agents import (
     CroConversionAgent,
     VisualUxFrictionAgent,
@@ -77,11 +75,6 @@ from app.cro.quality import CROQualityAssuranceEngine
 from app.cro.reports import CROReportBuilder, cro_report_builder
 
 __all__ = [
-    # Pillar
-    "CroPillar",
-    "CRO_SPECIALISTS",
-    "build_cro_agents",
-    "evaluate_friction",
     # Agents
     "CroConversionAgent",
     "VisualUxFrictionAgent",

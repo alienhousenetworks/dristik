@@ -30,9 +30,22 @@ from app.cro.models import (
 from app.cro.specialists import CROAuditContext
 
 
+_PROVIDER_ALIASES: Dict[str, str] = {
+    "google_analytics_4": "ga4",
+    "google_analytics": "ga4",
+    "google_tag_manager": "gtm",
+    "google_search_console": "gsc",
+    "microsoft_clarity": "clarity",
+}
+
+
 def build_connector_capability_registry(connected_providers: Optional[List[str]] = None) -> List[CROConnectorCapability]:
     """Return truthful capability metadata for all Priority 1–4 CRO connectors."""
-    active = {p.lower() for p in (connected_providers or [])}
+    active = {
+        _PROVIDER_ALIASES.get(p.lower().strip(), p.lower().strip())
+        for p in (connected_providers or [])
+        if p
+    }
 
     specs = [
         # Priority 1 — Analytics

@@ -1,4 +1,4 @@
-"""Domain contracts: pillars, models, capabilities, enums, errors, multi-engine scoring, and evidence graph."""
+"""Domain contracts: models, capabilities, enums, errors, multi-engine scoring, and evidence graph."""
 import sys
 
 from app.domain import evidence
@@ -41,9 +41,7 @@ sys.modules["app.evidence.store"] = store
 sys.modules["app.evidence.taxonomy"] = taxonomy
 sys.modules["app.evidence.validation"] = validation
 
-from app.domain.contracts import PillarExecutionRequest
 from app.domain.exceptions import DomainError, PillarNotFound, UnmeasuredDependency
-from app.domain.pillar import DomainPillar, PillarId, PillarScoreResult
 
 from app.domain import scoring
 from app.domain.scoring import (
@@ -74,11 +72,7 @@ sys.modules["app.commercial"] = commercial
 
 __all__ = [
     "DomainError",
-    "DomainPillar",
-    "PillarExecutionRequest",
-    "PillarId",
     "PillarNotFound",
-    "PillarScoreResult",
     "UnmeasuredDependency",
     "scoring",
     "evidence",
