@@ -78,7 +78,7 @@ class MultiViewportInspectionResult(BaseModel):
     url: str
     domain: str
     inspected_at: str
-    page_type: str = "landing" # "landing", "product", "checkout", "article", "general"
+    page_type: str = "landing_page" # "landing_page", "product", "checkout", "article", "general"
     device_configurations: List[str] = Field(default_factory=lambda: list(VIEWPORT_PROFILES.keys()))
     viewports: Dict[str, ViewportStateInspection] = Field(default_factory=dict)
     sticky_ctas: List[str] = Field(default_factory=list)
@@ -228,7 +228,7 @@ class VisualInspector:
         all_ctas = [b.get_text(strip=True) for b in soup.find_all(["button", "a"]) if b.get_text(strip=True) and len(b.get_text(strip=True)) < 40]
         below_fold_count = max(0, len(all_ctas) - above_fold_count)
 
-        if above_fold_count == 0 and inferred_page_type in ("landing", "product"):
+        if above_fold_count == 0 and inferred_page_type in ("landing", "landing_page", "product"):
             defects.append({
                 "viewport": vp_name,
                 "defect": "No Above-The-Fold Call To Action",
@@ -248,7 +248,7 @@ class VisualInspector:
                 if "btn" not in classes and "button" not in classes and len(txt) <= 2 and "padding" not in style:
                     touch_violations += 1
 
-        if is_mobile and not sticky_ctas and inferred_page_type in ("product", "landing"):
+        if is_mobile and not sticky_ctas and inferred_page_type in ("product", "landing", "landing_page"):
             defects.append({
                 "viewport": vp_name,
                 "defect": "Missing Sticky Conversion Trigger",

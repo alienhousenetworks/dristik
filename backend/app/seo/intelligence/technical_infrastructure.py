@@ -191,27 +191,42 @@ class TechnicalInfrastructureDiagnostic:
             )
         )
 
-        # 8. Server Response Timing (TTFB)
-        actual_ttfb = ttfb_ms or 450.0
-        if actual_ttfb < 300:
-            ttfb_status = "PASS"
-        elif actual_ttfb < 800:
-            ttfb_status = "OBSERVATION"
+        # 8. Server Response Timing (TTFB) — never fabricate a default when unmeasured
+        cache_hdr = (hdrs.get("cf-cache-status") or hdrs.get("x-cache") or "").upper()
+        if ttfb_ms is None:
+            ttfb_status = "NOT_TESTED"
+            ttfb_obs = "Server TTFB was not measured for this response."
+            ttfb_ev: Dict[str, Any] = {"ttfb_ms": None, "cause_status": "not_measured", "cdn_cache_status": cache_hdr or None}
         else:
-            ttfb_status = "FAIL"
-            recs.append(f"Server TTFB is elevated ({actual_ttfb:.0f}ms). Target <300ms for commercial hubs.")
+            actual_ttfb = float(ttfb_ms)
+            if actual_ttfb < 300:
+                ttfb_status = "PASS"
+                cause_status = "healthy"
+            elif actual_ttfb < 800:
+                ttfb_status = "OBSERVATION"
+                cause_status = "cause_not_established"
+            else:
+                ttfb_status = "FAIL"
+                if any(k in cache_hdr for k in ("MISS", "BYPASS", "DYNAMIC")):
+                    cause_status = "confirmed_cache_miss"
+                else:
+                    cause_status = "cause_not_established"
+                recs.append(
+                    f"Server TTFB is elevated ({actual_ttfb:.0f}ms; diagnostic state: {cause_status}). Target <300ms for commercial hubs."
+                )
+            ttfb_obs = f"Measured lab TTFB: {actual_ttfb:.0f}ms (diagnostic state: {cause_status})."
+            ttfb_ev = {"ttfb_ms": actual_ttfb, "cause_status": cause_status, "cdn_cache_status": cache_hdr or None}
 
         results.append(
             InfrastructureCheckResult(
                 check_name="Server Response Timing (TTFB)",
                 status=ttfb_status,
-                observation=f"Initial HTML byte received in {actual_ttfb:.1f}ms.",
-                evidence_value={"ttfb_ms": actual_ttfb},
-                is_ranking_factor_claim=True,
-                seo_impact_note="Direct crawler budget and Core Web Vitals component (Google Search Central documentation).",
+                observation=ttfb_obs,
+                evidence_value=ttfb_ev,
+                is_ranking_factor_claim=False,
+                seo_impact_note="TTFB affects LCP and crawl responsiveness; root cause requires server/CDN telemetry.",
             )
         )
-
         # 9. Redirect Performance
         results.append(
             InfrastructureCheckResult(

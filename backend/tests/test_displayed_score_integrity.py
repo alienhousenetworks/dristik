@@ -81,6 +81,6 @@ def test_live_measured_zero_citation_rate_is_counted_when_engine_response_exists
 def test_story_score_alignment_uses_same_composite():
     story = "Overall score 55/100. Technical SEO score 82/100."
     aligned = align_story_score(story, 55, 71.4)
-    assert "71.4/100 (grade C)" in aligned
+    assert "71.4/100 (grade B)" in aligned  # unified scale: B is 70-79.9
     assert story_matches_composite(aligned, 71.4)
-    assert grade_for_displayed(71.4) == "C"
+    assert grade_for_displayed(71.4) == "B"

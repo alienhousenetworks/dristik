@@ -2036,13 +2036,25 @@ def _resolve_dedicated_metric(
             )
 
     if "meta description truncation" in check_lower:
-        dup_f = next((f for f in findings_pool if "meta description" in f.get("title", "").lower()), None)
+        trunc_f = next(
+            (
+                f for f in findings_pool
+                if (
+                    str(f.get("rule_id") or "").lower() in {"seo.meta_description.truncated", "seo.meta.truncated"}
+                    or (
+                        "meta description" in f.get("title", "").lower()
+                        and any(k in f.get("title", "").lower() for k in ("truncat", "too long", "exceed"))
+                    )
+                )
+            ),
+            None,
+        )
         if pages_list:
             lengths = [len(str(_get_val(p, "meta_description") or "").strip()) for p in pages_list]
             present = [n for n in lengths if n]
             missing = len(lengths) - len(present)
-            if dup_f:
-                return (DiagnosticStatus.FAILED.value, f"{dup_f.get('title', 'Meta description defect')[:75]}", sample_scope)
+            if trunc_f:
+                return (DiagnosticStatus.FAILED.value, f"{trunc_f.get('title', 'Meta description truncation')[:75]}", sample_scope)
             if not present:
                 return (DiagnosticStatus.NOT_TESTED.value, f"{missing} crawled page(s) have no meta description. Length was not judged.", sample_scope)
             return (

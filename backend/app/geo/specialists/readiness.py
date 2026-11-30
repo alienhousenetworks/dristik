@@ -451,7 +451,7 @@ def run_department_d(ctx: GEOAuditContext) -> Tuple[GEOAgentOutput, Dict[str, An
     )
 
 
-def run_department_e(ctx: GEOAuditContext) -> Tuple[GEOAgentOutput, Dict[str, Any]]:
+def run_department_e(ctx: GEOAuditContext, ai_ua_probe: Optional[Dict[str, int]] = None) -> Tuple[GEOAgentOutput, Dict[str, Any]]:
     """Department E: Website Retrieval & Technical Readiness (reuses CrawlerAccessibilityEngine)."""
     first_headers = next(iter(ctx.headers_map.values()), {}) if ctx.headers_map else {}
     low_word_pages = [p for p in ctx.pages if len((p.body_text or "").split()) < 40]
@@ -461,6 +461,7 @@ def run_department_e(ctx: GEOAuditContext) -> Tuple[GEOAgentOutput, Dict[str, An
         robots_txt=ctx.robots_txt,
         headers=first_headers,
         is_client_rendered_only=js_wall,
+        ai_ua_probe=ai_ua_probe,
     )
     blocked_search = [c.bot_name for c in crawler_rep.crawlers_evaluated if not c.is_allowed and c.purpose.value in ("SEARCH_RETRIEVAL", "GENERAL_WEB_INDEX")]
     blocked_training = [c.bot_name for c in crawler_rep.crawlers_evaluated if not c.is_allowed and c.purpose.value == "MODEL_TRAINING"]

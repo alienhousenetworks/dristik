@@ -72,12 +72,14 @@ async def analyze_response_with_ai_judge(
                 '"comparative_framing":"string","hallucinations":["string"],"summary":"string"}'
             ),
             model_tier="reasoning_model",
-            allow_fallback=True,
+            allow_fallback=False,
         )
-        if isinstance(res, dict):
+        if isinstance(res, dict) and res.get("status") not in ("unavailable", "budget_exceeded", "failed"):
             return {"ai_judged": True, **res}
-    except Exception:
-        pass
+        if isinstance(res, dict) and res.get("unavailable_reason"):
+            return {"ai_judged": False, "failure_reason": res.get("unavailable_reason")}
+    except Exception as exc:
+        return {"ai_judged": False, "failure_reason": str(exc)}
     return {"ai_judged": False}
 
 

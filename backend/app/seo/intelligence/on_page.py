@@ -65,8 +65,13 @@ class OnPageSeoEngine:
         title_match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
         raw_title = title_match.group(1).strip() if title_match else ""
 
-        meta_desc_match = re.search(r'<meta[^>]*name=["\']description["\'][^>]*content=["\'](.*?)["\']', html, re.IGNORECASE)
-        raw_desc = meta_desc_match.group(1).strip() if meta_desc_match else ""
+        meta_desc_tag = re.search(r'<meta\b[^>]*name=["\']description["\'][^>]*>', html, re.IGNORECASE)
+        has_meta_desc_tag = meta_desc_tag is not None
+        raw_desc = ""
+        if meta_desc_tag:
+            content_m = re.search(r'content=["\'](.*?)["\']', meta_desc_tag.group(0), re.IGNORECASE | re.DOTALL)
+            if content_m:
+                raw_desc = content_m.group(1).strip()
 
         h1_matches = re.findall(r"<h1[^>]*>(.*?)</h1>", html, re.IGNORECASE | re.DOTALL)
         h1_texts = [re.sub(r"<[^>]+>", "", h).strip() for h in h1_matches]
@@ -74,10 +79,15 @@ class OnPageSeoEngine:
         h2_matches = re.findall(r"<h2[^>]*>(.*?)</h2>", html, re.IGNORECASE | re.DOTALL)
         h3_matches = re.findall(r"<h3[^>]*>(.*?)</h3>", html, re.IGNORECASE | re.DOTALL)
 
-        # Body text extraction
+        # Body text extraction — strip boilerplate chrome (<nav>, <header>, <footer>, <aside>) + scripts/styles
         body_match = re.search(r"<body[^>]*>(.*?)</body>", html, re.IGNORECASE | re.DOTALL)
         body_html = body_match.group(1) if body_match else html
-        clean_text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", body_html, flags=re.IGNORECASE | re.DOTALL)
+        clean_text = re.sub(
+            r"<(script|style|nav|header|footer|aside|noscript)[^>]*>.*?</\1>",
+            " ",
+            body_html,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
         clean_text = re.sub(r"<[^>]+>", " ", clean_text)
         words = clean_text.split()
         word_count = len(words)
@@ -93,15 +103,44 @@ class OnPageSeoEngine:
             t_status, t_score, t_rec = "WARNING", 0.7, f"Title length ({t_len} chars) deviates from optimal 50–60 chars."
         vectors.append(OnPageDiagnosticVector(vector_name="Title Quality", status=t_status, score=t_score, observed_value=raw_title, recommendation=t_rec))
 
-        # 2. Meta Description (120–160 chars)
+        # 2. Meta Description — mutually exclusive classification (missing vs empty vs internal_leak vs truncated vs short)
         d_len = len(raw_desc)
-        if 110 <= d_len <= 165:
-            d_status, d_score, d_rec = "PASS", 1.0, None
+        est_px = int(round(d_len * 5.8))
+        internal_leak_match = bool(
+            raw_desc
+            and re.search(
+                r"(?:\bfor\s+crm\b|\binternal\s+(?:use|only|note)\b|\bdo\s+not\s+publish\b|\bstaging\s+test\b|\blorem\s+ipsum\b|\btodo\s*:|\btbd\b)",
+                raw_desc,
+                re.IGNORECASE,
+            )
+        )
+        if not has_meta_desc_tag:
+            d_class = "missing"
+            d_status, d_score, d_rec = "FAIL", 0.0, "Add a <meta name=\"description\"> tag between 120–160 characters."
         elif d_len == 0:
-            d_status, d_score, d_rec = "FAIL", 0.0, "Add a compelling meta description between 120–160 characters."
+            d_class = "empty"
+            d_status, d_score, d_rec = "FAIL", 0.0, "Meta description tag is present but empty; populate with buyer-facing copy."
+        elif internal_leak_match:
+            d_class = "internal_crm_leak"
+            d_status, d_score, d_rec = "FAIL", 0.2, "Internal operational/CRM text exposed in meta description; replace with verified public copy."
+        elif d_len > 165 or est_px > 920:
+            d_class = "truncated"
+            d_status, d_score, d_rec = "WARNING", 0.7, f"Meta description ({d_len} chars, ~{est_px}px) will likely truncate in SERPs; tighten to ≤160 chars."
+        elif d_len < 110:
+            d_class = "too_short"
+            d_status, d_score, d_rec = "WARNING", 0.75, f"Meta description ({d_len} chars) is short; expand to 120–160 chars."
         else:
-            d_status, d_score, d_rec = "WARNING", 0.7, f"Meta description length ({d_len} chars) deviates from optimal 120–160 chars."
-        vectors.append(OnPageDiagnosticVector(vector_name="Meta Description", status=d_status, score=d_score, observed_value=raw_desc, recommendation=d_rec))
+            d_class = "optimal"
+            d_status, d_score, d_rec = "PASS", 1.0, None
+        vectors.append(
+            OnPageDiagnosticVector(
+                vector_name="Meta Description",
+                status=d_status,
+                score=d_score,
+                observed_value={"text": raw_desc, "classification": d_class, "length": d_len, "estimated_px": est_px},
+                recommendation=d_rec,
+            )
+        )
 
         # 3. H1 Uniqueness & Presence
         if len(h1_texts) == 1:
@@ -196,6 +235,29 @@ class OnPageSeoEngine:
         og_val = og_title.group(1).strip() if og_title else ""
         meta_consistent = (not og_val) or (og_val.lower() in raw_title.lower() or raw_title.lower() in og_val.lower())
         vectors.append(OnPageDiagnosticVector(vector_name="Metadata Consistency", status="PASS" if meta_consistent else "WARNING", score=1.0 if meta_consistent else 0.8, observed_value={"og_matches_title": meta_consistent}))
+
+        # 18. Open Graph & Twitter Cards Completeness
+        og_tags = {
+            tag: bool(re.search(rf'<meta[^>]*property=["\']{tag}["\'][^>]*content=["\'][^"\']+["\']', html, re.IGNORECASE))
+            for tag in ("og:title", "og:description", "og:image", "og:url")
+        }
+        twitter_tags = {
+            tag: bool(re.search(rf'<meta[^>]*(?:name|property)=["\']{tag}["\'][^>]*content=["\'][^"\']+["\']', html, re.IGNORECASE))
+            for tag in ("twitter:card", "twitter:title", "twitter:image")
+        }
+        social_present = sum(og_tags.values()) + sum(twitter_tags.values())
+        social_total = len(og_tags) + len(twitter_tags)
+        social_score = round(social_present / social_total, 2)
+        social_status = "PASS" if social_present >= 5 else ("WARNING" if social_present >= 2 else "FAIL")
+        vectors.append(
+            OnPageDiagnosticVector(
+                vector_name="Open Graph & Twitter Cards",
+                status=social_status,
+                score=social_score,
+                observed_value={"og_tags": og_tags, "twitter_tags": twitter_tags, "present": social_present, "total": social_total},
+                recommendation="Add missing Open Graph (og:title, og:description, og:image, og:url) and Twitter Card (twitter:card, twitter:title, twitter:image) meta tags." if social_status != "PASS" else None,
+            )
+        )
 
         # Calculate Rollup Score
         overall_score = round((sum(v.score for v in vectors) / len(vectors)) * 100, 1)

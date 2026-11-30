@@ -65,18 +65,8 @@ class SeoScorecardEngine:
 
     @classmethod
     def _grade_for_score(cls, s: Optional[float]) -> str:
-        if s is None:
-            return "N/A"
-        if s >= 90:
-            return "A"
-        elif s >= 80:
-            return "B"
-        elif s >= 70:
-            return "C"
-        elif s >= 60:
-            return "D"
-        else:
-            return "F"
+        from app.domain.scoring.grades import letter_grade
+        return letter_grade(s, unmeasured="N/A")
 
     @classmethod
     def calculate_scorecard(

@@ -72,16 +72,67 @@ class ModelRouter:
             if max_model_calls is None
             else int(max_model_calls)
         )
+        self._event_emitter: Optional[Any] = None
 
-    def _is_budget_exhausted(self) -> Optional[str]:
-        """Enforce hard per-audit USD and call-count budgets before any LLM dispatch."""
+    def set_event_emitter(self, emitter: Any) -> None:
+        """Attach an async callback(event_type, message, data) for real-time SSE streaming."""
+        self._event_emitter = emitter
+
+    def _budget_snapshot(self) -> Dict[str, Any]:
+        td = getattr(self.telemetry, "telemetry", None)
+        calls_used = int(getattr(td, "model_calls_count", 0) or 0) if td is not None else 0
+        if td is not None and self.budget_manager.max_budget_usd > 0:
+            st = self.budget_manager.check_budget(td)
+            return {
+                "spent_usd": round(st.current_spent_usd, 4),
+                "remaining_usd": round(st.remaining_usd, 4),
+                "max_budget_usd": round(st.max_budget_usd, 4),
+                "calls_used": calls_used,
+                "max_calls": self.max_model_calls,
+                "is_exhausted": bool(st.is_exceeded or (self.max_model_calls > 0 and calls_used >= self.max_model_calls)),
+            }
+        return {
+            "spent_usd": 0.0,
+            "remaining_usd": round(self.budget_manager.max_budget_usd, 4),
+            "max_budget_usd": round(self.budget_manager.max_budget_usd, 4),
+            "calls_used": calls_used,
+            "max_calls": self.max_model_calls,
+            "is_exhausted": bool(self.max_model_calls > 0 and calls_used >= self.max_model_calls),
+        }
+
+    async def _emit(self, event_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> None:
+        if not self._event_emitter:
+            return
+        try:
+            res = self._event_emitter(event_type, message, data or {})
+            if hasattr(res, "__await__"):
+                await res
+        except Exception:
+            pass
+
+    _CRITICAL_CAPABILITIES = frozenset({
+        "finding_analysis", "finding_enrichment", "critic", "causal_reasoning",
+        "synthesizer", "executive_narrative", "evidence_verification",
+        "content_intelligence", "geo_analysis",
+    })
+
+    def _is_budget_exhausted(self, capability: str = "") -> Optional[str]:
+        """Enforce hard per-audit USD and call-count budgets, reserving 30% of calls for critical stages."""
         if not self._explicit_budget_override and not getattr(settings, "ENFORCE_HARD_BUDGET_CAP", True):
             return None
         td = getattr(self.telemetry, "telemetry", None)
         if td is None:
             return None
-        if self.max_model_calls > 0 and (td.model_calls_count or 0) >= self.max_model_calls:
-            return f"max_model_calls_reached ({td.model_calls_count}/{self.max_model_calls})"
+        calls = td.model_calls_count or 0
+        if self.max_model_calls > 0:
+            cap_key = (capability or "").strip().lower()
+            is_critical = any(c in cap_key for c in self._CRITICAL_CAPABILITIES)
+            # Reserve 30% of max_model_calls for critical downstream stages so early loops cannot starve them.
+            non_critical_limit = max(1, int(self.max_model_calls * 0.70))
+            if not is_critical and calls >= non_critical_limit:
+                return f"reserved_budget_for_critical_stages ({calls}/{non_critical_limit} non-critical cap; total {self.max_model_calls})"
+            if calls >= self.max_model_calls:
+                return f"max_model_calls_reached ({calls}/{self.max_model_calls})"
         if self.budget_manager.max_budget_usd > 0:
             status = self.budget_manager.check_budget(td)
             if status.is_exceeded:
@@ -371,22 +422,28 @@ class ModelRouter:
         a canned fallback audit (specialist agents must not invent results).
         """
         evidence_list = evidence_list if evidence_list is not None else []
-        budget_reason = self._is_budget_exhausted()
+        budget_reason = self._is_budget_exhausted(capability)
         if budget_reason:
             logger.warning("[ModelRouter][%s] Skipping generate_structured due to budget cap: %s", capability, budget_reason)
+            snap = self._budget_snapshot()
+            await self._emit(
+                "budget_exhausted",
+                f"[BUDGET EXHAUSTED] {agent_role} ({capability}): {budget_reason}",
+                {
+                    "agent_name": agent_role,
+                    "capability": capability,
+                    "reason": budget_reason,
+                    "budget": snap,
+                },
+            )
             return {
                 "status": "budget_exceeded",
                 "unavailable_reason": budget_reason,
+                "budget": snap,
                 "claims": [],
             }
         if not settings.has_active_llm_key and _ACTIVE_PROVIDER_OVERRIDE.get() is None:
-            if not allow_fallback:
-                return {"status": "unavailable", "unavailable_reason": "no_llm_key", "claims": []}
-            return self.fallback_engine.execute_fallback(
-                capability=capability,
-                evidence_list=evidence_list,
-                additional_context=additional_context or ""
-            )
+            return {"status": "unavailable", "unavailable_reason": "no_llm_key", "claims": []}
 
         model = self._select_model(capability, model_tier=model_tier, provider_override=provider_override)
         creds = settings.get_llm_credentials(provider_override=provider_override)
@@ -522,22 +579,26 @@ class ModelRouter:
                 )
                 break
 
-        # 3. Exhausted retries — specialists must not receive canned audits
-        if not allow_fallback:
-            return {
-                "status": "unavailable",
-                "unavailable_reason": f"llm_exhausted:{last_error}",
-                "claims": [],
-            }
-        fallback_res = self.fallback_engine.execute_fallback(
-            capability=capability,
-            evidence_list=evidence_list,
-            additional_context=additional_context or ""
+        # 3. Exhausted retries — fail closed with exact error, never emit canned fallback output
+        snap = self._budget_snapshot()
+        await self._emit(
+            "llm_request_failed",
+            f"[LLM FAILED] {agent_role} ({self.client.provider}): {last_error}",
+            {
+                "provider": self.client.provider,
+                "agent_name": agent_role,
+                "capability": capability,
+                "error": str(last_error),
+                "budget": snap,
+            },
         )
-        if fallback_res:
-            return fallback_res
-
-        raise RuntimeError(f"LLM inference ({self.client.provider}) failed for capability '{capability}': {last_error}")
+        return {
+            "status": "failed",
+            "unavailable_reason": f"llm_failed:{last_error}",
+            "provider": self.client.provider,
+            "budget": snap,
+            "claims": [],
+        }
 
     async def run_reason_then_json(
         self,

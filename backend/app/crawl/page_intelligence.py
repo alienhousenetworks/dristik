@@ -355,9 +355,7 @@ def _fallback_suggested(page: PageEvidence, profile: BusinessProfile) -> Suggest
     offer = profile.value_proposition if profile.value_proposition and "not clearly" not in profile.value_proposition.lower() else ""
     h1 = (page.h1[0] if page.h1 else page.title or "What this page is for").strip()
     observed_ctas = [re.sub(r"\s+", " ", c).strip() for c in (page.ctas or []) if c and c.strip()]
-    intent = (profile.primary_intent.value if hasattr(profile.primary_intent, "value") else str(profile.primary_intent or "")).lower()
-    default_cta = "Get in touch" if "lead" in intent else ("Get started" if "saas" in intent else "Contact us")
-    primary = observed_ctas[0] if observed_ctas else default_cta
+    primary = observed_ctas[0] if observed_ctas else ""
     secondary = observed_ctas[1] if len(observed_ctas) > 1 else None
 
     legal = page.page_type == "legal"

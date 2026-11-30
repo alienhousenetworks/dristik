@@ -116,7 +116,7 @@ export function filterFindingsForSection(
   if (section.findingKeywords.length === 0) return [];
   if (section.id === 'overview' || section.id === 'issues') return findings;
   return findings.filter((f) => {
-    const haystack = [f.pillar, f.category, f.title, f.rule_id, f.description]
+    const haystack = [f.pillar, f.category, f.title, f.rule_id]
       .filter(Boolean)
       .join(' ')
       .toLowerCase();
@@ -181,9 +181,7 @@ export function SeoSectionLayout({
           <h2 className="text-[17px] font-semibold text-ink-primary">{section.label}</h2>
           <p className="text-[12px] text-ink-secondary">{section.subtitle}</p>
         </div>
-        <ProvenanceBadge
-          epistemicClass={engineMode === 'SEO Engine' ? 'PYTHON_VERIFIED' : 'PYTHON_VERIFIED'}
-        />
+        <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
       </div>
 
       {/* 1. Summary */}

@@ -41,6 +41,9 @@ class ContentReadinessReport(BaseModel):
     has_pricing_declared: bool
     has_definitions_declared: bool
     has_source_attribution: bool
+    has_medical_or_expert_reviewer: bool = False
+    has_clinical_or_doi_citations: bool = False
+    has_verifiable_stats: bool = False
     overall_readiness_score: float  # 0.0 to 100.0
     actionable_remediation: List[str] = Field(default_factory=list)
 
@@ -155,6 +158,21 @@ class ContentReadinessEngine:
         has_pricing = bool(re.search(r'(?:\$|₹|€|£|\bUSD\b|\bINR\b)\s*\d+', clean))
         has_definitions = bool(re.search(r'\b(?:is defined as|refers to|means|is an?|are)\b', clean, re.I))
         has_author = bool(re.search(r'\b(?:author|written by|reviewed by|dr\.|md|published)\b', clean, re.I))
+        has_medical_reviewer = bool(
+            re.search(
+                r'\b(?:reviewed by\s+dr\.?|medically reviewed|dentist|dermatologist|phd|dds|bds|mds|clinical advisor|"reviewedBy")\b',
+                clean,
+                re.I,
+            )
+        )
+        has_clinical_citations = bool(
+            re.search(
+                r'(?:pubmed|ncbi\.nlm\.nih\.gov|doi\.org|10\.\d{4,9}/[-._;()/:A-Za-z0-9]+|clinical trial|peer-reviewed study)',
+                clean,
+                re.I,
+            )
+        )
+        has_verifiable_stats = bool(re.search(r'\b\d+(?:\.\d+)?%\s+(?:of|reduction|improvement|increase|users|patients|participants)\b', clean, re.I))
 
         # Overall Readiness Score
         readiness_score = round(
@@ -170,6 +188,8 @@ class ContentReadinessEngine:
             recs.append("Declare transparent pricing or starting ranges directly in page copy.")
         if high_quote_count < len(tested_passages) * 0.4:
             recs.append("Structure 40–60 word declarative answer blocks with explicit brand names at section headers.")
+        if not has_medical_reviewer:
+            recs.append("Add named author or credentialed reviewer bylines (with Person/reviewedBy schema) to strengthen E-E-A-T.")
 
         return ContentReadinessReport(
             url=url,
@@ -180,6 +200,9 @@ class ContentReadinessEngine:
             has_pricing_declared=has_pricing,
             has_definitions_declared=has_definitions,
             has_source_attribution=has_author,
+            has_medical_or_expert_reviewer=has_medical_reviewer,
+            has_clinical_or_doi_citations=has_clinical_citations,
+            has_verifiable_stats=has_verifiable_stats,
             overall_readiness_score=min(100.0, readiness_score),
             actionable_remediation=recs,
         )

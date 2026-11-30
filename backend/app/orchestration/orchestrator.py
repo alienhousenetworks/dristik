@@ -255,6 +255,13 @@ class AnalysisOrchestrator:
                         report_obj = ExecutiveReport.model_validate_json(raw_json)
                     except Exception as e:
                         logger.warning(f"Failed to deserialize report for {analysis_id}: {e}")
+                if report_obj is not None:
+                    # Reports stored before scores were unified still carry legacy totals; show canonical ones.
+                    try:
+                        from app.domain.scoring.canonical_view import reconcile_report_scores
+                        reconcile_report_scores(report_obj)
+                    except Exception as e:
+                        logger.warning(f"Score reconciliation failed for {analysis_id}: {e}")
 
                 status_val = stored["status"]
                 stage_enum = AnalysisStage.QUEUED
@@ -271,7 +278,8 @@ class AnalysisOrchestrator:
                     status=stage_enum,
                     progress_percentage=stored.get("progress", 100 if report_obj else 0),
                     current_step=stored.get("stage", "Completed" if report_obj else "Queued"),
-                    score_band=stored.get("score_band") or "Pending Evaluation",
+                    score_band=(getattr(getattr(report_obj, "honest_scores", None), "score_band", None)
+                                or stored.get("score_band") or "Pending Evaluation"),
                     created_at=stored.get("started_at") or stored.get("created_at") or datetime.now().isoformat(),
                     updated_at=stored.get("completed_at") or stored.get("started_at") or datetime.now().isoformat(),
                     completed_at=stored.get("completed_at"),
@@ -3581,18 +3589,13 @@ class AnalysisOrchestrator:
             except Exception as resync_err:
                 logger.warning("Remediation roadmap post-reconciliation sync note: %s", resync_err)
 
-            # Synchronize story narrative score claim with the dossier composite
+            # One score set: rewrite every duplicate score field (legacy rollup, honest lens total,
+            # CRO element audit, regression snapshot, story and summary text) to the canonical scorecard.
             try:
-                from app.domain.scoring.displayed_score import displayed_composite, align_story_score
-                comp_score = displayed_composite(report)
-                if comp_score is not None and getattr(report, "story_summary", None):
-                    report.story_summary = align_story_score(
-                        report.story_summary,
-                        getattr(report.scores, "overall_score", None),
-                        comp_score
-                    )
-            except Exception as story_sync_err:
-                logger.warning("Story summary score alignment note: %s", story_sync_err)
+                from app.domain.scoring.canonical_view import reconcile_report_scores
+                reconcile_report_scores(report)
+            except Exception as score_sync_err:
+                logger.warning("Canonical score reconciliation failed: %s", score_sync_err)
 
             # -------------------------------------------------------------
             # Stage 7b: AI Report & Deck Narrative Synthesis (5 PDFs + 5 PPTXs)
@@ -3708,8 +3711,17 @@ class AnalysisOrchestrator:
                 "contradiction_report": blackboard.blackboard_state.get("contradiction_report") or {},
                 "evidence_gaps_count": len(blackboard.blackboard_state.get("evidence_gaps") or []),
             }
+            narr_mode = str(getattr(report, "narrative_mode", "") or "").strip().lower()
+            ai_incomplete = narr_mode in ("deterministic_fallback", "budget_exhausted", "unavailable", "failed")
             if report.certification_status == "QA_FAILED":
                 pass
+            elif ai_incomplete:
+                report.certification_status = "PARTIAL"
+                report.withheld_sections = list(report.withheld_sections or [])
+                report.withheld_sections.append({
+                    "section": "AI Executive Narrative",
+                    "reason": f"NOT GENERATED ({narr_mode}): AI synthesis did not complete; report cannot be CERTIFIED.",
+                })
             elif integrity_result["certified"]:
                 report.certification_status = "CERTIFIED"
             else:

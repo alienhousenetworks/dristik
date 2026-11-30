@@ -1805,6 +1805,8 @@ class OverallScoreResult(BaseModel):
     aeo_readiness_score: Optional[float] = None
     cro_score: Optional[float] = None
     business_impact_score: Optional[float] = None
+    maturity_score: Optional[float] = None # 0 - 100 capability maturity
+    maturity_level: Optional[str] = None # Initial, Developing, Defined, Managed, Optimized
     formula_version: str = "dristik_central_scoring_v5.1"
     score_results: Dict[str, ScoreResult] = Field(default_factory=dict)
 

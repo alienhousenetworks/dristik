@@ -34,6 +34,10 @@ class EcommerceFlowAudit(BaseModel):
     guest_checkout_supported: bool = False
     payment_methods_detected: List[str] = Field(default_factory=list) # e.g. "Stripe", "PayPal", "Apple Pay", "Cards"
     coupon_field_friction: str = "NONE" # "COLLAPSED_ACCORDION", "EXPANDED_DISTRACTING", "NONE"
+    free_shipping_threshold_detected: bool = False
+    subscription_toggle_detected: bool = False
+    delivery_eta_detected: bool = False
+    cod_or_bnpl_detected: bool = False
     store_friction_score: float = 75.0
 
 
@@ -184,6 +188,19 @@ class EcommerceSaasAnalyzer:
             else:
                 coupon_state = "NONE"
 
+        free_shipping_threshold = bool(
+            re.search(r"(free\s+shipping\s+(?:on|over|above)|add\s+[₹$€£]?\d+.*free\s+shipping)", combined_text, re.I)
+        )
+        subscription_toggle = bool(
+            re.search(r"(subscribe\s*&\s*save|one-time\s+purchase|auto-deliver|monthly\s+subscription)", combined_text, re.I)
+        )
+        delivery_eta = bool(
+            re.search(r"(estimated\s+delivery|delivers?\s+(?:by|in)\s+\d+|enter\s+pincode|check\s+delivery)", combined_text, re.I)
+        )
+        cod_or_bnpl = bool(
+            re.search(r"(cash\s+on\s+delivery|\bcod\b|buy\s+now\s+pay\s+later|simpl|lazypay|klarna|afterpay|\bemi\b)", combined_text, re.I)
+        )
+
         ecom_audit = EcommerceFlowAudit(
             is_ecommerce_site=is_ecom,
             product_pages_analyzed=product_pages,
@@ -199,6 +216,10 @@ class EcommerceSaasAnalyzer:
             guest_checkout_supported=guest_checkout_obs,
             payment_methods_detected=payment_methods,
             coupon_field_friction=coupon_state,
+            free_shipping_threshold_detected=free_shipping_threshold,
+            subscription_toggle_detected=subscription_toggle,
+            delivery_eta_detected=delivery_eta,
+            cod_or_bnpl_detected=cod_or_bnpl,
             store_friction_score=ecom_score,
         )
 

@@ -424,17 +424,15 @@ def build_cro_publication_document(report: Any, intel: Optional[CroIntelligenceR
         else getattr(report, "narrative_mode", "deterministic_fallback")
     )
     cro_ai_chapters = list((cro_bundle.get("chapters") or []) if isinstance(cro_bundle, dict) else [])
-    cro_exec_ai_html = (
-        render_ai_analysis_card(
-            {
-                "executive_takeaway": cro_bundle.get("executive_summary", ""),
-                "cited_finding_ids": [f.finding_id for f in intel.findings[:6]],
-            },
-            narrative_mode=cro_narr_mode,
-            title_prefix="CRO AI Executive Diagnosis",
-        )
+    cro_exec_ai_html = render_ai_analysis_card(
+        {
+            "executive_takeaway": cro_bundle.get("executive_summary", ""),
+            "cited_finding_ids": [f.finding_id for f in intel.findings[:6]],
+        }
         if isinstance(cro_bundle, dict) and cro_bundle.get("executive_summary")
-        else ""
+        else None,
+        narrative_mode=cro_narr_mode,
+        title_prefix="CRO AI Executive Diagnosis",
     )
     cro_pages = list(getattr(getattr(report, "crawl_manifest", None), "pages", None) or getattr(report, "page_reports", None) or [])
     cro_evidence_table = render_page_evidence_table(

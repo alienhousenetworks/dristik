@@ -108,6 +108,12 @@ class DeterministicFallbackEngine:
         return None
 
     def execute_fallback(self, capability: str, evidence_list: List[Evidence], additional_context: str = "") -> Dict[str, Any]:
+        """Fail-closed: never emit synthetic or boilerplate fallback output."""
+        return {
+            "status": "unavailable",
+            "unavailable_reason": f"fallback_disabled_for_{capability}",
+            "claims": [],
+        }
         """
         Synthesizes structured, deep observations based on deterministic rule heuristics and crawled DOM evidence.
         Strictly grounds all brand attributes, value propositions, and services in real crawled page evidence.

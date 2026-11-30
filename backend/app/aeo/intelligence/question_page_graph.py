@@ -127,19 +127,37 @@ class QuestionPageGraphEngine:
                 has_pricing_q = "cost" in q_text.lower() or "price" in q_text.lower()
                 has_price_val = bool(re.search(r'(?:\$|₹|€|£)\s*\d+', text_target))
                 
+                def _extract_verbatim_passage(question: str, page_text: str) -> Optional[str]:
+                    q_words = {
+                        w for w in re.findall(r"[a-z0-9]{3,}", question.lower())
+                        if w not in {"what", "are", "the", "and", "for", "with", "does", "how", "much", "which", "from"}
+                    }
+                    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+|\n+", page_text) if len(c.strip()) >= 25]
+                    if not chunks:
+                        return page_text[:320].strip() or None
+                    scored = sorted(
+                        chunks,
+                        key=lambda c: sum(1 for w in q_words if w in c.lower()),
+                        reverse=True,
+                    )
+                    top = [c for c in scored[:2] if sum(1 for w in q_words if w in c.lower()) > 0]
+                    if top:
+                        return " ".join(top)[:480].strip()
+                    return chunks[0][:320].strip()
+
                 if has_pricing_q and not has_price_val:
                     status = CoverageStatus.PARTIALLY_ANSWERED
                     completeness = 50.0
                     confidence = 0.60
                     part_count += 1
                     anomalies.append(MappingAnomalyType.PARTIALLY_ANSWERED)
-                    passage = "Product mentioned but pricing figures are omitted on this landing page."
+                    passage = _extract_verbatim_passage(q_text, text_target)
                 else:
                     status = CoverageStatus.FULLY_ANSWERED
                     completeness = 100.0
                     confidence = 0.95
                     full_count += 1
-                    passage = f"Answer verified on {target_url} with full contextual support."
+                    passage = _extract_verbatim_passage(q_text, text_target)
 
             # Check for outdated content indicators (e.g. mentions 2020/2021/2022 or discontinued)
             is_current: Optional[bool] = None

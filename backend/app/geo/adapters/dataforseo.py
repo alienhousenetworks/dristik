@@ -30,7 +30,13 @@ from app.geo.adapters.base import (
 from app.geo.adapters.brightdata import filter_third_party_citations
 from app.geo.models import GEOTestingMode
 
-DATAFORSEO_AI_URL = "https://api.dataforseo.com/v3/ai_optimization/llm_responses/live"
+DATAFORSEO_AI_ENDPOINTS: Dict[str, str] = {
+    "chatgpt": "https://api.dataforseo.com/v3/ai_optimization/chat_gpt/llm_responses/live",
+    "perplexity": "https://api.dataforseo.com/v3/ai_optimization/perplexity/llm_responses/live",
+    "claude": "https://api.dataforseo.com/v3/ai_optimization/claude/llm_responses/live",
+    "gemini": "https://api.dataforseo.com/v3/ai_optimization/gemini/llm_responses/live",
+}
+DATAFORSEO_AI_URL = DATAFORSEO_AI_ENDPOINTS["chatgpt"]
 DEFAULT_TIMEOUT_SECONDS = 30.0
 
 ENGINE_MAPPINGS: Dict[str, Dict[str, Any]] = {
@@ -180,10 +186,12 @@ class DataForSeoAiAdapter(BaseGeoEngineAdapter):
             }
         ]
 
+        endpoint_url = DATAFORSEO_AI_ENDPOINTS.get(platform_target, DATAFORSEO_AI_URL)
+
         async def _dispatch(c: httpx.AsyncClient) -> EngineRawResponse:
             try:
                 res = await c.post(
-                    DATAFORSEO_AI_URL,
+                    endpoint_url,
                     headers=headers,
                     json=payload,
                     timeout=DEFAULT_TIMEOUT_SECONDS,

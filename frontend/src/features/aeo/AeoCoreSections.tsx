@@ -207,6 +207,31 @@ export function AeoCoreSections(props: AeoSectionsProps) {
     const directCount = comp.filter((c) => c.is_direct_answer).length;
     const ambiguousCount = comp.filter((c) => c.is_ambiguous).length;
 
+    const nodeById = new Map((graph?.nodes ?? []).map((n) => [n.question_id, n]));
+    const nodeByText = new Map((graph?.nodes ?? []).map((n) => [n.question_text.trim().toLowerCase(), n]));
+    const sandboxById = new Map(sandbox.map((s) => [s.question_id, s]));
+    const sandboxByText = new Map(sandbox.map((s) => [s.generated_question.trim().toLowerCase(), s]));
+
+    const matchedSandboxIds = new Set<string>();
+
+    const statusBadgeClass = (st: string) => {
+      const up = st.toUpperCase();
+      if (up.includes('COMPLETE') || up.includes('FULL') || up === 'ANSWERABLE') {
+        return 'bg-[var(--status-ok)]/15 text-[var(--status-ok)]';
+      }
+      if (up.includes('PARTIAL')) {
+        return 'bg-[var(--sev-medium-bg)] text-[var(--sev-medium)]';
+      }
+      return 'bg-[var(--sev-critical-bg)] text-[var(--sev-critical)]';
+    };
+
+    const extraSandbox = sandbox.filter((s) => {
+      const key = s.generated_question.trim().toLowerCase();
+      return !comp.some(
+        (c) => c.question_id === s.question_id || c.question_text.trim().toLowerCase() === key,
+      );
+    });
+
     return (
       <AeoSectionFrame section={section} engineMode={engineMode}>
         <KpiGrid
@@ -214,30 +239,197 @@ export function AeoCoreSections(props: AeoSectionsProps) {
             { label: 'Evaluated Passages', value: comp.length },
             { label: 'Avg Completeness', value: fmtNum(summary?.avg_answer_completeness_pct, '%') },
             { label: 'Direct Answers', value: directCount },
+            { label: 'RAG / AI Evaluated', value: sandbox.length },
             { label: 'Ambiguous Answers', value: ambiguousCount },
           ]}
         />
-        <DataTableCard
-          title="Answer Completeness & Directness Audit"
-          count={comp.length}
-          columns={['Question', 'Target URL', 'Status', 'Completeness', 'Direct / Context', 'Missing Elements']}
-          rows={comp.map((c) => [
-            <span key="q" className="font-medium">{c.question_text}</span>,
-            <span key="u" className="font-mono text-[11px] break-all text-ink-secondary">{c.target_url}</span>,
-            <span key="st" className="font-mono text-[11px]">{c.answer_status}</span>,
-            <span key="sc" className="font-mono font-semibold tabular-nums">
-              {Math.round(c.completeness_score_pct)}%
-            </span>,
-            <span key="dc" className="text-ink-secondary">
-              {c.is_direct_answer ? 'Direct' : 'Indirect'} · {c.context_preserved ? 'Context OK' : 'Context lost'}
-            </span>,
-            <span key="m" className="text-ink-secondary">
-              {c.missing_elements?.length ? c.missing_elements.join(', ') : 'None'}
-            </span>,
-          ])}
-          emptyTitle="No answerability evaluations available"
-          emptyDescription="Answer completeness runs on matched question-to-page passages once crawled pages exist."
-        />
+
+        {comp.length === 0 && sandbox.length === 0 ? (
+          <div className="rounded-card border border-line-subtle bg-surface p-6 text-center text-[13px] text-ink-muted">
+            No answerability evaluations available. Answer completeness runs on matched question-to-page passages once crawled pages exist.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {comp.map((c, idx) => {
+              const qKey = c.question_text.trim().toLowerCase();
+              const node = nodeById.get(c.question_id) ?? nodeByText.get(qKey);
+              const sb = sandboxById.get(c.question_id) ?? sandboxByText.get(qKey);
+              if (sb) matchedSandboxIds.add(sb.question_id);
+
+              const rawPassage = node?.answer_passage || null;
+              const isLegacyPlaceholder = Boolean(rawPassage && /^Answer verified on https?:\/\//i.test(rawPassage.trim()));
+              const semanticAnswer = (!isLegacyPlaceholder ? rawPassage : null) || node?.evidence_excerpt || null;
+              const ragAnswer = sb?.crawled_answer || sb?.evidence_snippet || null;
+              const pct = Math.max(0, Math.min(100, Math.round(c.completeness_score_pct)));
+
+              return (
+                <article
+                  key={c.question_id || idx}
+                  className="overflow-hidden rounded-card border border-line-subtle bg-surface"
+                >
+                  {/* Card Header */}
+                  <div className="border-b border-line-subtle bg-elevated/40 px-4 py-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-[14px] font-semibold text-ink-primary">{c.question_text}</h3>
+                        <a
+                          href={c.target_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-0.5 block break-all font-mono text-[11px] text-accent hover:underline"
+                        >
+                          {c.target_url}
+                        </a>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${statusBadgeClass(c.answer_status)}`}>
+                          {c.answer_status}
+                        </span>
+                        <span className="rounded border border-line-subtle bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink-primary">
+                          {pct}% Complete
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Progress bar + quality pills */}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                      <div className="h-1.5 w-32 overflow-hidden rounded-full bg-elevated">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor:
+                              pct >= 80 ? 'var(--status-ok)' : pct >= 50 ? 'var(--sev-medium)' : 'var(--sev-critical)',
+                          }}
+                        />
+                      </div>
+                      <span className="font-mono text-[11px] text-ink-secondary">
+                        {c.is_direct_answer ? '✓ Direct' : '✕ Indirect'}
+                      </span>
+                      <span className="font-mono text-[11px] text-ink-secondary">
+                        {c.context_preserved ? '✓ Context OK' : '✕ Context lost'}
+                      </span>
+                      <span className="font-mono text-[11px] text-ink-secondary">
+                        {c.is_ambiguous ? '⚠ Ambiguous' : '✓ Unambiguous'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Side-by-side Semantic vs RAG/AI Answer */}
+                  <div className="grid grid-cols-1 divide-y divide-line-subtle lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+                    <div className="p-4">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-python)]">
+                          Semantic Extracted Answer (On-Page)
+                        </span>
+                        {typeof node?.factual_confidence === 'number' ? (
+                          <span className="font-mono text-[10px] text-ink-muted">
+                            Confidence {Math.round(node.factual_confidence * (node.factual_confidence <= 1 ? 100 : 1))}%
+                          </span>
+                        ) : null}
+                      </div>
+                      {semanticAnswer ? (
+                        <p className="whitespace-pre-line rounded-control border border-line-subtle bg-elevated/50 p-3 text-[12.5px] leading-relaxed text-ink-primary">
+                          {semanticAnswer}
+                        </p>
+                      ) : (
+                        <p className="rounded-control border border-dashed border-line-subtle p-3 text-[12px] italic text-ink-muted">
+                          No verbatim semantic passage was extracted from this URL.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="p-4">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-ai)]">
+                          RAG / AI-Based Answer Actually Given
+                        </span>
+                        {typeof sb?.grounding_ratio === 'number' ? (
+                          <span className="font-mono text-[10px] text-ink-muted">
+                            Grounding {Math.round(sb.grounding_ratio * (sb.grounding_ratio <= 1 ? 100 : 1))}%
+                          </span>
+                        ) : null}
+                      </div>
+                      {ragAnswer ? (
+                        <div className="space-y-2">
+                          <p className="whitespace-pre-line rounded-control border border-line-subtle bg-elevated/50 p-3 text-[12.5px] leading-relaxed text-ink-primary">
+                            {ragAnswer}
+                          </p>
+                          {sb?.gap_analysis ? (
+                            <div className="text-[11.5px] text-ink-secondary">
+                              <strong className="text-ink-primary">Gap Analysis:</strong> {sb.gap_analysis}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <p className="rounded-control border border-dashed border-line-subtle p-3 text-[12px] italic text-ink-muted">
+                          NOT GENERATED — No RAG / AI sandbox answer recorded for this question.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Missing Elements & Remediation Footer */}
+                  {(c.missing_elements?.length || c.remediation_note || sb?.recommended_answer) ? (
+                    <div className="space-y-2 border-t border-line-subtle bg-elevated/30 px-4 py-2.5 text-[12px]">
+                      {c.missing_elements && c.missing_elements.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[10.5px] uppercase text-ink-muted">Missing:</span>
+                          {c.missing_elements.map((el) => (
+                            <span
+                              key={el}
+                              className="rounded bg-[var(--sev-high-bg)] px-2 py-0.5 text-[11px] text-[var(--sev-high)]"
+                            >
+                              {el}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      {c.remediation_note ? (
+                        <div className="text-ink-secondary">
+                          <strong className="text-ink-primary">Remediation:</strong> {c.remediation_note}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+
+            {extraSandbox.length > 0 ? (
+              <div className="space-y-3 pt-2">
+                <h3 className="text-[14px] font-semibold text-ink-primary">
+                  RAG / AI Sandbox Evaluations ({extraSandbox.length})
+                </h3>
+                {extraSandbox.map((s) => (
+                  <article
+                    key={s.question_id}
+                    className="rounded-card border border-line-subtle bg-surface p-4 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="text-[13.5px] font-semibold text-ink-primary">{s.generated_question}</div>
+                      <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${statusBadgeClass(s.answerability_status ?? 'UNKNOWN')}`}>
+                        {s.answerability_status ?? 'EVALUATED'}
+                      </span>
+                    </div>
+                    {s.crawled_answer ? (
+                      <p className="whitespace-pre-line rounded-control border border-line-subtle bg-elevated/50 p-3 text-[12.5px] leading-relaxed text-ink-primary">
+                        {s.crawled_answer}
+                      </p>
+                    ) : (
+                      <p className="text-[12px] italic text-ink-muted">NOT GENERATED</p>
+                    )}
+                    {s.gap_analysis ? (
+                      <div className="text-[12px] text-ink-secondary">
+                        <strong className="text-ink-primary">Gap Analysis:</strong> {s.gap_analysis}
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        )}
       </AeoSectionFrame>
     );
   }

@@ -47,17 +47,8 @@ SEVEN_DIMENSION_WEIGHTS = [
 
 
 def _grade(score: Optional[float]) -> str:
-    if score is None:
-        return "Unmeasured"
-    if score >= 85.0:
-        return "A"
-    if score >= 70.0:
-        return "B"
-    if score >= 55.0:
-        return "C"
-    if score >= 40.0:
-        return "D"
-    return "F"
+    from app.domain.scoring.grades import letter_grade
+    return letter_grade(score, unmeasured="Unmeasured")
 
 
 class EnterpriseGEOScoringEngine:

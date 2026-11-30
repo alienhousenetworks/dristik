@@ -66,9 +66,16 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
             <KpiGrid
               stats={[
                 { label: 'Multilingual', value: intl?.is_multilingual ? 'Yes' : 'No' },
-                { label: 'Locales Detected', value: intl?.locales_detected?.length ?? 0 },
+                { label: 'Hreflang Locales', value: intl?.locales_detected?.length ?? 0 },
                 { label: 'Pages w/ Hreflang', value: intl?.total_pages_with_hreflang ?? 0 },
-                { label: 'x-default / Return Tags', value: intl ? `${intl.has_x_default ? 'Yes' : 'No'} / ${intl.return_tags_healthy ? 'Healthy' : 'Issues'}` : '—' },
+                {
+                  label: 'x-default / Return Tags',
+                  value: isNotApplicable
+                    ? 'N/A'
+                    : intl
+                      ? `${intl.has_x_default ? 'Yes' : 'No'} / ${intl.return_tags_healthy ? 'Healthy' : 'Issues'}`
+                      : '—',
+                },
               ]}
             />
             {isNotApplicable ? (
@@ -88,8 +95,8 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
               <span key="u" className="font-mono text-[11px] break-all">{m.url}</span>,
               <span key="l" className="font-mono text-[11px]">{m.declared_lang || '—'}</span>,
               <span key="a" className="font-mono tabular-nums">{m.alternates_count}</span>,
-              <span key="x">{m.has_x_default ? 'Yes' : 'No'}</span>,
-              <span key="r">{m.return_tags_valid ? 'Valid' : 'Missing'}</span>,
+              <span key="x">{m.alternates_count > 0 ? (m.has_x_default ? 'Yes' : 'No') : 'N/A'}</span>,
+              <span key="r">{m.alternates_count > 0 ? (m.return_tags_valid ? 'Valid' : 'Missing') : 'N/A'}</span>,
               <span key="c">{m.canonical_aligned ? 'Aligned' : 'Conflict'}</span>,
             ])}
             emptyTitle="No hreflang entries detected"
@@ -109,6 +116,57 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
         ? `${Math.round((media.modern_format_count / total) * 100)}%`
         : '—';
 
+    const describeMediaIssues = (img: NonNullable<NonNullable<typeof media>['flagged_images']>[number]): string => {
+      if (img.issue) return img.issue;
+      const reasons: string[] = [];
+      if (img.has_alt === false) reasons.push('Missing alt text');
+      if (img.has_dimensions === false) reasons.push('Missing width/height (CLS)');
+      if (img.is_modern_format === false) {
+        reasons.push(`Legacy format (${(img.format || 'non-modern').toUpperCase()})`);
+      }
+      if (img.is_insecure_http) reasons.push('Insecure HTTP (mixed content)');
+      return reasons.length > 0 ? reasons.join(' · ') : 'Flagged';
+    };
+
+    const mediaRecommendations = [
+      ...(media?.mixed_content_count
+        ? [
+          {
+            title: `${media.mixed_content_count} image(s) served over insecure HTTP`,
+            detail: 'Update image URLs to HTTPS to eliminate mixed-content warnings and security downgrades.',
+            priority: 'HIGH',
+          },
+        ]
+        : []),
+      ...(media?.missing_dimensions_count
+        ? [
+          {
+            title: `${media.missing_dimensions_count} image(s) missing width/height attributes (CLS risk)`,
+            detail: 'Add explicit width and height attributes (or CSS aspect-ratio) to reserve layout space and prevent Cumulative Layout Shift.',
+            priority: 'MEDIUM',
+          },
+        ]
+        : []),
+      ...(media?.non_modern_format_count
+        ? [
+          {
+            title: `${media.non_modern_format_count} image(s) using legacy formats (PNG/JPEG)`,
+            detail: 'Serve WebP or AVIF via CDN image optimization or <picture> elements to reduce transfer size and improve LCP.',
+            priority: 'MEDIUM',
+          },
+        ]
+        : []),
+      ...(media?.missing_alt_count
+        ? [
+          {
+            title: `${media.missing_alt_count} informative image(s) missing alt text`,
+            detail: 'Provide concise, descriptive alt text for informative images (or alt="" for purely decorative graphics).',
+            priority: 'MEDIUM',
+          },
+        ]
+        : []),
+    ];
+
     return (
       <SeoSectionLayout
         section={section}
@@ -118,6 +176,7 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
         history={history}
         onNavigateHistory={navHistory}
         impactNote={media?.summary}
+        recommendations={mediaRecommendations}
         summary={
           <KpiGrid
             stats={[
@@ -136,17 +195,19 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
             rows={
               (media?.flagged_images ?? []).length > 0
                 ? (media?.flagged_images ?? []).slice(0, 35).map((img) => [
-                    <span key="p" className="font-mono text-[11px] break-all">{img.page_url || '—'}</span>,
-                    <span key="s" className="font-mono text-[11px] break-all text-ink-secondary">{img.image_url || img.src || '—'}</span>,
-                    <span key="f" className="font-mono text-[11px]">{img.format || '—'}</span>,
-                    <span key="i" className="text-ink-secondary">{img.issue || 'Flagged'}</span>,
-                  ])
+                  <span key="p" className="font-mono text-[11px] break-all">{img.page_url || '—'}</span>,
+                  <span key="s" className="font-mono text-[11px] break-all text-ink-secondary">
+                    {img.url || img.image_url || img.src || '—'}
+                  </span>,
+                  <span key="f" className="font-mono text-[11px]">{img.format || '—'}</span>,
+                  <span key="i" className="text-ink-secondary">{describeMediaIssues(img)}</span>,
+                ])
                 : (media?.missing_alt_images ?? []).slice(0, 35).map((img) => [
-                    <span key="p" className="font-mono text-[11px] break-all">{img.page_url || img.url || '—'}</span>,
-                    <span key="s" className="font-mono text-[11px] break-all text-ink-secondary">{img.src || '—'}</span>,
-                    <span key="f" className="font-mono text-[11px]">—</span>,
-                    <span key="i" className="text-ink-secondary">Missing alt text</span>,
-                  ])
+                  <span key="p" className="font-mono text-[11px] break-all">{img.page_url || img.url || '—'}</span>,
+                  <span key="s" className="font-mono text-[11px] break-all text-ink-secondary">{img.src || '—'}</span>,
+                  <span key="f" className="font-mono text-[11px]">—</span>,
+                  <span key="i" className="text-ink-secondary">Missing alt text</span>,
+                ])
             }
             emptyTitle="No flagged media assets"
             emptyDescription="All inspected images passed alt text, dimension, and mixed-content checks."
@@ -163,6 +224,12 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
     const jsDiscrepancies = pages.filter((p) => Boolean(p.rendering_discrepancy)).length;
     const mobileViewport = report?.visual_ux?.viewports?.mobile;
     const mobileDefects = mobileViewport?.detected_defects ?? [];
+    const allViewportDefects = Object.values(report?.visual_ux?.viewports ?? {}).flatMap((vp) =>
+      (vp.detected_defects ?? []).map((defect) => ({
+        device: `${vp.device} (${vp.width}×${vp.height})`,
+        defect,
+      })),
+    );
 
     return (
       <SeoSectionLayout
@@ -172,6 +239,16 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
         onSelectFinding={onSelectFinding}
         history={history}
         onNavigateHistory={navHistory}
+        impactNote={
+          allViewportDefects.length > 0
+            ? `Detected ${allViewportDefects.length} viewport UX defect(s) across tested devices (${mobileDefects.length} on mobile).`
+            : undefined
+        }
+        recommendations={allViewportDefects.slice(0, 8).map((d) => ({
+          title: `Fix viewport defect on ${d.device}`,
+          detail: d.defect,
+          priority: 'HIGH',
+        }))}
         summary={
           <div className="space-y-3">
             <KpiGrid
@@ -218,20 +295,31 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
     const sec = report?.security_audit;
     const headerRows = sec
       ? [
-          ['Strict-Transport-Security (HSTS)', sec.hsts_enabled ? 'Present' : 'Missing', sec.hsts_header || '—'],
-          ['Content-Security-Policy (CSP)', sec.csp_enabled ? 'Present' : 'Missing', sec.csp_header || '—'],
-          ['X-Frame-Options', sec.x_frame_options ? 'Present' : 'Missing', sec.x_frame_options || '—'],
-          ['X-Content-Type-Options', sec.x_content_type_options ? 'Present' : 'Missing', sec.x_content_type_options || '—'],
-          ['Referrer-Policy', sec.referrer_policy ? 'Present' : 'Missing', sec.referrer_policy || '—'],
-          ['Permissions-Policy', sec.permissions_policy ? 'Present' : 'Missing', sec.permissions_policy || '—'],
-        ]
+        ['Strict-Transport-Security (HSTS)', sec.hsts_enabled ? 'Present' : 'Missing', sec.hsts_header || '—'],
+        ['Content-Security-Policy (CSP)', sec.csp_enabled ? 'Present' : 'Missing', sec.csp_header || '—'],
+        ['X-Frame-Options', sec.x_frame_options ? 'Present' : 'Missing', sec.x_frame_options || '—'],
+        ['X-Content-Type-Options', sec.x_content_type_options ? 'Present' : 'Missing', sec.x_content_type_options || '—'],
+        ['Referrer-Policy', sec.referrer_policy ? 'Present' : 'Missing', sec.referrer_policy || '—'],
+        ['Permissions-Policy', sec.permissions_policy ? 'Present' : 'Missing', sec.permissions_policy || '—'],
+      ]
       : [];
 
-    const recList = Object.entries(sec?.recommended_headers ?? {}).map(([k, v]) => ({
-      title: `Configure ${k}`,
-      detail: v,
-      priority: 'MEDIUM',
-    }));
+    const presentHeaders = new Set<string>([
+      ...(sec?.hsts_enabled ? ['strict-transport-security'] : []),
+      ...(sec?.csp_enabled ? ['content-security-policy'] : []),
+      ...(sec?.x_frame_options ? ['x-frame-options'] : []),
+      ...(sec?.x_content_type_options ? ['x-content-type-options'] : []),
+      ...(sec?.referrer_policy ? ['referrer-policy'] : []),
+      ...(sec?.permissions_policy ? ['permissions-policy'] : []),
+    ]);
+
+    const recList = Object.entries(sec?.recommended_headers ?? {})
+      .filter(([k]) => !presentHeaders.has(k.toLowerCase()))
+      .map(([k, v]) => ({
+        title: `Configure ${k}`,
+        detail: v,
+        priority: 'MEDIUM',
+      }));
 
     return (
       <SeoSectionLayout
@@ -277,6 +365,7 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
   if (section.id === 'competitors') {
     const parity = report?.competitor_seo_parity;
     const peers = parity?.competitors ?? [];
+    const rivalCount = peers.filter((p) => !p.is_target).length;
 
     return (
       <SeoSectionLayout
@@ -296,8 +385,8 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
           <div className="space-y-3">
             <KpiGrid
               stats={[
-                { label: 'Peers Compared', value: peers.length },
-                { label: 'Target Rank', value: parity?.target_rank ? `#${parity.target_rank}` : '—' },
+                { label: 'Peers Compared', value: rivalCount },
+                { label: 'Target Rank', value: rivalCount > 0 && parity?.target_rank ? `#${parity.target_rank}` : '—' },
                 { label: 'Peer Avg Score', value: parity?.peer_avg_seo_score },
                 { label: 'Deficits Flagged', value: parity?.critical_deficits?.length ?? 0 },
               ]}
@@ -348,6 +437,12 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
     const hasBacklinkData = Boolean(
       bl && (typeof bl.referring_domains === 'number' || typeof bl.total_backlinks === 'number'),
     );
+    const envReadyBacklink = (connectors ?? []).find(
+      (c) =>
+        c.env_available &&
+        !(c.connected || String(c.status ?? '').toUpperCase() === 'CONNECTED') &&
+        /backlink|ahrefs|semrush|moz|dataforseo/i.test(`${c.provider_id} ${c.label ?? ''}`),
+    );
 
     return (
       <SeoSectionLayout
@@ -357,7 +452,26 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
         onSelectFinding={onSelectFinding}
         history={history}
         onNavigateHistory={navHistory}
-        impactNote={auth?.summary}
+        impactNote={
+          hasBacklinkData
+            ? auth?.summary
+            : 'Backlink authority is NOT MEASURED — no authorized backlink provider is connected. Do not interpret 0 issues as a healthy backlink profile.'
+        }
+        recommendations={
+          !hasBacklinkData
+            ? [
+              {
+                title: envReadyBacklink
+                  ? `Activate ${envReadyBacklink.label ?? envReadyBacklink.provider_id} (Server .env Ready)`
+                  : 'Connect an authorized backlink provider (DataForSEO, Ahrefs, or Moz)',
+                detail: envReadyBacklink
+                  ? 'Server .env credentials are already available. Open Integrations to activate in 1 click and sync live referring domains and anchor distributions.'
+                  : 'Backlink metrics are never fabricated. Connect an external authority provider in Integrations to measure referring domains, dofollow ratio, and link velocity.',
+                priority: 'MEDIUM',
+              },
+            ]
+            : undefined
+        }
         summary={
           <div className="space-y-3">
             <KpiGrid
@@ -371,8 +485,12 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
             {!hasBacklinkData ? (
               <NotMeasured
                 status="NOT_CONFIGURED"
-                reason="No authorized backlink intelligence provider (DataForSEO, Ahrefs, or Moz) is connected for this workspace. Backlink metrics are never fabricated."
-                actionLabel="Connect Provider"
+                reason={
+                  envReadyBacklink
+                    ? `${envReadyBacklink.label ?? envReadyBacklink.provider_id} has server .env credentials ready for 1-click connection. Connect it in Integrations to stream live backlink data.`
+                    : 'No authorized backlink intelligence provider (DataForSEO, Ahrefs, or Moz) is connected for this workspace. Backlink metrics are never fabricated.'
+                }
+                actionLabel={envReadyBacklink ? 'Activate in Integrations' : 'Connect Provider'}
                 onAction={() => onNavigate('/integrations')}
               />
             ) : null}
@@ -575,11 +693,10 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
                       key={sev}
                       type="button"
                       onClick={() => setSeverityFilter(sev)}
-                      className={`rounded-control px-2 py-1 text-[11px] font-medium ${
-                        severityFilter === sev
-                          ? 'bg-accent-soft text-accent'
-                          : 'text-ink-secondary hover:bg-elevated'
-                      }`}
+                      className={`rounded-control px-2 py-1 text-[11px] font-medium ${severityFilter === sev
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-ink-secondary hover:bg-elevated'
+                        }`}
                     >
                       {sev}
                     </button>

@@ -872,3 +872,96 @@ async def get_report_validation_gates(
         "failure_reasons": val_res.failure_reasons,
         "quality_gates": qg_res,
     }
+
+
+@router.get("/audits/{analysis_id}/root-causes")
+async def get_audit_root_causes(
+    analysis_id: str,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Canonical root-cause register grouping cross-pillar impacts by root_cause_id."""
+    run = _get_org_run(analysis_id, user)
+    if not run.report:
+        raise HTTPException(status_code=404, detail="Report not available.")
+
+    canonical_findings = canonicalize_report_findings(run.report)
+    grouped: Dict[str, Dict[str, Any]] = {}
+    for f in canonical_findings:
+        rc_id = getattr(f, "root_cause_id", None) or f.finding_id
+        cat_str = f.category.value if hasattr(f.category, "value") else str(f.category)
+        sev_str = f.severity.value if hasattr(f.severity, "value") else str(f.severity)
+        entry = grouped.setdefault(
+            rc_id,
+            {
+                "root_cause_id": rc_id,
+                "title": f.title,
+                "description": f.description or "",
+                "primary_pillar": cat_str,
+                "impacted_pillars": [],
+                "severity": sev_str,
+                "confidence": float(getattr(f, "confidence", 0.0) or 0.0),
+                "affected_urls": [],
+                "finding_ids": [],
+                "impacts": [],
+                "recommendation": f.recommendation or "",
+                "verification_status": str(getattr(f, "verification_status", "PENDING") or "PENDING"),
+            },
+        )
+        if cat_str not in entry["impacted_pillars"]:
+            entry["impacted_pillars"].append(cat_str)
+        if f.finding_id not in entry["finding_ids"]:
+            entry["finding_ids"].append(f.finding_id)
+        for u in (f.affected_urls or []):
+            if u not in entry["affected_urls"]:
+                entry["affected_urls"].append(u)
+        for lc in (getattr(f, "linked_consequences", None) or []):
+            if isinstance(lc, dict):
+                entry["impacts"].append(lc)
+                lc_cat = lc.get("category") or lc.get("discipline")
+                if lc_cat and lc_cat not in entry["impacted_pillars"]:
+                    entry["impacted_pillars"].append(lc_cat)
+
+    root_causes = list(grouped.values())
+    return {
+        "audit_id": analysis_id,
+        "total_root_causes": len(root_causes),
+        "cross_pillar_count": sum(1 for rc in root_causes if len(rc["impacted_pillars"]) > 1),
+        "root_causes": root_causes,
+    }
+
+
+@router.get("/audits/{analysis_id}/assurance")
+async def get_audit_assurance(
+    analysis_id: str,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Unified enterprise audit assurance payload combining validation gates, coverage, and methodology."""
+    run = _get_org_run(analysis_id, user)
+    if not run.report:
+        raise HTTPException(status_code=404, detail="Report not available.")
+
+    validation = await get_report_validation_gates(analysis_id, user)
+    url_scope = _extract_crawl_urls(run)
+    connectors = _build_connector_coverage(run, url_scope)
+    unavailable_connectors = [c["connector"] for c in connectors if c.get("status") not in ("OPERATIONAL", "VERIFIED", "CONNECTED")]
+
+    return {
+        "audit_id": analysis_id,
+        "methodology_version": getattr(run.report, "methodology_version", "2026.1") or "2026.1",
+        "certification_status": validation["certification_status"],
+        "publication_status": validation["publication_status"],
+        "is_valid": validation["is_valid"],
+        "three_stage_gates": validation["three_stage_gates"],
+        "passed_checks": validation["passed_checks"],
+        "failed_checks": validation["failed_checks"],
+        "failure_reasons": validation["failure_reasons"],
+        "quality_gates": validation["quality_gates"],
+        "coverage": {
+            "discovered_urls": len(url_scope["discovered_urls"]),
+            "crawled_urls": len(url_scope["crawled_urls"]),
+            "analyzed_urls": len(url_scope["analyzed_urls"]),
+            "failed_urls": len(url_scope["failed_urls"]),
+        },
+        "connectors": connectors,
+        "unavailable_connectors": unavailable_connectors,
+    }

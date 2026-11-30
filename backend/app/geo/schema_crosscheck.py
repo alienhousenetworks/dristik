@@ -21,7 +21,34 @@ from pydantic import BaseModel, Field
 
 from app.domain.models import PageEvidence
 
-PropertyStatus = Literal["VERIFIED", "UNMATCHED", "CONTRADICTED", "PARTIAL"]
+PropertyStatus = Literal["VERIFIED", "UNMATCHED", "CONTRADICTED", "PARTIAL", "LEGITIMATE_NON_VISIBLE"]
+
+NON_VISIBLE_METADATA_PROPERTIES: Set[str] = {
+    "@id",
+    "@context",
+    "@type",
+    "sameAs",
+    "gtin",
+    "gtin8",
+    "gtin12",
+    "gtin13",
+    "gtin14",
+    "mpn",
+    "sku",
+    "url",
+    "image",
+    "logo",
+    "priceCurrency",
+    "availability",
+    "itemCondition",
+    "potentialAction",
+    "mainEntityOfPage",
+}
+
+
+def is_legitimate_non_visible_property(property_name: str) -> bool:
+    """Returns True when a Schema.org property is standard machine-readable metadata not expected verbatim in visible copy."""
+    return (property_name or "").strip() in NON_VISIBLE_METADATA_PROPERTIES
 
 
 class SchemaPropertyCheck(BaseModel):
@@ -134,18 +161,32 @@ class SchemaContentCrosschecker:
                 summary="No Schema.org JSON-LD in the crawled sample. Stated-property grounding was not measured.",
             )
 
+        def _norm_text(text: str) -> str:
+            return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (text or "").lower())).strip()
+
+        def _token_overlap(candidate: str, haystack_tokens: set) -> float:
+            tokens = [t for t in _norm_text(candidate).split() if len(t) >= 3]
+            if not tokens:
+                return 0.0
+            hits = sum(1 for t in tokens if t in haystack_tokens)
+            return hits / len(tokens)
+
+        norm_body = _norm_text(all_body)
+        body_tokens = set(norm_body.split())
+        norm_headings = [_norm_text(h) for h in all_headings]
+
         for url, sch in flattened:
             stype = str(sch.get("@type", "Thing"))
 
-            # 1. Check Name
+            # 1. Check Name (normalized match + token overlap to prevent punctuation/whitespace false positives)
             if "name" in sch:
                 val = str(sch["name"]).strip()
-                val_low = val.lower()
-                # Check if name is in any heading or body
-                in_headings = any(val_low in h for h in all_headings)
-                in_body = val_low in all_body
+                val_norm = _norm_text(val)
+                in_headings = bool(val_norm) and any(val_norm in h for h in norm_headings)
+                in_body = bool(val_norm) and (val_norm in norm_body)
+                overlap = _token_overlap(val, body_tokens)
 
-                if in_headings or in_body:
+                if in_headings or in_body or overlap >= 0.75:
                     checks.append(SchemaPropertyCheck(
                         schema_type=stype,
                         property_name="name",
@@ -154,6 +195,15 @@ class SchemaContentCrosschecker:
                         dom_evidence_url=url,
                         dom_snippet=f"'{val}' matches visible on-page content.",
                         explanation=f"Schema {stype}.name ('{val}') is verified in visible DOM text."
+                    ))
+                elif overlap >= 0.45:
+                    checks.append(SchemaPropertyCheck(
+                        schema_type=stype,
+                        property_name="name",
+                        schema_value=val,
+                        status="PARTIAL",
+                        dom_evidence_url=url,
+                        explanation=f"Schema {stype}.name ('{val}') partially matches visible copy ({int(overlap * 100)}% token overlap)."
                     ))
                 else:
                     discrepancies.append(f"{stype}.name ('{val}') is absent from visible on-page text.")
@@ -169,9 +219,10 @@ class SchemaContentCrosschecker:
 
             if isinstance(sch.get("description"), str) and str(sch.get("description")).strip():
                 desc = str(sch["description"]).strip()
-                desc_low = desc.lower()
-                needle = desc_low if len(desc_low) <= 80 else desc_low[:80]
-                if needle in all_body:
+                desc_norm = _norm_text(desc)
+                needle = desc_norm if len(desc_norm) <= 80 else desc_norm[:80]
+                desc_overlap = _token_overlap(desc, body_tokens)
+                if (needle and needle in norm_body) or desc_overlap >= 0.70:
                     checks.append(SchemaPropertyCheck(
                         schema_type=stype,
                         property_name="description",
@@ -179,7 +230,16 @@ class SchemaContentCrosschecker:
                         status="VERIFIED",
                         dom_evidence_url=url,
                         dom_snippet=desc[:120],
-                        explanation=f"Schema {stype}.description is visible in the page copy."
+                        explanation=f"Schema {stype}.description is grounded in visible page copy."
+                    ))
+                elif desc_overlap >= 0.40:
+                    checks.append(SchemaPropertyCheck(
+                        schema_type=stype,
+                        property_name="description",
+                        schema_value=desc[:180],
+                        status="PARTIAL",
+                        dom_evidence_url=url,
+                        explanation=f"Schema {stype}.description partially matches visible copy ({int(desc_overlap * 100)}% token overlap; likely paraphrased or meta-derived)."
                     ))
                 else:
                     discrepancies.append(f"{stype}.description is not visible in the page copy.")
@@ -190,7 +250,7 @@ class SchemaContentCrosschecker:
                         status="UNMATCHED",
                         dom_evidence_url=url,
                         explanation=f"Schema {stype}.description does not appear in visible HTML copy.",
-                        remediation="Use the same description in the visible page and in JSON-LD."
+                        remediation="Align JSON-LD description with visible on-page summary copy."
                     ))
 
             # 2. Check sameAs (Social / External profiles)

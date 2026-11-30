@@ -1,0 +1,56 @@
+{
+  "requested_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "returned_model": "private/nvidia/nemotron-3.5-super-120b-a12b",
+  "model_id_mismatch": true,
+  "request_id": "85d73ed4-06b3-47b4-9c28-8ba924417d0d",
+  "http_status": 200,
+  "enable_thinking": false,
+  "max_tokens": 16384,
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "time_to_first_token": 0.833,
+  "total_duration_seconds": 6.849,
+  "prompt_tokens": 1415,
+  "completion_tokens": 794,
+  "reasoning_tokens": 0,
+  "visible_output_characters": 2936,
+  "finish_reason": "stop",
+  "stream_completed": true,
+  "incomplete": false,
+  "error": null,
+  "test": "C_thinking_disabled",
+  "target_file": "app/connectors/llm_resolver.py",
+  "source_sha256": "bcc5724eaba06a7baf81accc462fc6f15ac3320e99d28d56f1f8efd1627198ea",
+  "json_valid": true,
+  "validation": {
+    "json_valid": true,
+    "schema_valid": true,
+    "total_findings": 3,
+    "verified_findings": 3,
+    "unverified_findings": 0,
+    "findings_report": [
+      {
+        "finding_id": "NEM-001",
+        "title": "Unsafe enum comparison using identity operator",
+        "severity": "medium",
+        "verified": true,
+        "errors": []
+      },
+      {
+        "finding_id": "NEM-002",
+        "title": "Possible AttributeError on Credentials object",
+        "severity": "high",
+        "verified": true,
+        "errors": []
+      },
+      {
+        "finding_id": "NEM-003",
+        "title": "Sensitive API key may be included in exception chain or logs",
+        "severity": "medium",
+        "verified": true,
+        "errors": []
+      }
+    ],
+    "error": null
+  }
+}

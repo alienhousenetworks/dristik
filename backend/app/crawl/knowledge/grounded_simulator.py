@@ -150,20 +150,8 @@ def _passage_sentences(evidence_chunks: List[RetrievedEvidenceChunk]) -> List[st
 
 
 def _abstain(plan: Any, brand: str) -> str:
-    """State that the crawl does not contain the fact. Do not invent one."""
-    if plan.intent == QueryIntent.COMMERCIAL:
-        return f"Pricing information, tier rates, and commercial packages for {brand} are not published on crawled website pages."
-    if plan.intent == QueryIntent.COMPLIANCE:
-        return f"Security compliance certifications (such as SOC 2, ISO 27001, or HIPAA) are not published on crawled pages for {brand}."
-    if plan.intent == QueryIntent.PROOF:
-        return f"Customer logos, verified client case studies, and quantified ROI results are not published on crawled pages for {brand}."
-    if plan.intent == QueryIntent.ONBOARDING:
-        return f"Support SLAs, guaranteed ticket response times, and onboarding procedures for {brand} are not disclosed on crawled pages."
-    if plan.intent == QueryIntent.COMPETITIVE:
-        return f"Competitive comparisons, alternative benchmarking, and explicit moat claims are not published on crawled pages for {brand}."
-    if plan.intent == QueryIntent.ICP:
-        return f"Explicit buyer criteria and target audience personas for {brand} are not declared on crawled pages."
-    return f"Information regarding this inquiry was not discovered in crawled website evidence for {brand}."
+    """State honestly that the crawled pages do not contain evidence answering this question."""
+    return f"No crawled website evidence for {brand} directly answers this question."
 
 
 def _citation_line(title: Optional[str], section: Optional[str], url: Optional[str]) -> str:

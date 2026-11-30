@@ -115,10 +115,12 @@ class FormAccessibilityAnalyzer:
                         or f.find(attrs={"aria-describedby": True})
                     )
 
+                    # Evaluate friction by required fields when explicitly declared so optional/conditional fields don't trigger false HIGH friction
+                    effective_fields = required_count if required_count > 0 else input_count
                     friction_risk = "LOW"
-                    if input_count > 6 or missing_labels > 0:
+                    if effective_fields > 6 or missing_labels > 0:
                         friction_risk = "HIGH"
-                    elif input_count > 4 or not has_captcha or placeholders_as_labels > 0:
+                    elif effective_fields > 4 or not has_captcha or placeholders_as_labels > 0:
                         friction_risk = "MEDIUM"
 
                     forms_detected.append(FormAuditItem(

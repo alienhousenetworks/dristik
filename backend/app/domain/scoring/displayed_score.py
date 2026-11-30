@@ -83,35 +83,15 @@ def live_execution_proven(report: Any) -> bool:
 
 
 def grade_for_displayed(score: float) -> str:
-    """Grade bands shared with the editorial ledger."""
-    if score >= 93:
-        return "A+"
-    if score >= 85:
-        return "A"
-    if score >= 75:
-        return "B"
-    if score >= 65:
-        return "C"
-    if score >= 50:
-        return "D"
-    return "F"
+    """The shared grade scale (app.domain.scoring.grades)."""
+    from app.domain.scoring.grades import letter_grade
+    return letter_grade(score)
 
 
 def rating_for_displayed(score: Optional[float]) -> tuple[str, str]:
     """Canonical (letter_grade, health_label) pair across all reports and UI surfaces."""
-    if score is None:
-        return "—", "Unmeasured"
-    if score >= 93:
-        return "A+", "Exceptional"
-    if score >= 85:
-        return "A", "Excellent"
-    if score >= 75:
-        return "B", "Good"
-    if score >= 65:
-        return "C", "Moderate"
-    if score >= 50:
-        return "D", "Needs Attention"
-    return "F", "Low readiness"
+    from app.domain.scoring.grades import grade_and_label
+    return grade_and_label(score)
 
 
 def _score_claim_pattern(token: Optional[str] = None) -> "re.Pattern[str]":

@@ -14,8 +14,21 @@ from app.domain.models import (
 )
 
 
+from urllib.parse import urlsplit, urlunsplit
+
+
 def _normalize_registry_url(url: str) -> str:
     cleaned = (url or "").strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith(("http://", "https://")):
+        parts = urlsplit(cleaned)
+        scheme = parts.scheme.lower()
+        netloc = parts.netloc.lower()
+        path = parts.path.rstrip("/") if len(parts.path) > 1 else parts.path
+        if path == "/":
+            path = ""
+        return urlunsplit((scheme, netloc, path, parts.query, ""))
     if len(cleaned) > 1 and cleaned.endswith("/"):
         return cleaned.rstrip("/")
     return cleaned

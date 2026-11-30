@@ -198,17 +198,8 @@ class CanonicalEnterpriseScorecard(BaseModel):
 def _grade(score: Optional[float], coverage_pct: float) -> str:
     if score is None or coverage_pct <= 0.0:
         return "UNGRADED"
-    if score >= 90.0:
-        return "A+"
-    if score >= 80.0:
-        return "A"
-    if score >= 70.0:
-        return "B"
-    if score >= 60.0:
-        return "C"
-    if score >= 40.0:
-        return "D"
-    return "F"
+    from app.domain.scoring.grades import letter_grade
+    return letter_grade(score)
 
 
 class CanonicalScorecardEngine:

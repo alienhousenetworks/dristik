@@ -265,9 +265,13 @@ class CROReportBuilder:
             ),
             "root_cause": matched_findings[0].get("root_cause") if matched_findings else "No blocking root cause detected in sample.",
             "severity_and_confidence": (
-                f"{matched_findings[0].get('severity', 'informational').upper()} · confidence={matched_findings[0].get('confidence', 0.8)}"
+                (
+                    f"{matched_findings[0].get('severity', 'informational').upper()} · confidence={matched_findings[0].get('confidence')}"
+                    if matched_findings[0].get("confidence") is not None
+                    else f"{matched_findings[0].get('severity', 'informational').upper()} · confidence=NOT MEASURED"
+                )
                 if matched_findings
-                else "INFORMATIONAL · confidence=0.8"
+                else "NOT MEASURED"
             ),
             "recommended_fix": matched_findings[0].get("recommendation") if matched_findings else "Maintain baseline and monitor for regressions.",
             "implementation_instructions": matched_findings[0].get("implementation_instructions") if matched_findings else "No immediate code change required.",

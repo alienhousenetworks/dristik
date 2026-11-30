@@ -22,7 +22,7 @@ _RUNS_ROOT = Path(__file__).resolve().parents[2] / "data" / "runs"
 
 
 # Bump when the book template changes so stale cached PDFs are not served.
-BOOK_TEMPLATE_VERSION = "v4"
+BOOK_TEMPLATE_VERSION = "v6"  # v6: zero hardcoded caveats/fallbacks + enterprise AI intelligence sections
 _BOOK_FORMATS = ("html", "print", "print_html", "book", "pdf")
 
 

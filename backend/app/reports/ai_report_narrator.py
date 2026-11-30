@@ -300,99 +300,20 @@ def _deterministic_fallback_bundle(
     scorecard_vars: Dict[str, str],
     narrative_mode: NarrativeMode = "deterministic_fallback",
 ) -> NarrativeBundle:
-    """Honest deterministic fallback using ONLY verified findings & canonical scorecard vars."""
-    brand = scorecard_vars.get("brand.name", "Website")
-    overall = scorecard_vars.get("score.overall", "NOT_MEASURED")
-    pillar_score = scorecard_vars.get(f"score.{doc_type}", overall)
-    top_ids = [f.finding_id for f in findings[:5]]
+    """Fail-closed empty bundle when AI narrative generation is unavailable or budget-exhausted.
 
-    summary = (
-        f"Deterministic fallback summary for {brand} ({doc_type.upper()}): "
-        f"canonical score {pillar_score} across {scorecard_vars.get('count.pages_crawled', '0')} crawled page(s) "
-        f"with {scorecard_vars.get('count.total_findings', '0')} verified finding(s). "
-        f"Unmeasured analytics remain {scorecard_vars.get('label.analytics', 'UNKNOWN (Requires GA4)')}."
-    )
-    if doc_format == "pdf":
-        chapters: List[NarrativeChapter] = []
-        max_ch = int(DOCUMENT_SIZING_TABLE[tier][f"{doc_type}_pdf"]["max_chapters"])
-        for idx, (ch_id, ch_title, ch_aud) in enumerate(_DOC_CHAPTER_BLUEPRINTS.get(doc_type, [])[:max_ch]):
-            chunk = findings[idx : idx + 3] or findings[:2]
-            cids = [f.finding_id for f in chunk]
-            ev_lines = []
-            for f in chunk:
-                f_title = (getattr(f, "title", None) or getattr(f, "finding", None) or f.finding_id).strip()
-                urls = list(getattr(f, "affected_urls", None) or [])[:2]
-                url_part = f" [Observed on: {', '.join(urls)}]" if urls else ""
-                ev_lines.append(f"{f_title}{url_part}.")
-            body = " ".join(ev_lines) or f"No verified defects were recorded for {ch_title}."
-            chapters.append(
-                NarrativeChapter(
-                    chapter_id=ch_id,
-                    title=ch_title,
-                    audience=ch_aud,
-                    executive_takeaway=f"Evidence-backed diagnostic summary for {ch_title}.",
-                    body_md=body,
-                    why_it_matters="Grounded strictly in verified audit findings and observed crawl URLs.",
-                    cited_finding_ids=cids,
-                )
-            )
-        return NarrativeBundle(
-            doc_type=doc_type,
-            format="pdf",
-            audience=audience,
-            tier=tier,
-            narrative_mode=narrative_mode,
-            executive_summary=summary,
-            chapters=chapters,
-        )
-
-    slides: List[NarrativeSlide] = []
-    max_sl = int(DOCUMENT_SIZING_TABLE[tier][f"{doc_type}_ppt"]["max_slides"])
-    for idx, f in enumerate(findings[: max(1, min(max_sl, 8))], start=1):
-        title_clean = (getattr(f, "title", None) or getattr(f, "finding", None) or f.finding_id).strip()[:100]
-        rec_clean = (getattr(f, "recommendation", None) or "Apply verified technical fix.").strip()[:110]
-        sev_raw = getattr(f, "severity", None)
-        sev_lbl = str(getattr(sev_raw, "value", sev_raw) or "RECORDED").upper().rsplit(".", 1)[-1]
-        urls = list(getattr(f, "affected_urls", None) or [])[:2]
-        url_bullet = f"Observed on: {', '.join(urls)}" if urls else "Observed across sampled audit routes"
-        why_bullet = (getattr(f, "why_it_matters", None) or getattr(f, "business_impact", None) or "Impacts search eligibility or buyer conversion.").strip()[:110]
-        slides.append(
-            NarrativeSlide(
-                slide_id=f"{doc_type}_sl_{idx:02d}",
-                title=title_clean,
-                kicker=f"{doc_type.upper()} // EVIDENCE SUMMARY ({sev_lbl})",
-                bullets=[
-                    f"Severity: {sev_lbl} ({f.finding_id})",
-                    url_bullet[:110],
-                    f"Action: {rec_clean}",
-                    f"Impact: {why_bullet}",
-                ],
-                speaker_notes=(
-                    f"[Deterministic Evidence Summary — not AI-generated] Finding {f.finding_id} ({sev_lbl}): "
-                    f"{title_clean}. {url_bullet}. Recommended fix: {rec_clean}."
-                ),
-                cited_finding_ids=[f.finding_id],
-            )
-        )
-    if not slides:
-        slides.append(
-            NarrativeSlide(
-                slide_id=f"{doc_type}_sl_01",
-                title=f"{brand} — {doc_type.upper()} Overview",
-                kicker=f"{doc_type.upper()} // OVERVIEW",
-                bullets=[f"Canonical score: {pillar_score}"],
-                speaker_notes=summary,
-                cited_finding_ids=top_ids,
-            )
-        )
+    Zero boilerplate or template prose is emitted; deterministic findings and scores
+    remain visible directly in the structured audit tables.
+    """
     return NarrativeBundle(
         doc_type=doc_type,
-        format="ppt",
+        format=doc_format,
         audience=audience,
         tier=tier,
         narrative_mode=narrative_mode,
-        executive_summary=summary,
-        slides=slides,
+        executive_summary="",
+        chapters=[],
+        slides=[],
     )
 
 

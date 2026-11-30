@@ -150,6 +150,13 @@ class AuditRepository:
         user_id_val = getattr(run, "created_by", getattr(run, "user_id", run.org_id))
 
         rep = getattr(run, "report", None) or getattr(run, "executive_report", None)
+        if rep is not None:
+            # Every write path stores the one canonical score set (no competing totals in the DB).
+            try:
+                from app.domain.scoring.canonical_view import reconcile_report_scores
+                reconcile_report_scores(rep)
+            except Exception as exc:
+                logger.warning("score reconciliation before save failed for %s: %s", getattr(run, "analysis_id", "?"), exc)
         scores = getattr(rep, "scores", None) if rep else getattr(run, "scores", None)
         score_overall = getattr(scores, "overall_score", None) if scores else None
         

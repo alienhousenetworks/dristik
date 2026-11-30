@@ -66,18 +66,8 @@ class GeoScorecardEngine:
 
     @classmethod
     def _grade(cls, val: Optional[float]) -> str:
-        if val is None:
-            return "N/A"
-        if val >= 85:
-            return "A"
-        elif val >= 70:
-            return "B"
-        elif val >= 55:
-            return "C"
-        elif val >= 40:
-            return "D"
-        else:
-            return "F"
+        from app.domain.scoring.grades import letter_grade
+        return letter_grade(val, unmeasured="N/A")
 
     @classmethod
     def calculate_two_layer_scorecard(

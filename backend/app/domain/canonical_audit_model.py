@@ -152,6 +152,19 @@ class CanonicalFinding(CanonicalBaseRecord):
 
 
 # 9. MetricResult — Calculated metric
+# 8b. FindingImpact — First-class pillar-specific consequence of a root cause
+class FindingImpact(CanonicalBaseRecord):
+    impact_id: str
+    root_cause_id: str
+    finding_id: str
+    pillar: str
+    capability: Optional[str] = None
+    severity: str = "MEDIUM"
+    business_consequence: str = ""
+    affected_urls: List[str] = Field(default_factory=list)
+    verification_test_id: Optional[str] = None
+
+
 class MetricResult(CanonicalBaseRecord):
     metric_id: str
     formula_version: str = "v1"

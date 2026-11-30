@@ -73,8 +73,9 @@ class DeckDataAnalystAgent:
         # Pages
         pages = (report.crawl_manifest.pages if report.crawl_manifest and report.crawl_manifest.pages else None) or report.page_reports or []
 
-        # Findings
-        findings = report.findings or []
+        # Findings — consume the same canonical deduplicated register as the API and PDF books
+        from app.report_finding_registry import canonicalize_report_findings
+        findings = canonicalize_report_findings(report) if report else []
         crit_count = sum(1 for f in findings if f.severity == Severity.CRITICAL)
         high_count = sum(1 for f in findings if f.severity == Severity.HIGH)
         med_count = sum(1 for f in findings if f.severity == Severity.MEDIUM)

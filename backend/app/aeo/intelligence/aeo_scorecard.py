@@ -49,6 +49,7 @@ class AeoScorecardReport(BaseModel):
     is_live_tested: bool
     dimension_breakdown: List[AeoDimensionResult] = Field(default_factory=list)
     unmeasured_dimensions: List[str] = Field(default_factory=list)
+    capability_states: Dict[str, str] = Field(default_factory=dict)
     firewall_disclosure_statement: str
 
 
@@ -74,18 +75,8 @@ class AeoScorecardEngine:
 
     @classmethod
     def _grade(cls, val: Optional[float]) -> str:
-        if val is None:
-            return "UNMEASURED"
-        if val >= 85:
-            return "A"
-        elif val >= 70:
-            return "B"
-        elif val >= 55:
-            return "C"
-        elif val >= 40:
-            return "D"
-        else:
-            return "F"
+        from app.domain.scoring.grades import letter_grade
+        return letter_grade(val, unmeasured="UNMEASURED")
 
     @classmethod
     def calculate_scorecard(
@@ -173,6 +164,15 @@ class AeoScorecardEngine:
                 "The overall grade is withheld."
             )
 
+        capability_states: Dict[str, str] = {}
+        for dr in dim_results:
+            if dr.is_measured:
+                capability_states[dr.dimension_key] = "measured"
+            elif dr.track == "TRACK_B_LIVE_OUTCOMES" and not live_testing_ran:
+                capability_states[dr.dimension_key] = "not_configured"
+            else:
+                capability_states[dr.dimension_key] = "unavailable"
+
         return AeoScorecardReport(
             overall_score=published_score,
             measured_subset_score=measured_subset_score,
@@ -184,5 +184,6 @@ class AeoScorecardEngine:
             is_live_tested=live_testing_ran,
             dimension_breakdown=dim_results,
             unmeasured_dimensions=unmeasured,
+            capability_states=capability_states,
             firewall_disclosure_statement=stmt,
         )

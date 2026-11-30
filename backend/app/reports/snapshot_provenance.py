@@ -55,22 +55,25 @@ def _format_day(dt: datetime) -> str:
     return f"{dt.strftime('%B')} {dt.day}, {dt.year}"
 
 
+def _to_local_str(dt: datetime, has_time: bool) -> Tuple[str, str]:
+    local_dt = dt.astimezone() if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc).astimezone()
+    date_part = _format_day(local_dt)
+    if not has_time:
+        return date_part, date_part
+    tz_label = local_dt.tzname() or "Local"
+    return date_part, f"{date_part} · {local_dt.strftime('%H:%M')} {tz_label}"
+
+
 def parse_audit_datetime(raw: Any) -> Tuple[str, str]:
     """Parses ISO-8601, orchestrator strftime, or datetime values into
-    `(execution_date, execution_timestamp)` without string-slicing truncation.
-
-    Example:
-        "November 22, 2026 - 05:24 UTC" -> ("November 22, 2026", "November 22, 2026 · 05:24 UTC")
-        "2026-11-22T05:24:00Z"          -> ("November 22, 2026", "November 22, 2026 · 05:24 UTC")
-        "2026-11-22"                    -> ("November 22, 2026", "November 22, 2026")
+    `(execution_date, execution_timestamp)` in the local timezone without
+    string-slicing truncation.
     """
     if raw is None:
         return "Timestamp unavailable", "Timestamp unavailable"
 
     if isinstance(raw, datetime):
-        dt = raw.astimezone(timezone.utc) if raw.tzinfo else raw
-        date_part = _format_day(dt)
-        return date_part, f"{date_part} · {dt.strftime('%H:%M')} UTC"
+        return _to_local_str(raw, has_time=True)
 
     text = str(raw).strip()
     if not text or text.lower() in {"none", "null", "timestamp unavailable"}:
@@ -80,12 +83,8 @@ def parse_audit_datetime(raw: Any) -> Tuple[str, str]:
     iso_candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
     try:
         dt = datetime.fromisoformat(iso_candidate)
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc)
-        date_part = _format_day(dt)
         has_time = ("T" in text) or (":" in text)
-        ts_part = f"{date_part} · {dt.strftime('%H:%M')} UTC" if has_time else date_part
-        return date_part, ts_part
+        return _to_local_str(dt, has_time=has_time)
     except ValueError:
         pass
 
@@ -93,10 +92,10 @@ def parse_audit_datetime(raw: Any) -> Tuple[str, str]:
     for fmt in _DATE_FORMATS:
         try:
             dt = datetime.strptime(text, fmt)
-            date_part = _format_day(dt)
             has_time = "%H" in fmt
-            ts_part = f"{date_part} · {dt.strftime('%H:%M')} UTC" if has_time else date_part
-            return date_part, ts_part
+            if "UTC" in fmt:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return _to_local_str(dt, has_time=has_time)
         except ValueError:
             continue
 

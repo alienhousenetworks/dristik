@@ -80,7 +80,9 @@ async def refresh_behavior(analysis_id: str, user: UserIdentity = Depends(get_cu
     # Recompute the canonical scorecard so the Heatmaps / Session behaviour capabilities update.
     try:
         from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
+        from app.domain.scoring.canonical_view import reconcile_report_scores
         CanonicalScorecardEngine.evaluate_from_report(report)
+        reconcile_report_scores(report)
     except Exception as exc:
         logger.warning("scorecard refresh after behaviour fetch failed: %s", exc)
 

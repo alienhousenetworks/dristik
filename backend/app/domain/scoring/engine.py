@@ -250,6 +250,63 @@ def _page_observation(check_id: str, pages: List[Any]) -> Optional[Dict[str, Any
         return _count_bool_pages(pages, lambda page: str(_page_field(page, "url", "")).startswith("https://"))
     if check_id == "viewport_meta_declared":
         return _count_bool_pages(pages, lambda page: bool(str(_page_field(page, "viewport") or "").strip()))
+    if check_id == "no_horizontal_scroll_360px":
+        measured = [
+            page for page in pages
+            if _page_field(page, "horizontal_overflow") is not None
+            or _page_field(page, "has_horizontal_overflow") is not None
+        ]
+        if not measured:
+            return None
+        return _count_bool_pages(
+            measured,
+            lambda page: not bool(
+                _page_field(page, "horizontal_overflow", _page_field(page, "has_horizontal_overflow", False))
+            ),
+        )
+    if check_id == "tap_target_dimensions_wcag":
+        measured = [
+            page for page in pages
+            if _page_field(page, "small_touch_targets") is not None
+            or _page_field(page, "touch_target_violations") is not None
+            or _page_field(page, "failed_touch_targets") is not None
+        ]
+        if not measured:
+            return None
+
+        def _tap_ok(page: Any) -> bool:
+            val = _page_field(page, "small_touch_targets")
+            if val is None:
+                val = _page_field(page, "touch_target_violations")
+            if val is None:
+                val = _page_field(page, "failed_touch_targets")
+            if isinstance(val, (list, tuple, set)):
+                return len(val) == 0
+            try:
+                return int(val or 0) == 0
+            except (TypeError, ValueError):
+                return True
+
+        return _count_bool_pages(measured, _tap_ok)
+    if check_id == "base_font_size_16px":
+        measured = [
+            page for page in pages
+            if _page_field(page, "base_font_size_px") is not None
+            or _page_field(page, "body_font_size_px") is not None
+        ]
+        if not measured:
+            return None
+
+        def _font_ok(page: Any) -> bool:
+            raw = _page_field(page, "base_font_size_px")
+            if raw is None:
+                raw = _page_field(page, "body_font_size_px")
+            try:
+                return float(raw) >= 16.0
+            except (TypeError, ValueError):
+                return False
+
+        return _count_bool_pages(measured, _font_ok)
     if check_id == "indexable_url_share":
         return _count_bool_pages(pages, lambda page: bool(_page_field(page, "is_indexable", False)))
     if check_id == "canonical_valid_rate":

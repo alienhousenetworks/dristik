@@ -227,9 +227,35 @@ class FindingDeduplicator:
     """
 
     @classmethod
-    def deduplicate(cls, raw_findings: List[Finding]) -> List[Finding]:
+    def deduplicate(
+        cls,
+        raw_findings: List[Finding],
+        tested_urls: Optional[List[str]] = None,
+    ) -> List[Finding]:
         if not raw_findings:
             return []
+
+        from app.crawl.audit.inventory_helper import _normalize_registry_url
+
+        tested_norm_map: Dict[str, str] = {}
+        if tested_urls:
+            for tu in tested_urls:
+                if isinstance(tu, str) and tu.strip():
+                    ntu = _normalize_registry_url(tu)
+                    if ntu and ntu not in tested_norm_map:
+                        tested_norm_map[ntu] = ntu
+
+        def _add_canonical_url(target_list: List[str], seen_norm: set, raw_u: Any) -> None:
+            if not isinstance(raw_u, str) or not raw_u.strip():
+                return
+            nu = _normalize_registry_url(raw_u)
+            if not nu:
+                return
+            if tested_norm_map and nu not in tested_norm_map:
+                return
+            if nu not in seen_norm:
+                seen_norm.add(nu)
+                target_list.append(nu)
 
         deduplicated: List[Finding] = []
         cluster_buckets: Dict[str, List[Finding]] = {}
@@ -276,30 +302,34 @@ class FindingDeduplicator:
             seen_ev_selectors = set()
             surfaces: List[Dict[str, Any]] = []
             merged_urls: List[str] = []
+            seen_merged_urls: set = set()
             linked_consequences: List[Dict[str, Any]] = []
 
-            for f in group:
+            for f_idx, f in enumerate(group, start=1):
                 f.sync_evidence_ids_and_refs()
                 sub_obs_titles.append(f.title)
                 for u in (f.affected_urls or []):
-                    if isinstance(u, str) and u.strip() and u.strip() not in merged_urls:
-                        merged_urls.append(u.strip())
+                    _add_canonical_url(merged_urls, seen_merged_urls, u)
                 for ev_u_item in (f.evidence or []):
-                    ev_u = getattr(ev_u_item, "url", None)
-                    if isinstance(ev_u, str) and ev_u.strip() and ev_u.strip() not in merged_urls:
-                        merged_urls.append(ev_u.strip())
+                    _add_canonical_url(merged_urls, seen_merged_urls, getattr(ev_u_item, "url", None))
 
                 for existing_lc in (getattr(f, "linked_consequences", None) or []):
                     if isinstance(existing_lc, dict) and existing_lc not in linked_consequences:
                         linked_consequences.append(existing_lc)
                 cat_str = f.category.value if hasattr(f.category, "value") else str(f.category)
+                f_norm_urls: List[str] = []
+                f_seen: set = set()
+                for u in (f.affected_urls or []):
+                    _add_canonical_url(f_norm_urls, f_seen, u)
                 linked_consequences.append({
+                    "impact_id": f"IMP_{rc_id}_{cat_str}_{f_idx}",
+                    "root_cause_id": rc_id,
                     "finding_id": f.finding_id,
                     "category": cat_str,
                     "discipline": cat_str,
                     "title": f.title,
                     "consequence": f.why_it_matters or f.business_impact or f.description or f.title,
-                    "affected_urls": list(f.affected_urls or []),
+                    "affected_urls": f_norm_urls,
                 })
 
                 primary_ev = f.evidence[0] if (f.evidence and len(f.evidence) > 0) else None
@@ -514,6 +544,12 @@ class FindingDeduplicator:
         for finding in deduplicated:
             finding.sync_evidence_ids_and_refs()
             calibrate_finding(finding)
+            norm_urls: List[str] = []
+            seen_u: set = set()
+            for raw_u in (finding.affected_urls or []):
+                _add_canonical_url(norm_urls, seen_u, raw_u)
+            finding.affected_urls = norm_urls
+            finding.affected_url_count = len(norm_urls)
 
         return deduplicated
 

@@ -45,6 +45,25 @@ def _listed_score(report: Any, fallback: Any) -> Any:
     return fallback if shown is None else shown
 
 
+def _canonical_listing(report: Any, fallback_overall: Any = None) -> Dict[str, Any]:
+    """Composite, band and all four pillar scores from the canonical scorecard (the only score source)."""
+    from app.domain.scoring.canonical_view import canonical_scores
+
+    if not report:
+        return {"score_overall": fallback_overall, "score_seo": None, "score_geo": None, "score_aeo": None,
+                "score_cro": None, "score_band": None, "pillar_status": {}}
+    cs = canonical_scores(report)
+    return {
+        "score_overall": cs["composite"] if cs["composite"] is not None else fallback_overall,
+        "score_seo": cs["pillars"]["SEO"],
+        "score_geo": cs["pillars"]["GEO"],
+        "score_aeo": cs["pillars"]["AEO"],
+        "score_cro": cs["pillars"]["CRO"],
+        "score_band": cs["label"] if cs["composite"] is not None else None,
+        "pillar_status": cs["pillar_status"],
+    }
+
+
 def _read_report_path(value: Any, *path: str) -> Any:
     """Read nested report data from Pydantic objects or stored JSON without guessing."""
     if isinstance(value, str):
@@ -63,17 +82,12 @@ def _read_report_path(value: Any, *path: str) -> Any:
 
 
 def _listed_cro_score(report: Any) -> Optional[float]:
-    """Return only an explicitly stored CRO score; never substitute the site-wide score."""
-    candidates = (
-        _read_report_path(report, "cro_audit", "overall_cro_score"),
-        _read_report_path(report, "scores", "category_scores", "UX_CONVERSION", "score"),
-    )
-    for value in candidates:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        if math.isfinite(float(value)) and 0 <= float(value) <= 100:
-            return float(value)
-    return None
+    """The canonical CRO pillar score; None when the CRO pillar was not measured."""
+    if not report:
+        return None
+    from app.domain.scoring.canonical_view import canonical_scores
+
+    return canonical_scores(report)["pillars"]["CRO"]
 
 
 def _listed_cro_metrics(report: Any) -> List[Dict[str, Any]]:
@@ -170,16 +184,6 @@ def _listed_cro_reason(report: Any, status_str: str) -> Optional[str]:
     return "CRO pillar score was not produced for this audit run."
 
 
-def _listed_pillar_score(report: Any, *paths: tuple) -> Optional[float]:
-    for path in paths:
-        val = _read_report_path(report, *path)
-        if isinstance(val, bool) or not isinstance(val, (int, float)):
-            continue
-        if math.isfinite(float(val)) and 0 <= float(val) <= 100:
-            return float(val)
-    return None
-
-
 @router.get("", response_model=List[Dict[str, Any]])
 async def list_analyses(
     limit: int = 25,
@@ -205,21 +209,20 @@ async def list_analyses(
         if Authorizer.can_access_org(user, r.org_id):
             seen_ids.add(r.analysis_id)
             run_status = r.status.value if hasattr(r.status, "value") else str(r.status)
-            cro_score = _listed_cro_score(r.report)
+            canon = _canonical_listing(r.report, getattr(getattr(r.report, "scores", None), "overall_score", None))
+            cro_score = canon["score_cro"]
             summaries.append({
                 "analysis_id": r.analysis_id,
                 "website_url": r.website_url,
                 "domain": getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", ""),
                 "status": run_status,
                 "progress": r.progress_percentage,
-                "score_overall": _listed_score(
-                    r.report,
-                    getattr(getattr(r.report, "scores", None), "overall_score", None),
-                ),
-                "score_seo": _listed_pillar_score(r.report, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
-                "score_geo": _listed_pillar_score(r.report, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
-                "score_aeo": _listed_pillar_score(r.report, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
-                "score_band": getattr(r, "score_band", None) or getattr(getattr(r.report, "honest_scores", None), "score_band", None),
+                "score_overall": canon["score_overall"],
+                "score_seo": canon["score_seo"],
+                "score_geo": canon["score_geo"],
+                "score_aeo": canon["score_aeo"],
+                "score_band": canon["score_band"] or getattr(r, "score_band", None),
+                "pillar_status": canon["pillar_status"],
                 "score_cro": cro_score,
                 "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
                 "cro_score_reason": _listed_cro_reason(r.report, run_status),
@@ -235,18 +238,20 @@ async def list_analyses(
         aid = r["analysis_id"]
         raw_rep = r.get("raw_report_json")
         run_status = str(r["status"])
-        cro_score = _listed_cro_score(raw_rep)
+        canon = _canonical_listing(raw_rep, r.get("score_overall"))
+        cro_score = canon["score_cro"]
         stored = {
             "analysis_id": aid,
             "website_url": r["website_url"],
             "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
             "status": run_status,
             "progress": r["progress"],
-            "score_overall": _listed_score(raw_rep, r.get("score_overall")),
-            "score_seo": _listed_pillar_score(raw_rep, ("honest_scores", "google_search_score"), ("scores", "seo_score")),
-            "score_geo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_visibility_score"), ("scores", "geo_score")),
-            "score_aeo": _listed_pillar_score(raw_rep, ("honest_scores", "ai_readiness_score"), ("scores", "aeo_score")),
-            "score_band": r.get("score_band"),
+            "score_overall": canon["score_overall"],
+            "score_seo": canon["score_seo"],
+            "score_geo": canon["score_geo"],
+            "score_aeo": canon["score_aeo"],
+            "score_band": canon["score_band"] or r.get("score_band"),
+            "pillar_status": canon["pillar_status"],
             "score_cro": cro_score,
             "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
             "cro_score_reason": _listed_cro_reason(raw_rep, run_status),
@@ -585,6 +590,8 @@ async def get_analysis_snapshot(analysis_id: str, snapshot_id: str, user: UserId
 async def get_analysis_findings(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
+        if getattr(run, "status", "") in ("queued", "running", "in_progress", "partial"):
+            return []
         raise HTTPException(status_code=404, detail="Findings not found.")
     return run.report.findings
 

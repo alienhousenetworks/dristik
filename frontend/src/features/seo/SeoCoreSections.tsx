@@ -43,6 +43,23 @@ function fmtMs(v: number | null | undefined): string {
   return typeof v === 'number' ? `${Math.round(v)} ms` : '—';
 }
 
+function readCategoryScore(
+  scores: Record<string, unknown> | undefined,
+  key: string,
+): number | null {
+  if (!scores) return null;
+  const target = key.toLowerCase();
+  for (const [k, raw] of Object.entries(scores)) {
+    if (k.toLowerCase() !== target) continue;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+    if (raw && typeof raw === 'object' && 'score' in raw) {
+      const nested = (raw as { score?: unknown }).score;
+      if (typeof nested === 'number' && Number.isFinite(nested)) return nested;
+    }
+  }
+  return null;
+}
+
 export function SeoCoreSections(props: CoreSectionsProps) {
   const {
     section,
@@ -101,14 +118,14 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                 <ScoreRing
                   label="Technical SEO"
                   value={{
-                    score: typeof scores.technical_seo === 'number' ? scores.technical_seo : null,
+                    score: readCategoryScore(scores as Record<string, unknown>, 'technical_seo'),
                   }}
                 />
               )}
               <ScoreRing
                 label="On-Page SEO"
                 value={{
-                  score: typeof scores.on_page_seo === 'number' ? scores.on_page_seo : null,
+                  score: readCategoryScore(scores as Record<string, unknown>, 'on_page_seo'),
                 }}
               />
               <div className="rounded-card border border-line-subtle bg-surface p-5">
@@ -130,7 +147,12 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                   </div>
                   <div>
                     <dt className="text-[11px] text-ink-muted">Failed</dt>
-                    <dd className="tabular-nums text-ink-primary">{crawl?.pages_failed ?? '—'}</dd>
+                    <dd className="tabular-nums text-ink-primary">
+                      {crawl?.pages_failed ??
+                        (typeof (manifest?.total_pages_crawled ?? crawl?.pages_fetched) === 'number'
+                          ? 0
+                          : '—')}
+                    </dd>
                   </div>
                 </dl>
                 {sc?.confidence_vectors ? (
@@ -387,10 +409,31 @@ export function SeoCoreSections(props: CoreSectionsProps) {
     const h = report?.heading_hierarchy;
     const issueRows = [
       ...(meta?.missing_titles ?? []).map((x) => ({ url: x.url, type: 'Missing title', detail: '—' })),
+      ...(meta?.too_long_titles ?? []).map((x) => ({
+        url: x.url,
+        type: 'Title too long',
+        detail: `${x.char_length ? `(${x.char_length} chars) ` : ''}${x.text ?? '—'}`,
+      })),
+      ...(meta?.too_short_titles ?? []).map((x) => ({
+        url: x.url,
+        type: 'Title too short',
+        detail: `${x.char_length ? `(${x.char_length} chars) ` : ''}${x.text ?? '—'}`,
+      })),
+      ...(meta?.truncated_pixel_titles ?? []).map((x) => ({
+        url: x.url,
+        type: 'Title pixel truncated',
+        detail: `${x.pixel_length ? `(${Math.round(x.pixel_length)}px > 580px) ` : ''}${x.text ?? '—'}`,
+      })),
       ...(meta?.duplicate_titles ?? []).map((x) => ({ url: x.url, type: 'Duplicate title', detail: x.text ?? '—' })),
       ...(meta?.missing_descriptions ?? []).map((x) => ({ url: x.url, type: 'Missing meta description', detail: '—' })),
+      ...(meta?.duplicate_descriptions ?? []).map((x) => ({
+        url: x.url,
+        type: 'Duplicate meta description',
+        detail: x.text ?? '—',
+      })),
       ...(h?.missing_h1 ?? []).map((x) => ({ url: x.url, type: 'Missing H1', detail: x.detail ?? '—' })),
       ...(h?.multiple_h1 ?? []).map((x) => ({ url: x.url, type: 'Multiple H1', detail: x.detail ?? '—' })),
+      ...(h?.duplicate_h1 ?? []).map((x) => ({ url: x.url, type: 'Duplicate H1', detail: x.detail ?? '—' })),
     ];
 
     return (
@@ -433,6 +476,29 @@ export function SeoCoreSections(props: CoreSectionsProps) {
   if (section.id === 'keywords') {
     const serp = report?.serp_appearance;
     const kwList = keywords ?? [];
+    const trackedCount = keywordMovement?.total_tracked ?? kwList.length;
+    const serpRecommendations = [
+      ...(serp?.titles_truncated_count
+        ? [
+            {
+              title: `${serp.titles_truncated_count} desktop title(s) exceed 580px SERP width`,
+              detail:
+                'Shorten primary title tags to under ~55–60 characters (580px) and place core keywords before the brand suffix to prevent ellipsis truncation.',
+              priority: 'MEDIUM',
+            },
+          ]
+        : []),
+      ...(serp?.descriptions_truncated_count
+        ? [
+            {
+              title: `${serp.descriptions_truncated_count} meta description(s) exceed 960px SERP width`,
+              detail:
+                'Trim meta descriptions to ~145–155 characters (960px) so the value proposition and CTA remain visible in Google SERPs.',
+              priority: 'LOW',
+            },
+          ]
+        : []),
+    ];
     return (
       <SeoSectionLayout
         section={section}
@@ -442,12 +508,19 @@ export function SeoCoreSections(props: CoreSectionsProps) {
         history={history}
         onNavigateHistory={navHistory}
         impactNote={serp?.summary}
+        recommendations={serpRecommendations}
         summary={
           <div className="space-y-3">
             <KpiGrid
               stats={[
-                { label: 'Tracked Keywords', value: keywordMovement?.total_tracked ?? kwList.length },
-                { label: 'Page 1 / Top 3', value: `${keywordMovement?.page_1_count ?? 0} / ${keywordMovement?.top_3_count ?? 0}` },
+                { label: 'Tracked Keywords', value: trackedCount > 0 ? trackedCount : '—' },
+                {
+                  label: 'Page 1 / Top 3',
+                  value:
+                    trackedCount > 0
+                      ? `${keywordMovement?.page_1_count ?? 0} / ${keywordMovement?.top_3_count ?? 0}`
+                      : '—',
+                },
                 { label: 'Truncated Titles', value: serp?.titles_truncated_count },
                 { label: 'Rich Snippet Ready', value: fmtPct(serp?.rich_snippet_readiness_pct) },
               ]}
@@ -488,12 +561,15 @@ export function SeoCoreSections(props: CoreSectionsProps) {
             <DataTableCard
               title="SERP Snippet Appearance Audit"
               count={serp?.snippets?.length ?? 0}
-              columns={['URL', 'Desktop Title', 'Title Truncated', 'Rich Snippets']}
+              columns={['URL', 'Desktop Title', 'Title Truncated', 'Desc Truncated', 'Rich Snippets']}
               rows={(serp?.snippets ?? []).slice(0, 25).map((s) => [
                 <span key="u" className="font-mono text-[11px] break-all">{s.url}</span>,
                 <span key="t" className="line-clamp-1 max-w-[260px]">{s.desktop_title || '—'}</span>,
                 <span key="tr" className="font-mono text-[11px]">
                   {s.desktop_title_truncated ? 'Truncated' : 'OK'}
+                </span>,
+                <span key="dr" className="font-mono text-[11px]">
+                  {s.meta_description_truncated ? 'Truncated' : 'OK'}
                 </span>,
                 <span key="rs" className="text-ink-secondary">
                   {s.rich_snippet_types?.length ? s.rich_snippet_types.join(', ') : 'None'}
@@ -512,6 +588,20 @@ export function SeoCoreSections(props: CoreSectionsProps) {
     const ta = report?.topical_authority;
     const dist = ta?.search_intent_distribution ?? {};
     const distEntries = Object.entries(dist);
+    const dedupedClusters = Array.from(
+      (ta?.cannibalization_clusters ?? []).reduce((map, c) => {
+        const key = (c.primary_topic || 'duplicate').trim().toLowerCase();
+        const existing = map.get(key);
+        if (!existing) {
+          map.set(key, { ...c, urls: [...new Set(c.urls ?? [])] });
+        } else {
+          existing.urls = [...new Set([...existing.urls, ...(c.urls ?? [])])];
+          existing.similarity_score = Math.max(existing.similarity_score, c.similarity_score);
+        }
+        return map;
+      }, new Map<string, NonNullable<typeof ta>['cannibalization_clusters'] extends Array<infer T> | undefined ? T : never>()).values(),
+    );
+
     return (
       <SeoSectionLayout
         section={section}
@@ -521,9 +611,9 @@ export function SeoCoreSections(props: CoreSectionsProps) {
         history={history}
         onNavigateHistory={navHistory}
         impactNote={ta?.summary}
-        recommendations={(ta?.cannibalization_clusters ?? []).map((c) => ({
+        recommendations={dedupedClusters.map((c) => ({
           title: `Resolve cannibalization: ${c.primary_topic} (${c.urls.length} URLs)`,
-          detail: c.recommendation,
+          detail: `${c.urls.map((u) => u.replace(/^https?:\/\/[^/]+/, '') || '/').join(', ')} — ${c.recommendation ?? 'Consolidate overlapping pages or differentiate their primary search intent.'}`,
           priority: 'HIGH',
         }))}
         summary={
@@ -579,6 +669,30 @@ export function SeoCoreSections(props: CoreSectionsProps) {
       .sort((a, b) => (b.in_degree ?? 0) - (a.in_degree ?? 0))
       .filter((n) => (n.in_degree ?? 0) > 0);
     const graphNodes = linkGraph?.nodes ?? [];
+    const reachableUrls = new Set(
+      graphNodes
+        .filter((n) => n.status !== 'orphan' && typeof n.click_depth === 'number')
+        .map((n) => n.url),
+    );
+    const defaultHubUrl =
+      linkGraph?.homepage_url ??
+      topLinked[0]?.url ??
+      graphNodes.find((n) => reachableUrls.has(n.url))?.url ??
+      '';
+    const validSuggestions = (linkGraph?.suggested_links ?? []).map((l) => {
+      if (reachableUrls.size > 0 && !reachableUrls.has(l.source_url) && defaultHubUrl && defaultHubUrl !== l.target_url) {
+        return {
+          ...l,
+          source_url: defaultHubUrl,
+          reason: 'Resolve orphan status: add internal link from a reachable hub page.',
+        };
+      }
+      return l;
+    });
+    const linkImpactNote =
+      gs && (gs.orphan_count ?? 0) > 0
+        ? `Internal link graph detected ${gs.orphan_count} orphan page(s) with 0 incoming internal links out of ${gs.total_pages ?? graphNodes.length} crawled pages (${gs.total_internal_links ?? 0} total internal links).`
+        : orph?.summary || anchor?.summary;
 
     return (
       <SeoSectionLayout
@@ -588,7 +702,12 @@ export function SeoCoreSections(props: CoreSectionsProps) {
         onSelectFinding={onSelectFinding}
         history={history}
         onNavigateHistory={navHistory}
-        impactNote={orph?.summary || anchor?.summary}
+        impactNote={linkImpactNote}
+        recommendations={validSuggestions.slice(0, 6).map((l) => ({
+          title: `Add internal link to ${l.target_url.replace(/^https?:\/\/[^/]+/, '') || '/'}`,
+          detail: `Link from ${l.source_url.replace(/^https?:\/\/[^/]+/, '') || '/'} using anchor "${l.recommended_anchor ?? 'descriptive anchor'}" — ${l.reason ?? 'improves crawl reachability.'}`,
+          priority: 'HIGH',
+        }))}
         summary={
           <KpiGrid
             stats={[
@@ -618,12 +737,12 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                 emptyTitle="No link graph nodes"
                 emptyDescription="Internal link graph requires a multi-page crawl."
               />
-              {(linkGraph?.suggested_links ?? []).length > 0 ? (
+              {validSuggestions.length > 0 ? (
                 <DataTableCard
                   title="Suggested Internal Links (fix orphan / weak pages)"
-                  count={linkGraph!.suggested_links!.length}
+                  count={validSuggestions.length}
                   columns={['From', 'To', 'Anchor', 'Why']}
-                  rows={linkGraph!.suggested_links!.map((l) => [
+                  rows={validSuggestions.map((l) => [
                     <span key="f" className="font-mono text-[11px] break-all">{l.source_url}</span>,
                     <span key="t" className="font-mono text-[11px] break-all">{l.target_url}</span>,
                     <span key="a">{l.recommended_anchor ?? '—'}</span>,
@@ -683,6 +802,9 @@ export function SeoCoreSections(props: CoreSectionsProps) {
   if (section.id === 'performance') {
     const perf = report?.google_performance;
     const ttfb = manifest?.ttfb_stats;
+    const slowestPages = [...(manifest?.pages ?? [])]
+      .filter((p) => typeof p.ttfb_ms === 'number')
+      .sort((a, b) => (b.ttfb_ms ?? 0) - (a.ttfb_ms ?? 0));
     return (
       <SeoSectionLayout
         section={section}
@@ -702,38 +824,60 @@ export function SeoCoreSections(props: CoreSectionsProps) {
           />
         }
         dataTable={
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="rounded-card border border-line-subtle bg-surface p-5">
-              <h3 className="text-[14px] font-semibold text-ink-primary">
-                Lab Performance (Synthetic)
-              </h3>
-              {perf?.lab ? (
-                <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                  {JSON.stringify(perf.lab, null, 2)}
-                </pre>
-              ) : (
-                <div className="mt-3">
-                  <NotMeasured reason="Lab PageSpeed metrics were not returned for this audit." />
-                </div>
-              )}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-card border border-line-subtle bg-surface p-5">
+                <h3 className="text-[14px] font-semibold text-ink-primary">
+                  Lab Performance (Synthetic)
+                </h3>
+                {perf?.lab ? (
+                  <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
+                    {JSON.stringify(perf.lab, null, 2)}
+                  </pre>
+                ) : (
+                  <div className="mt-3">
+                    <NotMeasured reason="Lab PageSpeed metrics were not returned for this audit." />
+                  </div>
+                )}
+              </div>
+              <div className="rounded-card border border-line-subtle bg-surface p-5">
+                <h3 className="text-[14px] font-semibold text-ink-primary">
+                  Field Performance (CrUX Real Users)
+                </h3>
+                {perf?.field ? (
+                  <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
+                    {JSON.stringify(perf.field, null, 2)}
+                  </pre>
+                ) : (
+                  <div className="mt-3">
+                    <NotMeasured
+                      status="DATA_UNAVAILABLE"
+                      reason="CrUX field telemetry unavailable for this origin (never substituted with lab scores)."
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="rounded-card border border-line-subtle bg-surface p-5">
-              <h3 className="text-[14px] font-semibold text-ink-primary">
-                Field Performance (CrUX Real Users)
-              </h3>
-              {perf?.field ? (
-                <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                  {JSON.stringify(perf.field, null, 2)}
-                </pre>
-              ) : (
-                <div className="mt-3">
-                  <NotMeasured
-                    status="DATA_UNAVAILABLE"
-                    reason="CrUX field telemetry unavailable for this origin (never substituted with lab scores)."
-                  />
-                </div>
-              )}
-            </div>
+            {slowestPages.length > 0 ? (
+              <DataTableCard
+                title="Slowest URLs by TTFB"
+                count={slowestPages.length}
+                columns={['URL', 'HTTP', 'TTFB', 'Status']}
+                rows={slowestPages.slice(0, 25).map((p) => {
+                  const ms = p.ttfb_ms ?? 0;
+                  return [
+                    <span key="u" className="font-mono text-[11px] break-all">{p.url}</span>,
+                    <span key="c" className="font-mono tabular-nums">{p.status_code ?? '—'}</span>,
+                    <span key="t" className="font-mono font-semibold tabular-nums">{fmtMs(ms)}</span>,
+                    <span key="s" className="text-ink-secondary">
+                      {ms > 1000 ? 'Slow (>1000ms)' : ms > 300 ? 'Needs improvement' : 'Fast (<300ms)'}
+                    </span>,
+                  ];
+                })}
+                emptyTitle="No per-URL TTFB timings"
+                emptyDescription="TTFB timings appear after a crawl records response latencies."
+              />
+            ) : null}
           </div>
         }
       />

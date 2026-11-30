@@ -785,7 +785,22 @@ class GEOAuditOrchestrator:
                 out_b, art_b = run_department_b(ctx)
                 out_c, art_c = run_department_c(ctx)
                 out_d, art_d, page_recs = run_department_d(ctx)
-                out_e, art_e = run_department_e(ctx)
+                ai_ua_probe_data = None
+                try:
+                    from app.geo.intelligence.crawler_accessibility import CrawlerAccessibilityEngine
+
+                    probe_url = getattr(ctx, "url", None) or (ctx.pages[0].url if ctx.pages else "")
+                    if probe_url:
+                        probe_res = await CrawlerAccessibilityEngine.probe_ai_user_agents(
+                            root_url=probe_url,
+                            robots_txt=ctx.robots_txt or "",
+                            timeout=5.0,
+                            delay=0.05,
+                        )
+                        ai_ua_probe_data = probe_res.get("ai_ua_probe") or None
+                except Exception:
+                    ai_ua_probe_data = None
+                out_e, art_e = run_department_e(ctx, ai_ua_probe=ai_ua_probe_data)
                 out_f, art_f = run_department_f(ctx)
                 out_g, art_g = run_department_g(ctx)
                 out_h, art_h = run_department_h(ctx)

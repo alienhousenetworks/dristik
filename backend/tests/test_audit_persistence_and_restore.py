@@ -106,7 +106,12 @@ def test_audit_db_restoration_with_full_report():
     assert restored.status == AnalysisStage.COMPLETED
     assert restored.report is not None, "Report was not restored from raw_report_json"
     assert restored.report.domain == "acme-test.org"
-    assert restored.report.scores.overall_score == 85.0
+    # One score set: every stored total is the canonical scorecard composite.
+    from app.domain.scoring.canonical_view import canonical_scores
+    canonical = canonical_scores(restored.report)["composite"]
+    assert canonical is not None
+    assert restored.report.scores.overall_score == canonical
+    assert restored.report.honest_scores.overall_score == canonical
     assert restored.report.honest_scores.ai_citation_score == 84
 
     # 4. Check list_runs includes this audit

@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     NVIDIA_MODEL: Optional[str] = None
     NVIDIA_MODEL_FAST: Optional[str] = None
     NVIDIA_MODEL_REASONING: Optional[str] = None
+    NVIDIA_ENABLE_THINKING: bool = Field(default=False, description="Opt-in thinking mode for NVIDIA Nemotron analytical/deep tiers")
+    NVIDIA_STREAMING: bool = Field(default=False, description="Opt-in SSE streaming for NVIDIA NIM analytical/deep calls")
+    NVIDIA_DEEP_ANALYSIS_MAX_TOKENS: int = Field(default=16384, description="Total generation token budget for NVIDIA deep analysis calls")
 
     # AI Citation Tracker Engine Configuration
     AI_CITATION_PROVIDER: Optional[str] = Field(default=None, description="Default provider for AI citation engines (e.g. openrouter)")

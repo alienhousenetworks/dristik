@@ -177,7 +177,12 @@ export function SeoSectionCharts({
       if (chains.length > 0) {
         const hopCounts: Record<string, number> = {};
         for (const c of chains) {
-          const k = `${c.hops ?? 1} hop${(c.hops ?? 1) === 1 ? '' : 's'}`;
+          const hopNum = Array.isArray(c.hops)
+            ? c.hops.length
+            : typeof c.hops === 'number' && Number.isFinite(c.hops)
+              ? c.hops
+              : 1;
+          const k = `${hopNum} hop${hopNum === 1 ? '' : 's'}`;
           hopCounts[k] = (hopCounts[k] ?? 0) + 1;
         }
         const hopBars = Object.entries(hopCounts).map(([name, value]) => ({
@@ -438,9 +443,15 @@ export function SeoSectionCharts({
         );
       }
       if (ta?.cannibalization_clusters && ta.cannibalization_clusters.length > 0) {
-        const cannBars = ta.cannibalization_clusters.slice(0, 6).map((c) => ({
-          name: c.primary_topic.slice(0, 22),
-          value: Math.round(c.similarity_score * (c.similarity_score <= 1 ? 100 : 1)),
+        const byTopic = new Map<string, number>();
+        for (const c of ta.cannibalization_clusters) {
+          const pct = Math.round(c.similarity_score * (c.similarity_score <= 1 ? 100 : 1));
+          const key = c.primary_topic.slice(0, 24);
+          byTopic.set(key, Math.max(byTopic.get(key) ?? 0, pct));
+        }
+        const cannBars = [...byTopic.entries()].slice(0, 6).map(([name, value]) => ({
+          name,
+          value,
           color: 'var(--sev-high)',
         }));
         cards.push(
@@ -628,9 +639,10 @@ export function SeoSectionCharts({
 
     case 'international': {
       const intl = report?.international_seo;
-      if (intl?.matrix && intl.matrix.length > 0) {
-        const valid = intl.matrix.filter((m) => m.return_tags_valid).length;
-        const invalid = intl.matrix.length - valid;
+      const hreflangRows = (intl?.matrix ?? []).filter((m) => (m.alternates_count ?? 0) > 0);
+      if (hreflangRows.length > 0) {
+        const valid = hreflangRows.filter((m) => m.return_tags_valid).length;
+        const invalid = hreflangRows.length - valid;
         cards.push(
           <ChartCard key="intl-ret" title="Hreflang Return-Tag Compliance">
             <DonutBreakdownChart
@@ -865,10 +877,19 @@ export function SeoSectionCharts({
     case 'sitemaps-robots': {
       const op = report?.orphan_pages;
       const cm = report?.crawl_manifest;
+      const sitemapTotal = Math.max(
+        op?.total_sitemap_urls ?? 0,
+        cm?.sitemap_urls?.length ?? 0,
+        cm?.orphan_urls?.length ?? 0,
+      );
       const smBars = [
-        { name: 'Sitemap URLs', value: op?.total_sitemap_urls ?? cm?.sitemap_urls?.length ?? 0, color: 'var(--accent-primary)' },
+        { name: 'Sitemap URLs', value: sitemapTotal, color: 'var(--accent-primary)' },
         { name: 'Crawled URLs', value: op?.total_crawled_urls ?? cm?.total_pages_crawled ?? 0, color: 'var(--status-ok)' },
-        { name: 'Orphan URLs', value: op?.orphan_count ?? cm?.orphan_urls?.length ?? 0, color: 'var(--sev-critical)' },
+        {
+          name: op?.status === 'MEASURED' ? 'Orphan URLs' : 'Uncrawled Sitemap',
+          value: op?.status === 'MEASURED' ? (op.orphan_count ?? 0) : (cm?.orphan_urls?.length ?? 0),
+          color: 'var(--sev-critical)',
+        },
       ].filter((b) => b.value > 0);
       if (smBars.length > 0) {
         cards.push(

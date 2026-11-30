@@ -259,7 +259,7 @@ class GeoPipelineRunner:
         """
         clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
         brand = brand_name or clean_domain.split(".")[0].capitalize()
-        niche = industry or "Digital Platform & SaaS"
+        niche = (industry or "").strip() or brand
 
         # 1. Resolve prompts
         if custom_queries:

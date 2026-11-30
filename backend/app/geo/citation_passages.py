@@ -554,7 +554,7 @@ class CitationPassageAnalyzer:
                 rubric=rubric,
                 output_schema_desc=output_schema_desc,
                 additional_context=f"Candidates to rewrite:\n{candidates_payload}",
-                allow_fallback=False,
+                allow_fallback=True,
             )
 
             if not (isinstance(llm_res, dict) and isinstance(llm_res.get("rewrites"), list)):

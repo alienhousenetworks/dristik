@@ -514,12 +514,19 @@ export interface SeoReportPayload {
     mixed_content_urls?: string[];
     missing_alt_images?: Array<{ url?: string; page_url?: string; src?: string }>;
     flagged_images?: Array<{
+      url?: string;
       page_url?: string;
       image_url?: string;
       src?: string;
       issue?: string;
       format?: string;
       alt?: string | null;
+      alt_text?: string | null;
+      has_alt?: boolean;
+      is_empty_alt?: boolean;
+      has_dimensions?: boolean;
+      is_modern_format?: boolean;
+      is_insecure_http?: boolean;
     }>;
     summary?: string;
   } | null;

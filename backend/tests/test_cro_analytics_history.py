@@ -3,8 +3,12 @@ from app.api.routes.audits.analyses import _listed_cro_metrics, _listed_cro_scor
 from app.cro.engine import build_cro_intelligence
 
 
-def test_cro_history_reads_explicit_cro_audit_score():
-    assert _listed_cro_score({"cro_audit": {"overall_cro_score": 71.5}}) == 71.5
+def test_cro_history_uses_the_canonical_cro_pillar_not_the_element_audit_total():
+    # The CRO element audit total is a duplicate score; the canonical pillar wins.
+    report = {"cro_audit": {"overall_cro_score": 71.5}, "scores": {"category_scores": {"UX_CONVERSION": {"score": 35.7}}}}
+    assert _listed_cro_score(report) == 35.7
+    # An element-audit total alone does not create a CRO score.
+    assert _listed_cro_score({"cro_audit": {"overall_cro_score": 71.5}}) is None
 
 
 def test_cro_history_reads_ux_conversion_category_score():
@@ -13,7 +17,7 @@ def test_cro_history_reads_ux_conversion_category_score():
 
 
 def test_cro_history_accepts_serialized_stored_report():
-    assert _listed_cro_score('{"cro_audit":{"overall_cro_score":82}}') == 82.0
+    assert _listed_cro_score('{"scores":{"category_scores":{"UX_CONVERSION":{"score":82}}}}') == 82.0
 
 
 def test_cro_history_never_falls_back_to_site_wide_score():

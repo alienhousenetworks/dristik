@@ -1,0 +1,42 @@
+{
+  "requested_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "returned_model": "private/nvidia/nemotron-3.5-super-120b-a12b",
+  "model_id_mismatch": true,
+  "request_id": "c7b34b5a-4eef-42e9-8a9b-08de28bd3a62",
+  "http_status": 200,
+  "enable_thinking": true,
+  "max_tokens": 16384,
+  "temperature": 1.0,
+  "top_p": 0.95,
+  "time_to_first_token": 66.561,
+  "total_duration_seconds": 69.023,
+  "prompt_tokens": 1415,
+  "completion_tokens": 9116,
+  "reasoning_tokens": 8700,
+  "visible_output_characters": 1612,
+  "finish_reason": "stop",
+  "stream_completed": true,
+  "incomplete": false,
+  "error": null,
+  "test": "B_thinking_enabled",
+  "target_file": "app/connectors/llm_resolver.py",
+  "source_sha256": "bcc5724eaba06a7baf81accc462fc6f15ac3320e99d28d56f1f8efd1627198ea",
+  "json_valid": true,
+  "validation": {
+    "json_valid": true,
+    "schema_valid": true,
+    "total_findings": 1,
+    "verified_findings": 1,
+    "unverified_findings": 0,
+    "findings_report": [
+      {
+        "finding_id": "NEM-001",
+        "title": "Catalog connection prefix not enforced in resolve()",
+        "severity": "medium",
+        "verified": true,
+        "errors": []
+      }
+    ],
+    "error": null
+  }
+}

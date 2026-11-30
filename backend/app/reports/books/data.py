@@ -140,17 +140,8 @@ def fmt_score(v: Any) -> str:
 
 
 def grade_for(score: Optional[float]) -> str:
-    if score is None:
-        return "—"
-    if score >= 90:
-        return "A"
-    if score >= 80:
-        return "B"
-    if score >= 70:
-        return "C"
-    if score >= 55:
-        return "D"
-    return "F"
+    from app.domain.scoring.grades import letter_grade
+    return letter_grade(score)
 
 
 def band_for(score: Optional[float]) -> str:
@@ -443,6 +434,9 @@ class BookData:
     evidence_ledger: List[Dict[str, Any]]
     disclosures: List[str]
     narrative_is_ai: bool
+    book_narratives: Dict[str, str] = field(default_factory=dict)
+    book_narrative_is_ai: Dict[str, bool] = field(default_factory=dict)
+    enterprise_extras: Dict[str, Any] = field(default_factory=dict)
     raw: Dict[str, Any] = field(default_factory=dict)
 
     def pillar_findings(self, pillar: Optional[str]) -> List[BookFinding]:
@@ -602,41 +596,8 @@ def screenshot_data_uri(path: str, max_w: int = 900) -> str:
     return uri
 
 
-# --------------------------------------------------------------------------- #
-# Mechanism-level impact notes, used only when the finding carries no distinct
-# impact text. They describe how the defect causes harm and never claim a number.
-# --------------------------------------------------------------------------- #
-
-_IMPACT_LIBRARY: List[Tuple[re.Pattern, str]] = [
-    (re.compile(r"ttfb|time to first byte", re.I),
-     "Slow server response delays every later step of page loading for visitors and reduces how many pages crawlers fetch per visit."),
-    (re.compile(r"render-blocking", re.I),
-     "The browser cannot paint the page until these files download and run, which delays first content, most noticeably on mobile connections."),
-    (re.compile(r"third-party|tracker", re.I),
-     "Each third-party script competes for the network and main thread, slowing interactivity and adding privacy and failure risk outside your control."),
-    (re.compile(r"form .*fields|fields\b", re.I),
-     "Every extra field adds effort before a visitor can submit; long forms raise abandonment, particularly on mobile."),
-    (re.compile(r"pricing|plans|demo target", re.I),
-     "Buyers and crawlers cannot reach a pricing or evaluation page through crawlable links, which slows purchase decisions and hides commercial pages from search."),
-    (re.compile(r"faq|question heading", re.I),
-     "Without question-phrased headings or FAQ markup, answer engines have fewer clean question-and-answer pairs to extract and cite."),
-    (re.compile(r"datePublished|dateModified|temporal", re.I),
-     "Without machine-readable dates, search engines and AI systems cannot judge freshness, which matters for time-sensitive answers."),
-    (re.compile(r"title .*(pixel|truncat)|serp title", re.I),
-     "Truncated titles cut off the end of the message in search results, weakening relevance and click-through."),
-    (re.compile(r"heading|outline|h1", re.I),
-     "A fragmented heading outline makes it harder for crawlers, AI extractors and screen readers to understand what each page is about."),
-    (re.compile(r"cannibal|near-duplicate", re.I),
-     "Near-duplicate pages compete for the same queries and split relevance signals between URLs."),
-    (re.compile(r"redirect|host", re.I),
-     "Unconsolidated host and protocol variants split link signals and waste crawl requests on redirect hops."),
-]
-
-
 def _impact_fallback(title: str) -> str:
-    for rx, text in _IMPACT_LIBRARY:
-        if rx.search(title):
-            return text
+    """Never invent generic or templated impact prose when a finding carries none."""
     return ""
 
 
@@ -826,19 +787,6 @@ def _structured_pool(report: Any, domain: str) -> List[EvidenceItem]:
     return pool
 
 
-def _analyst_caveats(f: Any, title: str, report: Any) -> str:
-    """Grounded caveats where the raw detector is likely over-reporting."""
-    t = title.lower()
-    if "form" in t and "field" in t:
-        forms = [fm for fm in (g(g(report, "form_audit"), "forms", []) or []) if int(g(fm, "input_count", 0) or 0) >= 10]
-        filt = [fm for fm in forms if re.search(r"filter|search|sort|facet", str(g(fm, "form_id", "")), re.I)]
-        if forms and len(filt) == len(forms):
-            ids = ", ".join(sorted({str(g(fm, "form_id")) for fm in filt}))
-            return (f"Analyst note: the long form(s) detected ({ids}) are product filter controls, not lead or checkout forms. "
-                    "Field count is not a conversion blocker here; review only if filters are hard to use on mobile.")
-    return ""
-
-
 def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     ledger = ctx["ledger"]
     domain = ctx["domain"]
@@ -922,11 +870,6 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     bf.root_cause = pick_distinct(
         [rc_text, rc_raw, g(f, "technical_explanation"), g(f, "reasoning"), g(f, "causal_mechanism")], used, 380
     )
-    caveat = _analyst_caveats(f, title, ctx["report"])
-    if caveat:
-        bf.root_cause = (bf.root_cause + " " + caveat).strip()
-        bf.triage = "risk"
-        bf.priority = "P3"
     rel_seen: List[str] = []
     for lc in g(f, "linked_consequences", []) or []:
         t = clean(g(lc, "title"), 110)
@@ -972,9 +915,6 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         ver_used.append(t)
         bf.verification.append(t)
     bf.verification = bf.verification[:2]
-    if not bf.verification:
-        where = ", ".join(bf.affected_paths[:4]) or "the affected URLs"
-        bf.verification.append(f"Re-run the audit after the fix ships and confirm this issue is no longer flagged on {where}.")
     bf.connector_note = clean(g(f, "connector_effect"), 200)
     return bf
 
@@ -1127,41 +1067,43 @@ def _pages(report: Any, findings: List[BookFinding], domain: str) -> List[PageRo
     return rows
 
 
-def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str], bool]:
+def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str], bool, Dict[str, str], Dict[str, bool]]:
     dn = g(report, "document_narratives", {}) or {}
     mode = str(g(report, "narrative_mode", "") or "")
-    ex = g(dn, "executive_pdf", {}) or {}
-    ai_summary = clean(g(ex, "executive_summary"))
-    is_ai = bool(ai_summary) and "fallback" not in mode and not _PLACEHOLDER_NARRATIVE.search(ai_summary)
+    doc_keys = {
+        "COMPLETE": "executive_pdf",
+        "SEO": "seo_pdf",
+        "GEO": "geo_pdf",
+        "AEO": "aeo_pdf",
+        "CRO": "cro_pdf",
+    }
+    book_narratives: Dict[str, str] = {}
+    book_narrative_is_ai: Dict[str, bool] = {}
+    for book_key, doc_key in doc_keys.items():
+        doc = g(dn, doc_key, {}) or {}
+        doc_mode = str(g(doc, "narrative_mode", "") or mode)
+        raw_sum = clean(g(doc, "executive_summary"))
+        doc_is_ai = bool(raw_sum) and "fallback" not in doc_mode.lower() and not _PLACEHOLDER_NARRATIVE.search(raw_sum)
+        book_narrative_is_ai[book_key] = doc_is_ai
+        book_narratives[book_key] = raw_sum if doc_is_ai else ""
 
+    ex = g(dn, "executive_pdf", {}) or {}
+    is_ai = book_narrative_is_ai.get("COMPLETE", False)
     findings: List[BookFinding] = data["findings"]
-    broken = [f for f in findings if f.triage == "broken"]
-    risk = [f for f in findings if f.triage == "risk"]
-    ps = data["pillar_scores"]
-    measured = {k: v for k, v in ps.items() if v is not None}
-    parts = []
-    comp = data["composite"]
-    parts.append(
-        f"Across {data['pages_inspected']} inspected URL{'s' if data['pages_inspected'] != 1 else ''}"
-        + (f" (a sample of {data['urls_discovered']:,} discovered)" if data["urls_discovered"] else "")
-        + f", {data['brand']} scores {fmt_score(comp)}/100 (grade {data['composite_grade']})."
-    )
-    parts.append(
-        f"The audit recorded {len(findings)} distinct issue{'s' if len(findings) != 1 else ''}: "
-        f"{len(broken)} broken (high severity) and {len(risk)} at risk."
-    )
-    if measured:
-        lo = min(measured, key=measured.get)
-        hi = max(measured, key=measured.get)
-        if lo != hi:
-            parts.append(f"{PILLAR_NAMES[lo]} is the weakest measured pillar at {fmt_score(measured[lo])}; {PILLAR_NAMES[hi]} is strongest at {fmt_score(measured[hi])}.")
-    unmeasured = [PILLAR_NAMES[k] for k, v in ps.items() if v is None]
-    if unmeasured:
-        parts.append(f"{', '.join(unmeasured)} could not be scored from this run and is excluded rather than counted as zero.")
-    if broken:
-        top = broken[0]
-        parts.append(f"First priority: {top.title.rstrip('.')} ({top.display_id}).")
-    summary = ai_summary if is_ai else " ".join(parts)
+    if book_narratives.get("COMPLETE"):
+        summary = book_narratives["COMPLETE"]
+    else:
+        crit_n = sum(1 for f in findings if str(getattr(f, "severity", "")).upper() == "CRITICAL")
+        high_n = sum(1 for f in findings if str(getattr(f, "severity", "")).upper() == "HIGH")
+        pages_n = data.get("pages_crawled") or len(data.get("pages") or [])
+        domain_label = data.get("domain") or "the audited site"
+        top_titles = [getattr(f, "title", "") for f in findings[:3] if getattr(f, "title", "")]
+        top_clause = f" Top priorities: {'; '.join(top_titles)}." if top_titles else ""
+        summary = (
+            f"Deterministic canonical audit summary for {domain_label}: "
+            f"{pages_n} page(s) inspected across SEO, GEO, AEO, and CRO; "
+            f"{len(findings)} validated finding(s) recorded ({crit_n} critical, {high_n} high).{top_clause}"
+        )
 
     # Three perspectives
     tw = g(report, "three_way_comparison") or {}
@@ -1219,7 +1161,7 @@ def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str],
             bits.append(f"{g(cp, 'highly_citable_count', 0)} of {g(cp, 'total_passages_scanned')} passages are highly citable")
         if bits:
             persp["ai"] = "; ".join(bits) + "."
-    return summary, persp, is_ai
+    return summary, persp, is_ai, book_narratives, book_narrative_is_ai
 
 
 _HEAVY_FIELDS = {"crawl_manifest", "telemetry", "url_registry", "dynamic_sandbox_evaluations", "agent_execution_trace", "observatory_records"}
@@ -1258,7 +1200,7 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
             root_causes[rid] = txt
 
     patches: Dict[str, Any] = {}
-    for p in g(report, "remediation_patches", []) or []:
+    for p in (g(report, "remediation_patches", []) or []) + (g(report, "code_patches", []) or []):
         fid = g(p, "finding_id")
         if fid and fid not in patches:
             patches[fid] = p
@@ -1312,7 +1254,7 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         "pages_inspected": pages_inspected, "urls_discovered": int(snap.urls_discovered or 0),
         "brand": clean(g(bp, "business_name") or snap.brand_name or domain),
     }
-    summary, persp, is_ai = _narratives(report, data)
+    summary, persp, is_ai, book_narratives, book_narrative_is_ai = _narratives(report, data)
 
     strengths = [clean(s) for s in (g(report, "what_site_gets_right", []) or []) if clean(s)]
     if isinstance(g(report, "what_site_gets_right"), str):
@@ -1323,14 +1265,19 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
 
     opportunity = clean(g(report, "primary_strategic_opportunity"))
     if _PLACEHOLDER_NARRATIVE.search(opportunity) or opportunity.startswith("Act on the highest business-impact finding first"):
-        top = next((f for f in findings if f.triage == "broken"), findings[0] if findings else None)
-        opportunity = (f"Resolve {top.display_id}: {top.title.rstrip('.')}. {top.action}".strip() if top else opportunity)
+        opportunity = ""
+    if not opportunity and findings:
+        top_f = next((f for f in findings if f.severity in ("CRITICAL", "HIGH")), findings[0])
+        opportunity = f"Resolve {top_f.display_id} ({top_f.title}) first to unlock the largest immediate {top_f.pillar} gain."
     ignore = clean(g(report, "consultant_advice_what_to_ignore"))
-    if not ignore or _PLACEHOLDER_NARRATIVE.search(ignore) or ignore.startswith("Focus sprints on resolving"):
-        defer = [f for f in findings if f.priority in ("P3",) or (f.triage == "risk" and f.severity == "LOW")]
-        if defer:
-            ignore = ("Defer until the P0 items ship: " + "; ".join(f"{f.display_id} ({f.title.rstrip('.')[:70]})" for f in defer[:4])
-                      + ". These are low-severity and do not block crawling, citation or purchase.")
+    if _PLACEHOLDER_NARRATIVE.search(ignore) or ignore.startswith("Focus sprints on resolving"):
+        ignore = ""
+    if not ignore:
+        low_f = [f for f in findings if f.severity in ("LOW", "INFO")]
+        if low_f:
+            ignore = f"Defer {len(low_f)} low-severity cosmetic/informational item(s) (e.g., {low_f[0].title}) until P0/P1 blockers are verified."
+        else:
+            ignore = "Defer speculative micro-optimizations and minor cosmetic tweaks until critical crawl, AI-retrieval, and checkout blockers are resolved."
 
     roadmap = {}
     for attr, label in (("roadmap_7_days", "Days 1–7"), ("roadmap_30_days", "Days 8–30"), ("roadmap_90_days", "Days 31–90")):
@@ -1374,6 +1321,110 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
 
     industry = clean(g(bp, "industry") or g(sb, "industry"))
     market = clean(g(bp, "market_country") or g(bp, "country") or g(g(report, "geo_readiness"), "market_country"))
+    pages_list = _pages(report, findings, domain)
+    raw_pages = g(report, "pages_analyzed", []) or g(report, "pages", []) or []
+
+    def _template_kind(url_str: str) -> str:
+        path = (urlparse(str(url_str or "")).path or "/").lower()
+        if path in ("", "/"):
+            return "Homepage"
+        if any(k in path for k in ("/products/", "/product/", "/p/")):
+            return "PDP"
+        if any(k in path for k in ("/collections/", "/collection/", "/category/", "/shop")):
+            return "Collection"
+        return "Other"
+
+    # SEO extras: JS rendering parity, crawl traps, broken internal links, social meta, template CWV
+    js_disparity_count = 0
+    param_traps: List[str] = []
+    pagination_traps: List[str] = []
+    template_cwv: Dict[str, Dict[str, List[float]]] = {}
+    for rp in raw_pages:
+        r_url = str(g(rp, "url") or "")
+        rd = g(rp, "rendering_discrepancy") or {}
+        if g(rd, "has_disparity") or g(rd, "has_discrepancy") or g(rd, "empty_raw_shell"):
+            js_disparity_count += 1
+        if any(tok in r_url for tok in ("?filter", "sort_by=", "utm_", "variant=")):
+            param_traps.append(url_path(r_url))
+        if "/collections/all" in r_url.lower() or "page=" in r_url.lower():
+            pagination_traps.append(url_path(r_url))
+        tk = _template_kind(r_url)
+        bucket = template_cwv.setdefault(tk, {"lcp": [], "inp": [], "cls": []})
+        for metric, keys in (("lcp", ("lcp_ms", "p75_lcp_ms")), ("inp", ("inp_ms", "p75_inp_ms")), ("cls", ("cls_score", "p75_cls"))):
+            for k in keys:
+                v = g(rp, k)
+                if v is not None:
+                    try:
+                        bucket[metric].append(float(v))
+                        break
+                    except (TypeError, ValueError):
+                        pass
+
+    seo_tech = g(report, "seo_technical_audit") or g(report, "technical_seo") or {}
+    link_graph = g(report, "internal_linking_graph") or g(seo_tech, "internal_linking_graph") or {}
+    orphan_pages = g(link_graph, "orphan_pages", []) or []
+    broken_links = g(link_graph, "broken_internal_links", []) or []
+    geo_read = g(report, "geo_readiness") or {}
+    cit_pass = g(report, "citation_passages") or g(geo_read, "citation_passages") or {}
+    crawler_acc = g(geo_read, "crawler_accessibility") or g(g(geo_read, "department_e"), "crawler_accessibility") or {}
+    ai_ua_probe = g(crawler_acc, "ai_ua_probe") or {}
+    aeo_obj = g(report, "aeo_audit") or g(report, "aeo") or {}
+    live_aeo = g(aeo_obj, "live_answer_evaluation") or g(report, "live_answer_evaluation") or {}
+    conv_voice = g(aeo_obj, "conversational_voice") or g(report, "conversational_voice") or {}
+    serp_feat = g(report, "serp_features") or g(aeo_obj, "serp_features") or {}
+    cro_obj = g(report, "cro_audit") or g(report, "cro") or {}
+    ecom_flow = g(cro_obj, "ecommerce_audit") or g(cro_obj, "ecommerce_flow") or g(report, "ecommerce_audit") or {}
+
+    enterprise_extras: Dict[str, Any] = {
+        "seo": {
+            "js_disparity_count": js_disparity_count,
+            "pages_checked": len(raw_pages),
+            "orphan_pages_count": len(orphan_pages) if isinstance(orphan_pages, list) else int(orphan_pages or 0),
+            "param_traps": param_traps[:8],
+            "pagination_traps": pagination_traps[:8],
+            "broken_internal_links_count": len(broken_links) if isinstance(broken_links, list) else int(broken_links or 0),
+            "template_cwv": {
+                tk: {
+                    "lcp_ms": round(sum(m["lcp"]) / len(m["lcp"]), 0) if m["lcp"] else None,
+                    "inp_ms": round(sum(m["inp"]) / len(m["inp"]), 0) if m["inp"] else None,
+                    "cls": round(sum(m["cls"]) / len(m["cls"]), 3) if m["cls"] else None,
+                    "count": max(len(m["lcp"]), len(m["inp"]), len(m["cls"])),
+                }
+                for tk, m in template_cwv.items()
+            },
+        },
+        "geo": {
+            "ai_ua_probe": ai_ua_probe if isinstance(ai_ua_probe, dict) else {},
+            "waf_challenges": bool(g(crawler_acc, "cdn_waf_challenges_detected", False)),
+            "rewrite_status": clean(g(cit_pass, "rewrite_status")),
+            "rewrite_status_detail": clean(g(cit_pass, "rewrite_status_detail")),
+            "has_medical_reviewer": bool(g(geo_read, "has_medical_or_expert_reviewer", False)),
+            "has_clinical_citations": bool(g(geo_read, "has_clinical_or_doi_citations", False)),
+            "has_verifiable_stats": bool(g(geo_read, "has_verifiable_stats", False)),
+            "offsite_corroboration_count": int(g(g(report, "external_authority"), "total_corroborating_sources", 0) or 0),
+        },
+        "aeo": {
+            "live_connection_status": clean(g(live_aeo, "connection_status")) or "CREDENTIALS_NOT_CONFIGURED",
+            "live_tested": int(g(live_aeo, "total_questions_tested", 0) or 0),
+            "live_citation_rate": g(live_aeo, "citation_correctness_rate_pct"),
+            "live_hallucination_rate": g(live_aeo, "hallucination_rate_pct"),
+            "serp_features": serp_feat if isinstance(serp_feat, dict) else {},
+            "conversational_score": g(conv_voice, "conversational_readiness_score"),
+            "voice_status": clean(g(conv_voice, "voice_testing_status")) or "VOICE_SURFACE_UNTESTED",
+        },
+        "cro": {
+            "guest_checkout": g(ecom_flow, "guest_checkout_supported"),
+            "coupon_friction": clean(g(ecom_flow, "coupon_field_friction")) or "NONE",
+            "payment_methods": list(g(ecom_flow, "payment_methods_detected", []) or []),
+            "free_shipping_bar": bool(g(ecom_flow, "free_shipping_threshold_detected", False)),
+            "subscription_toggle": bool(g(ecom_flow, "subscription_toggle_detected", False)),
+            "delivery_eta": bool(g(ecom_flow, "delivery_eta_detected", False)),
+            "cod_or_bnpl": bool(g(ecom_flow, "cod_or_bnpl_detected", False)),
+            "review_stars": bool(g(ecom_flow, "review_stars_or_count_detected", False)),
+            "returns_policy": bool(g(ecom_flow, "returns_policy_detected", False)),
+        },
+    }
+
     return BookData(
         report=report, domain=domain, website_url=str(g(report, "website_url", "") or f"https://{domain}"),
         brand=data["brand"], industry=industry or "—", market=market or "—",
@@ -1387,10 +1438,12 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         pages_inspected=pages_inspected, urls_discovered=data["urls_discovered"],
         coverage_pct=g(cov, "coverage_pct"),
         findings=findings, observations=observations, checks=_checks(report),
-        capabilities=_capabilities(report), pages=_pages(report, findings, domain),
+        capabilities=_capabilities(report), pages=pages_list,
         strengths=strengths, holding_back=holding, opportunity=opportunity, ignore=ignore,
         executive_summary=summary, perspectives=persp, roadmap=roadmap, top_actions=top_actions,
         evidence_ledger=list(ev_rows.values()), disclosures=disclosures, narrative_is_ai=is_ai,
+        book_narratives=book_narratives, book_narrative_is_ai=book_narrative_is_ai,
+        enterprise_extras=enterprise_extras,
     )
 
 

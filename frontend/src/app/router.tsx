@@ -62,6 +62,16 @@ const AuditPresetsPage = lazy(() =>
 const AuditOverviewPage = lazy(() =>
   import('@/features/audits/AuditOverviewPage').then((m) => ({ default: m.AuditOverviewPage })),
 );
+const RootCauseExplorerPage = lazy(() =>
+  import('@/features/root-causes/RootCauseExplorerPage').then((m) => ({
+    default: m.RootCauseExplorerPage,
+  })),
+);
+const AuditAssurancePage = lazy(() =>
+  import('@/features/assurance/AuditAssurancePage').then((m) => ({
+    default: m.AuditAssurancePage,
+  })),
+);
 const AuditComparePage = lazy(() =>
   import('@/features/audits/AuditCompareAndAgentsPages').then((m) => ({
     default: m.AuditComparePage,
@@ -270,6 +280,8 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/audits/compare': withSuspense(<AuditComparePage />),
   '/audits/templates': withSuspense(<AuditPresetsPage />),
   '/audits/:id/overview': withSuspense(<AuditOverviewPage />),
+  '/audits/:id/root-causes': withSuspense(<RootCauseExplorerPage />),
+  '/audits/:id/assurance': withSuspense(<AuditAssurancePage />),
   '/execution/:id': withSuspense(<LiveAuditStudioPage />),
   '/agents': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),
   '/agents/directory': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),

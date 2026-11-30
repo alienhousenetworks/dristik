@@ -44,9 +44,24 @@ def render_ai_analysis_card(
     narrative_mode: str = "deterministic_fallback",
     title_prefix: str = "AI Specialist Diagnosis",
 ) -> str:
-    """Render a structured AI analysis block for an active PDF chapter."""
-    if not isinstance(chapter_narrative, dict):
-        return ""
+    """Render a structured AI analysis block for an active PDF chapter.
+
+    Never disguises failed or unavailable AI execution as successful analysis:
+    when AI output is absent or narrative_mode is not ai_full/reduced, renders
+    an explicit NOT GENERATED status block instead of boilerplate.
+    """
+    is_ai = str(narrative_mode or "").lower() in ("ai_full", "reduced")
+    if not isinstance(chapter_narrative, dict) or not is_ai:
+        return (
+            f'<div class="ai-chapter-narrative ai-not-generated" style="background:#f8fafc;border:1px solid #cbd5e1;'
+            f'border-left:4px solid #94a3b8;padding:10px 14px;margin:0 0 14px 0;border-radius:6px;break-inside:avoid;">'
+            f'  <div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'    <span style="font-size:8.5pt;font-weight:800;letter-spacing:0.05em;color:#475569;text-transform:uppercase;">{_esc(title_prefix)}</span>'
+            f'    <span style="font-family:ui-monospace,monospace;font-size:7.5pt;font-weight:700;padding:2px 7px;border-radius:3px;background:#f1f5f9;color:#475569;">NOT GENERATED</span>'
+            f'  </div>'
+            f'  <p style="font-size:8.5pt;color:#64748b;margin:6px 0 0 0;">NOT GENERATED — Verified AI narrative was not produced for this section.</p>'
+            f'</div>'
+        )
     takeaway = str(chapter_narrative.get("executive_takeaway") or chapter_narrative.get("executive_summary") or "").strip()
     body = str(chapter_narrative.get("body_md") or chapter_narrative.get("ai_body_md") or "").strip()
     why = str(chapter_narrative.get("why_it_matters") or chapter_narrative.get("why_reader_should_care") or "").strip()
@@ -61,13 +76,21 @@ def render_ai_analysis_card(
     validation_summary = str(chapter_narrative.get("validation_summary") or "").strip()
 
     if not (takeaway or body or why):
-        return ""
+        return (
+            f'<div class="ai-chapter-narrative ai-not-generated" style="background:#f8fafc;border:1px solid #cbd5e1;'
+            f'border-left:4px solid #94a3b8;padding:10px 14px;margin:0 0 14px 0;border-radius:6px;break-inside:avoid;">'
+            f'  <div style="display:flex;justify-content:space-between;align-items:center;">'
+            f'    <span style="font-size:8.5pt;font-weight:800;letter-spacing:0.05em;color:#475569;text-transform:uppercase;">{_esc(title_prefix)}</span>'
+            f'    <span style="font-family:ui-monospace,monospace;font-size:7.5pt;font-weight:700;padding:2px 7px;border-radius:3px;background:#f1f5f9;color:#475569;">NOT GENERATED</span>'
+            f'  </div>'
+            f'  <p style="font-size:8.5pt;color:#64748b;margin:6px 0 0 0;">NOT GENERATED — Verified AI narrative was not produced for this section.</p>'
+            f'</div>'
+        )
 
-    is_ai = str(narrative_mode or "").lower() in ("ai_full", "reduced")
-    border_col = "#0284c7" if is_ai else "#475569"
-    badge_bg = "#e0f2fe" if is_ai else "#f1f5f9"
-    badge_fg = "#0369a1" if is_ai else "#475569"
-    badge_txt = "AI ANALYSIS" if is_ai else "EVIDENCE SUMMARY"
+    border_col = "#0284c7"
+    badge_bg = "#e0f2fe"
+    badge_fg = "#0369a1"
+    badge_txt = "AI ANALYSIS"
 
     cited_pills = " ".join(
         f'<span class="finding-ref-pill" style="display:inline-block;padding:1px 6px;margin-right:4px;'

@@ -210,10 +210,10 @@ class GeoEntityConsistencyAnalyzer:
     ) -> EntityConsistencyResult:
         if not pages:
             return EntityConsistencyResult(
-                overall_consistency_score=50.0,
-                fragmentation_risk="MODERATE",
-                canonical_brand=self.default_brand or "Unknown",
-                canonical_category="General Technology / Digital Services",
+                overall_consistency_score=0.0,
+                fragmentation_risk="NOT_MEASURED",
+                canonical_brand=self.default_brand or "",
+                canonical_category="",
                 surfaces_analyzed_count=0,
                 summary="No crawl pages provided to verify entity consistency.",
             )

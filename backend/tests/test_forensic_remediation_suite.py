@@ -439,7 +439,7 @@ def test_pptx_and_html_deck_reflect_real_scores_not_hardcoded_grades():
     assert pptx_bytes[:2] == b"PK"  # valid ZIP/PPTX
     slide_map = {s.slide_id: s for s in blueprint.slides}
     assert "Grade F" in slide_map["slide_08_human_perspective"].cards[0].metric_value
-    assert "Grade F" in slide_map["slide_09_search_perspective"].cards[0].metric_value
+    assert "Grade D" in slide_map["slide_09_search_perspective"].cards[0].metric_value  # 44 is D on the unified scale
     assert "Grade F" in slide_map["slide_10_ai_perspective"].cards[0].metric_value
     assert "Grade A-" not in str(slide_map["slide_09_search_perspective"].model_dump())
 
