@@ -118,6 +118,11 @@ const HypothesesPage = lazy(() =>
     default: m.HypothesesPage,
   })),
 );
+const IssueRegisterPage = lazy(() =>
+  import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
+    default: m.IssueRegisterPage,
+  })),
+);
 const EvidenceGraphPage = lazy(() =>
   import('@/features/findings-evidence/FindingsEvidenceSubPages').then((m) => ({
     default: m.EvidenceGraphPage,
@@ -297,6 +302,7 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/findings/critical': withSuspense(<FindingsExplorerPage defaultSeverity="CRITICAL" />),
   '/findings/verification': withSuspense(<FindingsVerificationPage />),
   '/findings/hypotheses': withSuspense(<HypothesesPage />),
+  '/findings/register': withSuspense(<IssueRegisterPage />),
   '/findings/:id': withSuspense(<FindingDetailPage />),
   '/evidence': withSuspense(<EvidenceLibraryPage />),
   '/evidence/graph': withSuspense(<EvidenceGraphPage />),

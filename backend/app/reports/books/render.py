@@ -31,11 +31,22 @@ from app.reports.books.data import (
     band_for,
     build_book_data,
     clean,
+    enum_val,
     fmt_score,
     g,
     grade_for,
     human,
     url_path,
+)
+from app.reports.books.issue_register import (
+    TIER_LABEL,
+    TIERS,
+    URL_CAP_PDF,
+    Hypothesis,
+    Issue,
+    IssueRegister,
+    template_kind,
+    tier_triage,
 )
 from app.reports.books.theme import stylesheet
 
@@ -206,6 +217,8 @@ def finding_card(f: BookFinding, *, for_pdf: bool, show_figure: bool = True) -> 
         why.append(f"Confidence: {c}.")
     if why:
         paras.append(f"<p><b>Why it was flagged.</b> {esc(' '.join(why))}</p>")
+    if f.ai_review:
+        paras.append(f'<p class="small"><span class="ai-mark">AI review</span> {esc(f.ai_review)}</p>')
 
     ev = []
     if f.expected:
@@ -433,6 +446,202 @@ def five_dim_ai_visibility_section(d: BookData) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Issue register blocks (summary + top items in chapters; full lists in App. F–J)
+# --------------------------------------------------------------------------- #
+
+CHAPTER_ISSUE_LIMIT = 12
+
+
+def tier_status(tier: str) -> str:
+    return status(tier_triage(tier), TIER_LABEL.get(tier, tier.title()))
+
+
+def _reg(d: BookData) -> Optional[IssueRegister]:
+    return d.register if isinstance(d.register, IssueRegister) else None
+
+
+def issue_summary_table(d: BookData, pillars: Tuple[str, ...], include_total: bool) -> str:
+    reg = _reg(d)
+    if reg is None:
+        return ""
+    rows = []
+    keys = ([None] if include_total else []) + list(pillars)
+    for p in keys:
+        c = reg.tier_counts(p)
+        cells = [f'<span class="mono">{c[t]}</span>' for t in TIERS]
+        label = "All pillars" if p is None else PILLAR_NAMES[p]
+        rows.append(tr(f"<b>{esc(label)}</b>", *cells, f'<span class="mono">{len(reg.passed_for(p))}</span>',
+                       f'<span class="mono">{len(reg.not_tested_for(p))}</span>', f'<span class="mono">{len(reg.hypotheses_for(p))}</span>',
+                       triage="broken" if c["CRITICAL"] or c["HIGH"] else ("risk" if sum(c.values()) else "pass")))
+    return (table([("Scope", "width:22%"), ("Critical", ""), ("High", ""), ("Medium", ""), ("Low", ""), ("Minor", ""),
+                   ("Passed", ""), ("Not tested", ""), ("Unverified", "")], rows)
+            + '<p class="small muted">Distinct issues: confirmed findings plus every measured issue not already covered by a finding. '
+              'Rows that only add per-URL detail to a finding are not counted twice. Unverified hypotheses are counted separately and are never mixed with findings. '
+              'Every issue, with each affected URL, is listed in Appendix F; the source-by-source reconciliation is in Appendix J.</p>')
+
+
+def _issue_rows(issues: List[Issue]) -> List[str]:
+    rows = []
+    for i in issues:
+        ref = f'<a class="mono" href="#i-{i.iid.lower()}">{esc(i.iid)}</a>'
+        rows.append(tr(ref, tier_status(i.tier), f"<b>{esc(i.title)}</b><br><span class='small muted'>{esc(clean(i.observed, 160))}</span>",
+                       f'<span class="mono">{i.url_count}</span>', f'<span class="small">{esc(i.source)}</span>', triage=i.triage))
+    return rows
+
+
+def register_digest(d: BookData, pillar: str, label: str, own_only: bool) -> str:
+    """Closing block of a pillar chapter: the measured issues that are not written up as findings above."""
+    reg = _reg(d)
+    if reg is None:
+        return ""
+    pool = [i for i in reg.for_pillar(pillar) if not i.is_finding and (i.pillar == pillar or not own_only)]
+    new = [i for i in pool if not i.finding_ref]
+    detail = [i for i in pool if i.finding_ref]
+    out = [f"<h3>{esc(label)} Every other measured issue</h3>"]
+    if not new and not detail:
+        out.append('<p class="muted small">Every measured issue for this pillar is written up as a finding above.</p>')
+        return "".join(out)
+    c = {t: len([i for i in new if i.tier == t]) for t in TIERS}
+    out.append(f'<p class="small">{len(new)} further issue(s) were measured that are not written up as findings above '
+               f'({", ".join(f"{n} {TIER_LABEL[t].lower()}" for t, n in c.items() if n) or "none"}). '
+               f'The most serious are listed here; the complete list with every affected URL is in Appendix F.'
+               + (f" {len(detail)} more row(s) add per-URL detail to findings above." if detail else "") + "</p>")
+    if new:
+        out.append(table([("ID", "width:10%"), ("Severity", "width:11%"), ("Issue · observed", ""), ("URLs", "width:7%"), ("Source", "width:20%")],
+                         _issue_rows(new[:CHAPTER_ISSUE_LIMIT])))
+        if len(new) > CHAPTER_ISSUE_LIMIT:
+            out.append(f'<p class="small muted">{len(new) - CHAPTER_ISSUE_LIMIT} further issue(s) in Appendix F.</p>')
+    return "".join(out)
+
+
+def _ai_label(is_ai: bool) -> str:
+    return '<span class="ai-mark">AI analysis</span> ' if is_ai else ""
+
+
+def hypothesis_card(h: Hypothesis) -> str:
+    meta = [status("unchecked", "Unverified"), PILLAR_NAMES.get(h.pillar, h.pillar), h.source]
+    if h.confidence is not None:
+        meta.append(f"Confidence {h.confidence:.2f}" + (f" ({h.confidence_label})" if h.confidence_label else ""))
+    elif h.confidence_label:
+        meta.append(f"Confidence: {h.confidence_label}")
+    else:
+        meta.append("Confidence not recorded")
+    meta_html = " · ".join(m if m.startswith("<span") else esc(m) for m in meta)
+    paras = []
+    sup = h.supporting or []
+    paras.append("<p><b>Supporting evidence.</b></p>" + (bullets(sup) if sup else '<p class="muted small">No supporting evidence record was captured.</p>'))
+    if h.evidence_ids:
+        paras.append(f'<p class="ev-line muted">Evidence IDs {esc(", ".join(h.evidence_ids[:8]))}.</p>')
+    if h.contradicting:
+        paras.append("<p><b>Contradicting evidence.</b></p>" + bullets(h.contradicting))
+    paras.append("<p><b>Why it remains unverified.</b> " + esc(" ".join(h.why_unverified)) + "</p>")
+    if h.validate_with:
+        paras.append("<p><b>What would validate it.</b></p>" + bullets(h.validate_with))
+    if h.analysis:
+        paras.append(f'<p class="small">{_ai_label(h.analysis.lower().startswith("ai review"))}{esc(h.analysis)}</p>')
+    return (f'<article class="finding hypothesis" data-triage="unchecked">{anchor("h-" + h.hid.lower())}'
+            f'<div class="f-top"><h4 class="f-title"><span class="f-id">{esc(h.hid)}</span> {esc(h.statement)}<span class="hyp-flag">Unverified</span></h4>'
+            f'<p class="f-meta">{meta_html}</p></div>' + "".join(paras) + "</article>")
+
+
+def ch_hypotheses(d: BookData, num: str, pillar: Optional[str]) -> str:
+    reg = _reg(d)
+    hs = reg.hypotheses_for(pillar) if reg else []
+    out = [chapter_open("ch-hyp", f"Chapter {num} · Unverified", "Unverified hypotheses",
+                        "Plausible explanations the audit could not confirm. They are not findings, carry no severity and are excluded from every score and count. "
+                        "Each one states its evidence, its confidence, why it is still unverified and what data would settle it.")]
+    if not hs:
+        out.append('<p class="muted">No unverified hypotheses were recorded for this scope. Hypotheses that repeated a confirmed finding or a measured issue were counted once, there.</p>')
+    out += [hypothesis_card(h) for h in hs]
+    out.append("</section>")
+    return "".join(out)
+
+
+def business_context_section(d: BookData) -> str:
+    if not d.business_context:
+        return ""
+    rows = [tr(f'<span class="mono">{esc(f.display_id)}</span>', f"<b>{esc(f.title)}</b>", esc(f.action or "—"),
+               f'<span class="small muted">{esc(f.confidence_label or "")}</span>') for f in d.business_context]
+    return ("<h3>Business-profile notes (context, not defects)</h3>"
+            '<p class="small muted">What the audit inferred about the business from the site. These shape the recommendations but are not site defects and are not counted as issues.</p>'
+            + table([("ID", "width:8%"), ("Note", "width:44%"), ("Suggested clarification", ""), ("Basis", "width:12%")], rows))
+
+
+def contradictions_section(d: BookData, label: str) -> str:
+    cs = g(d.report, "contradictions", []) or []
+    cr = g(d.report, "consistency_report") or {}
+    cl = g(d.report, "claim_ledger") or {}
+    out = []
+    if cs:
+        rows = []
+        for c in cs:
+            ev = "; ".join(f"{url_path(g(e, 'url'), d.domain)}: {clean(g(e, 'element'), 40)} = “{clean(g(e, 'value'), 70)}”" for e in (g(c, "evidence", []) or [])[:3])
+            conf = g(c, "confidence")
+            rows.append(tr(f"<b>{esc(human(g(c, 'contradiction_type')))}</b><br><span class='small muted'>{esc(clean(g(c, 'declared_type')))} vs {esc(clean(g(c, 'detected_type')))}</span>",
+                           f'<span class="small">{esc(clean(g(c, "reason"), 260))}</span>', f'<span class="small">{esc(ev or "—")}</span>',
+                           f'<span class="mono">{float(conf):.2f}</span>' if conf is not None else "—", triage="risk"))
+        out.append(f"<h3>{esc(label)} Entity identity conflicts</h3>"
+                   '<p class="small muted">Places where the site names or types itself differently. AI engines resolve an entity from these signals; conflicts weaken attribution.</p>'
+                   + table([("Conflict", "width:24%"), ("What differs", ""), ("Evidence", "width:30%"), ("Conf.", "width:7%")], rows))
+    meta = []
+    if g(cr, "checks_run"):
+        meta.append(tr("<b>Cross-chapter consistency gate</b>", status("pass" if g(cr, "is_consistent") else "broken", "Consistent" if g(cr, "is_consistent") else "Conflicts"),
+                       f'<span class="small">{esc(clean(g(cr, "summary"), 260))}</span>'))
+    entries = g(cl, "entries", []) or []
+    if entries:
+        valid = sum(1 for e in entries if g(e, "is_valid_fact"))
+        kinds = Counter(enum_val(g(e, "source_type", "")).split(".")[-1] for e in entries)
+        meta.append(tr("<b>Claim ledger</b>", f'<span class="mono">{valid}/{len(entries)}</span> valid',
+                       f'<span class="small">Every statement this report makes is logged with its evidence IDs: '
+                       f'{esc(", ".join(f"{n} {human(k).lower()}" for k, n in kinds.most_common()))}. Rejected claims are never printed.</span>'))
+    if meta:
+        out.append("<h4>Report integrity</h4>" + table([("Control", "width:28%"), ("Result", "width:16%"), ("Detail", "")], meta))
+    return "".join(out)
+
+
+def answer_quality_section(d: BookData, label: str) -> str:
+    rows_src = g(d.report, "ai_search_matrix", []) or []
+    comm = {clean(g(c, "buyer_query")).lower(): c for c in (g(d.report, "commercial_evaluations", []) or [])}
+    if not rows_src and not comm:
+        return ""
+    rows = []
+    for q in rows_src or list(comm.values()):
+        query = clean(g(q, "query") or g(q, "buyer_query"))
+        c = comm.get(query.lower(), {})
+        before = g(q, "score", g(c, "before_score"))
+        after = g(q, "after_score", g(c, "after_score"))
+        cp = g(q, "citation_probability")
+        try:
+            kind = "pass" if float(before) >= 7 else ("broken" if float(before) <= 3 else "risk")
+        except (TypeError, ValueError):
+            kind = "unchecked"
+        rows.append(tr(f"<b>{esc(clean(query, 140))}</b><br><span class='small muted'>{esc(clean(g(q, 'question_type') or g(c, 'question_title')))}</span>",
+                       f'<span class="mono">{esc(before if before is not None else "—")}/10</span>',
+                       f'<span class="mono">{esc(after if after is not None else "—")}/10</span>',
+                       f'<span class="mono">{fmt_score(float(cp) * 100) + "%" if cp is not None else "—"}</span>',
+                       f'<span class="small">{esc(clean(g(q, "gap_analysis") or g(c, "gap_analysis"), 300) or "—")}</span>', triage=kind))
+    return (f"<h3>{esc(label)} Buyer-query answer quality</h3>"
+            f'<p class="small muted">{_ai_label(True)}Each buyer query was answered from the site\'s own content and scored by the analysis model (0–10). '
+            '“After fix” is the model\'s projection once the gap is closed with facts already present on the site; it is a projection, not a measurement.</p>'
+            + table([("Buyer query", "width:30%"), ("Now", "width:8%"), ("After fix", "width:9%"), ("Citation odds", "width:10%"), ("Gap analysis", "")], rows))
+
+
+_PLACEHOLDER_OPP = re.compile(r"'None'|\bNone\b|\{\{|lorem|TODO", re.I)
+
+
+def growth_section(d: BookData, label: str) -> str:
+    gos = [o for o in (g(d.report, "growth_opportunities", []) or []) if not _PLACEHOLDER_OPP.search(str(g(o, "title", "")))]
+    if not gos:
+        return ""
+    rows = [tr(f"<b>{esc(clean(g(o, 'title')))}</b><br><span class='small muted'>{esc(clean(g(o, 'description'), 200))}</span>",
+               esc(human(g(o, "strategic_value"))), esc(human(g(o, "effort_level"))),
+               f'<span class="small">{esc(clean(g(o, "expected_impact"), 160))}</span>', f'<span class="small">{esc(clean(g(o, "action_plan"), 200))}</span>') for o in gos]
+    return (f"<h3>{esc(label)} Growth opportunities (not defects)</h3>"
+            '<p class="small muted">Upside the audit identified beyond fixing defects. Opportunities with placeholder content are withheld.</p>'
+            + table([("Opportunity", "width:30%"), ("Value", "width:9%"), ("Effort", "width:9%"), ("Expected impact", ""), ("Plan", "width:26%")], rows))
+
+
+# --------------------------------------------------------------------------- #
 # Cover & contents
 # --------------------------------------------------------------------------- #
 
@@ -554,6 +763,8 @@ def ch_executive(d: BookData, book: str, for_pdf: bool) -> str:
 
     out.append("<h3>0.2 What's broken right now</h3>")
     out.append(broken_now_table(sorted(fs, key=lambda f: 0 if not pillar or f.pillar == pillar else 1)))
+    out.append("<h3>0.2b Every measured issue, by severity</h3>")
+    out.append(issue_summary_table(d, PILLARS if not pillar else (pillar,), include_total=not pillar))
 
     if not pillar:
         persp = d.perspectives
@@ -790,6 +1001,7 @@ def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         if cwv_rows:
             out.append("<h4>Template-level Core Web Vitals breakdown</h4>")
             out.append(table([("Template", "width:24%"), ("Avg LCP", "width:18%"), ("Avg INP", "width:18%"), ("Avg CLS", "width:18%"), ("Sample", "")], cwv_rows))
+    out.append(register_digest(d, "SEO", f"{num.lstrip('0') or '0'}.7", own_only=not full))
     out.append(check_ledger(d.pillar_checks("SEO"), "SEO"))
     out.append("</section>")
     return "".join(out)
@@ -973,7 +1185,12 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         ]))
     out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]
                              + [SIGNAL_LABELS.get(str(g(s, "key")), human(g(s, "key"))) for s in (g(ar, "signals", []) or []) if g(s, "status") == "PRESENT"]))
+    cx = contradictions_section(d, "")
+    if cx:
+        out.append(S.h("7", "Entity identity conflicts & report integrity"))
+        out.append(cx.replace("<h3> Entity identity conflicts</h3>", "", 1))
     out.append(S.end())
+    out.append(register_digest(d, "GEO", f"{S.n}.8", own_only=not full))
     out.append(check_ledger(d.pillar_checks("GEO"), "GEO"))
     out.append("</section>")
     return "".join(out)
@@ -1037,7 +1254,7 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         out.append(S.h("3", f"Unanswered buyer questions ({len(unanswered)})"))
         out.append(table([("Question", "width:36%"), ("Intent", "width:16%"), ("What to publish", "")], rows))
         if len(unanswered) > lim:
-            out.append(f'<p class="small muted">{len(unanswered) - lim} more unanswered questions are in the AEO question export (CSV).</p>')
+            out.append(f'<p class="small muted">{len(unanswered) - lim} more unanswered questions are listed in Appendix F and the AEO question export (CSV).</p>')
 
     ac = g(aeo, "answer_completeness", []) or []
     if ac:
@@ -1084,7 +1301,14 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
                f"{fmt_score(aeo_ex.get('conversational_score'))}/100" if aeo_ex.get("conversational_score") is not None else esc(human(aeo_ex.get("voice_status"))),
                "Evaluates spoken-answer extractability and comparison queries ('X vs Y', 'Best X for Y')."),
         ]))
+    aq = answer_quality_section(d, "")
+    if aq:
+        out.append(S.h("7", "Buyer-query answer quality"))
+        out.append(aq.replace("<h3> Buyer-query answer quality</h3>", "", 1))
+    if full and unanswered and len(unanswered) > 12:
+        out.append(f'<p class="small muted">All {len(unanswered)} unanswered questions are listed in Appendix F.</p>')
     out.append(S.end())
+    out.append(register_digest(d, "AEO", f"{S.n}.8", own_only=not full))
     out.append(check_ledger(d.pillar_checks("AEO"), "AEO"))
     out.append("</section>")
     return "".join(out)
@@ -1243,7 +1467,12 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
             tr("<b>PDP persuasion &amp; risk-reversal</b>", f"Reviews: {'yes' if cro_ex.get('review_stars') else 'no'} · Returns: {'yes' if cro_ex.get('returns_policy') else 'no'}",
                f"Subscription toggle: {'yes' if cro_ex.get('subscription_toggle') else 'no'} · Delivery ETA: {'yes' if cro_ex.get('delivery_eta') else 'no'}"),
         ]))
+    gs = growth_section(d, "")
+    if gs:
+        out.append(S.h("10", "Growth opportunities (not defects)"))
+        out.append(gs.replace("<h3> Growth opportunities (not defects)</h3>", "", 1))
     out.append(S.end())
+    out.append(register_digest(d, "CRO", f"{S.n}.11", own_only=not full))
     out.append(check_ledger(d.pillar_checks("CRO"), "CRO"))
     out.append("</section>")
     return "".join(out)
@@ -1371,6 +1600,7 @@ def ch_entity(d: BookData, num: str) -> str:
     if d.observations:
         out.append("<h3>Positioning observations</h3><p class='small muted'>Context notes recorded during analysis. These are observations, not defects.</p>")
         out.append(bullets(d.observations))
+    out.append(business_context_section(d))
     comp = g(r, "competitive_report") or {}
     par = g(r, "competitor_seo_parity") or {}
     peers = [c for c in (g(par, "competitors", []) or []) if not g(c, "is_target")]
@@ -1538,6 +1768,7 @@ def appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> 
             grp.setdefault(c.pillar, []).append(c.name)
         rows = [tr(f'<span class="mono">{esc(k)}</span>', f'<span class="small">{esc(" · ".join(v))}</span>', triage="unchecked") for k, v in grp.items()]
         out.append(f"<h3>Individual checks not measured ({len(unchecked)})</h3>" + table([("Pillar", "width:8%"), ("Checks", "")], rows))
+    out.append(not_tested_extras(d, pillar))
     out.append("</div>")
 
     # Appendix E — provenance & glossary
@@ -1562,6 +1793,7 @@ def appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> 
             kind = "pass" if gst == "PASS" else ("risk" if gst == "WARNING" else "broken")
             grows.append(tr(f"<b>{esc(human(gname))}</b>", status(kind, human(gst)), f'<span class="small">{esc(clean(g(gv, "details"), 220))}</span>', triage=kind))
         out.append("<h3>Audit assurance &amp; quality gates</h3>" + table([("Gate", "width:24%"), ("Result", "width:14%"), ("Details", "")], grows))
+    out.append(assurance_extras(d))
     card = g(d.report, "canonical_scorecard") or {}
     prow = []
     for pname, pv in (g(card, "pillars", {}) or {}).items():
@@ -1589,8 +1821,200 @@ def appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> 
 <div><b>GEO readiness</b><p>Whether AI engines can extract and attribute answers from the site. Not a live citation rank.</p></div>
 <div><b>TTFB</b><p>Time to first byte: how long the server takes to start responding.</p></div>
 <div><b>CrUX</b><p>Chrome UX Report: real-user field performance data from Chrome.</p></div>
+<div><b>Minor improvement</b><p>A low-impact refinement worth doing once higher-severity issues are fixed.</p></div>
+<div><b>Unverified hypothesis</b><p>A plausible explanation the audit could not confirm. Never counted as a finding or in any score.</p></div>
+<div><b>AI analysis</b><p>Interpretation written by the analysis model from recorded evidence; the evidence it relies on is cited alongside.</p></div>
 </div></div>""")
     return "".join(out) + "</section>"
+
+
+def not_tested_extras(d: BookData, pillar: Optional[str]) -> str:
+    reg = _reg(d)
+    if reg is None:
+        return ""
+    out = []
+    nt = [n for n in reg.not_tested_for(pillar) if n.source != "Scoring check"]  # scoring checks are listed above
+    if nt:
+        rows = [tr(f'<span class="mono">{esc(n.pillar)}</span>', f"<b>{esc(n.name)}</b>", f'<span class="small muted">{esc(n.source)}</span>',
+                   f'<span class="small">{esc(n.reason or "—")}</span>', f'<span class="small">{esc(n.unlock or "—")}</span>', triage="unchecked") for n in nt]
+        out.append(f"<h3>Diagnostic tests and evaluations not completed ({len(nt)})</h3>"
+                   + table([("Pillar", "width:8%"), ("Test", "width:30%"), ("Source", "width:14%"), ("Why", ""), ("Needs", "width:18%")], rows))
+    gaps = g(d.report, "evidence_gaps", []) or []
+    if gaps and not pillar:
+        rows = [tr(f"<b>{esc(clean(g(x, 'area') or g(x, 'section') or g(x, 'name') or x, 80))}</b>",
+                   f'<span class="small">{esc(clean(g(x, "reason") or g(x, "description") or g(x, "gap"), 220))}</span>') for x in gaps]
+        out.append("<h3>Evidence gaps</h3>" + table([("Area", "width:30%"), ("Gap", "")], rows))
+    cov = reg.coverage
+    if not pillar or pillar == "SEO":
+        un = cov.get("untested_discovered_urls") or []
+        if un:
+            shown = un[:URL_CAP_PDF]
+            out.append(f"<h3>Discovered but not inspected ({len(un):,} URLs)</h3>"
+                       f'<p class="small muted">Crawl mode: {esc(human(cov.get("sampling_status")) or "—")}. These URLs were found but not fetched in this run, so no finding describes them.'
+                       f'{" The first " + str(len(shown)) + " are listed; the full list is in the frontend crawl inventory and the URL export." if len(un) > len(shown) else ""}</p>'
+                       + '<p class="small mono">' + esc(" · ".join(shown)) + "</p>")
+        oc = cov.get("orphan_candidates") or []
+        if oc:
+            shown = oc[:URL_CAP_PDF]
+            out.append(f"<h3>Orphan candidates, not verified ({len(oc):,} URLs)</h3>"
+                       f'<p class="small muted">{esc(cov.get("orphan_candidates_note", ""))}'
+                       f'{" The first " + str(len(shown)) + " are listed." if len(oc) > len(shown) else ""}</p>'
+                       + '<p class="small mono">' + esc(" · ".join(shown)) + "</p>")
+    return "".join(out)
+
+
+def assurance_extras(d: BookData) -> str:
+    r = d.report
+    rows = []
+    cl = g(r, "coverage_ledger") or {}
+    if g(cl, "deterministic_findings_total") is not None:
+        rows.append(tr("<b>AI review of measured findings</b>", status("pass" if str(g(cl, "ai_review_status", "")).lower() == "completed" else "unchecked", human(g(cl, "ai_review_status")) or "—"),
+                       esc(f"{g(cl, 'deterministic_findings_ai_reviewed', 0)} of {g(cl, 'deterministic_findings_total', 0)} rule-based detections reviewed by the analysis model: "
+                           f"{g(cl, 'confirmed_count', 0)} confirmed, {g(cl, 'false_positive_count', 0)} rejected as false positives, "
+                           f"{g(cl, 'downgraded_count', 0)} downgraded, {g(cl, 'needs_context_count', 0)} needing context.")))
+    il = g(r, "issue_ledger") or {}
+    if g(il, "total_distinct_findings") is not None:
+        sev = g(il, "severity_breakdown", {}) or {}
+        rows.append(tr("<b>Pipeline issue ledger</b>", f'<span class="mono">{g(il, "total_distinct_findings")}</span>',
+                       esc(f"{g(il, 'total_affected_url_instances', 0)} affected-URL instances; "
+                           + ", ".join(f"{v} {human(k).lower()}" for k, v in sev.items()) + f"; {g(il, 'open_count', 0)} open, {g(il, 'verified_count', 0)} verified fixed.")))
+    cr = g(r, "consistency_report") or {}
+    if g(cr, "checks_run"):
+        rows.append(tr("<b>Cross-chapter consistency</b>", status("pass" if g(cr, "is_consistent") else "broken", "Consistent" if g(cr, "is_consistent") else "Conflicts"),
+                       esc(clean(g(cr, "summary"), 260))))
+    out = []
+    if rows:
+        out.append("<h3>Analysis assurance</h3>" + table([("Control", "width:28%"), ("Result", "width:14%"), ("Detail", "")], rows))
+    ws = g(r, "withheld_sections", []) or []
+    if ws:
+        out.append("<h3>Sections withheld from this report</h3>"
+                   + table([("Section", "width:30%"), ("Reason", "")], [tr(f"<b>{esc(clean(g(w, 'section')))}</b>", esc(clean(g(w, "reason"), 300))) for w in ws]))
+    return "".join(out)
+
+
+def register_appendices(d: BookData, pillar: Optional[str], page_map: Dict[str, int]) -> str:
+    reg = _reg(d)
+    if reg is None:
+        return ""
+    issues = reg.for_pillar(pillar)
+    out: List[str] = []
+
+    # F — complete issue register
+    out.append(chapter_open("app-f", "Appendix F", "Complete issue register",
+                            "Every issue measured in this run, most severe first. Confirmed findings point to their full write-up; every other row carries "
+                            "its source, the measured observation, the expected state, the fix and each affected URL."))
+    if not issues:
+        out.append('<p class="muted">No issues were measured for this scope.</p>')
+    for t in TIERS:
+        tier_issues = [i for i in issues if i.tier == t]
+        if not tier_issues:
+            continue
+        found = [i for i in tier_issues if i.is_finding]
+        other = [i for i in tier_issues if not i.is_finding]
+        out.append(f"<h3>{esc(TIER_LABEL[t])} ({len(found)} finding{'s' if len(found) != 1 else ''}, {len(other)} measured issue{'s' if len(other) != 1 else ''})</h3>")
+        if found:
+            rows = [tr(f'<a class="mono" href="#f-{i.iid.lower()}">{esc(i.iid)}</a>', f"<b>{esc(i.title)}</b>",
+                       f'<span class="mono">{i.url_count}</span>', f'<span class="mono">{page_map.get("f-" + i.iid.lower(), "")}</span>', triage=i.triage) for i in found]
+            out.append(table([("Finding", "width:10%"), ("Confirmed finding (full write-up in its chapter)", ""), ("URLs", "width:7%"), ("Pg", "width:6%")], rows))
+        for i in other:
+            meta = [tier_status(i.tier), PILLAR_NAMES.get(i.pillar, i.pillar), i.source, f"{i.url_count} URL{'s' if i.url_count != 1 else ''}"]
+            if i.finding_ref:
+                meta.append(f'<a href="#f-{i.finding_ref.lower()}">adds detail to {esc(i.finding_ref)}</a>')
+            if i.confidence is not None:
+                meta.append(f"confidence {float(i.confidence):.2f}")
+            tmpl = ", ".join(f"{k} {v}" for k, v in sorted(i.templates.items(), key=lambda kv: -kv[1]))
+            paras = []
+            if i.observed:
+                paras.append(f"<p><b>Observed.</b> {esc(i.observed)}</p>")
+            if i.expected:
+                paras.append(f"<p><b>Expected.</b> {esc(i.expected)}</p>")
+            if i.analysis:
+                paras.append(f"<p><b>Analysis.</b> {_ai_label(i.analysis_is_ai)}{esc(clean(i.analysis, 420))}</p>")
+            if i.fix:
+                paras.append(f"<p><b>Fix.</b> {esc(i.fix)}</p>")
+            refs = [x for x in i.source_refs if x]
+            paras.append(f'<p class="small muted">Evidence: {esc(", ".join(refs[:6]) or i.source)}' + (f" · Templates: {esc(tmpl)}" if tmpl else "") + ".</p>")
+            inst = i.instances[:URL_CAP_PDF]
+            if inst and not (len(inst) == 1 and inst[0].path == "site" and not inst[0].detail):
+                rows = [tr(f'<span class="mono">{esc("site-wide" if x.path == "site" else x.path)}</span>',
+                           f'<span class="small">{esc(x.detail or "—")}</span>' + (f' <span class="mono muted">{esc(x.selector)}</span>' if x.selector else "")) for x in inst]
+                paras.append(table([("URL", "width:34%"), ("Measured detail", "")], rows, cls="dense"))
+                if len(i.instances) > URL_CAP_PDF or i.url_count > len(i.instances):
+                    more = max(len(i.instances) - URL_CAP_PDF, i.url_count - len(i.instances))
+                    paras.append(f'<p class="small muted">+{more:,} more affected URL(s) in the frontend issue register and the issue-register CSV export.</p>')
+            out.append(f'<div class="issue" data-triage="{i.triage}">{anchor("i-" + i.iid.lower())}'
+                       f'<h4 class="f-title"><span class="f-id">{esc(i.iid)}</span> {esc(i.title)}</h4>'
+                       f'<p class="f-meta">{" · ".join(m if m.startswith("<") else esc(m) for m in meta)}</p>' + "".join(paras) + "</div>")
+    out.append("</section>")
+
+    # G — by template and URL
+    out.append(chapter_open("app-g", "Appendix G", "Issues by page template and URL",
+                            "Where the issues sit. Template-level patterns usually repeat on every page built from the same template, including pages outside the inspected sample."))
+    distinct = [i for i in issues if not i.finding_ref]
+    tmpl_names = sorted({k for i in distinct for k in i.templates}, key=lambda k: ["Homepage", "Collection", "Product page", "Content page", "Article", "Other", "Site-wide"].index(k)
+                        if k in ("Homepage", "Collection", "Product page", "Content page", "Article", "Other", "Site-wide") else 9)
+    rows = []
+    for k in tmpl_names:
+        on = [i for i in distinct if k in i.templates]
+        cells = [f'<span class="mono">{len([i for i in on if i.tier == t])}</span>' for t in TIERS]
+        rows.append(tr(f"<b>{esc(k)}</b>", *cells, f'<span class="mono">{sum(i.templates[k] for i in on)}</span>',
+                       triage="broken" if any(i.tier in ("CRITICAL", "HIGH") for i in on) else "risk"))
+    out.append(table([("Template", "width:22%"), ("Critical", ""), ("High", ""), ("Medium", ""), ("Low", ""), ("Minor", ""), ("URL hits", "")], rows)
+               or '<p class="muted">No URL-level issues.</p>')
+    per_url: Dict[str, List[Issue]] = {}
+    for i in issues:
+        for p in {x.path for x in i.instances}:
+            if p != "site":
+                per_url.setdefault(p, []).append(i)
+    ranked = sorted(per_url.items(), key=lambda kv: (min(TIERS.index(i.tier) for i in kv[1]), -len(kv[1]), kv[0]))
+    cap = URL_CAP_PDF * 2
+    rows = [tr(f'<span class="mono">{esc(p)}</span>', esc(template_kind(p)), f'<span class="mono">{len(iss)}</span>',
+               tier_status(min((i.tier for i in iss), key=TIERS.index)),
+               f'<span class="mono small">{esc(", ".join(sorted({i.finding_ref or i.iid for i in iss})))}</span>',
+               triage=tier_triage(min((i.tier for i in iss), key=TIERS.index))) for p, iss in ranked[:cap]]
+    if rows:
+        out.append(f"<h3>URLs by issue load ({len(per_url):,} URLs with at least one issue)</h3>"
+                   + table([("URL", "width:30%"), ("Template", "width:12%"), ("Issues", "width:8%"), ("Worst", "width:12%"), ("Issue IDs", "")], rows, cls="dense"))
+        if len(ranked) > cap:
+            out.append(f'<p class="small muted">{len(ranked) - cap:,} more URLs in the frontend issue register and CSV export.</p>')
+    out.append("</section>")
+
+    # H — passed checks
+    passed = reg.passed_for(pillar)
+    out.append(chapter_open("app-h", "Appendix H", "Passed checks", "Everything that was measured and found healthy. Passing checks are evidence too: they show what was tested."))
+    if passed:
+        rows = [tr(f'<span class="mono">{esc(p.pillar)}</span>', f"<b>{esc(p.name)}</b>", f'<span class="small muted">{esc(p.source)}</span>',
+                   f'<span class="small">{esc(p.observed or "—")}</span>', triage="pass") for p in sorted(passed, key=lambda x: (x.pillar, x.source, x.name))]
+        out.append(table([("Pillar", "width:8%"), ("Check", "width:34%"), ("Source", "width:16%"), ("Observed", "")], rows, cls="dense"))
+    else:
+        out.append('<p class="muted">No passing checks were recorded for this scope.</p>')
+    out.append("</section>")
+
+    # I — hypotheses index
+    hs = reg.hypotheses_for(pillar)
+    out.append(chapter_open("app-i", "Appendix I", "Unverified hypotheses index", "Index of the hypotheses chapter. None of these is a finding."))
+    if hs:
+        rows = [tr(f'<a class="mono" href="#h-{h.hid.lower()}">{esc(h.hid)}</a>', esc(h.statement), f'<span class="mono">{esc(h.pillar)}</span>',
+                   f'<span class="mono">{f"{h.confidence:.2f}" if h.confidence is not None else (esc(h.confidence_label) or "—")}</span>',
+                   f'<span class="small">{esc(h.validate_with[0] if h.validate_with else "—")}</span>',
+                   f'<span class="mono">{page_map.get("h-" + h.hid.lower(), "")}</span>', triage="unchecked") for h in hs]
+        out.append(table([("ID", "width:8%"), ("Hypothesis", ""), ("Pillar", "width:7%"), ("Conf.", "width:7%"), ("To validate", "width:28%"), ("Pg", "width:5%")], rows))
+    else:
+        out.append('<p class="muted">No unverified hypotheses for this scope.</p>')
+    out.append("</section>")
+
+    # J — completeness reconciliation
+    out.append(chapter_open("app-j", "Appendix J", "Completeness reconciliation",
+                            "Proof that nothing measured was dropped. For every data source: items measured = issues + passed + not tested + excluded (with the reason)."
+                            + ("" if not pillar else f" The reconciliation covers the whole audit; this book prints the {pillar} subset of each source.")))
+    rows = [tr(f"<b>{esc(r_.source)}</b>" + (f"<br><span class='small muted'>{esc(r_.note)}</span>" if r_.note else ""),
+               f'<span class="mono">{r_.measured:,}</span>', f'<span class="mono">{r_.issues:,}</span>', f'<span class="mono">{r_.passed:,}</span>',
+               f'<span class="mono">{r_.not_tested:,}</span>', f'<span class="mono">{r_.excluded:,}</span>',
+               status("pass", "Balanced") if r_.balanced else status("broken", "Mismatch"), triage="pass" if r_.balanced else "broken") for r_ in reg.recon]
+    out.append(table([("Source", ""), ("Measured", "width:9%"), ("Issues", "width:8%"), ("Passed", "width:8%"), ("Not tested", "width:9%"),
+                      ("Excluded", "width:9%"), ("Check", "width:10%")], rows, cls="dense"))
+    out.append("</section>")
+    return "".join(out)
 
 
 def human_disclosure(s: str) -> str:
@@ -1635,11 +2059,17 @@ def build_html(d: BookData, book: str, *, for_pdf: bool, page_map: Optional[Dict
     n += 1
     chapters.append(("ch-pages", f"{n:02d} · Page-by-page review", f"{len(d.pages)} URL dossiers", ch_pages(d, f"{n:02d}", pillar)))
     n += 1
+    reg = _reg(d)
+    n_hyp = len(reg.hypotheses_for(pillar)) if reg else 0
+    chapters.append(("ch-hyp", f"{n:02d} · Unverified hypotheses", f"{n_hyp} hypothesis(es), kept apart from findings", ch_hypotheses(d, f"{n:02d}", pillar)))
+    n += 1
     chapters.append(("ch-roadmap", f"{n:02d} · Priorities, roadmap & verification", "Plan by delivery window · owners · estimates", ch_roadmap(d, f"{n:02d}", pillar)))
     toc = [(a, t, s) for a, t, s, _ in chapters]
     toc.append(("app-a", "Appendices A–E", "Findings register · URL inventory · evidence ledger · not checked · provenance"))
+    toc.append(("app-f", "Appendices F–J", "Complete issue register · by template & URL · passed checks · hypotheses index · reconciliation"))
 
-    main = contents(d, book, toc, page_map) + "".join(h for *_, h in chapters) + appendices(d, pillar, page_map)
+    main = (contents(d, book, toc, page_map) + "".join(h for *_, h in chapters) + appendices(d, pillar, page_map)
+            + register_appendices(d, pillar, page_map))
     if part == "cover":
         body = cover(d, book)
     elif part == "body":

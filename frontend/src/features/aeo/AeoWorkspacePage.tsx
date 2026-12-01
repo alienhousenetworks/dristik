@@ -7,6 +7,7 @@ import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { CategoryRegisterPanel } from '@/features/findings-evidence/issueRegister';
 import {
   AEO_SECTIONS,
   AEO_SECTION_BY_ID,
@@ -177,6 +178,8 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
           onSelectAudit={selectAuditId}
         />
       )}
+
+      <CategoryRegisterPanel auditId={selectedAuditId} pillar="AEO" sectionId={activeSectionId} />
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>

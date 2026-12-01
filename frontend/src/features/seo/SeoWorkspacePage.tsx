@@ -20,6 +20,7 @@ import { filterFindingsForSection } from './SeoSectionLayout';
 import { SeoCoreSections } from './SeoCoreSections';
 import { SeoExtendedSections } from './SeoExtendedSections';
 import { SeoSectionCharts } from './SeoSectionCharts';
+import { CategoryRegisterPanel } from '@/features/findings-evidence/issueRegister';
 
 const CORE_SECTION_IDS = new Set<SeoSectionId>([
   'overview',
@@ -277,6 +278,8 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
           onSelectAudit={selectAuditId}
         />
       )}
+
+      <CategoryRegisterPanel auditId={selectedAuditId} pillar="SEO" sectionId={activeSectionId} />
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>

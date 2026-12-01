@@ -6,6 +6,7 @@ import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { CategoryRegisterPanel } from '@/features/findings-evidence/issueRegister';
 import { API_BASE, api } from '@/api/client';
 import { GEO_SECTIONS, GEO_SECTION_BY_ID, resolveGeoSectionFromPath, type GeoSectionId } from './geoSections';
 import { useGeoAuditList, useGeoWorkspaceData } from './useGeoWorkspaceData';
@@ -232,6 +233,8 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
           ) : null}
         </>
       )}
+
+      <CategoryRegisterPanel auditId={coreAnalysisId} pillar="GEO" sectionId={activeSectionId} />
     </div>
   );
 }

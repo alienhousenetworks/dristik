@@ -341,6 +341,8 @@ class BookFinding:
     patch: Optional[Patch] = None
     verification: List[str] = field(default_factory=list)
     connector_note: str = ""
+    agent_id: str = ""
+    ai_review: str = ""  # AI reviewer note on this finding (verification_notes), when recorded
     screenshot: str = ""  # data URI (PDF only)
     screenshot_note: str = ""
     screenshot_url: str = ""  # API URL of the capture (frontend)
@@ -438,6 +440,8 @@ class BookData:
     book_narrative_is_ai: Dict[str, bool] = field(default_factory=dict)
     enterprise_extras: Dict[str, Any] = field(default_factory=dict)
     raw: Dict[str, Any] = field(default_factory=dict)
+    business_context: List[BookFinding] = field(default_factory=list)
+    register: Any = None  # IssueRegister (app.reports.books.issue_register)
 
     def pillar_findings(self, pillar: Optional[str]) -> List[BookFinding]:
         if not pillar:
@@ -926,7 +930,24 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         bf.verification.append(t)
     bf.verification = bf.verification[:2]
     bf.connector_note = clean(g(f, "connector_effect"), 200)
+    bf.agent_id = str(g(f, "agent_id", "") or "")
+    note = clean(g(f, "verification_notes"), 420)
+    m = re.match(r"^\[AI Review:\s*(\w+)\]\s*(.*)$", note)
+    if m and m.group(2) and not any(similar(m.group(2), u) for u in used):
+        bf.ai_review = f"{m.group(1).title()}: {m.group(2)}"
     return bf
+
+
+_BUSINESS_NOTE = re.compile(
+    r"^(declared target audience|buyer and user roles|stated customer problems|external company records|"
+    r"geography is not declared|[\w .&'-]{2,60} is an? (b2c|b2b|d2c|dtc)\b)",
+    re.I,
+)
+
+
+def is_business_note(bf: BookFinding) -> bool:
+    """Business-profile statements (ICP, audience, roles, market) are context, not site defects."""
+    return bf.agent_id.startswith("business.icp") or bool(_BUSINESS_NOTE.match(bf.title))
 
 
 def _merge_duplicates(items: List[Tuple[BookFinding, str]]) -> List[BookFinding]:
@@ -1197,6 +1218,7 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
     # Extract lightweight per-page records from crawl_manifest before _as_view strips it.
     _raw_manifest = g(report, "crawl_manifest")
     _manifest_pages = list(g(_raw_manifest, "pages", []) or []) if _raw_manifest is not None else []
+    manifest_view = _manifest_view(_raw_manifest, _manifest_pages)
     report = _as_view(report)
     domain = str(g(report, "domain", "") or snap.domain)
     bp = g(report, "business_profile") or {}
@@ -1241,6 +1263,8 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         if bf:
             built.append((bf, str(g(f, "deduplication_key", "") or "")))
     findings = _merge_duplicates(built)
+    business_context = [f for f in findings if is_business_note(f)]
+    findings = [f for f in findings if not is_business_note(f)]
 
     plan = ctx["plan"]
     findings.sort(key=lambda b: (
@@ -1254,6 +1278,8 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
     for bf in findings:
         counters[bf.pillar] = counters.get(bf.pillar, 0) + 1
         bf.display_id = f"{bf.pillar}-{counters[bf.pillar]:02d}"
+    for i, bf in enumerate(business_context, 1):
+        bf.display_id = f"CTX-{i:02d}"
 
     pillar_scores = {k: snap.section_scores.get(k.lower()) for k in PILLARS}
     pillar_status = {}
@@ -1496,7 +1522,7 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         },
     }
 
-    return BookData(
+    bd = BookData(
         report=report, domain=domain, website_url=str(g(report, "website_url", "") or f"https://{domain}"),
         brand=data["brand"], industry=industry or "—", market=market or "—",
         business_model=clean(g(sb, "business_model") or g(bp, "business_model")) or "—",
@@ -1515,7 +1541,51 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         evidence_ledger=list(ev_rows.values()), disclosures=disclosures, narrative_is_ai=is_ai,
         book_narratives=book_narratives, book_narrative_is_ai=book_narrative_is_ai,
         enterprise_extras=enterprise_extras,
+        raw={"manifest": manifest_view},
+        business_context=business_context,
     )
+    from app.reports.books.issue_register import build_issue_register
+
+    bd.register = build_issue_register(report, bd)
+    return bd
+
+
+_PAGE_KEYS = (
+    "url", "final_url", "status_code", "redirect_chain", "is_redirected", "is_indexable", "robots_meta", "x_robots_tag",
+    "canonical_status", "canonical_url", "viewport", "html_lang", "og_tags", "twitter_tags", "thin_content", "word_count",
+    "h1", "rendering_discrepancy", "page_type", "ttfb_ms",
+)
+_MANIFEST_KEYS = (
+    "link_check_summary", "redirect_chains", "orphan_urls", "untested_discovered_urls", "sampling_status",
+    "discovery_truncated", "url_inventory", "light_check_summary",
+)
+
+
+def _manifest_view(manifest: Any, pages: List[Any]) -> Dict[str, Any]:
+    """Lightweight projection of the crawl manifest (raw HTML and screenshots dropped)."""
+    if manifest is None:
+        return {}
+    out: Dict[str, Any] = {}
+    for k in _MANIFEST_KEYS:
+        v = g(manifest, k)
+        if hasattr(v, "model_dump"):
+            v = v.model_dump()
+        out[k] = v
+    proj = []
+    for p in pages:
+        row = {}
+        for k in _PAGE_KEYS:
+            if isinstance(p, dict):
+                if k in p:
+                    row[k] = p[k]
+            elif hasattr(p, k):
+                row[k] = getattr(p, k)
+        rd = row.get("rendering_discrepancy")
+        if hasattr(rd, "model_dump"):
+            row["rendering_discrepancy"] = rd.model_dump()
+        proj.append(row)
+    out["pages"] = proj
+    return out
 
 
 def finding_evidence_view(report: Any, finding_id: str) -> Optional[Dict[str, Any]]:

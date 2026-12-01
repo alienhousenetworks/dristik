@@ -22,7 +22,7 @@ _RUNS_ROOT = Path(__file__).resolve().parents[2] / "data" / "runs"
 
 
 # Bump when the book template changes so stale cached PDFs are not served.
-BOOK_TEMPLATE_VERSION = "v7"  # v7: wire crawl_manifest/orphan_pages/aeo_intelligence/cro commercial_intelligence + TRUST/EXTERNAL_AUTHORITY routing
+BOOK_TEMPLATE_VERSION = "v8"  # v8: complete issue register (App. F–J), unverified hypotheses chapter, business-context split
 _BOOK_FORMATS = ("html", "print", "print_html", "book", "pdf")
 
 
@@ -797,6 +797,195 @@ async def get_audit_deliverables(
         "certification_status": getattr(report, "certification_status", None) or "NOT_ASSESSED",
         "deliverables": json_rep.get("deliverables", {}),
     }
+
+
+_REGISTER_CACHE: Dict[str, Any] = {}
+
+
+def _issue_register_for(analysis_id: str, user: UserIdentity) -> Any:
+    """Book data (with its issue register) for a run, cached per report object."""
+    run = require_analysis(analysis_id, user)
+    report = getattr(run, "report", None)
+    if not report:
+        raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
+    key = f"{analysis_id}:{id(report)}:{getattr(report, 'generated_at', '')}"
+    hit = _REGISTER_CACHE.get(key)
+    if hit is None:
+        from app.reports.books.data import build_book_data
+
+        hit = build_book_data(report, embed_screens=False)
+        for k in [k for k in _REGISTER_CACHE if k.startswith(f"{analysis_id}:")]:
+            _REGISTER_CACHE.pop(k, None)
+        _REGISTER_CACHE[key] = hit
+    return hit
+
+
+@router.get("/{analysis_id}/issue-register")
+async def get_issue_register(
+    analysis_id: str,
+    pillar: Optional[str] = None,
+    tier: Optional[str] = None,
+    template: Optional[str] = None,
+    source: Optional[str] = None,
+    q: Optional[str] = None,
+    include_linked: bool = True,
+    offset: int = 0,
+    limit: int = 50,
+    instance_limit: int = 50,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Complete issue register: every measured issue with its evidence and affected URLs.
+
+    The same data the five audit books print in Appendix F–J, filterable and paginated
+    (the PDF caps URLs per issue; this endpoint does not).
+    """
+    from dataclasses import asdict
+
+    from app.reports.books.data import PILLAR_NAMES, PILLARS
+    from app.reports.books.issue_register import TIER_LABEL, TIERS, filter_issues, issue_dict
+
+    d = await asyncio.to_thread(_issue_register_for, analysis_id, user)
+    reg = d.register
+    p = pillar.upper() if pillar else None
+    if p and p not in PILLARS:
+        raise HTTPException(status_code=422, detail=f"pillar must be one of {', '.join(PILLARS)}")
+    if tier and tier.upper() not in TIERS:
+        raise HTTPException(status_code=422, detail=f"tier must be one of {', '.join(TIERS)}")
+    rows = filter_issues(reg.issues, pillar=p, tier=tier, template=template, source=source, q=q)
+    if not include_linked:
+        rows = [i for i in rows if not i.finding_ref]
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    templates = sorted({k for i in reg.for_pillar(p) for k in i.templates})
+    sources = sorted({s_.strip() for i in reg.for_pillar(p) for s_ in i.source.split("+")})
+    return {
+        "analysis_id": analysis_id,
+        "domain": d.domain,
+        "pillar": p,
+        "tiers": [{"key": t, "label": TIER_LABEL[t]} for t in TIERS],
+        "summary": {
+            "tier_counts": {k or "ALL": reg.tier_counts(k) for k in ([None] + list(PILLARS))},
+            "passed": {k or "ALL": len(reg.passed_for(k)) for k in ([None] + list(PILLARS))},
+            "not_tested": {k or "ALL": len(reg.not_tested_for(k)) for k in ([None] + list(PILLARS))},
+            "hypotheses": {k or "ALL": len(reg.hypotheses_for(k)) for k in ([None] + list(PILLARS))},
+            "pillar_names": PILLAR_NAMES,
+        },
+        "filters": {"templates": templates, "sources": sources},
+        "total": len(rows),
+        "offset": offset,
+        "limit": limit,
+        "issues": [_capped_issue(issue_dict(i), max(0, min(instance_limit, 1000))) for i in rows[offset: offset + limit]],
+        "passed": [asdict(x) for x in reg.passed_for(p)],
+        "not_tested": [asdict(x) for x in reg.not_tested_for(p)],
+        "hypotheses": [asdict(x) for x in reg.hypotheses_for(p)],
+        "business_context": [
+            {"id": f.display_id, "title": f.title, "suggestion": f.action, "basis": f.confidence_label, "source_id": f.source_id}
+            for f in d.business_context
+        ] if not p or p in ("GEO", "CRO") else [],
+        "recon": [dict(asdict(r), balanced=r.balanced) for r in reg.recon],
+        "coverage": reg.coverage,
+        "answer_quality": _answer_quality_rows(d.report) if not p or p in ("AEO", "GEO") else [],
+        "growth_opportunities": _growth_rows(d.report) if not p or p in ("CRO", "SEO") else [],
+    }
+
+
+def _answer_quality_rows(report: Any) -> list:
+    """AI-evaluated buyer queries (ai_search_matrix joined with commercial_evaluations), as the AEO book prints them."""
+    from app.reports.books.data import clean, g
+
+    comm = {clean(g(c, "buyer_query")).lower(): c for c in (g(report, "commercial_evaluations", []) or [])}
+    rows = []
+    for q in (g(report, "ai_search_matrix", []) or []) or list(comm.values()):
+        query = clean(g(q, "query") or g(q, "buyer_query"))
+        c = comm.get(query.lower(), {})
+        rows.append({
+            "query": query,
+            "question_type": clean(g(q, "question_type") or g(c, "question_title")),
+            "score": g(q, "score", g(c, "before_score")),
+            "after_score": g(q, "after_score", g(c, "after_score")),
+            "citation_probability": g(q, "citation_probability"),
+            "detected_answer": clean(g(q, "detected_answer") or g(c, "before_answer"), 600),
+            "suggested_answer": clean(g(q, "after_answer") or g(c, "after_answer"), 600),
+            "evidence_snippet": clean(g(q, "evidence_snippet") or g(c, "evidence_snippet"), 400),
+            "gap_analysis": clean(g(q, "gap_analysis") or g(c, "gap_analysis"), 600),
+            "is_ai": True,
+        })
+    return rows
+
+
+def _growth_rows(report: Any) -> list:
+    from app.reports.books.data import clean, g, human
+    from app.reports.books.render import _PLACEHOLDER_OPP
+
+    return [{
+        "id": str(g(o, "id", "")), "title": clean(g(o, "title")), "description": clean(g(o, "description"), 400),
+        "strategic_value": human(g(o, "strategic_value")), "effort": human(g(o, "effort_level")),
+        "expected_impact": clean(g(o, "expected_impact"), 300), "action_plan": clean(g(o, "action_plan"), 400),
+    } for o in (g(report, "growth_opportunities", []) or []) if not _PLACEHOLDER_OPP.search(str(g(o, "title", "")))]
+
+
+def _capped_issue(d: Dict[str, Any], cap: int) -> Dict[str, Any]:
+    d["instance_total"] = len(d.get("instances") or [])
+    d["instances"] = (d.get("instances") or [])[:cap]
+    return d
+
+
+@router.get("/{analysis_id}/issue-register/issues/{issue_id}")
+async def get_issue_register_item(
+    analysis_id: str,
+    issue_id: str,
+    offset: int = 0,
+    limit: int = 500,
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """One register issue with its affected URLs paginated (no PDF cap)."""
+    from app.reports.books.issue_register import issue_dict
+
+    d = await asyncio.to_thread(_issue_register_for, analysis_id, user)
+    hit = next((i for i in d.register.issues if i.iid.lower() == issue_id.lower()), None)
+    if hit is None:
+        raise HTTPException(status_code=404, detail=f"Issue {issue_id} is not in the register for this audit.")
+    out = issue_dict(hit)
+    offset = max(0, offset)
+    limit = max(1, min(limit, 2000))
+    out["instance_total"] = len(hit.instances)
+    out["instances"] = out["instances"][offset: offset + limit]
+    out["offset"], out["limit"] = offset, limit
+    return out
+
+
+@router.get("/{analysis_id}/export/issue-register.csv")
+async def export_issue_register_csv(
+    analysis_id: str,
+    pillar: Optional[str] = None,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """One row per affected URL per issue (no caps): the full list behind Appendix F."""
+    import csv
+    import io
+
+    from app.reports.books.issue_register import TIER_LABEL
+
+    d = await asyncio.to_thread(_issue_register_for, analysis_id, user)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["issue_id", "severity", "pillar", "also_affects", "title", "source", "evidence_refs", "linked_finding",
+                "url_count", "url", "template", "measured_detail", "selector", "observed", "expected", "fix", "analysis", "analysis_is_ai"])
+    from app.reports.books.issue_register import template_kind
+
+    for i in d.register.for_pillar(pillar.upper() if pillar else None):
+        base = [i.iid, TIER_LABEL[i.tier], i.pillar, " ".join(i.pillars), i.title, i.source, " ".join(i.source_refs), i.finding_ref, i.url_count]
+        tail = [i.observed, i.expected, i.fix, i.analysis, "yes" if i.analysis_is_ai else "no"]
+        if not i.instances:
+            w.writerow(base + ["", "", "", ""] + tail)
+        for x in i.instances:
+            w.writerow(base + [x.path, "Site-wide" if x.path == "site" else template_kind(x.path), x.detail, x.selector] + tail)
+    domain_clean = (d.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{domain_clean}_issue_register{"_" + pillar.lower() if pillar else ""}.csv"'},
+    )
 
 
 @router.get("/{analysis_id}/export/urls.csv")
@@ -1575,7 +1764,9 @@ async def list_five_main_books(
             "executive_deck_pptx": f"/api/v1/reports/{analysis_id}/deck.pptx",
             "executive_deck_html": f"/api/v1/reports/{analysis_id}/executive-deck",
             "deliverables_json": f"/api/v1/reports/{analysis_id}/deliverables",
+            "issue_register": f"/api/v1/reports/{analysis_id}/issue-register",
             "csv_exports": {
+                "issue_register": f"/api/v1/reports/{analysis_id}/export/issue-register.csv",
                 "urls": f"/api/v1/reports/{analysis_id}/export/urls.csv",
                 "seo_remediation": f"/api/v1/reports/{analysis_id}/export/remediation-tracker.csv",
                 "geo_remediation": f"/api/v1/reports/{analysis_id}/export/geo-remediation-tracker.csv",

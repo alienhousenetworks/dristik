@@ -200,6 +200,19 @@ ol.toc .pg { font-size: 10pt; color: var(--accent); padding-left: 12px; }
 .dossier dd { margin: 0; overflow-wrap: anywhere; }
 .dossier dd.wide { grid-column: span 3; }
 
+/* ---------------- Issue register & hypotheses ---------------- */
+.issue { border-top: 1px dotted var(--rule); padding-top: 7px; margin: 10px 0 12px; }
+.issue .f-title { font-size: 10pt; }
+.issue > p { font-family: var(--sans); font-size: 8.8pt; line-height: 1.5; margin: 0 0 4px; }
+.issue > p b { color: var(--charcoal); }
+table.dense { font-size: 8pt; margin-top: 3px; }
+table.dense td { padding: 3px 6px 3px 0; }
+.finding.hypothesis { border-top: 1px dashed var(--muted); }
+.finding.hypothesis .f-id { color: var(--muted); }
+.hyp-flag { font-family: var(--sans); font-size: 8pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+            color: var(--muted); border: 1px solid var(--rule); padding: 1px 5px; margin-left: 4px; }
+.ai-mark { font-family: var(--sans); font-size: 7.8pt; font-weight: 700; color: var(--accent); letter-spacing: .03em; }
+
 /* ---------------- Glossary ---------------- */
 .gloss { column-count: 2; column-gap: 9mm; margin-top: 6px; }
 .gloss div { break-inside: avoid; margin-bottom: 9px; border-bottom: 1px dotted var(--accent); padding-bottom: 6px; }

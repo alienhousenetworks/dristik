@@ -1,10 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
-import { api } from '@/api/client';
+import { api, API_BASE } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { NodeEdgeGraphView } from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import {
+  BusinessContextList,
+  CoveragePanel,
+  HypothesisList,
+  IssueList,
+  NotTestedList,
+  PassedList,
+  ReconTable,
+  TierSummary,
+  useIssueRegister,
+} from './issueRegister';
 
 export function FindingsVerificationPage() {
   const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
@@ -57,49 +67,67 @@ export function FindingsVerificationPage() {
 
 export function HypothesesPage() {
   const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
+  const reg = useIssueRegister(auditId, null);
 
-  const reportQuery = useQuery({
-    queryKey: ['findings', 'hypotheses', auditId],
-    queryFn: () =>
-      api.get<{ exploratory_hypotheses?: Array<{ title?: string; description?: string; confidence?: number }> }>(
-        `/analyses/${auditId}/report`,
-      ),
-    enabled: Boolean(auditId),
-    retry: false,
-  });
-
-  if (isLoading || reportQuery.isLoading) return <LoadingSkeleton rows={4} />;
+  if (isLoading || reg.isLoading) return <LoadingSkeleton rows={4} />;
   if (error) return <ErrorState error={error} />;
-  if (reportQuery.error) return <ErrorState error={reportQuery.error} onRetry={() => void reportQuery.refetch()} />;
-
-  const list = reportQuery.data?.exploratory_hypotheses ?? [];
+  if (reg.error) return <ErrorState error={reg.error} onRetry={() => void reg.refetch()} />;
 
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Exploratory Hypotheses"
+        title="Unverified Hypotheses"
         description={
           audit
-            ? `Unverified hypotheses for ${audit.domain} (${audit.analysis_id}), kept separate from confirmed findings.`
+            ? `Hypotheses for ${audit.domain} (${audit.analysis_id}) that the audit could not confirm. Kept apart from findings and excluded from every count and score; the same list the PDFs print.`
             : 'Unverified hypotheses kept strictly separate from confirmed findings.'
         }
       />
-      {list.length === 0 ? (
-        <EmptyState
-          title="No exploratory hypotheses"
-          description="Backend returned no exploratory_hypotheses for the selected audit."
-        />
-      ) : (
-        <ul className="space-y-2">
-          {list.map((h, i) => (
-            <li key={i} className="rounded-card border border-line-subtle bg-surface p-4">
-              <ProvenanceBadge epistemicClass="HYPOTHESIS" />
-              <div className="mt-2 text-[14px] font-semibold text-ink-primary">{h.title ?? `Hypothesis ${i + 1}`}</div>
-              {h.description ? <p className="mt-1 text-[13px] text-ink-secondary">{h.description}</p> : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      <HypothesisList hypotheses={reg.data?.hypotheses ?? []} />
+    </div>
+  );
+}
+
+export function IssueRegisterPage() {
+  const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
+  const reg = useIssueRegister(auditId, null);
+
+  if (isLoading || reg.isLoading) return <LoadingSkeleton rows={6} />;
+  if (error) return <ErrorState error={error} />;
+  if (reg.error) return <ErrorState error={reg.error} onRetry={() => void reg.refetch()} />;
+  const data = reg.data;
+  if (!auditId || !data) {
+    return <EmptyState title="Select an audit" description="Choose an audit in the top bar to see its complete issue register." />;
+  }
+  const section = (title: string, subtitle: string, body: React.ReactNode) => (
+    <section className="rounded-card border border-line-subtle bg-surface p-4">
+      <h2 className="text-[13px] font-semibold text-ink-primary">{title}</h2>
+      <p className="mb-3 mt-0.5 text-[12px] text-ink-muted">{subtitle}</p>
+      {body}
+    </section>
+  );
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Complete Issue Register"
+        description={`Every issue measured for ${audit?.domain ?? data.domain}, across all pillars and every data source, most severe first. Same data as Appendix F–J of the five PDFs.`}
+        actions={
+          <a
+            href={`${API_BASE}/reports/${auditId}/export/issue-register.csv`}
+            className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 text-[12px] font-medium text-accent hover:bg-elevated"
+          >
+            Download CSV (every URL)
+          </a>
+        }
+      />
+      {section('By severity', 'Distinct issues per pillar.', <TierSummary data={data} pillar={null} />)}
+      {section('All issues', 'Expand a row for the observation, expected state, analysis, fix and every affected URL.',
+        <IssueList auditId={auditId} issues={data.issues} initial={25} emptyText="No issues were measured in this audit." />)}
+      {section('Business-profile notes', 'Context about the business, not defects.', <BusinessContextList rows={data.business_context} />)}
+      {section('Not tested', 'Excluded from scores rather than counted as zero.', <NotTestedList rows={data.not_tested} />)}
+      {section('Crawl coverage', 'URLs found but not inspected in this run.', <CoveragePanel data={data} />)}
+      {section('Passed checks', 'Measured and found healthy.', <PassedList rows={data.passed} />)}
+      {section('Completeness reconciliation', 'For every data source: measured = issues + passed + not tested + excluded.', <ReconTable rows={data.recon} />)}
     </div>
   );
 }

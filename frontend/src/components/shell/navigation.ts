@@ -110,6 +110,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Findings Explorer', to: '/findings' },
       { label: 'Critical Findings', to: '/findings/critical' },
+      { label: 'Complete Issue Register', to: '/findings/register' },
+      { label: 'Unverified Hypotheses', to: '/findings/hypotheses' },
       { label: 'Evidence Library', to: '/evidence' },
       { label: 'Evidence Graph', to: '/evidence/graph' },
       { label: 'AI Agents Workforce', to: '/agents' },

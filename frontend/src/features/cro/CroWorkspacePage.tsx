@@ -6,6 +6,7 @@ import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { FindingDrawer } from '@/components/drawers/FindingDrawer';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { CategoryRegisterPanel } from '@/features/findings-evidence/issueRegister';
 import {
   CRO_SECTIONS,
   CRO_SECTION_BY_ID,
@@ -196,6 +197,8 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
           onSelectAudit={selectAuditId}
         />
       )}
+
+      <CategoryRegisterPanel auditId={selectedAuditId} pillar="CRO" sectionId={activeSectionId} />
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>
