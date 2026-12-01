@@ -2276,6 +2276,7 @@ class PageSeoAudit(BaseModel):
 
 class PageCopyAudit(BaseModel):
     score: Optional[float] = None
+    copy_mode: str = "full"  # full | sections (Enterprise section-fix quota)
     voice: str = ""
     clarity: str = ""
     persuasion: str = ""
@@ -2521,6 +2522,7 @@ class CrawlManifest(BaseModel):
     url_inventory: Optional[Dict[str, Any]] = None
     light_check_summary: Optional[Dict[str, Any]] = None
     pdf_audit: Optional[Dict[str, Any]] = None
+    link_check_summary: Optional[Dict[str, Any]] = None
 
     @field_validator("js_render_mode_used", mode="before")
     @classmethod

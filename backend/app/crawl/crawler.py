@@ -49,7 +49,7 @@ from app.crawl.analyzers.security import analyze_security_headers
 from app.crawl.analyzers.dynamic_content import extract_embedded_cms_content, needs_js_render
 from app.crawl.analyzers.visible import extract_visible_page
 from app.crawl.browser import BrowserRenderService
-from app.crawl.response_limits import ResponseTooLargeError, read_response_limited
+from app.crawl.response_limits import ResponseTooLargeError, read_response_limited, read_response_prefix
 from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue, coerce_crawl_profile
 from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
 from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
@@ -475,11 +475,22 @@ class CrawlerService:
                     async with client.stream("GET", current_url) as stream_resp:
                         ttfb_hop = (time.time() - hop_start) * 1000
                         max_response_bytes = int(getattr(settings, "CRAWL_MAX_RESPONSE_BYTES", 5 * 1024 * 1024) or 5 * 1024 * 1024)
-                        content = await read_response_limited(stream_resp, max_response_bytes)
+                        html_truncated = False
+                        if bool(getattr(settings, "CRAWL_TRUNCATE_OVERSIZE_HTML", True)):
+                            # Oversized HTML: keep the first CRAWL_TRUNCATE_HTML_BYTES and analyse that
+                            # instead of failing the page.
+                            content, html_truncated = await read_response_prefix(stream_resp, max_response_bytes)
+                            if html_truncated:
+                                keep = int(getattr(settings, "CRAWL_TRUNCATE_HTML_BYTES", 2 * 1024 * 1024) or 2 * 1024 * 1024)
+                                content = content[:keep]
+                        else:
+                            content = await read_response_limited(stream_resp, max_response_bytes)
                         hop_latency = (time.time() - hop_start) * 1000
                         status_code = stream_resp.status_code
                         loc = stream_resp.headers.get("location") or stream_resp.headers.get("Location")
                         resp_headers = dict(stream_resp.headers)
+                        if html_truncated:
+                            resp_headers["x-dristik-html-truncated"] = str(len(content))
                         resp_text = content.decode(stream_resp.encoding or "utf-8", errors="replace")
                 except ResponseTooLargeError as e:
                     # Oversized responses are a hard per-URL limit, not a reason to
@@ -664,6 +675,8 @@ class CrawlerService:
         page_policy = PAGE_CAP_POLICY
         credit_weighting = pack_mode and bool(getattr(settings, "PAGE_CREDIT_WEIGHTING", True))
         page_credits_used = 0
+        # Keep enough raw text for a 3-credit page (24,000 words); trimmed to the word cap per page.
+        body_char_cap = max(100_000, page_policy.max_words_analyzed * 12) if pack_mode else 100_000
         extra_credit_pages: List[Dict[str, Any]] = []
         timed_out_pages: List[str] = []
         inventory_urls: List[str] = []
@@ -710,6 +723,9 @@ class CrawlerService:
         from app.crawl.visual_snapshots import VisualSnapshotStore, page_url_hash
         visual_capture_enabled = bool(getattr(settings, "VISUAL_CAPTURE_ENABLED", True)) and BrowserRenderService.is_available()
         max_visual_pages = int(getattr(settings, "VISUAL_CAPTURE_MAX_PAGES", 10) or 0) if visual_capture_enabled else 0
+        if visual_capture_enabled and pack_allowances and pack_allowances.get("screenshot_pages") is not None:
+            # Screenshot pages come from the tier/depth (2 screenshots per page: viewport + full page).
+            max_visual_pages = min(100, int(pack_allowances["screenshot_pages"]))
         visual_store = VisualSnapshotStore(effective_run_id) if max_visual_pages > 0 else None
         visual_captured_count = 0
         visual_budget_lock = asyncio.Lock()
@@ -784,6 +800,9 @@ class CrawlerService:
                     dom_caps_removed: Dict[str, int] = {}
                     if pack_mode and page_type in ("product", "collection"):
                         dom_caps_removed = cap_commerce_dom(soup, COMMERCE_PAGE_CAPS)
+                    if (resp_headers or {}).get("x-dristik-html-truncated"):
+                        # The page was over the HTML size limit: only its first part was kept.
+                        dom_caps_removed["html_truncated_to_bytes"] = int((resp_headers or {})["x-dristik-html-truncated"])
                     crawler_hdr = (resp_headers or {}).get("x-crawler", "")
                     if crawler_hdr.startswith("playwright"):
                         render_mode = "playwright_js"
@@ -1152,7 +1171,7 @@ class CrawlerService:
                         scripts_count=dom_res.get("scripts_count", 0),
                         stylesheets_count=dom_res.get("stylesheets_count", 0),
                         page_type=page_type,
-                        body_text=(html_res.get("distilled_text") or html_res.get("visible_text") or "")[:100000] or None,
+                        body_text=(html_res.get("distilled_text") or html_res.get("visible_text") or "")[:body_char_cap] or None,
                         ctas=merged_ctas[:30],
                         forms=page_forms,
                         sections=page_sections,
@@ -1618,6 +1637,7 @@ class CrawlerService:
         manifest.url_inventory["site_composition"] = composition
 
         # Light checks (HTTP only, no AI)
+        light_checked_urls: List[str] = []
         budget = int(pack_allowances.get("light_checks") or 0)
         if budget > 0 and bool(getattr(settings, "ECOMMERCE_LIGHT_CHECKS_ENABLED", True)):
             targets = select_light_check_targets(
@@ -1631,6 +1651,7 @@ class CrawlerService:
                 variant_samples_per_parent=COMMERCE_PAGE_CAPS.variant_light_samples,
             )
             if targets:
+                light_checked_urls = [u for u, _ in targets]
                 if progress_callback:
                     progress_callback(f"Light-checking {len(targets)} more URLs (HTTP only, no AI)...", 35)
                 disallows: List[str] = []
@@ -1640,10 +1661,12 @@ class CrawlerService:
                     url_template_key(u) for u in html_known if classify_url_bucket(u) == "regular"
                 )
                 rps = float(getattr(settings, "LIGHT_CHECK_REQUESTS_PER_SECOND", 0) or max(2.0, min(8.0, requests_per_second)))
+                max_rps = float(getattr(settings, "LIGHT_CHECK_MAX_REQUESTS_PER_SECOND", 0) or rps)
                 scanner = CatalogHygieneScanner(
                     max_urls=budget,
-                    max_concurrency=8,
+                    max_concurrency=12,
                     requests_per_second=rps,
+                    max_requests_per_second=max_rps,
                     timeout_seconds=10.0,
                     retry_limit=page_policy.failed_page_retries,
                     disallowed_prefixes=disallows,
@@ -1658,8 +1681,29 @@ class CrawlerService:
                     **summary.model_dump(),
                     "budget": budget,
                     "requests_per_second": rps,
+                    "rate": scanner.rate_stats,
                     "credits_equivalent": math.ceil(summary.urls_scanned / COMMERCE_PAGE_CAPS.light_pages_per_credit),
                 }
+
+        # Link status checks (every tier): 200 links per page, deduplicated across the site.
+        link_budget = int(pack_allowances.get("link_checks") or 0)
+        if link_budget > 0 and bool(getattr(settings, "LINK_STATUS_CHECKS_ENABLED", True)):
+            from app.crawl.link_checker import check_links, collect_link_candidates
+
+            fetched = list(deep_urls) + light_checked_urls
+            candidates = collect_link_candidates(
+                crawled_pages, per_page=page_policy.max_links_status_checked, already_known=fetched
+            )
+            if candidates:
+                if progress_callback:
+                    progress_callback(f"Checking status of up to {min(link_budget, len(candidates))} linked URLs...", 35)
+                manifest.link_check_summary = await check_links(
+                    candidates,
+                    max_checks=link_budget,
+                    base_domain=base_domain,
+                    requests_per_second=float(getattr(settings, "LIGHT_CHECK_REQUESTS_PER_SECOND", 6.0) or 6.0),
+                    max_requests_per_second=float(getattr(settings, "LIGHT_CHECK_MAX_REQUESTS_PER_SECOND", 15.0) or 15.0),
+                )
 
         # PDF inventory + deep audit (Deep audits only)
         if pdf_links and int(pack_allowances.get("deep_pdfs") or 0) > 0 and bool(getattr(settings, "PDF_AUDIT_ENABLED", True)):
@@ -1672,6 +1716,9 @@ class CrawlerService:
                 pages_by_url={p.url: p for p in crawled_pages},
                 evidence_store=evidence_store,
                 user_agent=self.headers.get("User-Agent", "DristikPdfAuditBot/1.0") if isinstance(self.headers, dict) else "DristikPdfAuditBot/1.0",
+                ocr_enabled=bool(getattr(settings, "PDF_OCR_ENABLED", True)),
+                ocr_max_pages=int(getattr(settings, "PDF_OCR_MAX_PAGES", 20) or 20),
+                ocr_languages=str(getattr(settings, "PDF_OCR_LANGUAGES", "eng+hin") or "eng"),
             )
             manifest.pdf_audit["inventory"] = manifest.pdf_audit.get("inventory", [])[:200]
 

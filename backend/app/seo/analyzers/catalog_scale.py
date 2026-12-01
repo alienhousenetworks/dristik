@@ -229,7 +229,11 @@ def analyze_catalog_scale(
                 category=Category.AI_SEARCH,
                 subcategory="Scanned PDFs",
                 title="Scanned PDFs without a text layer",
-                description=f"{len(pdf['scanned_no_text'])} audited PDF(s) have no extractable text, so search engines and AI cannot read them (OBSERVED).",
+                description=(
+                    f"{len(pdf['scanned_no_text'])} audited PDF(s) have no extractable text, so search engines and AI cannot read them (OBSERVED)."
+                    + (f" Dristik read {len(pdf.get('ocr_read') or [])} of them with OCR for this audit, but search engines will not." if pdf.get("ocr_read") else "")
+                    + (" OCR was not available on this server, so their content was not analysed." if pdf.get("ocr_unavailable") else "")
+                ),
                 recommendation="Re-export from the source document or run OCR before publishing.",
                 affected=pdf["scanned_no_text"],
                 severity=Severity.MEDIUM,
@@ -283,6 +287,64 @@ def analyze_catalog_scale(
                 why="Broken downloads lose buyers at the spec-check stage.",
                 validation="All linked PDFs return 200.",
             ))
+
+    links: Dict[str, Any] = getattr(manifest, "link_check_summary", None) or {}
+    if int(links.get("broken_internal_count") or 0):
+        rows = links.get("broken_internal") or []
+        findings.append(_finding(
+            "FINDING-LINKS-BROKEN-INTERNAL",
+            category=Category.TECHNICAL_SEO,
+            subcategory="Broken Internal Links",
+            title="Internal links pointing to 4xx/5xx pages",
+            description=(
+                f"{links['broken_internal_count']} linked internal URL(s) returned an error status out of "
+                f"{links.get('checked', 0)} links checked (OBSERVED). Linked from e.g. "
+                + ", ".join(sorted({src for r in rows[:5] for src in r.get('linked_from', [])[:1]})[:3])
+                + "."
+            ),
+            recommendation="Update or remove the links, or 301-redirect the dead URLs to their closest live page.",
+            affected=[r["url"] for r in rows],
+            severity=Severity.HIGH if links["broken_internal_count"] >= 10 else Severity.MEDIUM,
+            impact=6,
+            effort=3,
+            basis="HEAD request status of up to 200 links per page, deduplicated across the site.",
+            why="Broken links waste crawl budget, leak link equity and send buyers to dead ends.",
+            validation="All internal links return 200 (or a single 301 hop).",
+        ))
+    if int(links.get("broken_external_count") or 0):
+        rows = links.get("broken_external") or []
+        findings.append(_finding(
+            "FINDING-LINKS-BROKEN-EXTERNAL",
+            category=Category.TRUST_AUTHORITY,
+            subcategory="Broken Outbound Links",
+            title="Outbound links pointing to dead pages",
+            description=f"{links['broken_external_count']} external URL(s) linked from the site returned 4xx/5xx (OBSERVED).",
+            recommendation="Replace dead references with live sources or remove them.",
+            affected=[r["url"] for r in rows],
+            severity=Severity.LOW,
+            impact=3,
+            effort=2,
+            basis="HEAD request status of linked external URLs.",
+            why="Dead citations weaken trust signals for readers and AI engines.",
+            validation="All outbound links return 2xx/3xx.",
+        ))
+    if int(links.get("internal_redirect_count") or 0) >= 5:
+        rows = links.get("internal_redirects") or []
+        findings.append(_finding(
+            "FINDING-LINKS-INTERNAL-REDIRECTS",
+            category=Category.TECHNICAL_SEO,
+            subcategory="Internal Links Through Redirects",
+            title="Internal links that go through a redirect",
+            description=f"{links['internal_redirect_count']} internal link target(s) answer with a 3xx redirect instead of the final URL (OBSERVED).",
+            recommendation="Point internal links directly at the final URL.",
+            affected=[r["url"] for r in rows],
+            severity=Severity.LOW,
+            impact=3,
+            effort=2,
+            basis="HEAD request status (redirects recorded, not followed).",
+            why="Each redirect hop slows users and crawlers and dilutes link signals.",
+            validation="Internal links resolve with a 200 on the first request.",
+        ))
 
     by_bucket = inventory.get("by_bucket") or {}
     facet_count = int(by_bucket.get("facet") or 0)

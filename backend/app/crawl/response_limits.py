@@ -38,3 +38,25 @@ async def read_response_limited(response: Any, max_bytes: int) -> bytes:
             )
         body.extend(chunk)
     return bytes(body)
+
+
+async def read_response_prefix(response: Any, max_bytes: int) -> tuple[bytes, bool]:
+    """Read at most `max_bytes` of the decoded body. Returns (body, truncated).
+
+    Unlike `read_response_limited`, an oversized body is cut rather than rejected, so a
+    huge page can still be analysed from its first `max_bytes`.
+    """
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+    body = bytearray()
+    truncated = False
+    async for chunk in response.aiter_bytes():
+        if not chunk:
+            continue
+        room = max_bytes - len(body)
+        if len(chunk) > room:
+            body.extend(chunk[:room])
+            truncated = True
+            break
+        body.extend(chunk)
+    return bytes(body), truncated

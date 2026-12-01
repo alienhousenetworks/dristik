@@ -286,6 +286,8 @@ class Settings(BaseSettings):
     FIRECRAWL_WAIT_MS: int = 3000
     PLAYWRIGHT_ENABLED: bool = True
     PLAYWRIGHT_TIMEOUT_MS: int = 15000
+    RENDER_MAX_SCROLLS: int = Field(default=3, ge=0, le=10, description="Scrolls per JS render to load lazy content (infinite scroll stops here)")
+    RENDER_MAX_SCROLL_PX: int = Field(default=15000, ge=1000, le=100000, description="Stop scrolling once the page is this tall")
     PLAYWRIGHT_HEADLESS: bool = True
     # Visual Website Intelligence & Capture Budgets
     VISUAL_CAPTURE_ENABLED: bool = True
@@ -433,7 +435,12 @@ class Settings(BaseSettings):
     CRAWL_SCALE_RULES_ENABLED: bool = Field(default=True, description="All tiers: per-page caps and e-commerce deep/light routing (pagination 2+, variants, search, account pages never use a deep page)")
     PAGE_CREDIT_WEIGHTING: bool = Field(default=True, description="All tiers: pages longer than 8,000 words use extra page credits (max 3 per URL)")
     ECOMMERCE_LIGHT_CHECKS_ENABLED: bool = Field(default=True, description="Run HTTP-only light checks (Enterprise pack allowance + paid add-on) on URLs that were not deep-analysed")
-    LIGHT_CHECK_REQUESTS_PER_SECOND: float = Field(default=6.0, ge=0.5, le=20.0, description="Request rate for HTTP-only light checks (30,000 checks at 6 rps take ~85 minutes)")
+    LIGHT_CHECK_REQUESTS_PER_SECOND: float = Field(default=6.0, ge=0.5, le=20.0, description="Starting request rate for light checks and link checks")
+    LIGHT_CHECK_MAX_REQUESTS_PER_SECOND: float = Field(default=15.0, ge=0.5, le=40.0, description="Adaptive ceiling: the rate rises toward this while the site answers fast, halves on 429/503/timeouts (30,000 checks: ~35 min at 15 rps, ~85 min at 6 rps)")
+    LINK_STATUS_CHECKS_ENABLED: bool = Field(default=True, description="Check the HTTP status of up to 200 links per page (deduplicated site-wide, capped per audit)")
+    PDF_OCR_ENABLED: bool = Field(default=True, description="OCR scanned PDFs (no text layer) with Tesseract during the Deep PDF audit")
+    PDF_OCR_MAX_PAGES: int = Field(default=20, ge=1, le=200, description="Max pages OCR'd per scanned PDF")
+    PDF_OCR_LANGUAGES: str = Field(default="eng+hin", description="Tesseract language packs (installed in the Docker image)")
     PDF_AUDIT_ENABLED: bool = Field(default=True, description="Inventory linked PDFs and deep-audit the top ones within the pack allowance")
     ANALYSIS_MAX_COST_USD: float = 5
     ANALYSIS_MAX_MODEL_CALLS: int = 300
@@ -471,10 +478,17 @@ class Settings(BaseSettings):
     # Shopify Admin API version used for reads (update as Shopify retires versions).
     SHOPIFY_API_VERSION: str = "2025-01"
     # Optional UPI payee address for UPI intent links. No intent link is offered when unset.
+    SELLER_GSTIN: str = Field(default="", description="Your GSTIN. When set, 18% GST is added at checkout and shown on invoices (CGST+SGST or IGST)")
+    SELLER_STATE_CODE: str = Field(default="", description="Seller's GST state code (defaults to the first 2 digits of SELLER_GSTIN)")
+    SELLER_LEGAL_NAME: str = Field(default="Dristik AI", description="Legal name printed on tax invoices")
+    SELLER_ADDRESS: str = Field(default="Bangalore, Karnataka, India", description="Registered address printed on tax invoices")
+    GST_SAC_CODE: str = Field(default="", description="SAC code for the service on invoices (confirm with your CA)")
     RAZORPAY_UPI_VPA: Optional[str] = None
 
     # Crawl resource safety. Enforced against decoded response bytes per URL.
     CRAWL_MAX_RESPONSE_BYTES: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    CRAWL_TRUNCATE_OVERSIZE_HTML: bool = Field(default=True, description="Pages over CRAWL_MAX_RESPONSE_BYTES are analysed from their first CRAWL_TRUNCATE_HTML_BYTES instead of failing")
+    CRAWL_TRUNCATE_HTML_BYTES: int = Field(default=2 * 1024 * 1024, ge=65536, le=20 * 1024 * 1024)
     CRAWL_MAX_SITEMAP_BYTES: int = Field(default=2 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
 
     # External ground truth. Absent keys stay NOT_CONFIGURED. Never invent the metric.

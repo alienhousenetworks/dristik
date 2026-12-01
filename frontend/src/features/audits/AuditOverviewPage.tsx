@@ -6,6 +6,7 @@ import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { auditStatusLabel } from '@/features/dashboard/api';
+import { AuditUsagePanel } from '@/features/audits/AuditUsagePanel';
 import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -99,6 +100,8 @@ export function AuditOverviewPage() {
           </div>
         ) : null}
       </div>
+
+      {id ? <AuditUsagePanel analysisId={id} /> : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {cards.map((c) => {

@@ -905,6 +905,17 @@ def _body_similarity(a: PageEvidence, b: PageEvidence) -> float:
     return len(ta & tb) / len(ta | tb)
 
 
+SECTION_FIX_MAX_SECTIONS = 3
+SECTION_FIX_MAX_OUTPUT_TOKENS = 1800
+_SECTION_FIX_BRIEF = (
+    "SECTION-FIX MODE. This page gets a targeted fix, not a full rewrite. "
+    f"Pick at most {SECTION_FIX_MAX_SECTIONS} observed sections that most need new wording (the ones tied to findings "
+    "in the brief, or the weakest hero/CTA). Rewrite only those, each suggested_copy under 150 words. "
+    "Leave body_rewrite, supporting_points and hook_3sec empty. Keep analysis to 2 sentences and issues to the "
+    "sections you rewrite. Title, meta description and H1 only if they are clearly broken.\n\n"
+)
+
+
 def _adaptation_brief(adapt_from: Tuple[PageEvidence, PageCopyAudit]) -> str:
     rep_page, rep_copy = adapt_from
     rep_json = rep_copy.suggested.model_dump_json() if rep_copy.suggested else "{}"
@@ -971,6 +982,12 @@ class PageIntelligenceAgent(BaseAgent):
         indexed_pages = list(enumerate(pages))
         prioritized = sorted(indexed_pages, key=lambda pair: (_page_priority(pair[1]), pair[0]))
         frontier_indices = {orig_idx for orig_idx, _ in prioritized[:frontier_cap]}
+        # Enterprise packs split the Sonnet quota: the highest-priority pages get a full rewrite,
+        # the rest of the quota gets a section fix (only the weakest sections, much cheaper).
+        full_rewrite_cap = int(budget_plan.get("frontier_full_rewrite_cap") or 0)
+        full_rewrite_indices = (
+            {orig_idx for orig_idx, _ in prioritized[:full_rewrite_cap]} if full_rewrite_cap > 0 else set(frontier_indices)
+        )
 
         # Optional template-cluster deduplication ONLY on large (>20 page) sites when explicitly enabled
         dedup_templates = bool(getattr(settings, "AI_DEDUPLICATE_TEMPLATES", False)) and len(pages) > 20
@@ -1013,6 +1030,15 @@ class PageIntelligenceAgent(BaseAgent):
 
         async def one(orig_idx: int, page: PageEvidence, adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None) -> PageReport:
             tier = "reasoning_model" if (depth_mode == "frontier_all" or orig_idx in frontier_indices) else "fast_slm"
+            copy_mode = "full"
+            if (
+                tier == "reasoning_model"
+                and depth_mode != "frontier_all"
+                and full_rewrite_cap > 0
+                and orig_idx not in full_rewrite_indices
+                and adapt_from is None
+            ):
+                copy_mode = "sections"
             async with semaphore:
                 return await self._analyze_page(
                     page,
@@ -1021,6 +1047,7 @@ class PageIntelligenceAgent(BaseAgent):
                     enable_llm_copy=(orig_idx not in inherited_cluster_of),
                     model_tier=tier,
                     adapt_from=adapt_from,
+                    copy_mode=copy_mode,
                 )
 
         if pages:
@@ -1155,13 +1182,16 @@ class PageIntelligenceAgent(BaseAgent):
         enable_llm_copy: bool = True,
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
+        copy_mode: str = "full",
     ) -> PageReport:
         seo = audit_page_seo(page)
         ux = audit_page_ux(page)
         copy = fallback_copy_audit(page, profile, seo)
         if enable_llm_copy:
             try:
-                copy = await self._llm_copy(page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from)
+                copy = await self._llm_copy(
+                    page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from, copy_mode=copy_mode
+                )
             except Exception as exc:
                 from app.domain.ai.execution_contract import classify_ai_exception
 
@@ -1189,6 +1219,7 @@ class PageIntelligenceAgent(BaseAgent):
         blackboard: Optional[CognitiveBlackboard] = None,
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
+        copy_mode: str = "full",
     ) -> PageCopyAudit:
         intent = profile.primary_intent.value if hasattr(profile.primary_intent, "value") else str(profile.primary_intent)
         clean_page_url = (page.url or "").rstrip("/").lower()
@@ -1223,7 +1254,8 @@ class PageIntelligenceAgent(BaseAgent):
             "ctas": page.ctas,
             "word_count": page.word_count,
             "readability": page.readability_score,
-            "body": (page.body_text or "")[: (3000 if adapt_from is not None else 10000)],
+            # Section-fix mode works from the per-section excerpts only (observed_sections).
+            "body": (page.body_text or "")[: (0 if copy_mode == "sections" else 3000 if adapt_from is not None else 10000)],
             "business_name": profile.business_name,
             "audience": profile.target_audience,
             "value_proposition": profile.value_proposition,
@@ -1269,6 +1301,8 @@ class PageIntelligenceAgent(BaseAgent):
             task_contract=(
                 _adaptation_brief(adapt_from) if adapt_from is not None else ""
             ) + (
+                _SECTION_FIX_BRIEF if copy_mode == "sections" else ""
+            ) + (
                 (page_prompt + "\n\n") if page_prompt else ""
             ) + (
                 "Write copy for THIS URL only. Use <evidence> and <site_facts>.\n"
@@ -1305,6 +1339,7 @@ class PageIntelligenceAgent(BaseAgent):
             additional_context=copy_page_context,
             allow_fallback=False,
             model_tier=model_tier,
+            max_tokens=(SECTION_FIX_MAX_OUTPUT_TOKENS if copy_mode == "sections" else None),
             rubric=(
                 "Judge only this URL. Name sections the way this page names them.\n"
                 "Write replacement copy only for a section that needs it.\n"
@@ -1402,7 +1437,13 @@ class PageIntelligenceAgent(BaseAgent):
                     (parsed.suggested.notes or "") + f" template_adapted from representative page {adapt_from[0].url}."
                 )
         if parsed.suggested:
+            if copy_mode == "sections":
+                parsed.suggested.body_rewrite = ""
+                parsed.suggested.sections = parsed.suggested.sections[:SECTION_FIX_MAX_SECTIONS]
             parsed.suggested.notes = (
-                (parsed.suggested.notes or "") + " LLM rewrite grounded in crawled evidence for this URL."
+                (parsed.suggested.notes or "")
+                + (" Section fix: only the weakest sections were rewritten." if copy_mode == "sections" else "")
+                + " LLM rewrite grounded in crawled evidence for this URL."
             ).strip()
+        parsed.copy_mode = copy_mode
         return parsed

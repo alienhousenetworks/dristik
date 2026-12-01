@@ -28,6 +28,7 @@ class AuditBudgetPlan:
     frontier_copy_page_cap: int
     per_page_token_cap: int
     template_copy_slots: int = 0
+    frontier_full_rewrite_cap: int = 0  # 0 = every frontier copy page is a full rewrite
 
 
 @dataclass
@@ -85,6 +86,7 @@ class BudgetManager:
             )
 
         template_slots = 0
+        full_rewrite_cap = 0
         mode = (depth_mode or getattr(settings, "AI_DEPTH_MODE", "tiered_frontier") or "tiered_frontier").strip().lower()
         if norm_tier == "enterprise" and not depth_mode:
             # Enterprise page packs: Sonnet for strategy + the copy quota, Luna for page fan-out.
@@ -125,6 +127,8 @@ class BudgetManager:
             max_calls = max(650, min(4000, 360 + (n * 6)))
             frontier_copy_cap = n if mode == "frontier_all" else min(n, pack.sonnet_copy_pages)
             template_slots = pack.template_copy_slots
+            if mode != "frontier_all":
+                full_rewrite_cap = min(n, pack.sonnet_full_rewrites)
         elif mode == "frontier_all":
             # A full enterprise run has ~$8-10 of fixed AI work (103 specialists, AEO 100-Q, critic,
             # 10 report narratives, 44 book chapters) before any per-page copywriting. The page-scaled
@@ -160,6 +164,7 @@ class BudgetManager:
             frontier_copy_page_cap=frontier_copy_cap,
             per_page_token_cap=per_page_tokens,
             template_copy_slots=template_slots,
+            frontier_full_rewrite_cap=full_rewrite_cap,
         )
 
     def check_budget(self, telemetry: TelemetryData) -> BudgetStatus:

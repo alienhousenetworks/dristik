@@ -133,6 +133,14 @@ def test_crawl_allowances_per_tier_and_depth():
     assert light["light_checks"] == 0 and light["deep_pdfs"] == 0 and light["samples_per_template"] == 0
     deep = resolve_crawl_allowances("premium", 50, "deep")
     assert deep["light_checks"] == 1000 and deep["deep_pdfs"] == 5 and deep["inventory_cap"] == 50000
+    # Enterprise Deep never gets less than other tiers' Deep (10 pack: 200 light checks, not 100)
+    assert resolve_crawl_allowances("enterprise", 10, "deep")["light_checks"] == 200
+    assert resolve_crawl_allowances("premium", 10, "light")["link_checks"] == 200
+    assert resolve_crawl_allowances("premium", 1000, "light")["link_checks"] == 2000
+    assert resolve_crawl_allowances("premium", 100, "deep")["link_checks"] == 5000
+    assert resolve_crawl_allowances("premium", 100, "light")["screenshot_pages"] == 10
+    assert resolve_crawl_allowances("premium", 100, "deep")["screenshot_pages"] == 25
+    assert resolve_crawl_allowances("enterprise", 100, "deep")["screenshot_pages"] == 50
     ent = resolve_crawl_allowances("enterprise", 1000, "deep")
     assert ent["light_checks"] == 30000 and ent["deep_pdfs"] == 100 and ent["pack_name"] == "Enterprise 1000"
     assert resolve_crawl_allowances("enterprise", 1000, "light")["light_checks"] == 0
@@ -309,6 +317,58 @@ def test_collect_pdf_links_and_scanned_pdf_detection():
 
 
 # ---------------------------------------------------------------------------
+# Link checks and scrolling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_link_checker_per_page_cap_dedupe_and_budget():
+    from app.crawl.link_checker import check_links, collect_link_candidates
+
+    pages = [
+        SimpleNamespace(
+            url=f"https://s.in/p{i}",
+            internal_links=[f"https://s.in/l{j}" for j in range(300)],
+            external_links=["https://other.com/x", "mailto:a@b.c"],
+        )
+        for i in range(3)
+    ]
+    cands = collect_link_candidates(pages, per_page=200, already_known=["https://s.in/l0"])
+    assert len(cands) == 199  # first 200 links per page, deduplicated, l0 already fetched
+    assert cands["https://s.in/l5"] == ["https://s.in/p0", "https://s.in/p1", "https://s.in/p2"]
+
+    statuses = {"https://s.in/l1": 404, "https://s.in/l2": 301}
+    res = await check_links(cands, max_checks=50, base_domain="s.in", fetcher=lambda u: statuses.get(u, 200))
+    assert res["checked"] == 50 and res["not_checked_over_budget"] == 149
+    assert res["broken_internal_count"] == 1 and res["internal_redirect_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_bounded_scroll_stops_at_max_scrolls_and_when_page_stops_growing():
+    from app.crawl.browser import BrowserRenderService
+
+    class FakePage:
+        def __init__(self, heights):
+            self.heights, self.i, self.scrolls = heights, 0, 0
+
+        async def evaluate(self, script, arg=None):
+            if "scrollTo" in script:
+                if arg is not None:
+                    self.scrolls += 1
+                    self.i = min(self.i + 1, len(self.heights) - 1)
+                return None
+            return self.heights[self.i]
+
+        async def wait_for_timeout(self, ms):
+            return None
+
+    growing = FakePage([1000, 2000, 3000, 4000, 5000, 6000])
+    assert await BrowserRenderService._bounded_scroll(growing) == 3
+    static = FakePage([1000, 1000])
+    assert await BrowserRenderService._bounded_scroll(static) == 1
+
+
+# ---------------------------------------------------------------------------
 # Findings
 # ---------------------------------------------------------------------------
 
@@ -412,6 +472,12 @@ async def test_crawler_deep_light_rules_all_tiers(monkeypatch, tmp_path, tier, d
     monkeypatch.setattr(scanner_mod.CatalogHygieneScanner, "_fetch_bounded", bounded)
     monkeypatch.setattr(scanner_mod, "is_safe_url", lambda u: (True, ""))
     monkeypatch.setattr(pdf_mod, "audit_pdfs", fake_pdfs)
+    import app.crawl.link_checker as link_mod
+
+    async def fake_links(sources, **kwargs):
+        return {"candidates": len(sources), "checked": min(len(sources), kwargs["max_checks"]), "max_checks": kwargs["max_checks"]}
+
+    monkeypatch.setattr(link_mod, "check_links", fake_links)
 
     manifest = await crawler.crawl_site_and_analyze(
         base, EvidenceStore("run_pack"), max_pages=10, resume=False, run_id="run_pack",
@@ -425,6 +491,8 @@ async def test_crawler_deep_light_rules_all_tiers(monkeypatch, tmp_path, tier, d
     if long_page is not None:
         # 3 credits, or fewer when it lands with less than 3 credits left (never over-charged).
         assert 1 <= long_page.page_credits <= 3
+        # The full 3-credit text (up to 24,000 words) is kept, not cut at ~16,000 words.
+        assert len((long_page.body_text or "").split()) > 16000
         if long_page.page_credits > 1:
             assert any(e["url"] == long_page.url for e in usage["extra_credit_pages"])
         assert len((long_page.body_text or "").split()) <= PAGE_CAP_POLICY.max_words_analyzed
@@ -436,6 +504,7 @@ async def test_crawler_deep_light_rules_all_tiers(monkeypatch, tmp_path, tier, d
         assert manifest.light_check_summary["urls_scanned"] > 0
     else:
         assert manifest.light_check_summary is None
+    assert manifest.link_check_summary["max_checks"] == resolve_crawl_allowances(tier, 10, depth)["link_checks"]
     if expect_pdf_limit:
         assert manifest.pdf_audit["pdfs_found"] == 1 and manifest.pdf_audit["deep_limit"] == expect_pdf_limit
     else:

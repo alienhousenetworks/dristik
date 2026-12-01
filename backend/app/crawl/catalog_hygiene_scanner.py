@@ -217,8 +217,13 @@ class CatalogHygieneScanner:
         retry_limit: int = 2,
         max_bytes: int = 512 * 1024,
         disallowed_prefixes: Optional[Sequence[str]] = None,
+        max_requests_per_second: Optional[float] = None,
     ):
         self.max_urls = max(1, int(max_urls))
+        # Adaptive: starts at requests_per_second, speeds up to max_requests_per_second while the
+        # site answers fast, halves on 429/503/timeouts.
+        self.max_requests_per_second = float(max_requests_per_second or requests_per_second)
+        self.rate_stats: Dict[str, Any] = {}
         self.max_concurrency = max(1, int(max_concurrency))
         self.requests_per_second = max(0.5, float(requests_per_second))
         self.timeout_seconds = float(timeout_seconds)
@@ -275,18 +280,16 @@ class CatalogHygieneScanner:
                     continue
             admitted.append(u)
 
+        from app.crawl.rate_limit import AdaptiveRateLimiter
+
         sem = asyncio.Semaphore(self.max_concurrency)
-        min_interval = 1.0 / self.requests_per_second
-        last_req = [0.0]
-        rate_lock = asyncio.Lock()
+        limiter = AdaptiveRateLimiter(
+            start_rps=self.requests_per_second,
+            max_rps=max(self.requests_per_second, self.max_requests_per_second),
+        )
 
         async def _throttle() -> None:
-            async with rate_lock:
-                now = time.monotonic()
-                wait = min_interval - (now - last_req[0])
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                last_req[0] = time.monotonic()
+            await limiter.wait()
 
         async def _check_one(url: str, client: Optional[httpx.AsyncClient]) -> CatalogUrlCheck:
             async with sem:
@@ -300,7 +303,13 @@ class CatalogHygieneScanner:
                             return _inspect_lightweight_html(url, int(status_code), bool(redirected), str(html or ""))
                         await _throttle()
                         assert client is not None
-                        status_code, body, redirected = await self._fetch_bounded(client, url)
+                        t0 = time.monotonic()
+                        try:
+                            status_code, body, redirected = await self._fetch_bounded(client, url)
+                        except httpx.TimeoutException:
+                            limiter.report(None)
+                            raise
+                        limiter.report(status_code, time.monotonic() - t0)
                         if status_code in (429, 503) and attempt < self.retry_limit:
                             await asyncio.sleep(0.5 * (2 ** attempt))
                             continue
@@ -319,6 +328,7 @@ class CatalogHygieneScanner:
                 async with httpx.AsyncClient(headers={"User-Agent": "DristikCatalogHygieneBot/1.0"}) as client:
                     checks = list(await asyncio.gather(*[_check_one(u, client) for u in admitted]))
 
+        self.rate_stats = limiter.stats()
         if reasons:
             from app.crawl.commerce_scale import url_template_key
 

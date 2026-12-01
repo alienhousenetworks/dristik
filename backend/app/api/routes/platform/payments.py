@@ -25,7 +25,15 @@ from app.domain.commercial.tiers import (
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user
 from app.identity.store import get_store
-from app.payments.gst_billing import GST_RATE, gst_amount_inr
+from app.payments.gst_billing import (
+    current_gst_rate,
+    gst_amount_inr,
+    gst_enabled,
+    gst_split,
+    sac_code,
+    seller_gstin,
+    total_with_gst_inr,
+)
 from app.payments.razorpay import payment_signature
 
 logger = logging.getLogger(__name__)
@@ -555,7 +563,7 @@ async def get_plans():
         "subscription_hypotheses_note": PLANNING_NOTE,
         "default_flagship": "premium",
         "currency": "INR",
-        "gst_rate": GST_RATE,
+        "gst_rate": current_gst_rate(),
         "value_proposition": "Investigates your website like a dedicated cross-functional team of technical, SEO, GEO, AI-search, and business analysts—with verified evidence for every conclusion."
     }
 
@@ -576,7 +584,8 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
         )
 
     base_price = plan["price_inr"]
-    total_inr = base_price
+    # 18% GST on top when the seller is GST-registered (SELLER_GSTIN set); 0% otherwise.
+    total_inr = total_with_gst_inr(base_price)
     total_paise = total_inr * 100
 
     # Live Razorpay Gateway Execution
@@ -636,7 +645,7 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
                         total_amount_inr=total_inr,
                         upi_intent_url=upi_intent or "",
                         upi_qr_data=upi_intent or "",
-                        sac_code=""
+                        sac_code=sac_code()
                     )
                 else:
                     logger.warning("Razorpay order creation failed with HTTP %s", res.status_code)
@@ -688,7 +697,7 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
             total_amount_inr=total_inr,
             upi_intent_url=upi_intent or "",
             upi_qr_data=upi_intent or "",
-            sac_code=""
+            sac_code=sac_code()
         )
 
     # Fail closed: No Razorpay credentials configured
@@ -765,7 +774,7 @@ async def verify_payment(req: VerifyPaymentRequest):
     if not persisted_order:
         store.save_order(OrderRecord(
             order_id=req.razorpay_order_id, plan_id=plan["id"], plan_name=plan["name"],
-            amount_inr=int(plan["price_inr"]), amount_paise=int(plan["price_inr"]) * 100,
+            amount_inr=int(plan["price_inr"]), amount_paise=total_with_gst_inr(int(plan["price_inr"])) * 100,
             target_url=req.target_url, org_id=credit_org, status="created",
         ))
     voucher, credits_added, new_balance = _fulfil_order(
@@ -814,31 +823,47 @@ async def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depe
     plan = next((p for p in all_plans if p["id"] == order.plan_id), None)
     plan_name = plan["name"] if plan else order.plan_name
     base_inr = order.amount_inr
+    # GST actually charged on this order (what Razorpay collected minus the base price).
+    gst_inr = max(0, int(order.amount_paise) // 100 - int(base_inr))
+    split = gst_split(base_inr, gst_inr, buyer_gstin=req.gstin or order.gstin, state_code=req.state_code)
+    total_inr = int(base_inr) + gst_inr
+    registered = gst_inr > 0 and gst_enabled()
 
-    inv_num = f"RCPT-DRK-{time.strftime('%Y')}-{uuid.uuid4().hex[:6].upper()}"
+    inv_num = f"{'INV' if registered else 'RCPT'}-DRK-{time.strftime('%Y')}-{uuid.uuid4().hex[:6].upper()}"
     inv_date = time.strftime("%d-%m-%Y")
 
     return GstInvoiceResponse(
         invoice_number=inv_num,
         invoice_date=inv_date,
-        sac_code="",
+        sac_code=sac_code() if registered else "",
         order_id=order.order_id,
         plan_name=plan_name,
         target_url=order.target_url,
         base_amount_inr=base_inr,
-        is_inter_state=False,
-        cgst_amount_inr=0,
-        sgst_amount_inr=0,
-        igst_amount_inr=0,
-        total_amount_inr=base_inr,
-        total_in_words=f"INR {base_inr:,} Only",
-        seller_details={
-            "legal_name": "Dristik AI (Independent Software Studio)",
-            "tax_status": "Exempt / Unregistered under Section 22 of CGST Act · 0% GST Charged",
-            "receipt_type": "Commercial Purchase & Expense Receipt",
-            "jurisdiction": "India",
-            "address": "Bangalore, Karnataka, India"
-        },
+        is_inter_state=split["is_inter_state"],
+        cgst_amount_inr=split["cgst"],
+        sgst_amount_inr=split["sgst"],
+        igst_amount_inr=split["igst"],
+        total_amount_inr=total_inr,
+        total_in_words=f"INR {total_inr:,} Only",
+        seller_details=(
+            {
+                "legal_name": settings.SELLER_LEGAL_NAME,
+                "gstin": seller_gstin(),
+                "tax_status": "GST registered · 18% GST charged",
+                "receipt_type": "Tax Invoice",
+                "jurisdiction": "India",
+                "address": settings.SELLER_ADDRESS,
+            }
+            if registered
+            else {
+                "legal_name": "Dristik AI (Independent Software Studio)",
+                "tax_status": "Exempt / Unregistered under Section 22 of CGST Act · 0% GST Charged",
+                "receipt_type": "Commercial Purchase & Expense Receipt",
+                "jurisdiction": "India",
+                "address": "Bangalore, Karnataka, India",
+            }
+        ),
         buyer_details={
             "customer_name": req.customer_name or order.customer_name or "Valued Customer",
             "customer_email": req.customer_email or order.customer_email or "",

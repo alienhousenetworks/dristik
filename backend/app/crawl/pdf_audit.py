@@ -129,6 +129,58 @@ def extract_pdf_text(data: bytes, *, max_pages: int, sample_sections: int = 3) -
         return {"error": type(exc).__name__}
 
 
+def ocr_pdf_pages(data: bytes, *, max_pages: int = 20, languages: str = "eng+hin") -> Dict[str, Any]:
+    """OCR the page images of a scanned PDF with Tesseract. Never raises.
+
+    Scanned PDFs store each page as an embedded image, so the images are read directly from
+    the PDF (no rasteriser needed). Returns status OCR_UNAVAILABLE when Tesseract is missing.
+    """
+    try:
+        import pytesseract
+        from PIL import Image
+        from pypdf import PdfReader
+    except Exception:
+        return {"ocr_status": "OCR_UNAVAILABLE", "ocr_reason": "pytesseract/Pillow not installed"}
+    try:
+        pytesseract.get_tesseract_version()
+    except Exception:
+        return {"ocr_status": "OCR_UNAVAILABLE", "ocr_reason": "tesseract binary not installed"}
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        texts: List[str] = []
+        pages_read = 0
+        for page in reader.pages[: max(1, max_pages)]:
+            page_text: List[str] = []
+            try:
+                images = list(page.images)
+            except Exception:
+                images = []
+            # The largest image on a scanned page is the page itself.
+            images = sorted(images, key=lambda im: len(getattr(im, "data", b"") or b""), reverse=True)[:1]
+            for im in images:
+                try:
+                    pil = Image.open(io.BytesIO(im.data))
+                    pil.thumbnail((2500, 2500))
+                    page_text.append(pytesseract.image_to_string(pil, lang=languages) or "")
+                except Exception:
+                    try:
+                        page_text.append(pytesseract.image_to_string(pil) or "")  # language pack missing
+                    except Exception:
+                        continue
+            if page_text:
+                pages_read += 1
+                texts.append("\n".join(page_text))
+        text = "\n".join(texts)
+        return {
+            "ocr_status": "OK" if text.strip() else "NO_TEXT_FOUND",
+            "ocr_pages": pages_read,
+            "ocr_words": len(text.split()),
+            "text": text,
+        }
+    except Exception as exc:
+        return {"ocr_status": "FAILED", "ocr_reason": type(exc).__name__}
+
+
 async def audit_pdfs(
     pdf_links: Dict[str, List[str]],
     *,
@@ -139,6 +191,9 @@ async def audit_pdfs(
     user_agent: str = "DristikPdfAuditBot/1.0",
     timeout: float = 20.0,
     concurrency: int = 3,
+    ocr_enabled: bool = True,
+    ocr_max_pages: int = 20,
+    ocr_languages: str = "eng+hin",
 ) -> Dict[str, Any]:
     """Inventory every linked PDF (HEAD) and deep-audit the top `deep_limit` by inlinks."""
     if not pdf_links:
@@ -197,6 +252,13 @@ async def audit_pdfs(
             info = await asyncio.to_thread(extract_pdf_text, body, max_pages=max_pages, sample_sections=sections)
             text = info.pop("text", "") if isinstance(info, dict) else ""
             out.update(info)
+            if info.get("has_text_layer") is False and ocr_enabled:
+                # Scanned PDF: read it with OCR so its content still reaches the audit.
+                ocr = await asyncio.to_thread(ocr_pdf_pages, body, max_pages=ocr_max_pages, languages=ocr_languages)
+                ocr_text = ocr.pop("text", "") or ""
+                out.update(ocr)
+                if ocr_text.strip():
+                    text = ocr_text
             out["credits"] = policy.credits_for_pdf_pages(int(info.get("pages_analyzed") or 1)) if not info.get("error") else 0
             thin_sources = [
                 src for src in out["linked_from"]
@@ -217,6 +279,7 @@ async def audit_pdfs(
                                 "has_text_layer": out.get("has_text_layer"),
                                 "title_metadata": out.get("title_metadata"),
                                 "word_count": out.get("word_count"),
+                                "ocr_status": out.get("ocr_status"),
                             },
                         ),
                         "id",
@@ -238,6 +301,8 @@ async def audit_pdfs(
         "credits_used": sum(int(d.get("credits") or 0) for d in deep),
         "large_pdfs": [r["url"] for r in inventory if (r.get("size_bytes") or 0) > LARGE_PDF_BYTES][:20],
         "scanned_no_text": [d["url"] for d in deep if d.get("has_text_layer") is False][:20],
+        "ocr_read": [d["url"] for d in deep if d.get("ocr_status") == "OK"][:20],
+        "ocr_unavailable": any(d.get("ocr_status") == "OCR_UNAVAILABLE" for d in deep),
         "missing_title_metadata": [d["url"] for d in deep if not d.get("error") and not d.get("skipped") and not d.get("title_metadata")][:20],
         "specs_locked_in_pdf": [d["url"] for d in deep if d.get("linked_from_thin_pages")][:20],
         "too_large_skipped": [d["url"] for d in deep if d.get("skipped") == "TOO_LARGE"][:20],

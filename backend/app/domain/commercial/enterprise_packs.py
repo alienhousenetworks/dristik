@@ -131,7 +131,8 @@ UNIT_COST_INR: Dict[str, float] = {
     "geo_question": 30.0,  # one question x 3 repeats across the 6 live engines incl. web search
     "deep_page": 2.5,  # Luna per-page analysis + crawl/render + data APIs
     "light_page": 0.15,  # HTTP-only fetch, no AI
-    "sonnet_page": 7.0,  # one Sonnet copy page
+    "sonnet_page": 7.0,  # one Sonnet full-page rewrite
+    "sonnet_section_fix": 2.0,  # one Sonnet section fix (section excerpts in, <=3 sections out)
     "template_fill_page": 0.1,  # Luna filling a Sonnet template
     "pdf_credit": 1.0,
     "competitor_page": 2.5,
@@ -155,6 +156,15 @@ DEEP_LIGHT_CHECKS_MAX: int = 30_000
 DEEP_PAGES_PER_PDF: int = 10
 DEEP_PDFS_MIN: int = 2
 DEEP_PDFS_MAX: int = 100
+# Link status checks (200 links per page, deduplicated site-wide), total per audit:
+LINK_CHECKS_PER_PAGE_LIGHT: int = 20
+LINK_CHECKS_MAX_LIGHT: int = 2_000
+LINK_CHECKS_PER_PAGE_DEEP: int = 50
+LINK_CHECKS_MAX_DEEP: int = 10_000
+# Pages that get screenshots (2 per page: viewport + full page):
+SCREENSHOT_PAGES_LIGHT: int = 10
+SCREENSHOT_PAGES_DEEP: int = 25
+SCREENSHOT_PAGES_ENTERPRISE_DEEP: int = 50
 
 
 def normalize_depth(value: Optional[str]) -> str:
@@ -189,18 +199,30 @@ def resolve_crawl_allowances(
     depth = normalize_depth(audit_depth)
     enterprise = is_enterprise_tier(tier_id)
     base = resolve_pack_allowances(pages) if enterprise else None
+    n = max(1, int(pages or 1))
     if depth == "deep":
+        formula = _formula_deep_layer(n)
         if base is not None:
+            # Enterprise Deep never gets less than any other tier's Deep: take the larger of each.
             layer = {
-                "light_checks": int(base["light_checks"]),
-                "deep_pdfs": int(base["deep_pdfs"]),
-                "inventory_cap": max(int(base["inventory_cap"]), DEEP_INVENTORY_CAP),
-                "samples_per_template": max(int(base["samples_per_template"]), 10),
+                "light_checks": max(int(base["light_checks"]), formula["light_checks"]),
+                "deep_pdfs": max(int(base["deep_pdfs"]), formula["deep_pdfs"]),
+                "inventory_cap": max(int(base["inventory_cap"]), formula["inventory_cap"]),
+                "samples_per_template": max(int(base["samples_per_template"]), formula["samples_per_template"]),
             }
         else:
-            layer = _formula_deep_layer(pages)
+            layer = formula
+        layer["link_checks"] = min(LINK_CHECKS_MAX_DEEP, n * LINK_CHECKS_PER_PAGE_DEEP)
+        layer["screenshot_pages"] = min(n, SCREENSHOT_PAGES_ENTERPRISE_DEEP if enterprise else SCREENSHOT_PAGES_DEEP)
     else:
-        layer = {"light_checks": 0, "deep_pdfs": 0, "inventory_cap": LIGHT_INVENTORY_CAP, "samples_per_template": 0}
+        layer = {
+            "light_checks": 0,
+            "deep_pdfs": 0,
+            "inventory_cap": LIGHT_INVENTORY_CAP,
+            "samples_per_template": 0,
+            "link_checks": min(LINK_CHECKS_MAX_LIGHT, n * LINK_CHECKS_PER_PAGE_LIGHT),
+            "screenshot_pages": min(n, SCREENSHOT_PAGES_LIGHT),
+        }
     return {
         "tier_id": (tier_id or "").strip().lower() or None,
         "audit_depth": depth,
@@ -225,7 +247,11 @@ def depth_catalog() -> Dict[str, Any]:
         "light": {
             "name": "Light",
             "price": "Tier price",
-            "description": "The pages you buy get full analysis. Pages over 8,000 words use extra page credits; pagination, variant and search URLs never use a page. URL inventory counted from the sitemap.",
+            "description": (
+                "The pages you buy get full analysis. Pages over 8,000 words use extra page credits; pagination, variant "
+                f"and search URLs never use a page. Link status check of up to {LINK_CHECKS_PER_PAGE_LIGHT} links per page "
+                f"(max {LINK_CHECKS_MAX_LIGHT:,}), screenshots of up to {SCREENSHOT_PAGES_LIGHT} pages, and a URL inventory counted from the sitemap."
+            ),
         },
         "deep": {
             "name": "Deep",
@@ -235,7 +261,9 @@ def depth_catalog() -> Dict[str, Any]:
                 f"Everything in Light, plus HTTP-only light checks on about {DEEP_LIGHT_CHECKS_PER_PAGE}x the pages "
                 f"(max {DEEP_LIGHT_CHECKS_MAX:,}): pagination, filters, variants, search pages and a sample of every "
                 f"template with defect rates estimated for the whole template; a PDF audit (about 1 PDF per "
-                f"{DEEP_PAGES_PER_PDF} pages, max {DEEP_PDFS_MAX}); and a URL inventory of up to {DEEP_INVENTORY_CAP:,} URLs. "
+                f"{DEEP_PAGES_PER_PDF} pages, max {DEEP_PDFS_MAX}); link status checks on up to {LINK_CHECKS_PER_PAGE_DEEP} links per page "
+                f"(max {LINK_CHECKS_MAX_DEEP:,}); screenshots of up to {SCREENSHOT_PAGES_DEEP} pages ({SCREENSHOT_PAGES_ENTERPRISE_DEEP} on Enterprise); "
+                f"and a URL inventory of up to {DEEP_INVENTORY_CAP:,} URLs. "
                 "Enterprise Deep uses each pack's larger allowances."
             ),
         },
@@ -328,7 +356,7 @@ def estimate_pack_cogs(pages: int, include_deep_layer: bool = False) -> Dict[str
         "geo_live_citations_inr": pack.geo_questions * c["geo_question"],
         "deep_pages_inr": deep_pages * c["deep_page"],
         "light_checks_inr": (pack.light_checks * c["light_page"]) if include_deep_layer else 0.0,
-        "sonnet_copy_inr": pack.sonnet_copy_pages * c["sonnet_page"],
+        "sonnet_copy_inr": pack.sonnet_full_rewrites * c["sonnet_page"] + pack.sonnet_section_fixes * c["sonnet_section_fix"],
         "template_copy_inr": pack.template_copy_slots * c["sonnet_page"]
         + (deep_pages if pack.template_copy_slots else 0) * c["template_fill_page"],
         "pdfs_inr": (pack.deep_pdfs * 2 * c["pdf_credit"]) if include_deep_layer else 0.0,

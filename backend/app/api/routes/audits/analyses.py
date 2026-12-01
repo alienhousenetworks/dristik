@@ -554,6 +554,41 @@ async def get_analysis_status(analysis_id: str, user: UserIdentity = Depends(get
         await asyncio.to_thread(_attach_live_search_console, run)
     return run
 
+@router.get("/{analysis_id}/usage")
+async def get_analysis_usage(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    """Page-credit usage for one audit: credits used, long pages, free failed pages, deep-layer checks."""
+    run = _get_org_run(analysis_id, user)
+    report = getattr(run, "report", None)
+    manifest = getattr(report, "crawl_manifest", None) if report is not None else None
+    if manifest is None:
+        return {"available": False, "reason": "The usage summary is ready when the crawl has finished."}
+
+    def _pick(d: Optional[Dict[str, Any]], keys: List[str]) -> Optional[Dict[str, Any]]:
+        if not d:
+            return None
+        return {k: d.get(k) for k in keys if k in d}
+
+    usage = dict(getattr(manifest, "commercial_usage", None) or {})
+    usage.pop("page_caps", None)
+    pages = list(getattr(manifest, "pages", None) or [])
+    capped = [
+        {"url": p.url, "capped": p.capped_fields, "page_credits": p.page_credits}
+        for p in pages
+        if getattr(p, "capped_fields", None)
+    ][:50]
+    return {
+        "available": True,
+        "audit_tier": getattr(run, "audit_tier", None),
+        "credits_charged": getattr(run, "credits_charged", None),
+        "usage": usage,
+        "pages_with_caps": capped,
+        "url_inventory": _pick(getattr(manifest, "url_inventory", None), ["urls_inventoried", "inventory_truncated", "deep_analysed", "by_bucket", "template_count", "pdf_documents", "site_composition"]),
+        "light_checks": _pick(getattr(manifest, "light_check_summary", None), ["budget", "urls_scanned", "urls_failed", "checks_by_reason", "rate", "scan_completion_pct"]),
+        "link_checks": _pick(getattr(manifest, "link_check_summary", None), ["max_checks", "checked", "candidates", "not_checked_over_budget", "broken_internal_count", "broken_external_count", "internal_redirect_count", "rate"]),
+        "pdf_audit": _pick(getattr(manifest, "pdf_audit", None), ["pdfs_found", "pdfs_inventoried", "deep_limit", "credits_used", "ocr_read", "ocr_unavailable"]),
+    }
+
+
 @router.get("/{analysis_id}/report", response_model=ExecutiveReport)
 async def get_analysis_report(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)

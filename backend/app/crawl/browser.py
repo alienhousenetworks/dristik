@@ -35,6 +35,29 @@ class BrowserRenderService:
     _pdf_locks_by_loop: Dict[int, asyncio.Lock] = {}
     _rendered_pages_count: int = 0
 
+    @staticmethod
+    async def _bounded_scroll(page: Any) -> int:
+        """Scroll to the bottom up to RENDER_MAX_SCROLLS times (max RENDER_MAX_SCROLL_PX). Returns scrolls done."""
+        max_scrolls = int(getattr(settings, "RENDER_MAX_SCROLLS", 3) or 0)
+        max_px = int(getattr(settings, "RENDER_MAX_SCROLL_PX", 15000) or 15000)
+        done = 0
+        try:
+            last_h = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+            for _ in range(max_scrolls):
+                if last_h >= max_px:
+                    break
+                await page.evaluate("(y) => window.scrollTo(0, y)", min(last_h, max_px))
+                await page.wait_for_timeout(700)
+                done += 1
+                new_h = await page.evaluate("() => document.body ? document.body.scrollHeight : 0")
+                if new_h <= last_h:
+                    break
+                last_h = new_h
+            await page.evaluate("() => window.scrollTo(0, 0)")
+        except Exception:
+            pass
+        return done
+
     @classmethod
     async def recycle_browser_if_needed(cls) -> None:
         """Recycles the headless browser after 100 pages to prevent memory leaks during large crawls."""
@@ -255,6 +278,10 @@ class BrowserRenderService:
                     await page.wait_for_timeout(600)
                 except Exception:
                     pass
+
+                # Load lazy content (infinite scroll, lazy reviews/products): at most N scrolls and
+                # a pixel ceiling, stopping as soon as the page stops growing.
+                await BrowserRenderService._bounded_scroll(page)
 
                 if blocked_unsafe_request:
                     return None, 0, 0.0, {}, "ssrf_blocked_browser_request", None, None
