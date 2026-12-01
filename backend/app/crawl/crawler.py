@@ -4,6 +4,7 @@ Performs recursive multi-page crawling, sitemap discovery, robots.txt parsing,
 Firecrawl dynamic fallback for SPAs/WAFs, and deterministic multi-page SEO & AI-search evidence extraction.
 """
 import time
+import json
 import math
 import statistics
 import re
@@ -49,7 +50,12 @@ from app.crawl.analyzers.security import analyze_security_headers
 from app.crawl.analyzers.dynamic_content import extract_embedded_cms_content, needs_js_render
 from app.crawl.analyzers.visible import extract_visible_page
 from app.crawl.browser import BrowserRenderService
-from app.crawl.response_limits import ResponseTooLargeError, read_response_limited, read_response_prefix
+from app.crawl.response_limits import (
+    ResponseTooLargeError,
+    compact_html,
+    read_response_limited,
+    read_response_prefix,
+)
 from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue, coerce_crawl_profile
 from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
 from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
@@ -476,22 +482,29 @@ class CrawlerService:
                         ttfb_hop = (time.time() - hop_start) * 1000
                         max_response_bytes = int(getattr(settings, "CRAWL_MAX_RESPONSE_BYTES", 5 * 1024 * 1024) or 5 * 1024 * 1024)
                         html_truncated = False
-                        if bool(getattr(settings, "CRAWL_TRUNCATE_OVERSIZE_HTML", True)):
-                            # Oversized HTML: keep the first CRAWL_TRUNCATE_HTML_BYTES and analyse that
-                            # instead of failing the page.
-                            content, html_truncated = await read_response_prefix(stream_resp, max_response_bytes)
-                            if html_truncated:
-                                keep = int(getattr(settings, "CRAWL_TRUNCATE_HTML_BYTES", 2 * 1024 * 1024) or 2 * 1024 * 1024)
-                                content = content[:keep]
+                        compact_stats: Optional[Dict[str, Any]] = None
+                        if bool(getattr(settings, "CRAWL_COMPACT_OVERSIZE_HTML", True)):
+                            # Oversized HTML: download up to the hard limit, then strip bloat
+                            # (scripts, CSS, SVG, base64 images) and keep every bit of content.
+                            hard_max = max(
+                                max_response_bytes,
+                                int(getattr(settings, "CRAWL_HARD_MAX_RESPONSE_BYTES", 25 * 1024 * 1024) or 25 * 1024 * 1024),
+                            )
+                            content, html_truncated = await read_response_prefix(stream_resp, hard_max)
                         else:
                             content = await read_response_limited(stream_resp, max_response_bytes)
                         hop_latency = (time.time() - hop_start) * 1000
                         status_code = stream_resp.status_code
                         loc = stream_resp.headers.get("location") or stream_resp.headers.get("Location")
                         resp_headers = dict(stream_resp.headers)
-                        if html_truncated:
-                            resp_headers["x-dristik-html-truncated"] = str(len(content))
                         resp_text = content.decode(stream_resp.encoding or "utf-8", errors="replace")
+                        if len(content) > max_response_bytes:
+                            resp_text, compact_stats = await asyncio.to_thread(
+                                compact_html, resp_text, target_bytes=max_response_bytes
+                            )
+                            resp_headers["x-dristik-html-compacted"] = json.dumps(
+                                {**compact_stats, "download_truncated": html_truncated}
+                            )
                 except ResponseTooLargeError as e:
                     # Oversized responses are a hard per-URL limit, not a reason to
                     # fetch the same document through a second renderer/provider.
@@ -800,9 +813,17 @@ class CrawlerService:
                     dom_caps_removed: Dict[str, int] = {}
                     if pack_mode and page_type in ("product", "collection"):
                         dom_caps_removed = cap_commerce_dom(soup, COMMERCE_PAGE_CAPS)
-                    if (resp_headers or {}).get("x-dristik-html-truncated"):
-                        # The page was over the HTML size limit: only its first part was kept.
-                        dom_caps_removed["html_truncated_to_bytes"] = int((resp_headers or {})["x-dristik-html-truncated"])
+                    compacted_raw = (resp_headers or {}).get("x-dristik-html-compacted")
+                    if compacted_raw:
+                        # Oversized page: bloat (scripts, CSS, SVG, base64) was removed, content kept.
+                        try:
+                            cinfo = json.loads(compacted_raw)
+                        except Exception:
+                            cinfo = {}
+                        dom_caps_removed["html_bloat_removed_bytes"] = int(sum((cinfo.get("removed") or {}).values()))
+                        if cinfo.get("download_truncated"):
+                            # Still over the hard download limit: the end of the page was not received.
+                            dom_caps_removed["html_download_truncated"] = 1
                     crawler_hdr = (resp_headers or {}).get("x-crawler", "")
                     if crawler_hdr.startswith("playwright"):
                         render_mode = "playwright_js"

@@ -487,8 +487,8 @@ class Settings(BaseSettings):
 
     # Crawl resource safety. Enforced against decoded response bytes per URL.
     CRAWL_MAX_RESPONSE_BYTES: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
-    CRAWL_TRUNCATE_OVERSIZE_HTML: bool = Field(default=True, description="Pages over CRAWL_MAX_RESPONSE_BYTES are analysed from their first CRAWL_TRUNCATE_HTML_BYTES instead of failing")
-    CRAWL_TRUNCATE_HTML_BYTES: int = Field(default=2 * 1024 * 1024, ge=65536, le=20 * 1024 * 1024)
+    CRAWL_COMPACT_OVERSIZE_HTML: bool = Field(default=True, description="Pages over CRAWL_MAX_RESPONSE_BYTES: strip bloat (scripts, CSS, inline SVG, base64 images) and keep all content, instead of failing")
+    CRAWL_HARD_MAX_RESPONSE_BYTES: int = Field(default=25 * 1024 * 1024, ge=1024, le=200 * 1024 * 1024, description="Largest HTML download for compaction; only beyond this is the end of a page not received")
     CRAWL_MAX_SITEMAP_BYTES: int = Field(default=2 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
 
     # External ground truth. Absent keys stay NOT_CONFIGURED. Never invent the metric.
