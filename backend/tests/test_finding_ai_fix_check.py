@@ -310,3 +310,9 @@ def test_key_spend_limit_detection():
     assert _is_key_spend_limit(limit)
     assert not _is_key_spend_limit(model_gone)
     assert not _is_key_spend_limit(other_403)
+
+
+def test_preflight_skips_url_check_without_crawl_data():
+    f = _finding("F1", "Title too short", URL, rec=f"Rewrite the title on {SITE}/.")
+    res = finding_ai.preflight_fix(f, [], {"example-agency.com"}, set())
+    assert not res["problems"]

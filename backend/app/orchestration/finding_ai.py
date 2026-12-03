@@ -282,8 +282,8 @@ def preflight_fix(
     problems: List[str] = []
     headers_by_page = [(_get(p, "url"), _lower_headers(p)) for p in pages]
 
-    # 1. URLs named in the fix must be pages that were crawled on this site.
-    for raw in _URL_RE.findall(rec):
+    # 1. URLs named in the fix must be pages that were crawled on this site (needs crawl data).
+    for raw in (_URL_RE.findall(rec) if crawled_urls else []):
         u = raw.rstrip(".,;:")
         if _host(u) in crawled_hosts and norm_url(u) not in crawled_urls:
             problems.append(f"Fix names {u}, which was not crawled; confirm the URL exists before changing it.")
