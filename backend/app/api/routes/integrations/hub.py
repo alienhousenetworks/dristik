@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from app.connectors import catalog as cat
 from app.connectors import crypto_keyring, gateway, probes
-from app.connectors.integration_status import compute_status, mode_of as _mode_of
+from app.connectors.integration_status import compute_status, mode_of as _settings_mode
 from app.connectors.base.models import ConnectorCredentials
 from app.connectors.store import connector_store
 from app.core.config import settings
@@ -158,13 +158,62 @@ def _credentials_for(spec: cat.ProviderSpec, mode: str, values: Dict[str, str]) 
     )
 
 
+def _mode_of(integ: Integration) -> str:
+    """How this connection authenticates.
+
+    Settings win when the customer chose a mode. Older rows often have no
+    settings mode: a stored customer secret is BYOK, and a row with no secret
+    uses the deployment key when one is configured.
+    """
+    settings_raw = str((integ.settings or {}).get("credential_mode") or (integ.settings or {}).get("auth_mode") or "").lower()
+    if settings_raw:
+        return _settings_mode(integ)
+    creds = connector_store.get_credentials(integ.integration_id)
+    stored = str(getattr(creds, "credential_mode", "") or "").lower() if creds else ""
+    if stored in ("env", "builtin"):
+        return cat.BUILTIN
+    if stored in ("oauth2", "oauth", "github_app"):
+        return cat.OAUTH
+    if stored == "byok":
+        return cat.BYOK
+    has_customer_secret = bool(creds and (
+        str(creds.api_key or "").strip()
+        or str((creds.extra or {}).get("api_key") or "").strip()
+        or str(creds.username or "").strip()
+        or str(creds.app_password or "").strip()
+        or str(creds.access_token or "").strip()
+    ))
+    if has_customer_secret:
+        return cat.BYOK
+    spec = cat.spec_for_connector_type(integ.provider) or cat.get_spec(str((integ.settings or {}).get("catalog_key") or ""))
+    if spec is not None and spec.builtin_configured():
+        return cat.BUILTIN
+    return _settings_mode(integ)
+
+
 def _values_for_probe(spec: cat.ProviderSpec, integ: Integration) -> Optional[Dict[str, str]]:
     creds = connector_store.get_credentials(integ.integration_id)
     mode = _mode_of(integ)
     if mode == cat.BUILTIN:
         return spec.builtin_values()
     if mode == cat.BYOK:
-        return dict((creds.extra or {}) if creds else {})
+        values = dict((creds.extra or {}) if creds else {})
+        if creds is not None:
+            if creds.api_key and not values.get("api_key"):
+                values["api_key"] = creds.api_key
+            if creds.access_token and not values.get("access_token"):
+                values["access_token"] = creds.access_token
+            if creds.username:
+                values.setdefault("login", creds.username)
+                values.setdefault("username", creds.username)
+            if creds.app_password:
+                values.setdefault("password", creds.app_password)
+                values.setdefault("app_password", creds.app_password)
+            if creds.api_url and not values.get("site_url"):
+                values["site_url"] = creds.api_url
+            if creds.project_id and not values.get("project_id"):
+                values["project_id"] = creds.project_id
+        return values
     return None
 
 
@@ -191,19 +240,30 @@ async def _google_oauth_probe(integ: Integration, url: str, label: str) -> probe
             res = await client.get(url, headers={"Authorization": f"Bearer {access}"})
             return res.status_code
 
-    status = await _call(token) if token else 401
+    def _unreachable(exc: BaseException) -> probes.ProbeResult:
+        return probes.ProbeResult(False, probes.UNAVAILABLE, f"{label} could not be reached ({type(exc).__name__}).")
+
+    try:
+        status = await _call(token) if token else 401
+    except httpx.HTTPError as exc:
+        return _unreachable(exc)
     if status == 401 and refresh:
         try:
             from app.connectors.google.google_api import refresh_google_access_token
             import asyncio
             new_token = await asyncio.to_thread(refresh_google_access_token, str(refresh))
+        except httpx.HTTPError as exc:
+            return _unreachable(exc)
         except Exception:
             return probes.ProbeResult(False, probes.AUTH_FAILED, f"{label} authorization expired or was revoked. Reconnect.")
         payload["access_token"] = new_token
         creds = connector_store.get_credentials(integ.integration_id)
         if creds is not None:
             creds.api_key = json.dumps(payload)
-        status = await _call(new_token)
+        try:
+            status = await _call(new_token)
+        except httpx.HTTPError as exc:
+            return _unreachable(exc)
     if status == 200:
         return probes.ProbeResult(True, probes.OK, f"{label} accepted the authorization.")
     return probes._from_status(status, label)
@@ -273,7 +333,17 @@ def _apply_result(integ: Integration, result: probes.ProbeResult) -> None:
             probes.UNAVAILABLE: ConnectorHealthStatus.UNAVAILABLE,
         }.get(result.code, ConnectorHealthStatus.ERROR)
     integ.settings = s
-    connector_store.persist(integ)
+    _persist(integ)
+
+
+def _persist(integ: Integration) -> None:
+    try:
+        connector_store.persist(integ)
+    except crypto_keyring.CredentialKeyError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The result could not be saved. Set CREDENTIAL_ENCRYPTION_KEY and try again.",
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +731,7 @@ async def pull_connection_data(
         s["last_error"] = str(exc)
         s["last_error_code"] = exc.code
         integ.settings = s
-        connector_store.persist(integ)
+        _persist(integ)
         raise HTTPException(status_code=429 if exc.code == probes.RATE_LIMITED else 502, detail=str(exc)) from exc
     except HTTPException:
         raise
@@ -670,7 +740,7 @@ async def pull_connection_data(
     s.pop("last_error", None)
     s.pop("last_error_code", None)
     integ.settings = s
-    connector_store.persist(integ)
+    _persist(integ)
     gateway.record_usage(org_id, spec.key, f"data:{_DATA_RESOURCES[spec.key]}", _mode_of(integ))
     data["retrieved_at"] = _now()
     return {"connection": _public_connection(integ), "data": data}

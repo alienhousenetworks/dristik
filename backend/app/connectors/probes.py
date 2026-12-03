@@ -66,11 +66,24 @@ def _from_status(status: int, label: str) -> ProbeResult:
 
 
 async def _request(method: str, url: str, label: str, **kwargs: Any) -> "httpx.Response | ProbeResult":
-    try:
-        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
-            return await client.request(method, url, **kwargs)
-    except httpx.HTTPError as exc:
-        return _fail(UNAVAILABLE, f"{label} could not be reached ({type(exc).__name__}).")
+    """One attempt, then one retry when the TCP connection itself times out.
+
+    DataForSEO and other providers occasionally black-hole the first address.
+    A connect failure is not an authentication failure.
+    """
+    timeouts = (TIMEOUT, httpx.Timeout(20.0, connect=12.0))
+    last_exc: BaseException | None = None
+    for timeout in timeouts:
+        try:
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+                return await client.request(method, url, **kwargs)
+        except (httpx.ConnectTimeout, httpx.ConnectError) as exc:
+            last_exc = exc
+            continue
+        except httpx.HTTPError as exc:
+            return _fail(UNAVAILABLE, f"{label} could not be reached ({type(exc).__name__}).")
+    name = type(last_exc).__name__ if last_exc is not None else "HTTPError"
+    return _fail(UNAVAILABLE, f"{label} could not be reached ({name}).")
 
 
 def _need(values: Dict[str, Any], *names: str) -> Optional[ProbeResult]:

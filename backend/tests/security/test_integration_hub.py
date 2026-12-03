@@ -8,6 +8,7 @@ import os
 import uuid
 from unittest.mock import patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -85,6 +86,120 @@ def test_production_refuses_to_store_credentials_without_a_key():
     with patch.object(settings, "CREDENTIAL_ENCRYPTION_KEY", None), patch.object(settings, "ENVIRONMENT", "production"):
         with pytest.raises(crypto_keyring.CredentialKeyError):
             crypto_keyring.encrypt("secret")
+
+
+def test_crux_without_a_stored_customer_key_uses_the_deployment_key():
+    from app.api.routes.integrations import hub
+
+    class _Integ:
+        integration_id = "int_crux_auto"
+        provider = ConnectorType.CRUX
+        settings: dict = {}
+
+    creds = ConnectorCredentials(provider=ConnectorType.CRUX, credential_mode="auto")
+    spec = cat.get_spec("crux")
+    assert spec is not None
+    with patch.object(hub.connector_store, "get_credentials", return_value=creds), \
+         patch.object(cat.ProviderSpec, "builtin_configured", return_value=True), \
+         patch.object(cat.ProviderSpec, "builtin_values", return_value={"api_key": "platform-key"}):
+        assert hub._mode_of(_Integ()) == cat.BUILTIN
+        assert hub._values_for_probe(spec, _Integ()) == {"api_key": "platform-key"}
+
+
+def test_byok_probe_reads_api_key_stored_on_the_credential():
+    from app.api.routes.integrations import hub
+
+    class _Integ:
+        integration_id = "int_crux_byok"
+        provider = ConnectorType.CRUX
+        settings: dict = {}
+
+    creds = ConnectorCredentials(provider=ConnectorType.CRUX, credential_mode="byok", api_key="customer-key")
+    spec = cat.get_spec("crux")
+    assert spec is not None
+    with patch.object(hub.connector_store, "get_credentials", return_value=creds):
+        assert hub._mode_of(_Integ()) == cat.BYOK
+        assert hub._values_for_probe(spec, _Integ())["api_key"] == "customer-key"
+
+
+def test_provider_probe_retries_once_after_connect_timeout():
+    calls = {"n": 0}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"tasks": [{"status_code": 20000}]}
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def request(self, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ConnectTimeout("timed out")
+            return _Resp()
+
+    with patch.object(probes.httpx, "AsyncClient", _Client):
+        result = asyncio.run(probes.probe_dataforseo({"login": "user", "password": "secret"}))
+    assert calls["n"] == 2
+    assert result.ok is True
+    assert result.code == probes.OK
+
+
+def test_google_probe_timeout_is_unavailable_instead_of_500():
+    from app.api.routes.integrations import hub
+
+    class _Integ:
+        integration_id = "int_ga4"
+        settings: dict = {}
+
+    class _Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, *args, **kwargs):
+            raise httpx.ConnectTimeout("timed out")
+
+    with patch.object(hub, "_oauth_token_payload", return_value={"access_token": "tok", "refresh_token": ""}), \
+         patch.object(hub.httpx, "AsyncClient", _Client):
+        result = asyncio.run(hub._google_oauth_probe(_Integ(), "https://analyticsadmin.googleapis.com/v1beta/accountSummaries", "Google Analytics"))
+    assert result.ok is False
+    assert result.code == probes.UNAVAILABLE
+    assert "ConnectTimeout" in result.message
+
+
+def test_verification_save_reports_missing_encryption_key_as_503():
+    """A live provider check must not become HTTP 500 when the result cannot be encrypted."""
+    from fastapi import HTTPException
+
+    from app.api.routes.integrations import hub
+
+    class _Integ:
+        settings: dict = {}
+        status = None
+
+    def boom(_integ):
+        raise crypto_keyring.CredentialKeyError("Set CREDENTIAL_ENCRYPTION_KEY before storing customer credentials.")
+
+    with patch.object(hub.connector_store, "persist", boom):
+        with pytest.raises(HTTPException) as exc:
+            hub._apply_result(_Integ(), probes.ProbeResult(True, probes.OK, "Google Search Console accepted the authorization."))
+    assert exc.value.status_code == 503
+    assert "CREDENTIAL_ENCRYPTION_KEY" in str(exc.value.detail)
 
 
 def test_store_reencrypts_legacy_rows_on_load(tmp_path):
