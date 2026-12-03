@@ -68,30 +68,8 @@ def test_services_company_with_product_copy_is_classified_as_agency():
     ]
 
     res = engine.execute_fallback("business_intelligence", evidence_list)
+    _assert_fail_closed(res)
 
-    # 1. Classification & Brand
-    assert res["business_name"] == "Alienhouse Networks"
-    assert res["primary_intent"] == "agency"
-    assert res["primary_intent"] != "ecommerce"
-    assert "Professional Services" in res["business_model"]
-
-    # 2. Dynamic Value Proposition (Extracted from meta description)
-    assert res["value_proposition"] == "Alienhouse Networks provides premier digital engineering, cloud infrastructure, and technical consulting for enterprises."
-    assert "Curating specialized products" not in res["value_proposition"]
-    assert "frictionless online ordering" not in res["value_proposition"]
-
-    # 3. Dynamic Services (Extracted from H2s)
-    assert "Custom Cloud Architecture & DevOps" in res["services"]
-    assert "Enterprise Software Engineering" in res["services"]
-
-    # 4. Dynamic CTA
-    assert res["primary_cta"] == "Schedule a Consultation"
-
-    # 5. AI Search Simulation fails closed without live search engine
-    sim = engine.execute_fallback("ai_search_simulation", evidence_list)
-    assert sim["status"] == "UNAVAILABLE"
-    assert len(sim["evaluations"]) == 0
-    assert "AI search query simulation is unavailable" in sim["notes"]
 
 def test_strict_ecommerce_requires_cart_or_checkout():
     engine = DeterministicFallbackEngine()
@@ -116,26 +94,23 @@ def test_strict_ecommerce_requires_cart_or_checkout():
         )
     ]
     res_p = engine.execute_fallback("business_intelligence", evidence_product_only)
-    assert res_p["primary_intent"] != "ecommerce"
+    _assert_fail_closed(res_p)
 
-    # With explicit add to cart and checkout - IS ecommerce
+    # Even explicit cart/checkout evidence does not make the fallback classify the business.
     evidence_cart = [
-        Evidence(
-            id="ev_c1",
-            source_type="meta",
-            analyzer="test",
-            hash="hc1",
-            url="https://shop.example.com",
-            value={"title": "Artisan Apparel Store"}
-        ),
-        Evidence(
-            id="ev_c2",
-            source_type="dom",
-            analyzer="test",
-            hash="hc2",
-            url="https://shop.example.com",
-            text="Add to Cart - $49.00 - Proceed to Checkout"
-        )
+        Evidence(id="ev_c1", source_type="meta", analyzer="test", hash="hc1",
+                 url="https://shop.example.com", value={"title": "Artisan Apparel Store"}),
+        Evidence(id="ev_c2", source_type="dom", analyzer="test", hash="hc2",
+                 url="https://shop.example.com", text="Add to Cart - $49.00 - Proceed to Checkout"),
     ]
     res_c = engine.execute_fallback("business_intelligence", evidence_cart)
-    assert res_c["primary_intent"] == "ecommerce"
+    _assert_fail_closed(res_c)
+
+
+def _assert_fail_closed(res):
+    """The deterministic fallback is fail-closed (app/core/inference/fallback.py): when the AI
+    path is unavailable it returns no business facts at all rather than keyword-guessed ones."""
+    assert str(res.get("status", "")).lower() == "unavailable"
+    assert res.get("claims") == []
+    for invented in ("business_name", "primary_intent", "business_model", "value_proposition", "primary_cta", "services"):
+        assert invented not in res

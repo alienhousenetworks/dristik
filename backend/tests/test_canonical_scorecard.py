@@ -162,7 +162,9 @@ def test_crawl_alone_does_not_pass_aeo_question_universe_or_classification():
     assert aeo_caps["prompt_classification"].measured_score is None
 
 
-def test_brand_mentions_alone_do_not_pass_competitor_intelligence():
+def test_brand_mentions_without_query_records_are_not_accepted_as_visibility():
+    """Rates without the queries behind them are shown (PARTIAL) but never pass acceptance,
+    and competitor comparison is not a separate capability scored from brand mentions."""
     report = {
         "analysis_id": "phase1-comp-test",
         "domain": "example.com",
@@ -174,7 +176,7 @@ def test_brand_mentions_alone_do_not_pass_competitor_intelligence():
     }
     card = CanonicalScorecardEngine.evaluate_from_report(report)
     geo_caps = {cap.capability_id: cap for cap in card.pillars["GEO"].capabilities}
-    assert geo_caps["competitor_intelligence"].status == "UNMEASURED"
-    assert geo_caps["competitor_intelligence"].acceptance_passed is False
-    assert geo_caps["competitor_intelligence"].measured_score is None
-
+    assert "competitor_intelligence" not in geo_caps
+    assert geo_caps["ai_retrieval_testing"].status == "PARTIAL"
+    assert geo_caps["ai_retrieval_testing"].acceptance_passed is False
+    assert geo_caps["citation_quality"].measured_score is None

@@ -155,3 +155,48 @@ class VerificationStateMachine:
 
 
 verification_state_machine = VerificationStateMachine()
+
+
+# --------------------------------------------------------------------------- #
+# Canonical 6-stage Lifecycle Timeline (Part 7.4)
+# Detected -> Assigned -> In progress -> Fixed -> Retested -> Verified
+# --------------------------------------------------------------------------- #
+
+from app.domain.canonical.states import LifecycleState
+
+CANONICAL_LIFECYCLE_TRANSITIONS: Dict[LifecycleState, List[LifecycleState]] = {
+    LifecycleState.DETECTED: [LifecycleState.ASSIGNED, LifecycleState.ACCEPTED_RISK],
+    LifecycleState.ASSIGNED: [LifecycleState.IN_PROGRESS, LifecycleState.ACCEPTED_RISK],
+    LifecycleState.IN_PROGRESS: [LifecycleState.FIXED, LifecycleState.ACCEPTED_RISK],
+    LifecycleState.FIXED: [LifecycleState.RETESTED, LifecycleState.IN_PROGRESS],
+    LifecycleState.RETESTED: [LifecycleState.VERIFIED_FIXED, LifecycleState.REOPENED],
+    LifecycleState.VERIFIED_FIXED: [LifecycleState.REOPENED],
+    LifecycleState.REOPENED: [LifecycleState.ASSIGNED, LifecycleState.IN_PROGRESS],
+    LifecycleState.ACCEPTED_RISK: [LifecycleState.REOPENED],
+}
+
+
+def transition_canonical_lifecycle(
+    current: LifecycleState,
+    target: LifecycleState,
+    *,
+    retest_passed: bool = False,
+    has_regression: bool = False,
+) -> LifecycleState:
+    """Advance a finding along the canonical lifecycle.
+
+    A developer marking a finding FIXED can never jump directly to VERIFIED_FIXED;
+    it must pass through RETESTED with an independent passing retest and zero regressions.
+    """
+    allowed = CANONICAL_LIFECYCLE_TRANSITIONS.get(current, [])
+    if target not in allowed:
+        raise ValueError(
+            f"Illegal lifecycle transition: {current.value} -> {target.value}. "
+            f"Allowed: {[s.value for s in allowed]}"
+        )
+    if target == LifecycleState.VERIFIED_FIXED:
+        if not retest_passed:
+            raise ValueError("Cannot close finding as VERIFIED_FIXED without a passing independent retest.")
+        if has_regression:
+            raise ValueError("Cannot close finding as VERIFIED_FIXED while regressions are present.")
+    return target

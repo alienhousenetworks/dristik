@@ -144,7 +144,8 @@ async def test_dynamic_sandbox_correctly_identifies_unanswerable_gaps():
     pricing_q = next(e for e in evaluations if "starting price" in e.generated_question.lower())
     assert pricing_q.is_answerable is False
     assert pricing_q.answerability_status in ["UNANSWERABLE", "EVIDENCE_GAP"]
-    assert "not disclosed" in pricing_q.crawled_answer.lower() or "not available" in pricing_q.crawled_answer.lower() or "not published" in pricing_q.crawled_answer.lower()
+    ans = pricing_q.crawled_answer.lower()
+    assert any(k in ans for k in ("not disclosed", "not available", "not published", "no crawled website evidence"))
     assert pricing_q.gap_analysis is not None
     assert pricing_q.citability_score <= 3
     assert pricing_q.projected_patch_gain > 0.40

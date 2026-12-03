@@ -715,7 +715,11 @@ class SEOAuditOrchestrator:
                                     summary = snap.get("summary") or {}
                                     if isinstance(summary, dict) and isinstance(summary.get("totals"), dict):
                                         ea_metrics.update(summary["totals"])
-                                    recs = svc.store.records_for_snapshot(snap["snapshot_id"])
+                                    # Store returns ExternalRecord models; normalise to dicts. The record
+                                    # checks below call .get(), which raised and was swallowed, so GSC
+                                    # sitemap errors were never turned into findings.
+                                    recs = [r.model_dump() if hasattr(r, "model_dump") else r
+                                            for r in svc.store.records_for_snapshot(snap["snapshot_id"])]
                                     records_count += len(recs)
                                     # Build provider-scoped report findings deterministically from stored records
                                     rep = svc.report(proj_id, self.domain, 28)

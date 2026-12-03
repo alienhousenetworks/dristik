@@ -12,18 +12,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 def test_no_banned_payment_mock_tokens_in_production():
     """Verify that order_mock_, mock_sig_, pay_mock_ are not generated or used as fallback."""
-    razorpay_ts = REPO_ROOT / "frontend" / "src" / "services" / "razorpay.ts"
+    # The payment client moved during the frontend restructure, so scan all of frontend/src
+    # instead of one file path (a missing file must not silently disable the guardrail).
     payments_py = REPO_ROOT / "backend" / "app" / "api" / "routes" / "platform" / "payments.py"
-
-    assert razorpay_ts.exists()
     assert payments_py.exists()
-
-    ts_content = razorpay_ts.read_text(encoding="utf-8")
     py_content = payments_py.read_text(encoding="utf-8")
 
-    # Frontend must have ZERO mock tokens
-    for token in ["order_mock_", "mock_sig_", "pay_mock_"]:
-        assert token not in ts_content, f"Mock token '{token}' found in frontend razorpay.ts"
+    frontend_src = REPO_ROOT / "frontend" / "src"
+    assert frontend_src.is_dir()
+    for f in list(frontend_src.rglob("*.ts")) + list(frontend_src.rglob("*.tsx")):
+        if ".test." in f.name:
+            continue
+        content = f.read_text(encoding="utf-8", errors="ignore")
+        for token in ["order_mock_", "mock_sig_", "pay_mock_"]:
+            assert token not in content, f"Mock token '{token}' found in {f}"
 
     # Backend must NEVER generate order_mock_
     assert "order_mock_" not in py_content, "order_mock_ generation found in backend payments.py"
@@ -39,13 +41,11 @@ def test_no_arbitrary_evidence_slicing_in_agents():
 
 def test_no_hardcoded_requery_fallback_scores_in_frontend():
     """Verify that ReQueryDiffView does not use 45 and 85 fallback scores."""
-    target = REPO_ROOT / "frontend" / "src" / "components" / "ReQueryDiffView.tsx"
-    assert target.exists()
-    content = target.read_text(encoding="utf-8")
-    assert "before_score ?? 45" not in content
-    assert "after_score ?? 85" not in content
-    assert "before_score || 45" not in content
-    assert "after_score || 85" not in content
+    # The component was renamed/moved; check every frontend file for the banned fallbacks.
+    for f in list((REPO_ROOT / "frontend" / "src").rglob("*.tsx")):
+        content = f.read_text(encoding="utf-8", errors="ignore")
+        for banned in ("before_score ?? 45", "after_score ?? 85", "before_score || 45", "after_score || 85"):
+            assert banned not in content, f"hard-coded fallback score '{banned}' in {f}"
 
 def test_no_radar_fake_formula():
     """Verify that radar.py does not use the synthetic formula min(98.0, 75.0 + deltas * 1.5)."""

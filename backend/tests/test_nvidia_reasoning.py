@@ -57,7 +57,7 @@ class _Client:
     async def __aexit__(self, *args):
         return None
 
-    async def post(self, endpoint, json, headers):
+    async def post(self, endpoint, json, headers, timeout=None):
         self.payloads.append(json)
         return _Response(
             200,
@@ -114,7 +114,7 @@ async def test_rejected_reasoning_effort_retries_with_thinking_disabled(monkeypa
     holder = {}
 
     class _RetryClient(_Client):
-        async def post(self, endpoint, json, headers):
+        async def post(self, endpoint, json, headers, timeout=None):
             self.payloads.append(copy.deepcopy(json))
             if len(self.payloads) == 1:
                 rejected = _Response(400, {})

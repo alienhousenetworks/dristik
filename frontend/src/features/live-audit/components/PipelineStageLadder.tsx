@@ -4,15 +4,15 @@ import { auditStatusLabel } from '@/features/dashboard/api';
 import { cn } from '@/lib/cn';
 
 const PIPELINE_STEPS = [
-  'queued',
-  'ingesting',
-  'deterministic_analysis',
-  'planning',
-  'specialist_execution',
-  'adversarial_verification',
-  'scoring',
-  'executive_synthesis',
-  'completed',
+  { key: 'queued', label: 'Queued' },
+  { key: 'ingesting', label: 'Ingesting' },
+  { key: 'deterministic_analysis', label: 'Deterministic' },
+  { key: 'planning', label: 'Planning' },
+  { key: 'specialist_execution', label: 'Specialists' },
+  { key: 'adversarial_verification', label: 'Verification' },
+  { key: 'scoring', label: 'Scoring' },
+  { key: 'executive_synthesis', label: 'Synthesis' },
+  { key: 'completed', label: 'Completed' },
 ] as const;
 
 export function PipelineStageLadder({
@@ -25,7 +25,7 @@ export function PipelineStageLadder({
   connectionStatus: SseConnectionStatus;
 }) {
   const normalized = (status ?? 'queued').toLowerCase();
-  const activeIdx = PIPELINE_STEPS.indexOf(normalized as (typeof PIPELINE_STEPS)[number]);
+  const activeIdx = PIPELINE_STEPS.findIndex((s) => s.key === normalized);
   const isFailed = normalized === 'failed';
 
   return (
@@ -63,18 +63,18 @@ export function PipelineStageLadder({
           const current = activeIdx === idx && !isFailed;
           return (
             <li
-              key={step}
+              key={step.key}
               className={cn(
-                'truncate rounded-[6px] border px-2 py-1 text-center font-mono text-[10px]',
+                'truncate rounded-[6px] border px-2 py-1 text-center font-mono text-[10.5px]',
                 current
                   ? 'border-accent bg-accent-soft font-semibold text-accent'
                   : done
                     ? 'border-[var(--status-ok)]/30 bg-elevated text-ink-primary'
                     : 'border-line-subtle bg-canvas text-ink-muted',
               )}
-              title={step}
+              title={step.key.replace(/_/g, ' ')}
             >
-              {step.replace(/_/g, ' ')}
+              {step.label}
             </li>
           );
         })}

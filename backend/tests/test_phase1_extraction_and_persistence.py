@@ -78,8 +78,9 @@ SAMPLE_HTML = """
 
 def test_phase0_5_budget_defaults_and_enforcement_flag(monkeypatch):
     cfg = Settings(_env_file=None)
-    assert cfg.ANALYSIS_MAX_COST_USD == 2.50
-    assert cfg.ANALYSIS_MAX_MODEL_CALLS == 150
+    # Defaults raised in cb08f8c ("increase analysis max cost ... and max model calls to 300").
+    assert cfg.ANALYSIS_MAX_COST_USD == 5.0
+    assert cfg.ANALYSIS_MAX_MODEL_CALLS == 300
     assert cfg.ENFORCE_HARD_BUDGET_CAP is True
 
     # Flag disabled -> implicit budget check does not block
@@ -89,9 +90,12 @@ def test_phase0_5_budget_defaults_and_enforcement_flag(monkeypatch):
     monkeypatch.setattr(settings, "ENFORCE_HARD_BUDGET_CAP", False)
     assert router._is_budget_exhausted() is None
 
-    # Explicit constructor override always enforces even if global flag is False
+    # Call-count caps are no longer enforced; only page-derived USD budgets are.
     strict_router = ModelRouter(telemetry_tracker=tracker, max_model_calls=10)
-    assert strict_router._is_budget_exhausted() is not None
+    assert strict_router._is_budget_exhausted() is None
+    tracker.telemetry.estimated_cost_usd = 5.0
+    usd_router = ModelRouter(telemetry_tracker=tracker, max_budget_usd=1.0)
+    assert usd_router._is_budget_exhausted() is not None
 
 
 def test_phase1_structured_section_form_nav_footer_extraction():

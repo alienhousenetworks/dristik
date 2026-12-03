@@ -171,6 +171,15 @@ export function AuditsListPage() {
                   </td>
                   <td className="tabular-nums px-[var(--cell-px)] font-mono text-[12px]">
                     {typeof run.score_overall === 'number' ? Math.round(run.score_overall) : 'Not measured'}
+                    {typeof run.score_overall === 'number' && run.score_confidence ? (
+                      <div
+                        className="text-[10px] text-ink-muted"
+                        title="Confidence reflects how much of the score was measured and how many discovered URLs were inspected."
+                      >
+                        {run.score_confidence.toLowerCase()} confidence
+                        {run.score_basis === 'SAMPLE' && run.url_coverage ? ` · sample ${run.url_coverage} URLs` : ''}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-[var(--cell-px)] font-mono text-[11px] text-ink-muted">
                     {run.started_at ? new Date(run.started_at).toLocaleString() : '—'}

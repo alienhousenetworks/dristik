@@ -166,7 +166,8 @@ def test_crawler_log_analyzer_clf_format():
     assert any("blocked" in r.lower() for r in result.recommendations)
 
 
-def test_api_endpoints_fanout_som_crawler():
+def test_api_endpoints_fanout_som_crawler(authed_client):
+    client = authed_client
     """Tests the new FastAPI endpoints for fanout-cluster, share-of-model, and crawler-logs."""
     # 1. Fanout cluster endpoint
     resp1 = client.post("/api/v1/geo-pipeline/fanout-cluster", json={

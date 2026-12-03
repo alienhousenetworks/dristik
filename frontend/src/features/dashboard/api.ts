@@ -13,6 +13,13 @@ export interface AnalysisSummary {
   score_geo?: number | null;
   score_aeo?: number | null;
   score_band?: string | null;
+  /** HIGH | MEDIUM | LOW: how much of the score was measured and over how many URLs. */
+  score_confidence?: 'HIGH' | 'MEDIUM' | 'LOW' | string | null;
+  /** SAMPLE | FULL_SITE: whether scores describe a sample of URLs or the whole site. */
+  score_basis?: 'SAMPLE' | 'FULL_SITE' | string | null;
+  pillar_confidence?: Record<string, string>;
+  /** "inspected/discovered", e.g. "5/19". */
+  url_coverage?: string | null;
   score_cro?: number | null;
   cro_score_status?: string | null;
   cro_score_reason?: string | null;

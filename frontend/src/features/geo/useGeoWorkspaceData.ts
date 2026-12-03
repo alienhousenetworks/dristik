@@ -92,14 +92,16 @@ export function useGeoWorkspaceData(opts: {
   const responsesQuery = useQuery({
     queryKey: ['geo', 'responses', auditId],
     queryFn: () => api.get<GeoResponsesPayload>(`${base}/responses`),
-    enabled: on && has(section, ['visibility', 'prompts', 'citation-gaps', 'sentiment']),
+    // Always loaded: the AI status panel needs every run's exact error_message.
+    enabled: on,
     retry: false,
   });
 
   const platformsQuery = useQuery({
     queryKey: ['geo', 'platforms', auditId],
     queryFn: () => api.get<GeoPlatformsResponse>(`${base}/platforms`),
-    enabled: on && has(section, ['overview', 'platforms', 'platform-comparison', 'sentiment']),
+    // Always loaded: the AI status panel shows per-platform AI status on every section.
+    enabled: on,
     retry: false,
   });
 

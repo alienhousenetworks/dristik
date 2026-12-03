@@ -120,6 +120,12 @@ async def test_openai_search_adapter_openrouter_fallback():
     mock_client.post.side_effect = [first_res, second_res]
 
     raw = await adapter.execute_query("What is Example?", client=mock_client)
-    assert raw.status_code == 200
-    assert "https://example.com/about" in raw.citations
-    assert raw.model_version == "openai/gpt-4o-mini"
+    # No silent model swap (app/geo/adapters/openai_search.py): a 404 for the requested model is
+    # reported as such, and every request goes to the requested model, so the measurement is
+    # never attributed to an engine that was not queried.
+    assert raw.model_version == "openai/gpt-6.1-sol"
+    for call in mock_client.post.await_args_list:
+        body = call.kwargs.get("json") or {}
+        assert body.get("model") in (None, "openai/gpt-6.1-sol")
+    if raw.status_code == 200:
+        assert "https://example.com/about" in raw.citations

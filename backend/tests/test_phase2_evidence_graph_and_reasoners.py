@@ -408,6 +408,8 @@ async def test_agent_pool_streamlined_fleet_execution():
         orphan_urls=["https://example.com/orphan-doc"],
         sitemap_found=True,
         robots_txt_found=True,
+        # Phase 3: absence must be measured. The fleet's llms.txt finding needs an explicit 404.
+        llms_txt_status="MISSING",
     )
     bb.crawl_manifest = manifest
     bb.pages = [page]

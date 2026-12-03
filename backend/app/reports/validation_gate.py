@@ -1379,17 +1379,8 @@ class ValidationGate:
             if getattr(report.honest_scores, "live_ai_citation_score", None) is None:
                 report.honest_scores.ai_citation_score = None
                 repairs_made.append("Cleared ai_citation_score because live engine measurement was unexecuted.")
-            elif report.ai_search_matrix:
-                def _get_q_score(q):
-                    if hasattr(q, "score") and q.score is not None:
-                        return float(q.score) * 10.0
-                    if hasattr(q, "citation_probability") and q.citation_probability is not None:
-                        return float(q.citation_probability) * 100.0
-                    return float(getattr(q, "citability_score", 50.0))
-                matrix_avg = sum(_get_q_score(q) for q in report.ai_search_matrix) / len(report.ai_search_matrix)
-                if abs(report.honest_scores.ai_citation_score - matrix_avg) > 50:
-                    report.honest_scores.ai_citation_score = round(matrix_avg, 1)
-                    repairs_made.append(f"Reconciled composite AI citation score with query matrix average ({matrix_avg:.1f}).")
+            # A measured live citation score is never replaced by the query matrix: matrix
+            # rows are predicted citability (readiness), not observed visibility (§4.5).
 
         # 2. Roadmap deduplication
         seen_roadmap_titles: Set[str] = set()
@@ -2120,12 +2111,34 @@ class ReportPublicationValidator:
         else:
             passed.append("remediation_verification_check")
 
-        # 10. Severity counts reconcile with canonical findings
-        finding_severities = {}
-        for f in (report.findings or []):
-            sev_key = str(f.severity).split(".")[-1].upper()
-            finding_severities[sev_key] = finding_severities.get(sev_key, 0) + 1
-        passed.append("severity_count_parity_check")
+        # 10. Narrative counts reconcile with canonical findings (G-02/G-03/G-11).
+        # Previously this computed severities and always passed. Now every AI document
+        # narrative is checked against the canonical publishable set. Book rendering falls
+        # back to deterministic text for contradicting summaries, so this is a warning
+        # that surfaces the defect at pipeline time, not a blocker.
+        try:
+            from types import SimpleNamespace as _NS
+            from app.domain.canonical import canonical_counts, publishable_findings
+            from app.reports.books.reconcile import narrative_contradictions
+
+            _pub = publishable_findings(report)
+            _cc = canonical_counts(report, _pub)
+            _view = [_NS(pillar=p.owner, pillars=p.linked, severity=p.severity, evidence_state=p.evidence_state.value) for p in _pub]
+            _docs = getattr(report, "document_narratives", None) or {}
+            _contradicted = []
+            for _key, _pillar in (("executive_pdf", None), ("seo_pdf", "SEO"), ("geo_pdf", "GEO"), ("aeo_pdf", "AEO"), ("cro_pdf", "CRO")):
+                _doc = _docs.get(_key) if isinstance(_docs, dict) else getattr(_docs, _key, None)
+                _txt = (_doc or {}).get("executive_summary") if isinstance(_doc, dict) else getattr(_doc, "executive_summary", None)
+                _probs = narrative_contradictions(str(_txt or ""), _view, _pillar, _cc.pages_inspected, _cc.urls_discovered)
+                if _probs:
+                    _contradicted.append(f"{_key}: {'; '.join(_probs[:2])}")
+            if _contradicted:
+                failed.append("narrative_count_reconciliation_check")
+                warnings.extend(f"Narrative contradicts canonical findings ({c})." for c in _contradicted)
+            else:
+                passed.append("narrative_count_reconciliation_check")
+        except Exception as _rec_err:  # never let the check itself break publication validation
+            warnings.append(f"Narrative reconciliation check could not run: {type(_rec_err).__name__}.")
 
         is_publishable = len(blocking) == 0
         status = PublicationStatus.READY_FOR_PUBLICATION if is_publishable and not warnings else (

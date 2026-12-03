@@ -23,7 +23,7 @@ from app.domain.models import (
     OverallScoreResult,
     PageEvidence,
 )
-from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
+from app.domain.scoring.canonical_scorecard import METHODOLOGY_VERSION, CanonicalScorecardEngine
 from app.domain.scoring.displayed_score import displayed_composite
 from app.reports.deck.math_engine import DeterministicMetricEngine
 from app.reports.narrative_validator import (
@@ -177,8 +177,8 @@ def test_geo_and_aeo_books_embed_canonical_scorecard():
     geo_html = render_geo_audit_book(report)
     aeo_html = render_aeo_audit_book(report)
 
-    assert "dristik_enterprise_v4.0" in geo_html or "Canonical Enterprise Scorecard" in geo_html or "64.0/100" in geo_html
-    assert "dristik_enterprise_v4.0" in aeo_html or "Canonical Enterprise Scorecard" in aeo_html or "58.0/100" in aeo_html
+    assert METHODOLOGY_VERSION in geo_html or "Canonical Enterprise Scorecard" in geo_html or "64.0/100" in geo_html
+    assert METHODOLOGY_VERSION in aeo_html or "Canonical Enterprise Scorecard" in aeo_html or "58.0/100" in aeo_html
     assert card.crawl_coverage.discovered_urls == 80
     assert card.crawl_coverage.crawled_urls == 5
 

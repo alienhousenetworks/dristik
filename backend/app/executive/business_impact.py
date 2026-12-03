@@ -58,6 +58,20 @@ class FinancialExposure(BaseModel):
     calculation_basis: Optional[str] = None
 
 
+class PillarImpactLevel(str, Enum):
+    HIGH = "HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+    NONE = "NONE"
+
+
+class BusinessPriority(str, Enum):
+    P0_IMMEDIATE = "P0_IMMEDIATE"
+    P1_HIGH = "P1_HIGH"
+    P2_MEDIUM = "P2_MEDIUM"
+    P3_LOW = "P3_LOW"
+
+
 class FindingBusinessImpact(BaseModel):
     finding_id: str
     finding_title: str
@@ -65,9 +79,15 @@ class FindingBusinessImpact(BaseModel):
     business_relevance: BusinessRelevance
     user_impact: UserImpact
     search_impact: SearchImpact
+    seo_impact: PillarImpactLevel = PillarImpactLevel.NONE
+    geo_impact: PillarImpactLevel = PillarImpactLevel.NONE
+    aeo_impact: PillarImpactLevel = PillarImpactLevel.NONE
+    cro_impact: PillarImpactLevel = PillarImpactLevel.NONE
+    business_priority: BusinessPriority = BusinessPriority.P2_MEDIUM
     financial_exposure: FinancialExposure
     confidence: ConfidenceLevel
     remediation_effort: str
+    dependencies: List[str] = Field(default_factory=list)
     priority_rank: int = 1
 
 
@@ -149,14 +169,42 @@ class BusinessImpactEvaluator:
                 calculation_basis="Requires connected Google Analytics 4, Shopify, or BigCommerce telemetry.",
             )
 
-        # 6. Confidence Level
-        evidence_status = str(getattr(finding, "evidence_status", "")).upper()
-        if "OBSERVED" in evidence_status or "MEASURED" in evidence_status:
+        # 6. Confidence Level (respects canonical EvidenceState when present)
+        evidence_state = str(getattr(finding, "evidence_state", getattr(finding, "evidence_status", ""))).upper()
+        if "VERIFIED" in evidence_state or "OBSERVED" in evidence_state or "MEASURED" in evidence_state:
             confidence = ConfidenceLevel.STRONG
-        elif "INFERRED" in evidence_status:
+        elif "INCONCLUSIVE" in evidence_state or "INFERRED" in evidence_state or "UNMEASURED" in evidence_state:
             confidence = ConfidenceLevel.UNCERTAIN
         else:
             confidence = ConfidenceLevel.LIKELY
+
+        # 6b. Separate per-pillar impacts (SEO / GEO / AEO / CRO)
+        owner = str(getattr(finding, "owner", getattr(finding, "pillar", "SEO")) or "SEO").upper()
+        linked = {str(p).upper() for p in (getattr(finding, "linked", None) or getattr(finding, "linked_pillars", None) or [])}
+        active_pillars = {owner} | linked
+        sev_to_impact = {
+            TechnicalSeverity.CRITICAL: PillarImpactLevel.HIGH,
+            TechnicalSeverity.HIGH: PillarImpactLevel.HIGH,
+            TechnicalSeverity.MEDIUM: PillarImpactLevel.MEDIUM,
+            TechnicalSeverity.LOW: PillarImpactLevel.LOW,
+        }
+        base_imp = sev_to_impact[tech_sev]
+        seo_imp = base_imp if "SEO" in active_pillars else PillarImpactLevel.NONE
+        geo_imp = base_imp if "GEO" in active_pillars else PillarImpactLevel.NONE
+        aeo_imp = base_imp if "AEO" in active_pillars else PillarImpactLevel.NONE
+        cro_imp = base_imp if "CRO" in active_pillars else PillarImpactLevel.NONE
+
+        # 6c. Business Priority (commercial importance distinct from technical severity)
+        if relevance == BusinessRelevance.CORE_REVENUE and tech_sev in (TechnicalSeverity.CRITICAL, TechnicalSeverity.HIGH):
+            biz_priority = BusinessPriority.P0_IMMEDIATE
+        elif tech_sev == TechnicalSeverity.CRITICAL or len(active_pillars) >= 3:
+            biz_priority = BusinessPriority.P0_IMMEDIATE
+        elif tech_sev == TechnicalSeverity.HIGH or relevance == BusinessRelevance.BRAND_TRUST:
+            biz_priority = BusinessPriority.P1_HIGH
+        elif tech_sev == TechnicalSeverity.MEDIUM:
+            biz_priority = BusinessPriority.P2_MEDIUM
+        else:
+            biz_priority = BusinessPriority.P3_LOW
 
         # 7. Remediation Effort
         if tech_sev == TechnicalSeverity.CRITICAL:
@@ -166,8 +214,9 @@ class BusinessImpactEvaluator:
         else:
             effort = "2–4 hours"
 
-        # 8. Priority Rank
-        rank = 1 if tech_sev == TechnicalSeverity.CRITICAL else (2 if tech_sev == TechnicalSeverity.HIGH else 3)
+        # 8. Dependencies & Priority Rank
+        deps = list(getattr(finding, "dependencies", None) or [])
+        rank = 1 if biz_priority == BusinessPriority.P0_IMMEDIATE else (2 if biz_priority == BusinessPriority.P1_HIGH else 3)
 
         return FindingBusinessImpact(
             finding_id=finding_id,
@@ -176,9 +225,15 @@ class BusinessImpactEvaluator:
             business_relevance=relevance,
             user_impact=user_imp,
             search_impact=search_imp,
+            seo_impact=seo_imp,
+            geo_impact=geo_imp,
+            aeo_impact=aeo_imp,
+            cro_impact=cro_imp,
+            business_priority=biz_priority,
             financial_exposure=fin_exposure,
             confidence=confidence,
             remediation_effort=effort,
+            dependencies=deps,
             priority_rank=rank,
         )
 

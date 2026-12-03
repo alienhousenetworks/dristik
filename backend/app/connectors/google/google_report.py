@@ -150,7 +150,8 @@ def _metric_map(headers: List[Any], values: List[Any]) -> Dict[str, float]:
     return parsed
 
 
-def _analytics_from_payload(property_id: str, payload: Dict[str, Any], period: str = "last 30 days") -> Dict[str, Any]:
+def _analytics_from_payload(property_id: str, payload: Dict[str, Any], period: str = "last 30 days",
+                            conversion: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     headers = [item.get("name") for item in (payload.get("metricHeaders") or [])]
     dim_headers = [item.get("name") for item in (payload.get("dimensionHeaders") or [])]
     rows = payload.get("rows") or []
@@ -195,6 +196,12 @@ def _analytics_from_payload(property_id: str, payload: Dict[str, Any], period: s
         conversions=key_events,
         key_events=key_events,
         landing_pages=landing_pages or None,
+        # CRO §6.6: funnel events, device and channel segments, revenue (each only when GA4 returned it).
+        events=(conversion or {}).get("events") or None,
+        devices=(conversion or {}).get("devices") or None,
+        sources=(conversion or {}).get("sources") or None,
+        landing_page_revenue=(conversion or {}).get("landing_page_revenue") or None,
+        revenue=(conversion or {}).get("revenue") or None,
     )
 
 
@@ -205,6 +212,7 @@ def map_analytics(summary: Any) -> Dict[str, Any]:
             str(summary.get("property_id") or ""),
             summary.get("payload") or {},
             str(summary.get("period") or "last 30 days"),
+            conversion=summary.get("conversion"),
         )
     if (
         isinstance(summary, dict)
@@ -317,7 +325,22 @@ def load_analytics(domain: str, org_id: Optional[str] = None) -> Any:
                     return {"state": "NOT_AUTHORIZED"}
                 else:
                     return {"state": "FETCH_FAILED"}
-            return {"state": "PAYLOAD", "property_id": property_id, "payload": payload, "period": "last 30 days"}
+            # Conversion reports are optional: a failure here never hides the base metrics.
+            conversion = None
+            try:
+                from app.connectors.google.google_api import parse_ga4_conversion_reports, query_ga4_conversion_reports
+                try:
+                    batch = query_ga4_conversion_reports(access, property_id)
+                except RuntimeError as exc:
+                    if refresh and "401" in str(exc):
+                        batch = query_ga4_conversion_reports(refresh_google_access_token(refresh), property_id)
+                    else:
+                        raise
+                conversion = parse_ga4_conversion_reports(batch)
+            except Exception as conv_exc:
+                logger.info("GA4 conversion reports unavailable: %s", type(conv_exc).__name__)
+            return {"state": "PAYLOAD", "property_id": property_id, "payload": payload, "period": "last 30 days",
+                    "conversion": conversion}
     except Exception:
         logger.info("GA4 connector lookup failed")
         return {"state": "FETCH_FAILED"}

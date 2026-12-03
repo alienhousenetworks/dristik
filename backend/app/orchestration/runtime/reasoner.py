@@ -377,11 +377,13 @@ class GeoAeoReasonerAgent:
                 ))
 
         # 3. Contextual /llms.txt presence audit
-        has_llms_txt = getattr(manifest, "llms_txt_found", False) or any(
-            (p.url or "").endswith("/llms.txt") for p in pages_list
-        )
+        # Absence requires an explicit 404/410 probe (manifest.llms_txt_status == "MISSING").
+        from app.crawl.probe_status import llms_status as _llms_status
+        llms_status = _llms_status(manifest)
+        if any((p.url or "").endswith("/llms.txt") for p in pages_list):
+            llms_status = "PRESENT"
 
-        if not has_llms_txt:
+        if llms_status == "MISSING":
             ev_hash = _compute_hash({"domain": manifest.domain, "llms_txt_found": False})
             ev_ref = EvidenceRef(
                 source_type="crawl",

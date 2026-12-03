@@ -33,41 +33,32 @@ class CrossPillarCorrelator:
 
     @classmethod
     def correlate(cls, findings: Sequence[Dict[str, Any]]) -> List[CoordinatedOptimizationPlan]:
-        by_path: Dict[str, List[Dict[str, Any]]] = {}
-        for f in findings:
-            urls = f.get("affected_urls") or ([f["url"]] if f.get("url") else [])
-            for u in urls:
-                by_path.setdefault(_norm_path(str(u)), []).append(f)
+        from app.domain.canonical.root_cause_graph import build_root_cause_graph
 
+        graph = build_root_cause_graph(findings)
+        by_id = {str(f.get("finding_id") or f.get("id") or ""): f for f in findings if isinstance(f, dict)}
         plans: List[CoordinatedOptimizationPlan] = []
-        idx = 1
-        for path, group in sorted(by_path.items(), key=lambda kv: -len(kv[1])):
-            pillars = sorted({str(g.get("pillar") or "SEO").upper() for g in group})
-            if len(pillars) < 2:
+        for idx, node in enumerate(graph.nodes, start=1):
+            if len(node.affected_pillars) < 2:
                 continue
-            fids = [str(g.get("finding_id") or f"F-{i}") for i, g in enumerate(group, start=1)]
             criteria: Dict[str, List[str]] = {}
-            for g in group:
-                p = str(g.get("pillar") or "SEO").upper()
-                ac = str(g.get("acceptance_criteria") or g.get("recommendation") or f"Verify {g.get('title', 'defect')} resolved.")
+            for fid in node.related_findings:
+                raw = by_id.get(fid, {})
+                p = str(raw.get("pillar") or raw.get("owner") or node.affected_pillars[0]).upper()
+                ac = str(raw.get("acceptance_criteria") or raw.get("recommendation") or node.verification_procedure)
                 criteria.setdefault(p, []).append(ac)
-
-            titles = "; ".join(str(g.get("title") or "") for g in group[:4] if g.get("title"))
+            shared_url = node.affected_urls[0] if node.affected_urls else "/"
             plans.append(
                 CoordinatedOptimizationPlan(
-                    plan_id=f"XPLAN-{idx:03d}",
-                    shared_url=path,
-                    pillars_involved=pillars,
-                    linked_finding_ids=fids,
-                    root_cause_summary=f"Connected {', '.join(pillars)} defects on '{path}': {titles}",
-                    coordinated_action=(
-                        f"Execute one coordinated release on '{path}' addressing all {len(fids)} linked "
-                        f"issues across {', '.join(pillars)}, then verify each pillar's acceptance criteria independently."
-                    ),
+                    plan_id=node.root_cause_id,
+                    shared_url=shared_url,
+                    pillars_involved=list(node.affected_pillars),
+                    linked_finding_ids=list(node.related_findings),
+                    root_cause_summary=f"{node.title} ({', '.join(node.affected_pillars)})",
+                    coordinated_action=node.recommended_remediation,
                     acceptance_criteria_by_pillar=criteria,
                 )
             )
-            idx += 1
         return plans
 
 

@@ -1017,6 +1017,18 @@ class AnalysisOrchestrator:
             url=website_url,
             response_headers=first_page_headers,
         )
+        # SEO-02: replace the generic CSP with a report-only policy built from the origins the
+        # crawled pages actually load; keep the generic one only when no inventory exists.
+        try:
+            from app.remediation.csp_policy import build_report_only_csp
+            _csp = build_report_only_csp(eval_pages or [])
+            if security_audit_rep is not None and _csp["site_specific"]:
+                rh = dict(getattr(security_audit_rep, "recommended_headers", None) or {})
+                rh.pop("Content-Security-Policy", None)
+                rh[_csp["header"]] = _csp["value"]
+                security_audit_rep.recommended_headers = rh
+        except Exception as csp_err:
+            logger.info("Site-specific CSP recommendation unavailable: %s", csp_err)
 
         try:
             host_and_redirects_rep = await probe_host_and_redirects(domain_or_url=website_url, canonical_target=website_url)
@@ -2281,6 +2293,23 @@ class AnalysisOrchestrator:
             geo_bench_report = None
             ai_citation_dash = None
             should_run_geo_live = effective_pillars is None or bool(effective_pillars.intersection({"geo", "aeo"}))
+            # §5.2/§5.5: preliminary buyer-question pass. It selects the questions to ask live
+            # engines verbatim and raises AEO-01 deterministically from the crawled headings.
+            aeo_live_questions = None
+            try:
+                from app.aeo.question_intelligence import build_question_intelligence, heading_findings, live_test_selection
+                prelim_q_intel = build_question_intelligence(
+                    eval_pages,
+                    brand=getattr(blackboard.business_profile, "business_name", None) or domain,
+                    profile=blackboard.business_profile,
+                )
+                aeo_live_questions = live_test_selection(prelim_q_intel) or None
+                if effective_pillars is None or "aeo" in effective_pillars:
+                    for f in heading_findings(prelim_q_intel):
+                        if not any(getattr(x, "finding_id", None) == f.finding_id for x in deterministic_findings):
+                            deterministic_findings.append(f)
+            except Exception as aeo_sel_err:
+                logger.info("AEO question pre-pass skipped: %s", type(aeo_sel_err).__name__)
             if should_run_geo_live:
                 try:
                     from app.geo.audit_monitor import run_audit_visibility
@@ -2294,8 +2323,16 @@ class AnalysisOrchestrator:
                         services=list(getattr(profile, "services", None) or []) or list(getattr(profile, "products", None) or []),
                         locations=[profile.geography] if getattr(profile, "geography", None) else None,
                         audience=getattr(profile, "target_audience", None),
+                        # Share of voice compares the brand with these competitors inside the
+                        # same answers to the same queries (equivalent by construction).
+                        competitors=list(getattr(profile, "competitors", None) or []) or None,
                         max_pages=max_pages,
                         max_queries_override=self._pack_allowance(tier_id, max_pages, "geo_questions"),
+                        page_text_by_url={
+                            p.url: (p.body_text or "") for p in (blackboard.pages or [])
+                            if getattr(p, "url", None)
+                        },
+                        aeo_questions=aeo_live_questions,
                     )
                     if isinstance(vis_res, tuple):
                         monitored, geo_bench_obj = vis_res
@@ -2502,6 +2539,19 @@ class AnalysisOrchestrator:
             except Exception as exc:
                 logger.info("external authority attachment skipped: %s", type(exc).__name__)
                 external_authority_payload["error"] = type(exc).__name__
+
+            # §4.2: re-run the cross-surface entity comparison now that directory listings
+            # (if any) are attached. Consistency stays separate from authority.
+            if has_external_authority_connected and geo_readiness is not None:
+                try:
+                    from app.geo.entity_surfaces import evaluate_entity_surfaces
+                    geo_readiness.entity_surfaces = evaluate_entity_surfaces(
+                        eval_pages,
+                        brand_name=getattr(geo_readiness, "entity_name", "") or profile_name,
+                        external_authority=external_authority_payload,
+                    ).model_dump()
+                except Exception as exc:
+                    logger.info("entity surface comparison with directories skipped: %s", type(exc).__name__)
 
             # 3C. Dynamic Sandbox Questions & KIE Knowledge Graph (tier-gated: 0 / 25 / 100 Q)
             kie_summary = None
@@ -3106,8 +3156,13 @@ class AnalysisOrchestrator:
                         "content_sha256": ev.content_sha256,
                         "raw_snapshot_id": ev.raw_snapshot_id,
                         "fetched_at": ev.fetched_at.isoformat() if hasattr(ev.fetched_at, "isoformat") else str(ev.fetched_at or ""),
+                        "captured_at": (ev.captured_at or ev.timestamp).isoformat() if hasattr(ev.captured_at or ev.timestamp, "isoformat") else str(ev.captured_at or ev.timestamp or ""),
+                        "audit_run_id": getattr(ev, "audit_run_id", None),
                         "metadata": ev.metadata or {},
                     }
+            # Phase 3: seal the ledger so any later edit, insertion or removal is detectable.
+            from app.domain.evidence.ledger_seal import seal_ledger
+            evidence_ledger_root = seal_ledger(evidence_ledger_map) if evidence_ledger_map else ""
 
             # Evaluate regressions against historical cryptographic snapshots
             from app.core.monitoring.regression_detector import regression_detector
@@ -3209,6 +3264,7 @@ class AnalysisOrchestrator:
             except Exception as exc:
                 logger.info("behavior analytics skipped: %s", exc)
 
+            conversion_intel_payload: Optional[Dict[str, Any]] = None
             try:
                 from app.cro import build_cro_intelligence
                 from app.cro.analyzer import evaluate_conversion_journey
@@ -3218,55 +3274,143 @@ class AnalysisOrchestrator:
                         if not getattr(competitor, "is_target", False) and getattr(competitor, "domain", None):
                             competitor_domains.append(competitor.domain)
 
-                # Safe-mode Playwright CRO browser & journey execution (bounded, non-destructive, fail-open)
+                # Conversion lab (§6.1-§6.7): static discovery on every page, live Playwright tests on the
+                # most important ones. Safe by construction: mutating requests and analytics collection are
+                # blocked, and form submit probes run with every request blocked.
                 cro_browser_summary: Optional[Dict[str, Any]] = None
-                should_run_cro_browser = (
-                    (effective_pillars is None or "cro" in effective_pillars)
-                    and bool(eval_pages)
-                    and (not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("DRISTIK_CRO_BROWSER_IN_TESTS") == "1")
-                )
-                if should_run_cro_browser:
+                if (effective_pillars is None or "cro" in effective_pillars) and eval_pages:
                     try:
-                        from app.cro.browser_testing import CROBrowserTestingEngine
-                        from app.cro.models import CROPage
+                        from app.core.config import data_path
+                        from app.cro.conversion_intelligence import build_conversion_intelligence
+                        from app.cro.conversion_lab import discover, merge_static, run_lab, static_page_result
 
-                        bt_engine = CROBrowserTestingEngine()
                         raw_map = getattr(blackboard, "raw_html_map", None) or {}
-                        rendered_ok = 0
-                        interactions_ok = 0
-                        for idx_p, pg in enumerate(eval_pages[:3]):
-                            pg_url = getattr(pg, "url", None) or ""
-                            if not pg_url:
-                                continue
-                            cro_pg = CROPage(
-                                audit_id=analysis_id,
-                                tenant_id=str(getattr(run, "org_id", None) or "default"),
-                                url=pg_url,
-                                page_type="homepage" if idx_p == 0 else "landing",
+                        status_by_url = {
+                            str(getattr(p, "url", "")).split("#")[0].rstrip("/"): int(getattr(p, "status_code", 200) or 200)
+                            for p in eval_pages if getattr(p, "url", None)
+                        }
+                        page_by_url = {getattr(p, "url", ""): p for p in eval_pages if getattr(p, "url", None)}
+                        statics = {}
+                        for pg in eval_pages[:25]:
+                            html = raw_map.get(pg.url) or getattr(pg, "raw_html", None) or getattr(pg, "rendered_html", None) or ""
+                            if html:
+                                statics[pg.url] = static_page_result(html, pg, status_by_url)
+                        # Live candidates: the homepage, then pages with lead forms or commercial routes.
+                        ranked = sorted(statics.values(), key=lambda r: (
+                            0 if r.url == eval_pages[0].url else 1,
+                            -sum(1 for f in r.forms if f.purpose not in ("search", "login", "other")),
+                            -len(r.actions)))
+                        live_urls = [r.url for r in ranked[:3]] or [eval_pages[0].url]
+                        run_live = (not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("DRISTIK_CRO_BROWSER_IN_TESTS") == "1")
+                        labs = dict(statics)
+                        if run_live:
+                            from app.core.security.ssrf import is_safe_url
+                            from app.crawl.browser import BrowserRenderService
+
+                            from app.cro.conversion_lab import login_state, persist_artifacts
+
+                            org_key = str(getattr(run, "org_id", None) or "default")
+                            # An org admin's explicit, unexpired authorisation enables real sandbox
+                            # submissions and logged-in testing; without one every probe stays blocked.
+                            lab_auth = None
+                            try:
+                                from app.cro.lab_store import get_lab_store
+                                lab_auth = get_lab_store().active_for(org_key, domain)
+                            except Exception as auth_err:
+                                logger.info("CRO test authorization unavailable: %s", type(auth_err).__name__)
+                            guard = lambda u: bool(is_safe_url(u)[0])  # noqa: E731
+                            art_dir = data_path("cro_artifacts", analysis_id)
+                            browser = await BrowserRenderService.get_browser() if BrowserRenderService.is_available() else None
+                            if browser is not None:
+                                for lu in live_urls:
+                                    try:
+                                        lab = await asyncio.wait_for(run_lab(
+                                            browser, lu,
+                                            viewports=("desktop", "mobile"),
+                                            artifact_dir=art_dir,
+                                            url_guard=guard,
+                                            authorization=lab_auth,
+                                            record_video=True,
+                                        ), timeout=120.0)
+                                        persist_artifacts(lab, org_key, analysis_id)
+                                        labs[lu] = merge_static(lab, page_by_url.get(lu), status_by_url)
+                                    except Exception as lab_err:
+                                        logger.info("conversion lab skipped for %s: %s", lu, type(lab_err).__name__)
+                                # Logged-in paths: only with an authorised test account.
+                                if lab_auth and lab_auth.get("post_login_urls"):
+                                    state, login_detail = await login_state(browser, lab_auth, url_guard=guard)
+                                    logger.info("CRO login journey: %s", login_detail)
+                                    for lu in (lab_auth.get("post_login_urls") or [])[:3] if state else []:
+                                        try:
+                                            lab = await asyncio.wait_for(run_lab(
+                                                browser, lu, viewports=("desktop",), artifact_dir=art_dir, url_guard=guard,
+                                                authorization=lab_auth, storage_state=state, record_video=True,
+                                            ), timeout=120.0)
+                                            persist_artifacts(lab, org_key, analysis_id)
+                                            labs[f"{lu}#logged_in"] = merge_static(lab, page_by_url.get(lu), status_by_url)
+                                        except Exception as lab_err:
+                                            logger.info("logged-in lab skipped for %s: %s", lu, type(lab_err).__name__)
+                        prev_cro = None
+                        try:
+                            from app.aeo.analytics_history import aeo_analytics_history_store
+                            prev_rows = [r for r in aeo_analytics_history_store.get_domain_history(domain, limit=500)
+                                         if r.get("formula_version") == "cro-conversion-v1"]
+                            prev_cro = prev_rows[-1]["scorecard"] if prev_rows else None
+                        except Exception:
+                            prev_cro = None
+                        # Tag Manager: inspect the published container(s) the pages load.
+                        measurement_cov = None
+                        try:
+                            from app.cro.gtm_inspector import container_ids, fetch_and_parse, measurement_coverage
+                            ids = {"gtm": set(), "ga4": set()}
+                            for pg in eval_pages[:25]:
+                                html = raw_map.get(pg.url) or getattr(pg, "raw_html", None) or ""
+                                found = container_ids(html)
+                                ids["gtm"].update(found["gtm"])
+                                ids["ga4"].update(found["ga4"])
+                            containers = [fetch_and_parse(cid) for cid in sorted(ids["gtm"])[:3]] if run_live else [
+                                {"container_id": cid, "status": "NOT_FETCHED"} for cid in sorted(ids["gtm"])]
+                            ga_channel = google_performance.get("analytics") if isinstance(google_performance, dict) else None
+                            measurement_cov = measurement_coverage(
+                                containers, sorted(ids["ga4"]),
+                                lead_forms=sum(1 for r in labs.values() for f in r.forms if f.purpose not in ("search", "login", "other")),
+                                cta_actions=sum(1 for r in labs.values() for a in r.actions if a.element in ("a", "button")),
+                                ga4_events_seen=list(((ga_channel or {}).get("events") or {}).keys()),
                             )
-                            inters, _elems, snaps = await asyncio.wait_for(
-                                bt_engine.audit_page(
-                                    tenant_id=str(getattr(run, "org_id", None) or "default"),
-                                    audit_id=analysis_id,
-                                    page=cro_pg,
-                                    raw_html=raw_map.get(pg_url),
-                                    viewports=("desktop", "mobile"),
-                                    safe_mode=True,
-                                    use_live_browser=True,
-                                ),
-                                timeout=20.0,
+                        except Exception as gtm_err:
+                            logger.info("GTM inspection skipped: %s", type(gtm_err).__name__)
+                        conversion_intel_payload = build_conversion_intelligence(
+                            list(labs.values()), pages=eval_pages,
+                            analytics=google_performance.get("analytics") if isinstance(google_performance, dict) else None,
+                            previous=prev_cro,
+                            measurement=measurement_cov,
+                        )
+                        try:
+                            from app.aeo.analytics_history import aeo_analytics_history_store
+                            aeo_analytics_history_store.record_snapshot(
+                                f"{analysis_id}:cro", domain,
+                                {"conversion_rate_pct": conversion_intel_payload["funnel"]["conversion_rate_pct"],
+                                 "issues_by_evidence_level": conversion_intel_payload["issues_by_evidence_level"]},
+                                formula_version="cro-conversion-v1",
                             )
-                            if any(getattr(s, "execution_mode", "") == "live_browser" for s in (snaps or [])):
-                                rendered_ok += 1
-                            interactions_ok += len([it for it in (inters or []) if getattr(it, "status", "") in ("passed", "failed", "blocked_by_safe_mode")])
-                        if rendered_ok > 0 or interactions_ok > 0:
-                            cro_browser_summary = {
-                                "rendered_pages": rendered_ok,
-                                "interaction_tests_executed": interactions_ok,
-                                "journey_execution_status": "EXECUTED_SAFE_MODE" if interactions_ok > 0 else "RENDERED_ONLY",
-                            }
-                    except Exception as cro_bt_err:
-                        logger.info("CRO safe-mode browser execution note (fail-open): %s", cro_bt_err)
+                        except Exception:
+                            pass
+                        try:
+                            from app.cro.conversion_intelligence import conversion_findings
+                            new_f = conversion_findings(conversion_intel_payload)
+                            known = {getattr(x, "finding_id", None) for x in final_findings}
+                            final_findings.extend(f for f in new_f if f.finding_id not in known)
+                            blackboard.findings = final_findings
+                        except Exception as cf_err:
+                            logger.info("conversion findings skipped: %s", type(cf_err).__name__)
+                        live_done = conversion_intel_payload["pages_tested_live"]
+                        cro_browser_summary = {
+                            "rendered_pages": len(live_done),
+                            "interaction_tests_executed": sum(len(t) for t in conversion_intel_payload["transcripts"].values()),
+                            "journey_execution_status": "EXECUTED_SAFE_MODE" if live_done else "STATIC_DOM_ONLY",
+                        }
+                    except Exception as cro_lab_err:
+                        logger.info("conversion lab failed open: %s", type(cro_lab_err).__name__)
 
                 rebuilt_cro_intel = build_cro_intelligence(
                     pages=eval_pages,
@@ -3451,17 +3595,19 @@ class AnalysisOrchestrator:
                 from app.aeo.intelligence import run_aeo_intelligence_suite
                 bp = blackboard.business_profile
                 aeo_products = (list(getattr(bp, "products", None) or []) + list(getattr(bp, "services", None) or [])) if bp else []
-                ai_evals = getattr(blackboard, "ai_search_evaluations", None) or []
+                # Live answers only. blackboard.ai_search_evaluations are SIMULATED answers from
+                # the simulator worker and must never be presented as live answer-engine tests.
+                live_log = list(getattr(ai_visibility_scorecard, "query_log", None) or []) if ai_visibility_scorecard else []
                 tested_queries = [
                     {
-                        "question_id": getattr(ev, "query_id", None) or f"Q-{idx + 1:03d}",
-                        "question": getattr(ev, "query", None) or getattr(ev, "prompt", "") or "",
-                        "surface": getattr(ev, "engine", None) or getattr(ev, "surface", "AI Synthesizer"),
-                        "response": getattr(ev, "response", None) or getattr(ev, "answer", "") or "",
-                        "citations": list(getattr(ev, "citations", None) or []),
+                        "question_id": row.get("query_id") or f"Q-{idx + 1:03d}",
+                        "question": row.get("query") or "",
+                        "surface": row.get("engine") or row.get("engine_id") or "",
+                        "response": row.get("answer") or "",
+                        "citations": list(row.get("citations") or []),
                     }
-                    for idx, ev in enumerate(ai_evals)
-                    if (getattr(ev, "response", None) or getattr(ev, "answer", None))
+                    for idx, row in enumerate(live_log)
+                    if row.get("answer")
                 ]
                 aeo_intelligence_rep = run_aeo_intelligence_suite(
                     domain=domain,
@@ -3471,6 +3617,29 @@ class AnalysisOrchestrator:
                     products=aeo_products or None,
                     tested_queries=tested_queries or None,
                 )
+                # §5.2-§5.6: question universe, intent, canonical answer URL, answer quality,
+                # live question-level results and run-to-run coverage.
+                try:
+                    from app.aeo.question_intelligence import (
+                        build_question_intelligence, load_previous_snapshot, record_question_snapshot,
+                    )
+                    gsc_channel = (google_performance or {}).get("search_console") if isinstance(google_performance, dict) else None
+                    gsc_queries = list((gsc_channel or {}).get("queries") or []) if str((gsc_channel or {}).get("state", "")).upper() == "MEASURED" else []
+                    q_intel = build_question_intelligence(
+                        (manifest.pages if manifest and getattr(manifest, "pages", None) else blackboard.pages) or [],
+                        brand=(getattr(bp, "business_name", None) if bp else None) or domain,
+                        profile=bp,
+                        question_graph=getattr(geo_readiness, "question_graph_50", None) if geo_readiness else None,
+                        search_queries=gsc_queries,
+                        query_log=live_log,
+                        referral=blackboard.blackboard_state.get("ai_referral_analytics"),
+                        previous=load_previous_snapshot(domain),
+                    )
+                    record_question_snapshot(analysis_id, domain, q_intel)
+                    if isinstance(aeo_intelligence_rep, dict):
+                        aeo_intelligence_rep["question_intelligence"] = q_intel.model_dump(mode="json")
+                except Exception as q_err:
+                    logger.warning("AEO question intelligence failed for %s: %s", analysis_id, type(q_err).__name__)
             except Exception as aeo_intel_err:
                 logger.warning("AEO intelligence suite failed for %s: %s", analysis_id, type(aeo_intel_err).__name__)
 
@@ -3590,6 +3759,7 @@ class AnalysisOrchestrator:
                 anchor_text_audit=anchor_text_audit_rep,
                 form_audit=form_audit_rep,
                 cro_audit=cro_audit_rep,
+                conversion_intelligence=conversion_intel_payload,
                 media_assets=media_assets_rep,
                 per_engine_geo=per_engine_geo_rep,
                 security_audit=security_audit_rep,
@@ -3686,6 +3856,20 @@ class AnalysisOrchestrator:
                         report.top_10_actions.total_engineer_hours = sum(a.estimated_engineer_hours for a in kept_actions)
             except Exception as resync_err:
                 logger.warning("Remediation roadmap post-reconciliation sync note: %s", resync_err)
+
+            # Phase 3: deterministic claim-vs-measurement checks. Absence claims ("no contact
+            # form", "robots.txt missing", "no structured data", …) are compared with measured
+            # inventories BEFORE narratives are written: contradicted findings become
+            # CONTRADICTED (never published), corroborated ones become VERIFIED by code_check.
+            try:
+                from app.verification.claim_inventory import apply_claim_inventory_checks
+                claim_summary = apply_claim_inventory_checks(report)
+                report.quality_gate_results = {**(report.quality_gate_results or {}), "claim_inventory_check": claim_summary}
+                if claim_summary["contradicted"]:
+                    logger.info("Claim check contradicted %d finding(s): %s", len(claim_summary["contradicted"]),
+                                [c["finding_id"] for c in claim_summary["contradicted"]])
+            except Exception as claim_err:
+                logger.warning("Claim-vs-measurement check failed: %s", claim_err)
 
             # One score set: rewrite every duplicate score field (legacy rollup, honest lens total,
             # CRO element audit, regression snapshot, story and summary text) to the canonical scorecard.
@@ -3808,7 +3992,19 @@ class AnalysisOrchestrator:
                 "critic_gate": blackboard.blackboard_state.get("critic_gate") or {},
                 "contradiction_report": blackboard.blackboard_state.get("contradiction_report") or {},
                 "evidence_gaps_count": len(blackboard.blackboard_state.get("evidence_gaps") or []),
+                "evidence_ledger_root": evidence_ledger_root,
             }
+            try:
+                from app.domain.evidence.ledger_seal import verify_ledger
+                _lv = verify_ledger(report.evidence_ledger or {}, evidence_ledger_root or None)
+                report.quality_gate_results["evidence_ledger_verification"] = {
+                    "ok": _lv.ok, "entries": _lv.entries, "tampered": _lv.tampered[:50],
+                    "unsealed": len(_lv.unsealed), "stale": len(_lv.stale),
+                }
+                if not _lv.ok:
+                    logger.warning("Evidence ledger changed after sealing: %d entries", len(_lv.tampered))
+            except Exception as ledger_err:
+                logger.warning("Evidence ledger verification failed to run: %s", ledger_err)
             narr_mode = str(getattr(report, "narrative_mode", "") or "").strip().lower()
             ai_incomplete = narr_mode in ("deterministic_fallback", "budget_exhausted", "unavailable", "failed")
             if report.certification_status == "QA_FAILED":

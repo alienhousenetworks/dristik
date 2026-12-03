@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/states/DataStates';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import { DataTableCard, KpiGrid, normalizeSeverity } from '@/features/seo/SeoSectionLayout';
 import type { AeoSectionMeta } from './aeoSections';
+import { AeoAiProvenance } from './AeoAiStatusPanel';
 import type {
   AeoAnalyticsPayload,
   AeoHistoryPayload,
@@ -239,7 +240,8 @@ export function AeoCoreSections(props: AeoSectionsProps) {
             { label: 'Evaluated Passages', value: comp.length },
             { label: 'Avg Completeness', value: fmtNum(summary?.avg_answer_completeness_pct, '%') },
             { label: 'Direct Answers', value: directCount },
-            { label: 'RAG / AI Evaluated', value: sandbox.length },
+            { label: 'Sandbox Questions', value: sandbox.length },
+            { label: 'AI-written Answers', value: sandbox.filter((s) => s.answer_source === 'ai_main_brain').length },
             { label: 'Ambiguous Answers', value: ambiguousCount },
           ]}
         />
@@ -341,8 +343,8 @@ export function AeoCoreSections(props: AeoSectionsProps) {
 
                     <div className="p-4">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-ai)]">
-                          RAG / AI-Based Answer Actually Given
+                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-python)]">
+                          Crawled passage from your site (deterministic, not AI)
                         </span>
                         {typeof sb?.grounding_ratio === 'number' ? (
                           <span className="font-mono text-[10px] text-ink-muted">
@@ -350,6 +352,19 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                           </span>
                         ) : null}
                       </div>
+                      <div className="mb-2">
+                        <AeoAiProvenance ev={sb} />
+                      </div>
+                      {sb?.answer_source === 'ai_main_brain' && sb.rag_answer ? (
+                        <div className="mb-3 space-y-1">
+                          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-ai)]">
+                            AI answer written by main brain (from crawled evidence only)
+                          </span>
+                          <p className="whitespace-pre-line rounded-control border border-[var(--prov-ai)]/30 bg-[var(--prov-ai-bg)] p-3 text-[12.5px] leading-relaxed text-ink-primary">
+                            {sb.rag_answer}
+                          </p>
+                        </div>
+                      ) : null}
                       {ragAnswer ? (
                         <div className="space-y-2">
                           <p className="whitespace-pre-line rounded-control border border-line-subtle bg-elevated/50 p-3 text-[12.5px] leading-relaxed text-ink-primary">
@@ -363,7 +378,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                         </div>
                       ) : (
                         <p className="rounded-control border border-dashed border-line-subtle p-3 text-[12px] italic text-ink-muted">
-                          NOT GENERATED — No RAG / AI sandbox answer recorded for this question.
+                          No crawled passage answers this question.
                         </p>
                       )}
                     </div>
@@ -399,7 +414,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
             {extraSandbox.length > 0 ? (
               <div className="space-y-3 pt-2">
                 <h3 className="text-[14px] font-semibold text-ink-primary">
-                  RAG / AI Sandbox Evaluations ({extraSandbox.length})
+                  Question Sandbox Evaluations ({extraSandbox.length})
                 </h3>
                 {extraSandbox.map((s) => (
                   <article
@@ -412,6 +427,12 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                         {s.answerability_status ?? 'EVALUATED'}
                       </span>
                     </div>
+                    <AeoAiProvenance ev={s} />
+                    {s.crawled_answer ? (
+                      <div className="font-mono text-[10.5px] uppercase tracking-wider text-ink-muted">
+                        Crawled passage from your site (deterministic, not AI)
+                      </div>
+                    ) : null}
                     {s.crawled_answer ? (
                       <p className="whitespace-pre-line rounded-control border border-line-subtle bg-elevated/50 p-3 text-[12.5px] leading-relaxed text-ink-primary">
                         {s.crawled_answer}

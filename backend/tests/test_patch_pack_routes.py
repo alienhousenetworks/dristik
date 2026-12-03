@@ -76,7 +76,13 @@ async def test_patch_pack_routes_and_aliases():
         assert "notion_markdown" in data2
         assert "Acme Corp" in data2["notion_markdown"]
 
-        # Test 3: Download patch pack ZIP via /api/v1 with rep_id
+        # Test 3a: the ZIP is a Premium/Enterprise feature; a basic-tier run is refused.
+        run.audit_tier = "basic"
+        locked = await ac.get(f"/api/v1/analyses/{rep_id}/patch-pack/zip")
+        assert locked.status_code == 403 and "TIER_FEATURE_LOCKED" in locked.text
+
+        # Test 3b: the same run on Premium downloads the ZIP via /api/v1 with rep_id
+        run.audit_tier = "premium"
         res3 = await ac.get(f"/api/v1/analyses/{rep_id}/patch-pack/zip")
         assert res3.status_code == 200, res3.text
         assert res3.headers.get("content-type") == "application/zip"

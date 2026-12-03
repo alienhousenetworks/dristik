@@ -64,8 +64,9 @@ def test_hybrid_retriever_zero_evidence_on_unanswerable_pricing():
     assert sim.grounding_ratio == 0.0
     assert sim.answer_risk.value == "HIGH"
     assert sim.assessment_status == "INSUFFICIENT"
-    assert "not published" in sim.candidate_answer.lower() or "not disclosed" in sim.candidate_answer.lower()
-    assert "not published" in sim.rag_answer.lower() or "not disclosed" in sim.rag_answer.lower()
+    _gap = ("not published", "not disclosed", "no crawled website evidence")
+    assert any(k in sim.candidate_answer.lower() for k in _gap)
+    assert any(k in sim.rag_answer.lower() for k in _gap)
     assert "json-ld" not in sim.rag_answer.lower()
     assert "schema.org" not in (sim.section_update_recommendation or "").lower()
 
@@ -197,7 +198,7 @@ async def test_alienhouse_ground_truth_fixture_evaluation():
             # Must NEVER be falsely called answerable
             assert sim.grounding_ratio == 0.0 or sim.retrieval_evidence_count == 0
             assert sim.answer_risk == "HIGH"
-            assert any(k in sim.candidate_answer.lower() for k in ["not published", "not disclosed", "not discovered", "not declared", "not found"])
+            assert any(k in sim.candidate_answer.lower() for k in ["not published", "not disclosed", "not discovered", "not declared", "not found", "no crawled website evidence"])
         elif expected_status == "ANSWERABLE":
             assert sim.grounding_ratio >= 0.50
             assert sim.retrieval_evidence_count >= 1

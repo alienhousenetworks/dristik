@@ -132,6 +132,7 @@ export function LiveWebsiteInspector({
               <button
                 key={p.page_hash}
                 type="button"
+                title={p.url}
                 onClick={() => selectPageManually(p.page_hash)}
                 className={cn(
                   'shrink-0 rounded-[6px] border px-2.5 py-1 font-mono text-[11px] transition-colors duration-micro',

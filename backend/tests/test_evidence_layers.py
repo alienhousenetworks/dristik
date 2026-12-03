@@ -133,7 +133,7 @@ def test_layer2_missing_h1_and_title_rules():
     assert "TITLE_MISSING_001" in rule_ids
     assert "H1_MISSING_001" in rule_ids
     assert "STATUS_4XX_5XX_001" in rule_ids
-    assert "SLOW_TTFB_001" in rule_ids
+    assert "TTFB_P1" in rule_ids  # renamed from SLOW_TTFB_001 in the rule catalog
 
     for f in findings:
         assert len(f.evidence_ids) >= 1

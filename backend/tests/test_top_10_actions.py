@@ -46,17 +46,11 @@ def test_build_top_10_actions():
     )
 
     assert plan is not None
-    assert len(plan.actions) == 10
-
-    # Ranks 1 to 10
-    ranks = [a.rank for a in plan.actions]
-    assert ranks == list(range(1, 11))
-
-    # Priority distribution contains P0, P1, P2
-    priorities = {a.priority for a in plan.actions}
-    assert "P0" in priorities
-    assert "P1" in priorities
-    assert "P2" in priorities
+    # One action per real finding; the plan is never padded to 10 with generic actions.
+    assert len(plan.actions) == len(findings)
+    assert [a.rank for a in plan.actions] == list(range(1, len(findings) + 1))
+    assert all(a.related_finding_id for a in plan.actions)
+    assert {a.priority for a in plan.actions} <= {"P0", "P1", "P2", "P3"}
 
     # Check each action has impact, effort, expected outcome, hours, validation
     for action in plan.actions:
@@ -65,19 +59,15 @@ def test_build_top_10_actions():
         assert action.effort in ("Low", "Medium", "High")
         assert action.expected_outcome
         assert action.estimated_engineer_hours > 0
-        assert action.validation.startswith("Automated retest")
+        # Each validation step is tied to its own finding, not a generic "Automated retest".
+        assert action.related_finding_id in action.validation
 
-    # Check hours sum matches
-    assert plan.total_engineer_hours == sum(a.estimated_engineer_hours for a in plan.actions)
-    assert plan.total_engineer_hours > 20
+    # Hours are the sum of per-action estimates for the real findings only.
+    assert plan.total_engineer_hours == sum(a.estimated_engineer_hours for a in plan.actions) > 0
 
-    # Check dependencies flow
-    assert "Define service taxonomy" in plan.dependencies_flow
-    assert "Create service schema" in plan.dependencies_flow
-
-    # Check finding link association
-    positioning_action = next(a for a in plan.actions if "positioning" in a.action.lower())
-    assert positioning_action.related_finding_id == "find_009"
-
-    schema_action = next(a for a in plan.actions if "schema" in a.action.lower())
-    assert schema_action.related_finding_id == "find_014"
+    # Dependency flow is built from the actual findings (not a fixed template), in rank order.
+    by_id = {a.related_finding_id: a for a in plan.actions}
+    assert set(by_id) == {"find_009", "find_014"}
+    flow = plan.dependencies_flow
+    assert by_id["find_009"].action in flow and "schema" in flow.lower()
+    assert flow.index(by_id["find_009"].action) < flow.lower().index("schema")

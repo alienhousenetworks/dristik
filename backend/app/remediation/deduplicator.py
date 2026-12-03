@@ -58,7 +58,7 @@ ROOT_CAUSE_CLUSTERS = [
             "x-frame-options", "x-content-type-options", "clickjacking", "nosniff"
         ],
         "unified_description": "Server response headers lack HSTS and Content-Security-Policy directives. This represents transport security technical debt, though it does not block crawler indexing or buyer access.",
-        "unified_recommendation": "Configure Strict-Transport-Security (max-age=31536000; includeSubDomains; preload) and establish a modern Content-Security-Policy at the reverse proxy or CDN layer.",
+        "unified_recommendation": "Configure Strict-Transport-Security (max-age=31536000; add includeSubDomains and preload only after confirming every subdomain serves HTTPS) and establish a modern Content-Security-Policy at the reverse proxy or CDN layer.",
     },
     {
         "id": "RC_SCHEMA_ENTITY_GRAPH",

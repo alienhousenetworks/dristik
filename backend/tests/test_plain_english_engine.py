@@ -194,7 +194,8 @@ def test_section_business_callout_defects_found():
 
 
 def test_section_business_callout_clean_sample():
-    """Verify zero-fabrication sample pass disclosure: sample passed but uninspected pages are not guaranteed."""
+    """Zero findings alone is NOT a pass; a pass needs checks that actually ran (blueprint §2.2)."""
+    # No findings and no executed-check counts -> not measured, never "clean".
     exp = generate_section_explanation(
         section_id="ch_seo",
         section_title="Technical Search Engine Optimization (SEO)",
@@ -202,13 +203,23 @@ def test_section_business_callout_clean_sample():
         pages_crawled=8,
         is_sample_audit=True,
     )
-    assert exp.evidence_status == "SAMPLE_TESTED_CLEAN"
-    assert "representative sample" in exp.evidence_status_note.lower()
-    assert "does not guarantee" in exp.evidence_status_note.lower()
+    assert exp.evidence_status == "NOT_MEASURED"
+    assert "does not establish" in exp.evidence_status_note.lower()
+    assert "NOT MEASURED" in render_section_business_callout(exp)
 
-    callout_html = render_section_business_callout(exp)
-    assert "SAMPLE PASSED // NO DEFECTS RECORDED" in callout_html
-    assert "representative sample" in callout_html.lower()
+    # Checks executed and all passed -> sampled pass, disclosed as a sample.
+    exp = generate_section_explanation(
+        section_id="ch_seo",
+        section_title="Technical Search Engine Optimization (SEO)",
+        findings=[],
+        pages_crawled=8,
+        is_sample_audit=True,
+        executed_checks=12,
+        passed_checks=12,
+    )
+    assert exp.evidence_status == "VERIFIED_PASS"
+    assert "does not guarantee" in exp.evidence_status_note.lower()
+    assert "SAMPLE PASSED // NO DEFECTS RECORDED" in render_section_business_callout(exp)
 
 
 def test_section_business_callout_untested_missing_connector():

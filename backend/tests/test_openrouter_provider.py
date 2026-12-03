@@ -122,7 +122,8 @@ async def test_anthropic_missing_model_does_not_retry_same_id():
 
     assert calls.count(ANTHROPIC_DEFAULT_FAST) == 1
     assert ANTHROPIC_FALLBACK_MODEL in calls
-    assert result.get("status") == "unavailable"
+    # Attempted and errored is "failed"; "unavailable" means no key/provider configured.
+    assert result.get("status") == "failed"
 
 
 def test_groq_coerces_retired_llama_ids_to_live_models():

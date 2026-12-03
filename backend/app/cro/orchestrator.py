@@ -238,6 +238,10 @@ class CROAuditOrchestrator:
             totals: Dict[str, Any] = {}
             landing_pages: List[Dict[str, Any]] = []
             for rec in records:
+                # The store returns ExternalRecord models; calling .get() on them raised inside this
+                # try-block and silently disabled GA4 hydration for every connected tenant.
+                if hasattr(rec, "model_dump"):
+                    rec = rec.model_dump()
                 meta = rec.get("metadata") or {}
                 if meta.get("comparison", "current") != "current":
                     continue

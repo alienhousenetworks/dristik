@@ -30,7 +30,9 @@ _LOCAL_URL_PATTERNS = [
 ]
 
 _PHONE_NORM_RE = re.compile(r"[^\d+]")
-_PHONE_VALID_RE = re.compile(r"^(?:\+?\d[\d\s().-]{7,18}\d)$")
+# Leading "(" allowed: "(214) 555-0111" is the most common US format and was rejected outright,
+# so NAP phone conflicts were never detected on US local-business sites.
+_PHONE_VALID_RE = re.compile(r"^(?:\+?\(?\d[\d\s().-]{7,18}\d)$")
 
 
 def _normalize_phone(phone: str) -> str:

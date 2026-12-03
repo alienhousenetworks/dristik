@@ -449,6 +449,8 @@ class DynamicQuestionSandboxEngine:
 
     def __init__(self, model_router=None):
         self.model_router = model_router
+        # Exact main-brain failure reasons, surfaced per question so the UI never hides why AI output is missing.
+        self.ai_errors: Dict[str, List[str]] = {"question_synthesis": [], "rag": []}
 
     async def generate_and_evaluate_100_questions(
         self,
@@ -542,6 +544,12 @@ class DynamicQuestionSandboxEngine:
         all_evaluations: List[DynamicSandboxQuestionEvaluation] = []
         q_counter = 1
         sem = asyncio.Semaphore(8)
+        ai_provider_label: Optional[str] = None
+        try:
+            _creds = settings.get_llm_credentials()
+            ai_provider_label = f"{_creds.get('display_name') or _creds.get('provider')} · {_creds.get('model_fast')} / {_creds.get('model_reasoning')}"
+        except Exception:
+            ai_provider_label = None
 
         async def _eval_one(q_id: str, facet_id: str, facet_title: str, q_text: str, b_intent: str) -> DynamicSandboxQuestionEvaluation:
             async with sem:
@@ -603,6 +611,8 @@ class DynamicQuestionSandboxEngine:
                     target_update_section = sim.target_update_section
                     section_update_recommendation = sim.section_update_recommendation
                     ai_thinking_steps = sim.ai_thinking_steps
+                    answer_source = getattr(sim, "answer_source", "deterministic") or "deterministic"
+                    ai_failure_reason = getattr(sim, "ai_failure_reason", None)
 
                     retrieval_status = "RETRIEVED" if sim.retrieval_evidence_count > 0 else "NOT_RETRIEVED"
                     if sim.assessment_status == "PARTIAL":
@@ -640,6 +650,11 @@ class DynamicQuestionSandboxEngine:
                     target_update_section = eval_res.get("target_update_section")
                     section_update_recommendation = eval_res.get("section_update_recommendation")
                     ai_thinking_steps = eval_res.get("ai_thinking_steps", [])
+                    answer_source = "deterministic"
+                    ai_failure_reason = (
+                        "not_attempted: no atomic claims were extracted from the crawl, so answers come from "
+                        "keyword matching against crawled pages (no AI)"
+                    )
                     retrieval_status = "RETRIEVED" if is_answerable else ("PARTIAL" if answerability_status == "PARTIAL" else "NOT_RETRIEVED")
 
                 is_sensitive = facet_id in {"pricing", "trust_security"} or any(
@@ -683,6 +698,9 @@ class DynamicQuestionSandboxEngine:
                     owner_confirmation_brief=owner_confirmation_brief,
                     retrieval_status=retrieval_status,
                     ai_thinking_steps=ai_thinking_steps,
+                    answer_source=answer_source,
+                    ai_failure_reason=ai_failure_reason,
+                    ai_provider=ai_provider_label,
                 )
 
         is_consumer = is_consumer_or_non_enterprise_business(profile, pages)
@@ -691,6 +709,12 @@ class DynamicQuestionSandboxEngine:
         synthesis_mode = "deterministic_fallback"
 
         use_llm_synth = bool(getattr(settings, "USE_LLM_SANDBOX_SYNTHESIS", True))
+        if not use_llm_synth:
+            self.ai_errors["question_synthesis"].append("disabled: USE_LLM_SANDBOX_SYNTHESIS=false")
+            self.ai_errors["rag"].append("disabled: USE_LLM_SANDBOX_SYNTHESIS=false")
+        elif not self.model_router or not hasattr(self.model_router, "generate_structured"):
+            self.ai_errors["question_synthesis"].append("not_attempted: no main-brain model router attached to this run")
+            self.ai_errors["rag"].append("not_attempted: no main-brain model router attached to this run")
         if use_llm_synth and self.model_router and hasattr(self.model_router, "generate_structured"):
             ai_questions = await self._synthesize_questions_frontier_ai(
                 brand=brand,
@@ -762,6 +786,21 @@ class DynamicQuestionSandboxEngine:
             tasks.append(_eval_one(q_id, facet_id, facet_title, item["question"], item["intent"]))
 
         all_evaluations = list(await asyncio.gather(*tasks))
+
+        ai_question_keys = {
+            str(q.get("question", "")).strip().lower()
+            for q in raw_question_specs
+            if q.get("source") == "ai_main_brain"
+        }
+        q_synth_reason = "; ".join(dict.fromkeys(self.ai_errors["question_synthesis"])) or None
+        for ev in all_evaluations:
+            if ev.generated_question.strip().lower() in ai_question_keys:
+                ev.question_source = "ai_main_brain"
+            else:
+                ev.question_source = "template"
+                ev.question_failure_reason = q_synth_reason or (
+                    "AI question synthesis returned fewer questions than the budget; remaining slots filled from templates"
+                )
 
         # Phase 4: Batched AI RAG Answering & Gap Synthesis (10 batches × 10 questions)
         rag_ai_batches = 0
@@ -914,10 +953,19 @@ class DynamicQuestionSandboxEngine:
                         allow_fallback=False,
                         model_tier="reasoning_model",
                     )
-                except Exception:
+                except Exception as exc:
+                    self.ai_errors["question_synthesis"].append(f"{type(exc).__name__}: {exc}"[:300])
                     return []
-            if not isinstance(res, dict) or str(res.get("status") or "").lower() in ("unavailable", "budget_exceeded"):
+            if not isinstance(res, dict):
+                self.ai_errors["question_synthesis"].append("invalid_response: main brain did not return a JSON object")
                 return []
+            if str(res.get("status") or "").lower() in ("unavailable", "budget_exceeded", "failed"):
+                self.ai_errors["question_synthesis"].append(
+                    f"{res.get('status')}: {res.get('unavailable_reason') or 'no reason given'}"[:300]
+                )
+                return []
+            if not res.get("questions"):
+                self.ai_errors["question_synthesis"].append("empty_response: main brain returned no questions")
             valid_ids = {g["id"]: g["title"] for g in group}
             default_id = group[0]["id"]
             cleaned: List[Dict[str, str]] = []
@@ -935,6 +983,7 @@ class DynamicQuestionSandboxEngine:
                     "facet": valid_ids.get(cat_id, str(item.get("facet") or cat_id)),
                     "question": q_txt,
                     "intent": str(item.get("intent") or "Verify buyer answerability in AI search.").strip(),
+                    "source": "ai_main_brain",
                 })
             return cleaned[:per_batch_target]
 
@@ -996,6 +1045,14 @@ class DynamicQuestionSandboxEngine:
                 "explicitly state that the crawled site does not publish this information — NEVER invent prices, SLAs, certifications, or specs.\n"
                 "2. Provide a concrete `gap_analysis` and `section_update_recommendation` targeting one of the real `crawled_urls`."
             )
+            def _fail(reason: str) -> bool:
+                reason = reason[:300]
+                self.ai_errors["rag"].append(reason)
+                for e in batch:
+                    if e.answer_source != "ai_main_brain":
+                        e.ai_failure_reason = f"AI RAG verification failed: {reason}"
+                return False
+
             async with sem:
                 try:
                     res = await self.model_router.generate_structured(
@@ -1008,13 +1065,15 @@ class DynamicQuestionSandboxEngine:
                         allow_fallback=False,
                         model_tier=rag_tier,
                     )
-                except Exception:
-                    return False
-            if not isinstance(res, dict) or str(res.get("status") or "").lower() in ("unavailable", "budget_exceeded"):
-                return False
+                except Exception as exc:
+                    return _fail(f"{type(exc).__name__}: {exc}")
+            if not isinstance(res, dict):
+                return _fail("invalid_response: main brain did not return a JSON object")
+            if str(res.get("status") or "").lower() in ("unavailable", "budget_exceeded", "failed"):
+                return _fail(f"{res.get('status')}: {res.get('unavailable_reason') or 'no reason given'}")
             ans_list = res.get("answers") or []
             if not isinstance(ans_list, list) or not ans_list:
-                return False
+                return _fail("empty_response: main brain returned no answers for this batch")
             by_id = {e.question_id: e for e in batch}
             valid_url_set = set(crawled_urls)
             updated = False
@@ -1029,6 +1088,8 @@ class DynamicQuestionSandboxEngine:
                 if rag_txt:
                     target.rag_answer = rag_txt[:700]
                     target.recommended_answer = rag_txt[:700]
+                    target.answer_source = "ai_main_brain"
+                    target.ai_failure_reason = None
                 gap_txt = str(row.get("gap_analysis") or "").strip()
                 if gap_txt:
                     target.gap_analysis = gap_txt[:500]

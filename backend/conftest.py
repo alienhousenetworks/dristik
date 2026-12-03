@@ -115,3 +115,24 @@ def _block_paid_ai_calls():
         pass
     yield
     mp.undo()
+
+
+@_pytest.fixture
+def authed_client():
+    """TestClient for the real app with a signed-in admin of org_test.
+
+    API routes require authentication (tenant isolation); tests that exercise route logic
+    use this instead of calling them anonymously.
+    """
+    from fastapi.testclient import TestClient
+
+    from app.identity.authorizer import UserIdentity
+    from app.identity.deps import get_current_user
+    from app.main import app
+
+    user = UserIdentity(user_id="usr_test", email="test@dristik.com", org_id="org_test", role="admin")
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)

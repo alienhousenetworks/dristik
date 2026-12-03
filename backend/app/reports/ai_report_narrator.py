@@ -213,20 +213,25 @@ def compute_reporting_budget_cap_usd(audit_budget_usd: float) -> float:
 
 
 def _filter_findings_for_doc(doc_type: str, findings: List[Any]) -> List[Any]:
+    """Findings a document may cite: the ones its pillar owns first, then linked ones.
+
+    Uses the canonical owner/linked pillars so the narrator and the books agree on which
+    findings belong to which document (previously a separate category-keyword filter).
+    """
     if doc_type == "executive":
         return findings[:25]
-    cat_keywords = {
-        "seo": ("TECHNICAL", "ON_PAGE", "SCHEMA", "CONTENT", "SEO", "CRAWL"),
-        "geo": ("GEO", "ENTITY", "CITATION"),
-        "aeo": ("AI_SEARCH", "AEO", "SCHEMA", "CONTENT"),
-        "cro": ("UX", "CONVERSION", "CRO", "TRUST", "FORM"),
-    }
-    keys = cat_keywords.get(doc_type, ())
-    matched = [
-        f for f in findings
-        if any(k in str(getattr(getattr(f, "category", ""), "value", getattr(f, "category", ""))).upper() for k in keys)
-    ]
-    return (matched or findings)[:20]
+    pillar = doc_type.upper()
+
+    def _owner(f: Any) -> Tuple[str, Tuple[str, ...]]:
+        if hasattr(f, "owner") and isinstance(getattr(f, "owner", None), str) and getattr(f, "evidence_state", None) is not None:
+            return f.owner, tuple(getattr(f, "linked", ()) or ())
+        from app.domain.canonical import owner_pillar
+
+        return owner_pillar(f)
+
+    owned = [f for f in findings if _owner(f)[0] == pillar]
+    linked = [f for f in findings if _owner(f)[0] != pillar and pillar in _owner(f)[1]]
+    return (owned + linked)[:20]
 
 
 def _serialize_findings_brief(findings: List[Any]) -> List[Dict[str, Any]]:
@@ -256,8 +261,11 @@ def _serialize_findings_brief(findings: List[Any]) -> List[Dict[str, Any]]:
             ev_snippet = json.dumps(ev_snippet, ensure_ascii=False, default=str)[:220]
         elif hasattr(ev_snippet, "model_dump"):
             ev_snippet = json.dumps(ev_snippet.model_dump(exclude_none=True), ensure_ascii=False, default=str)[:220]
+        state = getattr(f, "evidence_state", None)
         rows.append({
             "finding_id": f.finding_id,
+            # Only VERIFIED may be described as verified; OBSERVED is a single-source observation.
+            "evidence_state": getattr(state, "value", None) or "OBSERVED",
             "category": f.category.value if hasattr(f.category, "value") else str(f.category),
             "severity": f.severity.value if hasattr(f.severity, "value") else str(f.severity),
             "title": (getattr(f, "title", "") or getattr(f, "finding", "") or "")[:180],
@@ -369,6 +377,7 @@ async def _run_narrative_critic(
     findings_brief: List[Dict[str, Any]],
     model_router: Any,
     writer_provider: str,
+    evidence_context: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], str]:
     """
     Run adversarial critic over validated narrative paragraphs/slides.
@@ -398,10 +407,17 @@ async def _run_narrative_critic(
 
     contract = (
         "You are an Independent Narrative Critic auditing report prose strictly against verified findings.\n"
-        f"VERIFIED FINDINGS REGISTRY:\n{json.dumps(findings_brief, ensure_ascii=False)}\n\n"
-        f"NARRATIVE ITEMS TO AUDIT:\n{json.dumps(items_to_audit, ensure_ascii=False)}\n\n"
+        f"FINDINGS REGISTER (each row has evidence_state):\n{json.dumps(findings_brief, ensure_ascii=False)}\n\n"
+        # The writer saw this observed evidence; the critic must judge against the same facts.
+        + (
+            f"OBSERVED SITE & DOM EVIDENCE (also valid support):\n{json.dumps(evidence_context, ensure_ascii=False, default=str)[:2200]}\n\n"
+            if evidence_context
+            else ""
+        )
+        + f"NARRATIVE ITEMS TO AUDIT:\n{json.dumps(items_to_audit, ensure_ascii=False)}\n\n"
         "For EVERY item_id, decide: `supported` | `unsupported` | `contradicted`.\n"
-        "Mark `unsupported` or `contradicted` if the item makes claims not backed by its cited_finding_ids, "
+        "Mark `unsupported` or `contradicted` if the item makes claims backed neither by its cited_finding_ids "
+        "nor by the observed site evidence, "
         "invents outcomes/guarantees, or contradicts a verified finding."
     )
     try:
@@ -491,16 +507,31 @@ async def narrate_document(
 
     t0_spent = _current_spent_usd(model_router)
     findings_brief = _serialize_findings_brief(findings)
+    # CRO engine defects (CRO-001…) are shown to the writer in the evidence context.
+    # Register them as citable and give the critic the same rows, otherwise a correct
+    # citation is rejected as fabricated and every CRO/executive chapter is dropped.
+    for defect in (evidence_context or {}).get("cro_top_defects") or []:
+        did = str((defect or {}).get("id") or "").strip()
+        if did and did not in verified_ids:
+            verified_ids.add(did)
+            findings_brief.append({
+                "finding_id": did,
+                "title": defect.get("finding", ""),
+                "scope": defect.get("scope"),
+                "source": "cro_engine",
+            })
     placeholder_keys = sorted(scorecard_vars.keys())
 
     strict_rules = (
         "STRICT ZERO-FABRICATION RULES:\n"
         "1. NEVER write ANY raw digits, percentages, currency amounts, or counts in prose. "
         f"Use ONLY these exact placeholder tokens for numbers: {', '.join('{{' + k + '}}' for k in placeholder_keys)}.\n"
-        "2. Every chapter/slide MUST include `cited_finding_ids` containing ONLY real finding IDs from VERIFIED FINDINGS.\n"
+        "2. Every chapter/slide MUST include `cited_finding_ids` containing ONLY real finding IDs from the FINDINGS REGISTER.\n"
         "3. Preserve exact epistemic labels verbatim where applicable: `UNKNOWN (Requires GA4)`, `NOT_MEASURED`, `AI_INTERPRETATION`. "
         "NEVER convert unmeasured metrics into numbers.\n"
-        "4. Write plain prose/markdown only — NEVER output HTML layout tags or chart JSON."
+        "4. Write plain prose/markdown only — NEVER output HTML layout tags or chart JSON.\n"
+        "5. Describe a finding as verified ONLY when its evidence_state is VERIFIED; otherwise call it observed or detected. "
+        "Never mention internal process terms (registers, critics, evidence packs, finding IDs fields) in prose."
     )
 
     if doc_format == "pdf":
@@ -523,7 +554,7 @@ async def narrate_document(
             f"PRIMARY AUDIENCE: {audience.upper()}\n"
             f"CHAPTER PLAN: {json.dumps([{'chapter_id': c[0], 'title': c[1], 'audience': c[2]} for c in chapter_plan])}\n\n"
             f"{ev_ctx_block}"
-            f"VERIFIED FINDINGS (Post-Critic Only):\n{json.dumps(findings_brief, ensure_ascii=False)}\n\n"
+            f"FINDINGS REGISTER:\n{json.dumps(findings_brief, ensure_ascii=False)}\n\n"
             f"ROADMAP CONTEXT:\n{json.dumps(roadmap_summary, ensure_ascii=False)[:1500]}\n\n"
             "EVIDENCE DISCIPLINE: Reference concrete observed URLs, DOM elements, and verified finding IDs in every chapter. "
             "Avoid broad generic advice.\n"
@@ -558,7 +589,7 @@ async def narrate_document(
             f"DOCUMENT: {doc_type.upper()} Presentation Deck PPTX (Tier: {tier}, Target: {min_slides}-{max_slides} slides, MAX {max_slides})\n"
             f"PRIMARY AUDIENCE: {audience.upper()}\n"
             f"{pdf_context}"
-            f"VERIFIED FINDINGS:\n{json.dumps(findings_brief, ensure_ascii=False)[:3500]}\n\n"
+            f"FINDINGS REGISTER:\n{json.dumps(findings_brief, ensure_ascii=False)[:3500]}\n\n"
             "SLIDE RULES: Maximum 4 bullets per slide, each bullet <= 15 words. Put nuance in speaker_notes.\n"
             f"{strict_rules}"
         )
@@ -645,6 +676,7 @@ async def narrate_document(
             findings_brief=findings_brief,
             model_router=model_router,
             writer_provider=writer_provider,
+            evidence_context=evidence_context,
         )
 
     # If validation/critic dropped everything, fall back cleanly & honestly
@@ -729,7 +761,9 @@ async def _narrate_all_documents_impl(
     if hasattr(model_router, "set_active_stage"):
         model_router.set_active_stage("reporting", "AI Report & Deck Narrative Synthesis")
 
-    findings = verified_findings_for_reporting(report)
+    from app.domain.canonical import publishable_findings
+
+    findings = publishable_findings(report)
     scorecard_vars = build_scorecard_vars(report)
     pages_count = int(scorecard_vars.get("count.pages_crawled") or 0)
     tier = resolve_reporting_tier(pages_count=pages_count, findings_count=len(findings))
@@ -818,7 +852,7 @@ async def _narrate_all_documents_impl(
         async with sem:
             # Always critic 100% of GEO/CRO (judgment-heavy); critic SEO/AEO unless sampling flag skips low-risk
             should_critic = (pillar in ("geo", "cro")) or (not sample_low_risk) or bool(
-                any(str(getattr(getattr(f, "severity", ""), "value", "")).upper() in ("CRITICAL", "HIGH") for f in _filter_findings_for_doc(pillar, findings))
+                any(str(getattr(getattr(f, "severity", ""), "value", getattr(f, "severity", ""))).upper() in ("CRITICAL", "HIGH") for f in _filter_findings_for_doc(pillar, findings))
             )
             b = await _run_or_reduce(pillar, "pdf", run_critic=should_critic)
             return f"{pillar}_pdf", b

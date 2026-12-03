@@ -492,7 +492,7 @@ def test_zero_fake_test_8_live_engine_separation():
         assert field not in data, f"Live engine field '{field}' inappropriately present in controlled retrieval report!"
 
 
-def test_geo_api_endpoints_schema_and_execution():
+def test_geo_api_endpoints_schema_and_execution(authed_client):
     """
     Test 9: Verify FastAPI endpoints for sentiment-audit, offpage-network,
     detect-displacements, and verify-attribution accept their schemas and execute.
@@ -500,7 +500,7 @@ def test_geo_api_endpoints_schema_and_execution():
     from fastapi.testclient import TestClient
     from app.main import app
 
-    client = TestClient(app)
+    client = authed_client
 
     # 1. Sentiment audit endpoint
     res = client.post("/api/v1/geo-pipeline/sentiment-audit", json={

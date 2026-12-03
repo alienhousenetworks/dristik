@@ -256,9 +256,59 @@ def analyze_dom_structure(soup: BeautifulSoup, url: str, evidence_store: Evidenc
             value={"ctas": cta_candidates[:6]}
         )
 
+    # SEO-08: "no <img>" is not "no images". Count every way a page shows visuals so a
+    # missing-image claim can be checked against what is actually there.
+    _bg_rx = re.compile(r"background(?:-image)?\s*:[^;]*url\(", re.I)
+    visual_assets = {
+        "img": total_images,
+        "picture": len(soup.find_all("picture")),
+        "svg": len(soup.find_all("svg")),
+        "css_background": sum(1 for el in soup.find_all(style=True) if _bg_rx.search(el.get("style") or "")),
+        "lazy_placeholder": sum(
+            1 for el in soup.find_all(True)
+            if any(a in el.attrs for a in ("data-src", "data-srcset", "data-bg", "data-background", "data-lazy", "data-original"))
+        ),
+    }
+
+    # SEO-02: external origins actually loaded, so a CSP can be built from evidence.
+    page_host = (urlparse(url).netloc or "").lower()
+
+    def _origin(ref: str) -> str:
+        if not ref or ref.startswith(("data:", "blob:", "javascript:", "#")):
+            return ""
+        full = urljoin(url, ref)
+        pr = urlparse(full)
+        if pr.scheme not in ("http", "https") or not pr.netloc or pr.netloc.lower() == page_host:
+            return ""
+        return f"{pr.scheme}://{pr.netloc.lower()}"
+
+    resource_origins: Dict[str, List[str]] = {}
+
+    def _collect(kind: str, refs: List[str]) -> None:
+        found = sorted({o for o in (_origin(r) for r in refs) if o})
+        if found:
+            resource_origins[kind] = found
+
+    _collect("script", [s.get("src") or "" for s in soup.find_all("script", src=True)])
+    _collect("style", [l.get("href") or "" for l in soup.find_all("link", href=True)
+                       if "stylesheet" in [x.lower() for x in (l.get("rel") or [])]])
+    _collect("frame", [f.get("src") or "" for f in soup.find_all("iframe", src=True)])
+    _collect("img", [i.get("src") or "" for i in images])
+    _collect("font", [l.get("href") or "" for l in soup.find_all("link", href=True) if (l.get("as") or "").lower() == "font"])
+    _collect("media", [m.get("src") or "" for m in soup.find_all(["video", "audio", "source"], src=True)])
+    inline_kinds = []
+    if any(not s.get("src") and (s.string or "").strip() and (s.get("type") or "text/javascript") in ("text/javascript", "module", "application/javascript")
+           for s in soup.find_all("script")):
+        inline_kinds.append("script")
+    if soup.find_all("style") or soup.find_all(style=True):
+        inline_kinds.append("style")
+
     return {
         "dom_elements_count": dom_count,
         "total_images": total_images,
+        "visual_assets": visual_assets,
+        "resource_origins": resource_origins,
+        "inline_resource_kinds": inline_kinds,
         "images_without_alt": images_without_alt,
         "scripts_count": scripts_count,
         "stylesheets_count": stylesheets_count,

@@ -218,6 +218,7 @@ def human(v: Any) -> str:
 CAPABILITY_LABELS = {
     "technical_seo": "Technical SEO",
     "crawling_and_indexation": "Crawling & indexation",
+    "international_seo": "International SEO (hreflang)",
     "on_page_seo": "On-page SEO",
     "content_intelligence": "Content quality",
     "structured_data": "Structured data",
@@ -226,16 +227,25 @@ CAPABILITY_LABELS = {
     "backlink_intelligence": "Backlinks & authority",
     "search_analytics": "Search Console analytics",
     "historical_and_verification": "Historical trend & retest",
-    "ai_crawler_access": "AI crawler access",
+    "ai_crawler_access": "AI crawler accessibility",
     "rendering_compatibility": "JavaScript rendering parity",
     "entity_intelligence": "Entity clarity",
+    "claim_verifiability": "Claim verifiability",
+    "knowledge_coverage": "Knowledge coverage",
     "content_extractability": "Content extractability",
-    "source_authority": "External source authority",
-    "ai_retrieval_testing": "Live AI retrieval testing",
+    "citation_readiness": "Citation readiness",
+    "geo_structured_data": "Structured data (entity graph)",
+    "source_authority": "External authority",
+    "ai_retrieval_testing": "Live retrieval visibility",
+    "citation_quality": "Citation quality",
     "competitor_intelligence": "Competitor AI visibility",
     "citation_monitoring_and_verification": "Citation monitoring",
-    "question_universe": "Question universe",
-    "prompt_classification": "Prompt intent classification",
+    "question_universe": "Question coverage",
+    "prompt_classification": "Question intent classification",
+    "answer_quality": "Answer quality",
+    "answer_structure": "Answer structure & schema",
+    "search_answer_visibility": "Search-result answer visibility",
+    "ai_answer_visibility": "AI answer visibility (per question)",
     "multi_engine_execution": "Live answer-engine queries",
     "citation_extraction": "Citation extraction",
     "brand_mention_and_sov": "Brand mentions & share of voice",
@@ -243,6 +253,10 @@ CAPABILITY_LABELS = {
     "ai_referral_analytics": "AI referral traffic",
     "historical_citation_persistence": "Citation persistence over time",
     "ux_and_accessibility": "UX & accessibility",
+    "accessibility_automated": "Accessibility (automated WCAG)",
+    "ux_intelligence": "UX intelligence",
+    "conversion_paths": "Conversion paths",
+    "interactive_testing": "Interactive browser tests",
     "session_replay": "Session replay",
     "heatmaps": "Heatmaps",
     "funnel_analytics": "Funnel analytics",
@@ -262,9 +276,14 @@ CAPABILITY_UNLOCK = {
     "rendering_compatibility": "Enable JavaScript rendering in the crawl profile to compare raw and rendered HTML.",
     "source_authority": "Connect the external authority connector to measure third-party corroboration.",
     "ai_retrieval_testing": "Connect the Live AI Search connector to run real prompts against AI engines.",
+    "citation_quality": "Live answers that cite your pages are checked against the crawled page; needs live AI search.",
+    "claim_verifiability": "Crawl pages with factual claims so each can be traced to on-site evidence.",
+    "knowledge_coverage": "Evaluate the question graph against crawled content.",
     "competitor_intelligence": "Add competitor domains and connect live AI search to benchmark visibility.",
     "citation_monitoring_and_verification": "Enable citation monitoring to track AI citations over time.",
-    "question_universe": "A structured question universe requires live answer-engine runs to score.",
+    "question_universe": "Crawl the site so buyer questions can be matched to answers.",
+    "search_answer_visibility": "Connect Google Search Console so buyer questions can be matched to real search queries.",
+    "ai_answer_visibility": "Connect live answer engines; the highest-value buyer questions are then asked verbatim.",
     "prompt_classification": "Requires question-level intent classification evidence.",
     "multi_engine_execution": "Connect live answer engines (ChatGPT, Perplexity, Gemini, AI Overviews).",
     "citation_extraction": "Requires live answer-engine runs.",
@@ -324,6 +343,10 @@ class BookFinding:
     affected_count: int = 0
     sample_size: int = 0
     merged_count: int = 1
+    merged_ids: List[str] = field(default_factory=list)   # source IDs folded into this finding (G-08)
+    evidence_state: str = "OBSERVED"                      # canonical EvidenceState value
+    evidence_label: str = "Observed"
+    scope: str = "url"                                    # site | template | url (G-10)
     problem: str = ""
     impact: str = ""
     impact_outcomes: List[str] = field(default_factory=list)
@@ -350,6 +373,30 @@ class BookFinding:
     screenshot_bbox: Optional[Dict[str, Any]] = None
     screenshot_anchored: bool = False
     page: int = 0
+    root_cause_id: str = ""
+    limitations: str = ""
+
+    def standard_12_parts(self) -> Dict[str, str]:
+        """Enterprise 12-part finding standard (Part 8.2)."""
+        loc = "Site-wide" if self.scope == "site" else (", ".join(self.affected_paths[:5]) or "Audited URLs")
+        ev = ", ".join(self.evidence_ids[:5]) if self.evidence_ids else (
+            self.evidence[0].summary if self.evidence else "Captured during crawl inspection"
+        )
+        ver = "; ".join(self.verification) if self.verification else "Re-run audit check and confirm defect is resolved."
+        return {
+            "Finding": self.title or self.display_id,
+            "Observation": self.problem or "Observed during automated inspection.",
+            "Location": loc,
+            "Evidence": ev,
+            "Expected": self.expected or "Meets Dristik pillar quality standard.",
+            "Impact": self.impact or "Affects site visibility, extractability, or conversion performance.",
+            "Severity": f"{self.severity} ({self.triage})",
+            "Confidence": f"{self.evidence_label}" + (f" ({self.confidence:.2f})" if self.confidence is not None else ""),
+            "Root cause": (f"[{self.root_cause_id}] " if self.root_cause_id else "") + (self.root_cause or "Underlying template or content defect."),
+            "Fix": self.action or ("; ".join(self.steps) if self.steps else "Apply recommended remediation."),
+            "Verification": ver,
+            "Limitations": self.limitations or self.connector_note or "Limited to inspected URLs and connected data sources.",
+        }
 
 
 @dataclass
@@ -371,6 +418,9 @@ class Capability:
     score: Optional[float]
     note: str
     unlock: str
+    source: str = "crawler"
+    affected_urls: int = 0
+    formula: str = ""
 
 
 @dataclass
@@ -437,11 +487,17 @@ class BookData:
     disclosures: List[str]
     narrative_is_ai: bool
     book_narratives: Dict[str, str] = field(default_factory=dict)
+    root_cause_graph: Optional[Dict[str, Any]] = None
+    priority_plan: Optional[Dict[str, Any]] = None
     book_narrative_is_ai: Dict[str, bool] = field(default_factory=dict)
     enterprise_extras: Dict[str, Any] = field(default_factory=dict)
     raw: Dict[str, Any] = field(default_factory=dict)
     business_context: List[BookFinding] = field(default_factory=list)
     register: Any = None  # IssueRegister (app.reports.books.issue_register)
+    # Publication reconciliation: findings withheld or narratives rejected because they
+    # contradicted canonical data. Printed in Appendix J so nothing is dropped silently.
+    reconciliation_notes: List[str] = field(default_factory=list)
+    withheld_findings: List[BookFinding] = field(default_factory=list)
 
     def pillar_findings(self, pillar: Optional[str]) -> List[BookFinding]:
         if not pillar:
@@ -460,57 +516,7 @@ class BookData:
 # --------------------------------------------------------------------------- #
 
 
-def classify_pillars(category: str, title: str) -> Tuple[str, Tuple[str, ...]]:
-    cat = category.upper()
-    t = title.lower()
-    extra: List[str] = []
-    if "alt text" in t or "alternative text" in t or ("image" in t and "accessib" in t):
-        primary = "SEO"
-        extra.append("CRO")
-    elif "wcag" in t or "accessib" in t or "contrast" in t or "keyboard" in t:
-        primary = "CRO"
-        if cat != "UX_CONVERSION":
-            extra.append("SEO")
-    elif cat == "UX_CONVERSION":
-        primary = "CRO"
-    elif cat == "TRUST_AUTHORITY":
-        primary = "CRO"
-        extra.append("GEO")
-    elif cat == "EXTERNAL_AUTHORITY":
-        primary = "GEO"
-        extra += ["SEO", "AEO"]
-    elif cat == "GEO":
-        primary = "GEO"
-        extra.append("AEO")
-    elif cat == "AI_SEARCH":
-        if any(k in t for k in ("faq", "question", "answer", "voice", "conversational", "citation", "snippet", "contradiction", "grounding")):
-            primary = "AEO"
-            extra.append("GEO")
-        else:
-            primary = "GEO"
-            extra.append("AEO")
-    elif cat == "SCHEMA":
-        primary = "SEO"
-        extra += ["GEO", "AEO"]
-    elif cat == "COMPETITIVE":
-        if any(k in t for k in ("meta description", " title", "h1", "heading")):
-            primary = "SEO"
-            if "claim" in t or "approved" in t or "proof" in t:
-                extra += ["CRO", "GEO"]
-            if "h1" in t:
-                extra.append("GEO")
-        elif any(k in t for k in ("claim", "proof", "pricing", "business model", "conversion", "buy now", "cart")):
-            primary = "CRO"
-            extra.append("GEO")
-        else:
-            primary = "GEO"
-    else:
-        primary = "SEO"
-        if "heading" in t or "outline" in t:
-            extra.append("GEO")
-        if "cannibal" in t or "duplicate" in t:
-            extra.append("GEO")
-    return primary, tuple(p for p in dict.fromkeys(extra) if p != primary)
+from app.domain.canonical.ownership import classify_pillars  # noqa: E402  (re-exported)
 
 
 def route_owner(raw_owner: str, pillar: str, category: str, title: str) -> str:
@@ -724,6 +730,12 @@ def _evidence_for(f: Any, ledger: Dict[str, Any], domain: str) -> Tuple[List[Evi
         rec = _ledger_lookup(ledger, eid)
         if not rec:
             continue
+        if (rec.get("metadata") or {}).get("evidence_kind") == "inspection_scope":
+            # A scope binding records where a deterministic check looked, not an observation.
+            add(eid, rec.get("url"), rec.get("selector"),
+                f"Deterministic check of {rec.get('selector') or 'the site'} across the inspected pages",
+                "Inspection scope")
+            continue
         add(eid, rec.get("url"), rec.get("selector"), rec.get("text") or rec.get("value"), _source_label(rec.get("analyzer") or rec.get("source_type")))
 
     shot_path, shot_note = "", ""
@@ -801,6 +813,24 @@ def _structured_pool(report: Any, domain: str) -> List[EvidenceItem]:
     return pool
 
 
+_A11Y_TOPIC = re.compile(r"wcag|accessib|contrast|keyboard|focus|screen reader|aria|label|bypass|skip link|alt text|alternative text", re.I)
+
+
+def _pool_item_fits(e: EvidenceItem, bf: BookFinding) -> bool:
+    """G-07: shared rollup evidence must respect pillar ownership.
+
+    WCAG scan rows share vocabulary ("heading", "label") with SEO/GEO findings, which
+    used to attach accessibility violations to e.g. a GEO question-heading finding and
+    make the GEO book look like it owned a WCAG defect. Accessibility evidence attaches
+    only to CRO-owned findings or findings that are explicitly about accessibility.
+    """
+    if e.source == "Accessibility scan":
+        return bf.pillar == "CRO" or bool(_A11Y_TOPIC.search(bf.title))
+    if e.source == "Form audit":
+        return bf.pillar == "CRO" or "form" in bf.title.lower()
+    return True
+
+
 def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     ledger = ctx["ledger"]
     domain = ctx["domain"]
@@ -866,7 +896,7 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         bf.screenshot_bbox = shot_meta.get("bbox") if isinstance(shot_meta.get("bbox"), dict) else None
         bf.screenshot_anchored = bool(shot_meta.get("anchored"))
     scope_paths = set(bf.affected_paths) | {"site"}
-    bf.evidence += [e for e in ctx["pool"] if e.path in scope_paths]
+    bf.evidence += [e for e in ctx["pool"] if e.path in scope_paths and _pool_item_fits(e, bf)]
     bf.evidence = _relevant_evidence(
         bf.evidence, title + " " + clean(g(f, "description")) + " " + clean(g(f, "recommended_action")), ctx["brand_tokens"]
     )
@@ -950,13 +980,48 @@ def is_business_note(bf: BookFinding) -> bool:
     return bf.agent_id.startswith("business.icp") or bool(_BUSINESS_NOTE.match(bf.title))
 
 
+_ELEMENTS = (
+    ("meta_description", re.compile(r"meta[ -]?descriptions?|\bdescriptions?\b", re.I)),
+    ("og", re.compile(r"open ?graph|\bog:", re.I)),
+    ("h1", re.compile(r"\bh1\b", re.I)),
+    ("title", re.compile(r"\btitle(?: tag)?\b", re.I)),
+)
+_DUP_WORDS = re.compile(r"duplicat|identical|repeat|same (?:generic )?(?:meta )?description|reuse", re.I)
+_QUOTED = re.compile(r"['‘’“”\"]([^'‘’“”\"]{3,80})['‘’“”\"]")
+
+
+def defect_signature(bf: BookFinding) -> str:
+    """Identity of the underlying defect, independent of how an agent phrased the title.
+
+    RUN_43B3727E printed the homepage H1 'BEYOND IMAGINATION' twice (SEO-01 HIGH, SEO-11
+    MEDIUM) and duplicate meta descriptions three times (SEO-06/09/15) because titles were
+    worded differently. Same pillar + same element + same defect = one finding.
+    """
+    t = bf.title
+    elem = next((name for name, rx in _ELEMENTS if rx.search(t)), "")
+    if not elem:
+        return ""
+    if _DUP_WORDS.search(t):
+        return f"{bf.pillar}|{elem}|duplicate"
+    q = _QUOTED.search(t)
+    if q:
+        return f"{bf.pillar}|{elem}|value:{_norm(q.group(1))}"
+    if len(bf.affected_paths) == 1 and elem in ("h1", "title"):
+        return f"{bf.pillar}|{elem}|path:{bf.affected_paths[0]}"
+    return ""
+
+
 def _merge_duplicates(items: List[Tuple[BookFinding, str]]) -> List[BookFinding]:
-    """Merge findings that describe the same defect (same dedup key or title)."""
+    """Merge findings that describe the same defect (dedup key, title, or defect signature)."""
     out: List[BookFinding] = []
     index: Dict[str, BookFinding] = {}
+    sig_index: Dict[str, BookFinding] = {}
     for bf, key in items:
         k = key or _norm(bf.title)
         hit = index.get(k)
+        sig = defect_signature(bf)
+        if hit is None and sig:
+            hit = sig_index.get(sig)
         if hit is None:
             for existing in out:
                 if similar(existing.title, bf.title):
@@ -964,9 +1029,13 @@ def _merge_duplicates(items: List[Tuple[BookFinding, str]]) -> List[BookFinding]
                     break
         if hit is None:
             index[k] = bf
+            if sig:
+                sig_index[sig] = bf
             out.append(bf)
             continue
         hit.merged_count += 1
+        if bf.source_id and bf.source_id not in hit.merged_ids and bf.source_id != hit.source_id:
+            hit.merged_ids.append(bf.source_id)
         for p in bf.affected_paths:
             if p not in hit.affected_paths:
                 hit.affected_paths.append(p)
@@ -1051,6 +1120,9 @@ def _capabilities(report: Any) -> List[Capability]:
                 score=g(c, "measured_score"),
                 note=clean(g(c, "note"), 160),
                 unlock=CAPABILITY_UNLOCK.get(cid, ""),
+                source=str(g(c, "data_source", "") or "crawler"),
+                affected_urls=int(g(c, "affected_urls", 0) or 0),
+                formula=clean(g(c, "formula"), 160),
             ))
     return out
 
@@ -1099,6 +1171,12 @@ def _pages(report: Any, findings: List[BookFinding], domain: str) -> List[PageRo
     return rows
 
 
+def _leaks(text: str) -> bool:
+    from app.reports.books.reconcile import _LEAKAGE
+
+    return bool(_LEAKAGE.search(text or ""))
+
+
 def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str], bool, Dict[str, str], Dict[str, bool]]:
     dn = g(report, "document_narratives", {}) or {}
     mode = str(g(report, "narrative_mode", "") or "")
@@ -1116,6 +1194,20 @@ def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str],
         doc_mode = str(g(doc, "narrative_mode", "") or mode)
         raw_sum = clean(g(doc, "executive_summary"))
         doc_is_ai = bool(raw_sum) and "fallback" not in doc_mode.lower() and not _PLACEHOLDER_NARRATIVE.search(raw_sum)
+        if doc_is_ai:
+            # G-02/G-03/G-11: AI prose must agree with the canonical register it is printed beside.
+            from app.reports.books.reconcile import narrative_contradictions
+
+            problems = narrative_contradictions(
+                raw_sum, data["findings"], None if book_key == "COMPLETE" else book_key,
+                int(data.get("pages_inspected") or 0), int(data.get("urls_discovered") or 0),
+            )
+            if problems:
+                doc_is_ai = False
+                data.setdefault("reconciliation_notes", []).append(
+                    f"{book_key.title() if book_key != 'COMPLETE' else 'Complete'} book: AI executive summary replaced by the "
+                    f"deterministic summary because it {'; '.join(problems[:3])}."
+                )
         book_narrative_is_ai[book_key] = doc_is_ai
         book_narratives[book_key] = raw_sum if doc_is_ai else ""
 
@@ -1127,7 +1219,9 @@ def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str],
     else:
         crit_n = sum(1 for f in findings if str(getattr(f, "severity", "")).upper() == "CRITICAL")
         high_n = sum(1 for f in findings if str(getattr(f, "severity", "")).upper() == "HIGH")
-        pages_n = data.get("pages_crawled") or len(data.get("pages") or [])
+        # G-01: the canonical key is "pages_inspected"; "pages_crawled" was never set,
+        # so the deterministic summary always printed "0 page(s) inspected".
+        pages_n = data.get("pages_inspected") or len(data.get("pages") or [])
         domain_label = data.get("domain") or "the audited site"
         top_titles = [getattr(f, "title", "") for f in findings[:3] if getattr(f, "title", "")]
         top_clause = f" Top priorities: {'; '.join(top_titles)}." if top_titles else ""
@@ -1142,7 +1236,7 @@ def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str],
     persp: Dict[str, str] = {}
     for key, attr in (("human", "human_visitor_perspective"), ("search", "search_engine_perspective"), ("ai", "ai_answer_engine_perspective")):
         txt = clean(g(tw, attr)) or clean(g(ex, attr))
-        if txt and not _PLACEHOLDER_NARRATIVE.search(txt):
+        if txt and not _PLACEHOLDER_NARRATIVE.search(txt) and not _leaks(txt):
             persp[key] = txt
     r = report
     if "human" not in persp:
@@ -1253,18 +1347,44 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
     built: List[Tuple[BookFinding, str]] = []
     observations: List[str] = []
     for f in g(report, "findings", []) or []:
-        sev = enum_val(g(f, "severity", "")).upper()
-        if sev == "INFO":
+        if enum_val(g(f, "severity", "")).upper() == "INFO":
             t = clean(g(f, "description") or g(f, "title"), 260)
             if t:
                 observations.append(t)
-            continue
-        bf = _finding_from(f, ctx)
+    # Phase 1: defects come from the canonical publishable set, the same set the narrators
+    # count and cite. Rejected/contradicted/unmeasured records are disclosed, not printed.
+    from app.domain.canonical import publishable_findings
+
+    pub, excluded = publishable_findings(report, with_exclusions=True)
+    early_notes: List[str] = [
+        f"Not published: “{x.title}” ({x.reason})." for x in excluded if x.title
+    ]
+    for p in pub:
+        bf = _finding_from(p.raw, ctx)
         if bf:
-            built.append((bf, str(g(f, "deduplication_key", "") or "")))
+            bf.pillar, bf.pillars = p.owner, p.linked
+            bf.evidence_state, bf.evidence_label, bf.scope = p.evidence_state.value, p.evidence_label, p.scope
+            if bf.triage == "broken" and p.evidence_state.value == "INCONCLUSIVE":
+                # §8.3: a high-severity claim without resolvable evidence is not shown as "broken".
+                bf.triage = "risk"
+                early_notes.append(
+                    f"“{bf.title[:110]}” is {bf.severity.lower()} severity but its evidence does not resolve in the "
+                    "evidence ledger; shown as unconfirmed (at risk), not broken."
+                )
+            if p.scope == "site":
+                bf.problem = re.sub(r"\s*Seen on \d+ of \d+ sampled URLs?[^.]*\.", "", bf.problem).strip()
+                bf.problem = (bf.problem + " Site-wide: applies to the whole domain, not to individual URLs.").strip()
+            built.append((bf, str(g(p.raw, "deduplication_key", "") or "")))
     findings = _merge_duplicates(built)
     business_context = [f for f in findings if is_business_note(f)]
     findings = [f for f in findings if not is_business_note(f)]
+
+    from app.reports.books.reconcile import reconcile_form_claims
+
+    findings, withheld_findings, recon_notes = reconcile_form_claims(
+        findings, report, g, lambda u: url_path(u, domain)
+    )
+    recon_notes = early_notes + recon_notes
 
     plan = ctx["plan"]
     findings.sort(key=lambda b: (
@@ -1293,6 +1413,7 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         "composite_grade": snap.composite_grade or grade_for(snap.composite_score),
         "pages_inspected": pages_inspected, "urls_discovered": int(snap.urls_discovered or 0),
         "brand": clean(g(bp, "business_name") or snap.brand_name or domain),
+        "reconciliation_notes": recon_notes,
     }
     summary, persp, is_ai, book_narratives, book_narrative_is_ai = _narratives(report, data)
 
@@ -1543,10 +1664,27 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         enterprise_extras=enterprise_extras,
         raw={"manifest": manifest_view},
         business_context=business_context,
+        reconciliation_notes=list(data.get("reconciliation_notes") or []),
+        withheld_findings=withheld_findings,
     )
     from app.reports.books.issue_register import build_issue_register
 
     bd.register = build_issue_register(report, bd)
+
+    # Part 7.1 & 7.3: Attach canonical Root-Cause Graph and 5-lane Priority Plan
+    try:
+        from app.domain.canonical.root_cause_graph import build_root_cause_graph
+        from app.domain.canonical.priority_engine import PriorityEngine
+
+        rc_graph = build_root_cause_graph(bd.findings)
+        for bf in bd.findings:
+            bf.root_cause_id = rc_graph.finding_to_root_cause.get(bf.display_id) or rc_graph.finding_to_root_cause.get(bf.source_id, "")
+        bd.root_cause_graph = rc_graph.to_dict()
+        bd.priority_plan = PriorityEngine.prioritize(rc_graph).to_dict()
+    except Exception:
+        bd.root_cause_graph = None
+        bd.priority_plan = None
+
     return bd
 
 

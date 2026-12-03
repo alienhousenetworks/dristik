@@ -960,8 +960,14 @@ def build_visibility_scorecard(
     industry: Optional[str] = None,
     audience: Optional[str] = None,
     matrix_grounding: Optional[str] = None,
+    page_text_by_url: Optional[Dict[str, str]] = None,
+    previous_query_log: Optional[List[Dict[str, Any]]] = None,
 ):
-    """Rates over successful responses only. Unchecked rates stay null."""
+    """Rates over successful responses only. Unchecked rates stay null.
+
+    ``page_text_by_url`` (crawled pages) lets each cited first-party URL be checked
+    against its source; ``previous_query_log`` (last run) enables citation persistence.
+    """
     from app.domain.models import AiVisibilityScorecard
     from app.geo.buyer_surfaces import surfaces_not_queried
 
@@ -1069,9 +1075,30 @@ def build_visibility_scorecard(
         competitors=competitors,
     )
 
+    from app.geo.live_visibility_metrics import build_query_log, compute_live_visibility
+
+    query_log = build_query_log(report.evaluations, obs_summary.records)
+    live = compute_live_visibility(
+        query_log,
+        brand=report.brand_name or "",
+        target_domain=report.target_domain or "",
+        competitors=competitor_terms or None,
+        page_text_by_url=page_text_by_url,
+        previous_query_log=previous_query_log,
+    )
+
     return AiVisibilityScorecard(
         status="MEASURED",
         measurement_kind="LIVE_MODEL_API",
+        query_log=query_log,
+        share_of_voice_pct=live["share_of_voice_pct"],
+        recommendation_rate_pct=live["recommendation_rate_pct"],
+        answer_accuracy_pct=live["answer_accuracy_pct"],
+        citation_persistence_pct=live["citation_persistence_pct"],
+        query_coverage_pct=live["query_coverage_pct"],
+        citations_checked=live["citations_checked"],
+        citation_checks=live["citation_checks"],
+        competitor_basis=live["competitor_basis"],
         measurement_note=(
             "Rates use successful API or SERP responses only. "
             "An API answer can differ from the consumer chat UI. "
@@ -1088,7 +1115,7 @@ def build_visibility_scorecard(
         failed_runs=len(failures),
         mention_rate_pct=report.overall_mention_rate_pct,
         citation_rate_pct=report.overall_first_party_citation_rate_pct,
-        citation_accuracy_pct=None,
+        citation_accuracy_pct=live["citation_accuracy_pct"],
         entity_accuracy_pct=_pct(entity_hits, entity_slots),
         service_recognition_pct=_pct(service_hits, service_total),
         icp_recognition_pct=_pct(icp_hits, icp_total),

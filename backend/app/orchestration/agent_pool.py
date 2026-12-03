@@ -243,7 +243,7 @@ class AgentPool:
                     status = payload["status"]
                     blackboard.blackboard_state.setdefault("agent_results", {})[agent_id] = payload
                     summary["agents_ran"] += 1
-                    if status == "unavailable":
+                    if status in ("unavailable", "failed"):
                         summary["unavailable"] += 1
                     elif status == "unmeasured":
                         summary["unmeasured"] += 1
@@ -294,7 +294,7 @@ class AgentPool:
             summary["agents_ran"] += 1
             if res.get("locked_by_tier"):
                 summary["locked_by_tier"] += 1
-            if status == "unavailable":
+            if status in ("unavailable", "failed"):
                 summary["unavailable"] += 1
             elif status == "unmeasured":
                 summary["unmeasured"] += 1

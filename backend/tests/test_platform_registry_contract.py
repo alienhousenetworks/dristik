@@ -20,20 +20,22 @@ EXPECTED_PROVIDER_IDS = {
     "openai_search", "perplexity", "claude", "gemini", "github",
     "linkedin", "x", "tiktok", "instagram", "whatsapp_business", "telegram",
     "slack", "hubspot", "salesforce", "stripe",
+    # Added with the CRM and live AI search connectors.
+    "crm", "live_ai_search",
 }
 
 
-def test_directory_contains_all_26_named_targets():
+def test_directory_contains_all_named_targets():
     specs = MODULE.list_provider_specs()
     ids = [spec.id for spec in specs]
-    assert len(ids) == 26
+    assert len(ids) == len(EXPECTED_PROVIDER_IDS)
     assert set(ids) == EXPECTED_PROVIDER_IDS
     assert len(ids) == len(set(ids))
 
 
 def test_registry_never_claims_a_connection_without_runtime_state():
     payload = MODULE.registry_payload()
-    assert len(payload) == 26
+    assert len(payload) == len(EXPECTED_PROVIDER_IDS)
     assert all(item["connection_status"] == "DISCONNECTED" for item in payload)
     assert all(item["implementation_status"] in {"adapter_registered_unverified", "adapter_required"} for item in payload)
 

@@ -31,8 +31,9 @@ def test_deterministic_fallback_bundle_emits_zero_prose():
 
 def test_model_router_budget_exhausted_emits_event_and_halts():
     router = ModelRouter(max_budget_usd=0.01, max_model_calls=1)
-    # Simulate 1 model call already used
+    # Simulate the page-derived USD budget already spent (call-count caps are not enforced)
     router.telemetry.telemetry.model_calls_count = 1
+    router.telemetry.telemetry.estimated_cost_usd = 0.02
     events = []
 
     async def capture(event_type, message, data):

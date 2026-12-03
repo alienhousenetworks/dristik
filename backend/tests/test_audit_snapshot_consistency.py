@@ -102,6 +102,10 @@ def _perforacare_snapshot_report() -> ExecutiveReport:
         ),
         geo_readiness=GeoReadinessReport(
             extractability_score=65.0,
+            # Current runs carry per-dimension scores; GEO capabilities are scored from these,
+            # never from the readiness composite (plan §4.6).
+            dimension_scores={"content_extractability": {"key": "content_extractability", "label": "Content extractability",
+                                                         "score": 65.0, "band": "medium", "is_measured": True}},
             schema_crosscheck={"quality_score": 41.0},
         ),
         cro_audit=CroAuditReport(overall_cro_score=50.0),
@@ -143,12 +147,19 @@ def test_master_book_and_all_standalone_reports_share_one_immutable_snapshot():
     assert snap.execution_date == "November 22, 2026"
     assert snap.execution_timestamp == "November 22, 2026 · 05:24 UTC"
     assert snap.crawl_scope_summary == "5 URLs inspected of 503 discovered"
-    assert snap.composite_score == 45.8
+    # The snapshot composite IS the canonical scorecard composite (one source of truth);
+    # its value moves with the scoring methodology, the equality must not.
+    from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
+    assert snap.composite_score == CanonicalScorecardEngine.evaluate_from_report(report, force_recompute=True).composite_health_score
     assert snap.total_findings_count == 19
-    assert snap.score_for_section("seo") == 44.0
-    assert snap.score_for_section("geo") == 65.0
-    assert snap.score_for_section("aeo") == 41.0
-    assert snap.score_for_section("cro") == 50.0
+    # Section scores come from the canonical scorecard; every output must print the same values.
+    sec = {k: snap.score_for_section(k) for k in ("seo", "geo", "aeo", "cro")}
+    # AEO has no live answer-engine runs in this fixture, so it is UNMEASURED (shown as "—"),
+    # never the readiness proxy; the other pillars are measured.
+    assert sec["aeo"] is None and all(sec[k] is not None for k in ("seo", "geo", "cro"))
+    fmt = lambda v: "—" if v is None else f"{v:.1f}"  # noqa: E731
+    comp_txt = f"{snap.composite_score:.1f} / 100"
+    strip_txt = f"SEO {fmt(sec['seo'])} · GEO {fmt(sec['geo'])} · AEO {fmt(sec['aeo'])} · CRO {fmt(sec['cro'])}"
     assert snap.findings_for_section("cro") == 1
 
     # Render Master Book and every standalone report from the same snapshot
@@ -179,15 +190,17 @@ def test_master_book_and_all_standalone_reports_share_one_immutable_snapshot():
         assert ">November 2<" not in doc, f"{name} truncated November 22 to November 2"
         assert "5 URLs inspected of 503 discovered" in doc, f"{name} missing unified crawl scope"
         assert "enterprise_web_intel_v4" in doc, f"{name} missing configuration policy pack"
-        assert "45.8 / 100" in doc, f"{name} missing composite score 45.8 / 100"
-        assert "19 total execution findings" in doc, f"{name} missing total findings count context"
-        assert "SEO 44.0 · GEO 65.0 · AEO 41.0 · CRO 50.0" in doc, f"{name} missing aligned section score strip"
+        assert comp_txt in doc, f"{name} missing composite score {comp_txt}"
+        # Same canonical total in every output; wording depends on scope (render_snapshot_provenance_bar):
+        # master "total execution", pillar "total audit", or "unified executive" beside a specialist count.
+        import re as _re
+        assert _re.search(r"\b19 (?:total execution|total audit|unified executive) findings", doc), f"{name} missing total findings count context"
+        assert strip_txt in doc, f"{name} missing aligned section score strip"
 
     # Master Book Chapter 00 5-pillar table renders exact section scores (not None / —)
-    assert "44.0" in master_html
-    assert "65.0" in master_html
-    assert "41.0" in master_html
-    assert "50.0" in master_html
+    for v in sec.values():
+        if v is not None:
+            assert f"{v:.1f}" in master_html
 
     # SEO book renderer context also carries full non-truncated date and run ref
     seo_ctx = build_seo_book_context(report)

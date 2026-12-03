@@ -22,6 +22,39 @@ class DeckQualityLinter:
     Automated multi-pass verification engine for presentation decks.
     """
 
+    @staticmethod
+    def lint_purpose_deck(deck_spec: Dict[str, Any]) -> List[str]:
+        """Validate Part 8.4 presentation standards on a purpose-built deck spec."""
+        errors: List[str] = []
+        slides = deck_spec.get("slides") or []
+        min_s, max_s = int(deck_spec.get("min_slides", 12)), int(deck_spec.get("max_slides", 22))
+        if not (min_s <= len(slides) <= max_s):
+            errors.append(f"Slide count {len(slides)} outside target band [{min_s}, {max_s}].")
+        seen_titles: Set[str] = set()
+        seen_bodies: Set[str] = set()
+        for idx, s in enumerate(slides, start=1):
+            t = str(s.get("title") or "").strip().lower()
+            if t in seen_titles:
+                errors.append(f"Duplicate slide title on slide {idx}: '{s.get('title')}'.")
+            seen_titles.add(t)
+            if idx == 1 and s.get("theme") != "dark":
+                errors.append("Cover slide must use dark theme.")
+            if idx > 1 and s.get("theme") != "white":
+                errors.append(f"Content slide {idx} must use white theme.")
+            if int(s.get("title_font_pt", 0)) < 22:
+                errors.append(f"Slide {idx} title font must be >= 22pt.")
+            body_pt = int(s.get("body_font_pt", 16))
+            if not (14 <= body_pt <= 18):
+                errors.append(f"Slide {idx} body font {body_pt}pt outside 14-18pt.")
+            if idx > 1 and not str(s.get("source_footer") or "").strip():
+                errors.append(f"Slide {idx} missing source footer.")
+            body = str(s.get("body") or "").strip().lower()
+            if body and len(body) > 40:
+                if body in seen_bodies:
+                    errors.append(f"Repeated generic text detected on slide {idx}.")
+                seen_bodies.add(body)
+        return errors
+
     def lint_blueprint(self, blueprint: DeckBlueprint) -> DeckLintResult:
         issues: List[DeckLintIssue] = []
         total_checks = 0

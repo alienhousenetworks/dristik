@@ -12,16 +12,19 @@ def test_max_crawl_pages_parsing():
     assert settings.get_max_crawl_pages(10) == 10
     assert settings.get_max_crawl_pages(20) == 20
     assert settings.get_max_crawl_pages(50) == 50
-    assert settings.get_max_crawl_pages("all") == 500
-    assert settings.get_max_crawl_pages("deep") == 500
-    assert settings.get_max_crawl_pages("full") == 500
-    assert settings.get_max_crawl_pages("-1") == 500
-    assert settings.get_max_crawl_pages("quick") == 5
-    assert settings.get_max_crawl_pages("standard") == 20
-    assert settings.get_max_crawl_pages("professional") == 50
-    assert settings.get_max_crawl_pages("enterprise") == 500
-    assert settings.get_max_crawl_pages(9000) == 500
-    assert settings.get_max_crawl_pages("invalid") == 5
+    # "all" means the full-site cap by design (see Settings.get_max_crawl_pages docstring).
+    assert settings.get_max_crawl_pages("all") == settings.FULL_SITE_MAX_PAGES
+    full = settings.FULL_SITE_MAX_PAGES
+    cap = max(int(settings.CRAWL_PAGE_CAP or 500), full)
+    assert settings.get_max_crawl_pages("full") == full
+    assert settings.get_max_crawl_pages("-1") == full
+    # Named tiers resolve from CRAWL_TIERS, bounded by the cap.
+    for tier in ("deep", "quick", "standard", "professional", "enterprise"):
+        if tier in settings.CRAWL_TIERS:
+            assert settings.get_max_crawl_pages(tier) == min(settings.CRAWL_TIERS[tier], cap)
+    assert settings.get_max_crawl_pages(9000) == min(9000, cap)
+    assert settings.get_max_crawl_pages(cap + 1) == cap
+    assert settings.get_max_crawl_pages("invalid") == settings.CRAWL_TIERS.get("quick", 5)
 
 
 def test_e5_query_and_document_prefixes():

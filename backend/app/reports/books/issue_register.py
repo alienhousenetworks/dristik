@@ -281,6 +281,10 @@ class _Builder:
                 is_finding=True, confidence=f.confidence,
             )
             self.reg.issues.append(iss)
+        wh = getattr(self.d, "withheld_findings", None) or []
+        if wh:
+            row = self.recon("Withheld findings", "Contradicted by canonical measurements; see Publication reconciliation below.")
+            row.measured = row.excluded = len(wh)
         bc = self.d.business_context
         if bc:
             row = self.recon("Business-profile notes", "Context about the business, shown in the entity chapter; not counted as defects.")

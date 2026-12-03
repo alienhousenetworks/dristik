@@ -4,6 +4,7 @@ import type { EpistemicClass } from '@/api/types';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
+import { AiSourceBadge } from '@/components/trust/AiSource';
 import { cn } from '@/lib/cn';
 import { SYSTEM_LABEL, type GeoSectionMeta } from './geoSections';
 import type { GeoMention, GeoPromptRun, GeoResponse, GeoTestingMode } from './geoTypes';
@@ -50,8 +51,15 @@ export function GeoSectionHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
-          Section {section.number} · {SYSTEM_LABEL[section.system]}
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+          <span>Section {section.number} · {SYSTEM_LABEL[section.system]}</span>
+          {section.system === 'readiness' ? (
+            <AiSourceBadge kind="deterministic" />
+          ) : section.system === 'observed' ? (
+            <AiSourceBadge kind="ai" label="Live AI platform answers" />
+          ) : (
+            <AiSourceBadge kind="not_configured" label="Mixed: AI + deterministic" />
+          )}
         </div>
         <h2 className="text-[17px] font-semibold text-ink-primary">{section.label}</h2>
         <p className="text-[12px] text-ink-secondary">{section.subtitle}</p>

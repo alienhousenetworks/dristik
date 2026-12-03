@@ -694,7 +694,7 @@ pre {
       </div>
       <div class="cover-meta-cell">
         <span class="meta-label">REPORT REFERENCE</span>
-        <span class="meta-val">{{ report.run_id }} · {{ report.report_version | default("v2.5 Enterprise Edition") }}</span>
+        <span class="meta-val">{{ report.run_id }}{% if report.analysis_id and report.analysis_id != report.run_id %} · {{ report.analysis_id }}{% endif %} · {{ report.report_version | default("v2.5 Enterprise Edition") }}</span>
       </div>
       <div class="cover-meta-cell">
         <span class="meta-label">CRAWL SAMPLE RATIO</span>

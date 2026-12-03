@@ -862,10 +862,20 @@ def _fail_copy_audit(copy: PageCopyAudit, seo: PageSeoAudit, reason: str, code: 
     )
 
     safe_reason = sanitize_failure_reason(reason)
+    # Callers pass legacy codes; map them so a missing key is "not available" (not an AI
+    # failure) and timeouts/rate limits keep their cause instead of collapsing to unknown_error.
+    _aliases = {
+        "no_llm_key": AIFailureCode.MISSING_API_KEY,
+        "llm_timeout": AIFailureCode.PROVIDER_TIMEOUT,
+        "llm_rate_limited": AIFailureCode.PROVIDER_RATE_LIMIT,
+        "no_suggested": AIFailureCode.INVALID_MODEL_RESPONSE,
+        "budget_exhausted": AIFailureCode.BUDGET_EXHAUSTED,
+    }
+    raw_code = str(code or "")
     try:
-        fc = AIFailureCode(code)
+        fc = AIFailureCode(raw_code)
     except ValueError:
-        fc = AIFailureCode.UNKNOWN_ERROR
+        fc = _aliases.get(raw_code.split(":", 1)[0], AIFailureCode.UNKNOWN_ERROR)
 
     if fc in (AIFailureCode.MISSING_API_KEY, AIFailureCode.PROVIDER_NOT_CONFIGURED):
         op = AIOperationResult.not_available(
@@ -883,7 +893,8 @@ def _fail_copy_audit(copy: PageCopyAudit, seo: PageSeoAudit, reason: str, code: 
         copy.llm_status = "failed"
 
     copy.llm_failure_reason = safe_reason
-    copy.llm_failure_code = fc.value
+    # Keep the caller's specific code when it is more precise than the enum value.
+    copy.llm_failure_code = raw_code.split(":", 1)[0] if raw_code and fc.value != raw_code else fc.value
     copy.suggested = None
     copy.ai_rewritten_copy = None
     copy.ai_copy_analysis = None
@@ -1405,7 +1416,8 @@ class PageIntelligenceAgent(BaseAgent):
         )
         if not isinstance(result, dict):
             return _fail_copy_audit(fallback, PageSeoAudit(score=fallback.seo_score), "LLM returned no copy", "no_suggested")
-        if str(result.get("status") or "").lower() == "unavailable" or result.get("unavailable_reason") == "no_llm_key":
+        # "failed" (attempted, errored) must stop here too, not be parsed as copy.
+        if str(result.get("status") or "").lower() in ("unavailable", "failed") or result.get("unavailable_reason") == "no_llm_key":
             reason = str(result.get("unavailable_reason") or result.get("status") or "LLM returned no copy")
             code = str(result.get("unavailable_reason") or result.get("status") or "no_suggested")
             return _fail_copy_audit(fallback, PageSeoAudit(score=fallback.seo_score), reason, code)

@@ -76,8 +76,10 @@ CHROME_HEADINGS = {
 
 WHITESPACE_RE = re.compile(r"[ \t]+")
 WORD_RE = re.compile(r"\b\w+\b")
-# Safety cap only — keep the full page a person can read.
-CONTENT_CHAR_LIMIT = 100_000
+# Safety cap only — keep the full page a person can read. Must be >= the crawler's
+# body_char_cap (max_words_analyzed x 12 = 288,000 for a 3-credit page); the old 100,000
+# silently cut paid 3-credit pages at ~13,300 words.
+CONTENT_CHAR_LIMIT = 300_000
 
 
 def _class_tokens(el: Tag) -> Set[str]:

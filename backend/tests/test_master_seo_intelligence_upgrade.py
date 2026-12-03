@@ -342,9 +342,16 @@ def test_scenario_16_all_gates_passing_certified():
     report.diagnostic_inventory = DiagnosticInventoryEngine.build_inventory(report, manifest, pages)
     report.page_level_assessments = PageLevelAnalysisEngine.compile_page_assessments(pages, report, manifest)
     report, report.consistency_report = CrossChapterConsistencyEngine.audit_and_reconcile(report)
+    # "All gates passing" includes a completed AI narrative; a deterministic fallback narrative
+    # is PARTIAL by policy (validation_gate.enforce_gate), never CERTIFIED.
+    report.narrative_mode = "ai_full"
     repaired, res = ValidationGate.enforce_gate(report, manifest)
     assert res.is_valid is True
     assert repaired.certification_status == "CERTIFIED"
+
+    report.narrative_mode = "deterministic_fallback"
+    repaired_fb, _ = ValidationGate.enforce_gate(report, manifest)
+    assert repaired_fb.certification_status == "PARTIAL"
 
 
 # Scenario 17: A report with a failed mandatory gate

@@ -116,6 +116,13 @@ def test_phase11_2_specialist_reports_all_7_disciplines():
         {"finding_id": "F-07", "category": "REMEDIATION_VERIFICATION", "title": "Unverified schema patch"},
     ]
 
+    supplied = [{"metric": "LCP p75", "site": 3.1, "benchmark": 2.5, "source": "CrUX"}]
+    with_bench = builder.build_specialist_report(
+        discipline=list(SpecialistDiscipline)[0], domain="example.com", audit_id="aud_100",
+        score=78.5, findings=findings, benchmarks=supplied,
+    )
+    assert with_bench.benchmark_comparative_tables == supplied
+
     for disc in SpecialistDiscipline:
         sr: SpecialistReportData = builder.build_specialist_report(
             discipline=disc,
@@ -133,7 +140,8 @@ def test_phase11_2_specialist_reports_all_7_disciplines():
         assert sr.metadata_header["discipline_name"] == disc.value
         assert sr.executive_diagnostic_summary
         assert len(sr.deep_dive_findings) >= 1
-        assert len(sr.benchmark_comparative_tables) >= 1
+        # No benchmark data supplied -> no benchmark tables (never invented comparisons).
+        assert sr.benchmark_comparative_tables == []
         assert sr.technical_diagnostics
         assert len(sr.action_matrix) >= 2
 

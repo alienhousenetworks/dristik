@@ -148,7 +148,8 @@ def test_phase3_2_technical_infrastructure():
     # TTFB check
     ttfb_check = next(c for c in report.checks if c.check_name == "Server Response Timing (TTFB)")
     assert ttfb_check.status == "PASS"
-    assert ttfb_check.is_ranking_factor_claim is True  # TTFB is an official CWV component
+    # TTFB is NOT a Core Web Vital (those are LCP, INP, CLS); no ranking-factor claim is made.
+    assert ttfb_check.is_ranking_factor_claim is False
 
 
 # ============================================================================
@@ -214,7 +215,10 @@ def test_phase3_4_on_page_seo_17_vectors():
         target_keyword="best electric toothbrush",
     )
 
-    assert len(report.diagnostics) == 17
+    # 18 vectors: the original 17 plus "Open Graph & Twitter Cards" (SEO-16 social metadata).
+    names = [d.vector_name for d in report.diagnostics]
+    assert len(names) == 18 and len(set(names)) == 18
+    assert "Open Graph & Twitter Cards" in names
     assert report.overall_on_page_score >= 80.0
     # Check H1 uniqueness
     h1_diag = next(d for d in report.diagnostics if d.vector_name == "H1 Uniqueness")

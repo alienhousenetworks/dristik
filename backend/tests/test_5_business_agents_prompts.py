@@ -48,16 +48,10 @@ def test_user_declared_site_type_overrides_all_keyword_checks():
     # User explicitly declared it is an Agency / Professional Services firm
     context_with_user_declaration = "Multi-Page Crawl Topology:\n/home\n\nUSER-DECLARED BUSINESS CATEGORY / INTENT (GROUND TRUTH):\nagency\n"
     res = engine.execute_fallback("business_intelligence", evidence_list, additional_context=context_with_user_declaration)
+    # Fail-closed: even a user-declared category does not make the fallback synthesise a profile;
+    # the declared category is applied by the AI business-understanding agents instead.
+    _assert_fail_closed(res)
 
-    assert res["primary_intent"] == "agency"
-    assert "Professional Services" in res["business_model"]
-    assert res["business_name"] == "Acme Agency"
-
-    # User explicitly declared it is an Enterprise Solutions firm
-    context_enterprise = "Multi-Page Crawl Topology:\n/home\n\nUSER-DECLARED BUSINESS CATEGORY / INTENT (GROUND TRUTH):\nenterprise_solutions\n"
-    res_ent = engine.execute_fallback("business_intelligence", evidence_list, additional_context=context_enterprise)
-    assert res_ent["primary_intent"] == "agency"
-    assert "Enterprise Digital Engineering" in res_ent["business_model"]
 
 def test_google_search_console_zero_fake_when_not_connected():
     """Verify that unauthenticated Search Console returns honest zero states with no fake numbers."""
@@ -72,3 +66,12 @@ def test_google_search_console_zero_fake_when_not_connected():
     assert report.top_ranking_keywords == []
     assert report.competitor_keyword_gaps == []
     assert "not connected" in report.connection_status_message.lower()
+
+
+def _assert_fail_closed(res):
+    """The deterministic fallback is fail-closed (app/core/inference/fallback.py): when the AI
+    path is unavailable it returns no business facts at all rather than keyword-guessed ones."""
+    assert str(res.get("status", "")).lower() == "unavailable"
+    assert res.get("claims") == []
+    for invented in ("business_name", "primary_intent", "business_model", "value_proposition", "primary_cta", "services"):
+        assert invented not in res

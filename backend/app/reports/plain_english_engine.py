@@ -820,7 +820,7 @@ class PlainEnglishEngine:
         elif any(k in title_l for k in ["h1", "heading"]):
             acceptance_val = "Each page contains a single clear H1 tag accurately communicating the primary service or topic."
         elif any(k in title_l for k in ["hsts", "strict-transport-security"]):
-            acceptance_val = "Strict-Transport-Security header is served over HTTPS with max-age >= 31536000 and includeSubDomains."
+            acceptance_val = "Strict-Transport-Security header is served over HTTPS with max-age >= 31536000."
         elif any(k in blob_l for k in ["aeo", "geo", "answer engine", "extractability", "citation", "llms.txt", "gptbot", "perplexitybot"]):
             acceptance_val = "Verify self-contained 40-60 word answer passage is present in server-rendered HTML and accessible to AI crawlers."
         else:
@@ -1565,11 +1565,17 @@ def render_section_business_callout(exp: SectionBusinessExplanation) -> str:
         badge_bg = "#f1f5f9"
         badge_color = "#991b1b"
         badge_text = "ISSUES REQUIRING ATTENTION"
-    elif exp.evidence_status == "SAMPLE_TESTED_CLEAN":
+    elif exp.evidence_status in ("SAMPLE_TESTED_CLEAN", "VERIFIED_PASS"):
         accent = "#334155"
         badge_bg = "#f1f5f9"
         badge_color = "#166534"
         badge_text = "SAMPLE PASSED // NO DEFECTS RECORDED"
+    elif exp.evidence_status in ("NOT_MEASURED", "PARTIALLY_MEASURED"):
+        # Absence of findings without executed checks is not a pass, and not an integration gap.
+        accent = "#334155"
+        badge_bg = "#f1f5f9"
+        badge_color = "#475569"
+        badge_text = "NOT MEASURED // CHECKS DID NOT RUN" if exp.evidence_status == "NOT_MEASURED" else "PARTIALLY MEASURED"
     else:
         accent = "#334155"
         badge_bg = "#f1f5f9"

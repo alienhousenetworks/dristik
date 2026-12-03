@@ -5,6 +5,7 @@ and remediation engines into canonical SubPhaseReportContracts with zero fabrica
 """
 from __future__ import annotations
 
+from app.remediation.hsts_policy import HSTS_RECOMMENDATION
 import logging
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
@@ -292,7 +293,7 @@ class SubPhaseReportBuilder:
                     severity="medium",
                     title="Missing HTTP Strict Transport Security (HSTS)",
                     description="The server does not send Strict-Transport-Security, allowing potential downgrade attacks.",
-                    remediation_hint="Add 'Strict-Transport-Security: max-age=31536000; includeSubDomains' to response headers.",
+                    remediation_hint=HSTS_RECOMMENDATION,
                     evidence_ids=["http_response_headers"],
                 )
             )

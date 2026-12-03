@@ -36,6 +36,7 @@ import {
   RecommendationsSection,
 } from './GeoReadinessSections';
 import { GeoSectionCharts } from './GeoSectionCharts';
+import { GeoAiStatusPanel } from './GeoAiStatusPanel';
 
 const SECTION_COMPONENTS: Record<Exclude<GeoSectionId, 'history'>, (p: GeoSectionProps) => JSX.Element> = {
   overview: OverviewSection,
@@ -223,6 +224,8 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
             </span>
             {simulated ? <Pill tone="ai">Simulated, not observed</Pill> : null}
           </div>
+
+          <GeoAiStatusPanel data={data} audit={selectedAudit} />
 
           <GeoSectionCharts sectionId={activeSectionId} data={data} />
 

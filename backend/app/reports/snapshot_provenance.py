@@ -55,8 +55,23 @@ def _format_day(dt: datetime) -> str:
     return f"{dt.strftime('%B')} {dt.day}, {dt.year}"
 
 
+def _report_tz():
+    """Reports render in a configured zone (REPORT_TIMEZONE, default UTC), never the host's local
+    zone: the same audit must print the same timestamp on every server (immutable snapshot)."""
+    from zoneinfo import ZoneInfo
+
+    try:
+        from app.core.config import settings
+
+        name = str(getattr(settings, "REPORT_TIMEZONE", "UTC") or "UTC")
+        return ZoneInfo(name)
+    except Exception:
+        return timezone.utc
+
+
 def _to_local_str(dt: datetime, has_time: bool) -> Tuple[str, str]:
-    local_dt = dt.astimezone() if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc).astimezone()
+    tz = _report_tz()
+    local_dt = dt.astimezone(tz) if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc).astimezone(tz)
     date_part = _format_day(local_dt)
     if not has_time:
         return date_part, date_part

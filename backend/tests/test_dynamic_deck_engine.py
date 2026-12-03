@@ -150,9 +150,12 @@ def test_deterministic_metric_engine_calculations():
     bundle = engine.compute_bundle(report)
 
     assert bundle.domain == "cloud-scale.io"
-    assert bundle.overall_score == 76.0
-    assert bundle.grade == "B"
-    assert bundle.health_label == "Calibrated"
+    # The deck composite IS the canonical scorecard composite (one score source).
+    from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
+    card = CanonicalScorecardEngine.evaluate_from_report(report, force_recompute=True)
+    assert bundle.overall_score == card.composite_health_score
+    assert bundle.grade == card.composite_grade
+    assert bundle.health_label  # band label from the canonical rating, never empty
 
     # Verify TTFB stats
     # Samples: [140.0, 165.0, 185.0]
@@ -164,7 +167,8 @@ def test_deterministic_metric_engine_calculations():
     # Verify potential gain calculation
     # CRITICAL (1 * 4.5) + HIGH (1 * 2.8) + MEDIUM (1 * 1.2) = 8.5
     assert bundle.remediation_potential_gain == 8.5
-    assert bundle.projected_post_remediation_score == 84.5
+    # Projection = canonical composite + potential gain (capped at 100).
+    assert bundle.projected_post_remediation_score == round(min(100.0, bundle.overall_score + 8.5), 1)
 
     # Verify formula tracking
     assert "overall_score" in bundle.metrics
@@ -211,7 +215,7 @@ def test_executive_narrative_synthesizer():
     synthesizer = ExecutiveNarrativeSynthesizer()
 
     headline = synthesizer.synthesize_headline("overall_diagnostic", bundle)
-    assert "Scores 76/100" in headline
+    assert f"Scores {round(bundle.overall_score)}/100" in headline
     assert "[Grade B]" in headline
 
     latency_headline = synthesizer.synthesize_headline("http_latency", bundle)
@@ -219,7 +223,7 @@ def test_executive_narrative_synthesizer():
 
     interp = synthesizer.synthesize_interpretation("pillars_radar", bundle)
     assert interp.startswith("Read:")
-    assert "76/100" in interp
+    assert f"{round(bundle.overall_score)}/100" in interp
 
 
 def test_deck_quality_linter_validation():

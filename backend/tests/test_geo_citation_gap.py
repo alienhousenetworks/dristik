@@ -211,9 +211,9 @@ async def test_geo_aeo_reasoner_agent_emits_layer_findings():
         assert len(ref.evidence_hash) > 0
 
 
-def test_api_citation_gap_endpoint():
+def test_api_citation_gap_endpoint(authed_client):
     """Tests the POST /api/v1/geo-pipeline/citation-gap endpoint returns honest unmeasured status when no live telemetry."""
-    client = TestClient(app)
+    client = authed_client
     response = client.post(
         "/api/v1/geo-pipeline/citation-gap",
         json={

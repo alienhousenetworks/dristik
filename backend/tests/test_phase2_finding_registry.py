@@ -66,8 +66,10 @@ def test_phase2_root_cause_deduplication():
     root = deduped[0]
     assert "RC_IMAGE_ACCESSIBILITY" in root.finding_id
     assert len(root.affected_urls) == 2
-    assert "https://example.com/" in root.affected_urls
-    assert "https://example.com/products/teeth-whitening" in root.affected_urls
+    # URLs are stored normalised (no trailing slash), as everywhere in the canonical layer.
+    norm = {u.rstrip("/") for u in root.affected_urls}
+    assert "https://example.com" in norm
+    assert "https://example.com/products/teeth-whitening" in norm
 
 def test_phase2_finding_states_lifecycle():
     """Verify lifecycle states from OBSERVED to VERIFIED_FIXED."""

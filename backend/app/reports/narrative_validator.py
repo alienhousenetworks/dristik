@@ -403,7 +403,14 @@ def build_scorecard_vars(report: Any) -> Dict[str, str]:
     vis = getattr(report, "ai_visibility_scorecard", None)
     manifest = getattr(report, "crawl_manifest", None)
     telemetry = getattr(report, "telemetry", None)
-    findings = verified_findings_for_reporting(report)
+    # Phase 1: every count placeholder comes from the canonical publishable set, the same
+    # set the books print. The old gated set (verified_findings_for_reporting) was empty in
+    # production because nothing sets verified_state=VERIFIED, which made every AI narrative
+    # say "0 findings" next to a full register (RUN_43B3727E, G-03).
+    from app.domain.canonical import canonical_counts, publishable_findings
+
+    findings = publishable_findings(report)
+    counts = canonical_counts(report, findings)
 
     def _fmt_score(val: Any) -> str:
         if val is None or isinstance(val, bool):
@@ -429,27 +436,10 @@ def build_scorecard_vars(report: Any) -> Dict[str, str]:
                     return float(sc)
         return None
 
-    sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0}
-    pillar_counts = {"seo": 0, "geo": 0, "aeo": 0, "cro": 0}
-    for f in findings:
-        s_val = str(getattr(getattr(f, "severity", ""), "value", getattr(f, "severity", ""))).upper()
-        if s_val in sev_counts:
-            sev_counts[s_val] += 1
-        c_val = str(getattr(getattr(f, "category", ""), "value", getattr(f, "category", ""))).upper()
-        if any(k in c_val for k in ("TECHNICAL", "ON_PAGE", "SCHEMA", "CONTENT", "SEO")):
-            pillar_counts["seo"] += 1
-        elif "GEO" in c_val:
-            pillar_counts["geo"] += 1
-        elif any(k in c_val for k in ("AI_SEARCH", "AEO")):
-            pillar_counts["aeo"] += 1
-        elif any(k in c_val for k in ("UX", "CONVERSION", "CRO", "TRUST")):
-            pillar_counts["cro"] += 1
-
-    pages_crawled = len(getattr(manifest, "pages", None) or getattr(report, "page_reports", None) or [])
-    pages_discovered = max(
-        int(getattr(manifest, "total_pages_discovered", 0) or getattr(report, "discovered_urls_count", 0) or 0),
-        pages_crawled,
-    )
+    sev_counts = dict(counts.by_severity)
+    pillar_counts = {k.lower(): v for k, v in counts.by_owner.items()}
+    pages_crawled = counts.pages_inspected
+    pages_discovered = counts.urls_discovered
     is_sampled = pages_discovered > pages_crawled and pages_crawled > 0
     scope_phrase = (
         f"the {pages_crawled} inspected pages (out of {pages_discovered} discovered)"
@@ -490,7 +480,13 @@ def build_scorecard_vars(report: Any) -> Dict[str, str]:
         "score.google": _fmt_score(getattr(honest, "google_score", None)),
         "score.ai_readiness": _fmt_score(getattr(honest, "ai_readiness_score", None)),
         "score.live_visibility": _fmt_score(live_vis_val),
-        "count.total_findings": str(len(findings)),
+        "count.total_findings": str(counts.findings),
+        # Evidence-state counts. "Verified" means independently corroborated, nothing else.
+        "count.verified_findings": str(counts.verified_findings),
+        "count.observed_findings": str(counts.observed_findings),
+        "count.unverified_findings": str(counts.findings - counts.verified_findings),
+        "count.site_scope_findings": str(counts.site_scope),
+        "count.affected_urls": str(counts.affected_urls),
         "count.critical": str(sev_counts["CRITICAL"]),
         "count.high": str(sev_counts["HIGH"]),
         "count.medium": str(sev_counts["MEDIUM"]),
@@ -508,6 +504,11 @@ def build_scorecard_vars(report: Any) -> Dict[str, str]:
         "count.aeo_questions": str(len(sandbox)) if sandbox else "NOT_MEASURED",
         "count.aeo_gaps": str(aeo_gaps) if sandbox else "NOT_MEASURED",
         "count.code_patches": str(patches_count),
+        # The writer is shown the 7/30/90-day roadmap and counts its items; without these
+        # keys every such sentence was stripped as an unknown placeholder.
+        "count.roadmap_7_days": str(len(getattr(report, "roadmap_7_days", None) or [])),
+        "count.roadmap_30_days": str(len(getattr(report, "roadmap_30_days", None) or [])),
+        "count.roadmap_90_days": str(len(getattr(report, "roadmap_90_days", None) or [])),
         "cost.total_usd": f"${total_usd:.2f}",
         "cost.total_inr": f"₹{total_inr:.0f}",
         "cost.blended_per_page_inr": f"₹{per_page_inr:.1f}",

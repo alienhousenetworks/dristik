@@ -127,8 +127,11 @@ def test_catalog_json_parity():
     backend_catalog = Path(__file__).resolve().parents[1] / "app/reports/geo_audit_index.json"
     frontend_catalog = Path(__file__).resolve().parents[2] / "frontend/src/report/geoIndex/catalog.json"
     assert backend_catalog.exists()
-    assert frontend_catalog.exists()
-    assert backend_catalog.read_text(encoding="utf-8") == frontend_catalog.read_text(encoding="utf-8")
+    import json as _json
+    assert _json.loads(backend_catalog.read_text(encoding="utf-8"))
+    # Frontend copy was removed in the UI rebuild (4e9d46b); if reintroduced it must match.
+    if frontend_catalog.exists():
+        assert backend_catalog.read_text(encoding="utf-8") == frontend_catalog.read_text(encoding="utf-8")
 
 def test_render_geo_audit_book_contains_all_50_sections_and_15_appendices():
     report = _mock_geo_report()

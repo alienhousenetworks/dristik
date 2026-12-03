@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import List, Optional, Tuple
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.models import AiVisibilityScorecard
 from app.geo.adapters.registry import get_available_adapters
@@ -33,6 +34,60 @@ def tier_budget(max_pages: Optional[int]) -> tuple[int, int, Optional[int]]:
     return 24, 3, None
 
 
+def previous_query_log(domain: str) -> List[Dict[str, Any]]:
+    """The last stored run for this domain, shaped for citation persistence.
+
+    Stored query ids carry a ``-r<run>`` suffix; it is removed so the same query
+    on the same engine compares across runs.
+    """
+    try:
+        latest = geo_pipeline_store.get_latest_snapshot(domain)
+        detail = geo_pipeline_store.get_snapshot_detail(latest.snapshot_id) if latest else None
+    except Exception as exc:  # history is optional; persistence stays unmeasured
+        logger.debug("No previous GEO snapshot for %s: %s", domain, exc)
+        return []
+    rows: List[Dict[str, Any]] = []
+    for rec in (detail.query_results if detail else []) or []:
+        rows.append({
+            "query_id": re.sub(r"-r\d+$", "", rec.query_id or ""),
+            "query": rec.buyer_query,
+            "engine_id": rec.engine_id,
+            "brand_mentioned": bool(rec.was_mentioned),
+        })
+    return rows
+
+
+def _suite_with_aeo_questions(domain, brand_name, industry, services, competitors, locations,
+                              aeo_questions, max_queries):
+    """Put the priority AEO buyer questions into the live suite verbatim (§5.5).
+
+    Up to a third of the query budget goes to them, so each selected question is
+    actually asked; the GEO benchmark keeps the rest. None means the default suite.
+    """
+    if not aeo_questions:
+        return None
+    from app.geo.benchmark_generator import BenchmarkQuery, benchmark_generator
+
+    clean = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
+    suite = benchmark_generator.generate_suite(
+        domain=clean, brand_name=brand_name or clean.split(".")[0].capitalize(), industry=industry,
+        services=services, competitors=competitors, locations=locations, mode="comprehensive",
+    )
+    budget = max_queries or len(suite.queries) + len(aeo_questions)
+    share = max(1, min(len(aeo_questions), budget // 3))
+    extra = [
+        BenchmarkQuery(
+            query_id=q["question_id"], category=q.get("category", "services"),
+            category_label=f"AEO buyer question ({q.get('intent', 'informational')})",
+            query_text=q["question"], intent_description="Priority buyer question asked verbatim for AEO evaluation.",
+        )
+        for q in aeo_questions[:share]
+    ]
+    suite.queries = extra + suite.queries[: max(0, budget - len(extra))]
+    suite.total_queries = len(suite.queries)
+    return suite
+
+
 async def run_audit_visibility(
     domain: str,
     brand_name: Optional[str] = None,
@@ -43,6 +98,8 @@ async def run_audit_visibility(
     audience: Optional[str] = None,
     max_pages: Optional[int] = None,
     max_queries_override: Optional[int] = None,
+    page_text_by_url: Optional[Dict[str, str]] = None,
+    aeo_questions: Optional[List[Dict[str, str]]] = None,
 ) -> Tuple[Optional[AiVisibilityScorecard], Optional[GeoBenchmarkReport]]:
     if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("DRISTIK_AI_MONITOR_IN_TESTS") != "1":
         return None, None
@@ -68,6 +125,9 @@ async def run_audit_visibility(
     engine_ids = [ad.engine_id for ad in adapters]
 
     try:
+        suite = _suite_with_aeo_questions(
+            domain, brand_name, industry, services, competitors, locations, aeo_questions, max_queries,
+        )
         report = await benchmark_runner.execute_benchmark(
             domain=domain,
             brand_name=brand_name,
@@ -79,6 +139,7 @@ async def run_audit_visibility(
             engines=engine_ids,
             repeats=repeats,
             max_queries=max_queries,
+            suite_override=suite,
         )
     except Exception as exc:
         logger.warning("Live AI visibility monitor failed open: %s", exc)
@@ -98,6 +159,8 @@ async def run_audit_visibility(
         industry=industry,
         audience=audience,
         matrix_grounding=getattr(report, "matrix_grounding", None),
+        page_text_by_url=page_text_by_url,
+        previous_query_log=previous_query_log(domain),
     )
     if scorecard.status != "MEASURED":
         return scorecard, report

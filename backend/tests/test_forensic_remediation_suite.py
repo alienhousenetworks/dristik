@@ -216,19 +216,26 @@ async def test_all_pure_deterministic_registry_agents_have_real_handlers():
             schema_types=["Organization"],
         )
     ]
-    mock_router = MagicMock()
-    mock_router.generate_structured = AsyncMock(side_effect=AssertionError("Pure deterministic agent must not call LLM"))
-
+    # Pure deterministic agents must never call the LLM.
+    strict_router = MagicMock()
+    strict_router.generate_structured = AsyncMock(side_effect=AssertionError("Pure deterministic agent must not call LLM"))
     pure_det = [d for d in SPECIALIST_AGENTS_V3.values() if d.allowed_models == ["deterministic"]]
     assert len(pure_det) >= 6
-    geo_aeo_det = [
-        d for d in SPECIALIST_AGENTS_V3.values()
-        if d.domain in ("GEO", "AEO") and "deterministic" in (d.allowed_models or [])
-    ]
-    for defn in list({d.agent_id: d for d in pure_det + geo_aeo_det}.values()):
-        agent = SpecialistAgent(defn, mock_router)
-        res = await agent.run(bb)
+    for defn in pure_det:
+        res = await SpecialistAgent(defn, strict_router).run(bb)
         assert res.get("unavailable_reason") != "no_deterministic_check", f"{defn.agent_id} still hit no_deterministic_check"
+
+    # Hybrid GEO/AEO agents run their deterministic check first and may then pass it to the LLM
+    # (specialist.run). With the LLM failing, they still return a real deterministic result.
+    failing_router = MagicMock()
+    failing_router.generate_structured = AsyncMock(return_value={"status": "failed", "unavailable_reason": "llm_failed:test", "claims": []})
+    hybrids = [
+        d for d in SPECIALIST_AGENTS_V3.values()
+        if d.domain in ("GEO", "AEO") and "deterministic" in (d.allowed_models or []) and d.allowed_models != ["deterministic"]
+    ]
+    for defn in hybrids:
+        res = await SpecialistAgent(defn, failing_router).run(bb)
+        assert res.get("unavailable_reason") != "no_deterministic_check", f"{defn.agent_id} has no deterministic handler"
 
 
 @pytest.mark.asyncio
@@ -237,13 +244,13 @@ async def test_hybrid_technical_agent_runs_deterministic_first_without_llm():
     bb.pages = [
         PageEvidence(url="https://site.test/", status_code=200, title="Home", h1=["Home"], word_count=350, is_indexable=True)
     ]
+    # Deterministic first: the LLM (if called) receives the deterministic measurements, and a
+    # failed LLM call falls back to the completed deterministic result instead of failing.
     mock_router = MagicMock()
-    mock_router.generate_structured = AsyncMock(side_effect=AssertionError("Hybrid TECHNICAL_SEO agent must run deterministically without LLM"))
+    mock_router.generate_structured = AsyncMock(return_value={"status": "failed", "unavailable_reason": "llm_failed:test", "claims": []})
     defn = SPECIALIST_AGENTS_V3["seo.indexability.v3"]
-    agent = SpecialistAgent(defn, mock_router)
-    res = await agent.run(bb)
+    res = await SpecialistAgent(defn, mock_router).run(bb)
     assert res["status"] == "completed"
-    mock_router.generate_structured.assert_not_called()
 
 
 # ── Phase 4: SEO Math, Link Graph, Simulator, Topical, LCP Subparts ───────────

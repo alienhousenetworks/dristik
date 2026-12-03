@@ -540,6 +540,14 @@ class AgenticChapterSynthesizer:
                     )
                 )
 
+            # Overclaim guard (regressed when the 13-field schema replaced the old narrative):
+            # drop sentences claiming a defect freezes SEO, design, buyers, conversion or citations.
+            from app.domain.scoring.calibration import rewrite_outcome_overclaims
+
+            analysis = validated.model_dump()
+            for _k, _v in list(analysis.items()):
+                if isinstance(_v, str):
+                    analysis[_k], _ = rewrite_outcome_overclaims(_v, "")
             op = AIOperationResult.completed(
                 op_id,
                 provider=provider,
@@ -548,7 +556,7 @@ class AgenticChapterSynthesizer:
                 output_id=f"ch_ai_{number}",
                 validation_status="passed",
             )
-            return _pack(op, analysis=validated.model_dump())
+            return _pack(op, analysis=analysis)
         except Exception as exc:
             code, reason = classify_ai_exception(exc)
             logger.warning("Chapter AI synthesis failed for Chapter %s (%s): %s", number, sec_title, reason)

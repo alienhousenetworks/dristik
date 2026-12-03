@@ -109,13 +109,15 @@ export function LiveExecutionConsole({
       className="flex h-full min-h-[540px] flex-col overflow-hidden rounded-card border border-line-subtle bg-surface"
     >
       {/* Terminal Header */}
-      <div className="border-b border-line-subtle px-3.5 py-3">
+      <div className="border-b border-line-subtle px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Terminal className="h-4 w-4 text-accent" />
-            <h2 className="text-[14px] font-semibold text-ink-primary">Live Task Stream &amp; Terminal</h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <Terminal className="h-4 w-4 shrink-0 text-accent" />
+            <h2 className="truncate text-[13.5px] font-semibold text-ink-primary">
+              Live Task Stream &amp; Terminal
+            </h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {budgetExhaustedEvent ? (
               <span className="inline-flex items-center gap-1 rounded bg-red-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-red-500">
                 <AlertOctagon className="h-3 w-3" />
@@ -204,18 +206,20 @@ export function LiveExecutionConsole({
       {/* Live Task Handoffs Strip */}
       {handoffs.length > 0 ? (
         <div className="border-b border-line-subtle bg-elevated/50 px-3 py-2">
-          <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-            Live Task Handoffs
+          <div className="mb-1 flex items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+            <span>Live Task Handoffs</span>
+            <span>{handoffs.length}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 font-mono text-[10.5px]">
             {handoffs.map((h) => (
               <span
                 key={h.id}
-                className="inline-flex items-center gap-1 rounded border border-line-subtle bg-surface px-2 py-0.5 text-ink-secondary"
+                title={`${h.from} → ${h.to} (${h.time})`}
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-line-subtle bg-surface px-2 py-0.5 text-ink-secondary"
               >
-                <span className="max-w-[90px] truncate text-ink-primary">{h.from}</span>
+                <span className="whitespace-nowrap text-ink-primary">{h.from.replace(/_/g, ' ')}</span>
                 <ArrowRight className="h-3 w-3 shrink-0 text-accent" />
-                <span className="max-w-[90px] truncate text-accent">{h.to}</span>
+                <span className="whitespace-nowrap text-accent">{h.to.replace(/_/g, ' ')}</span>
               </span>
             ))}
           </div>
@@ -288,26 +292,28 @@ export function LiveExecutionConsole({
                         setExpandedId(isExpanded ? null : ev.event_id);
                         onSelectEvent(ev);
                       }}
-                      className="flex w-full items-start gap-2 rounded px-2 py-1 text-left hover:bg-white/5"
+                      className="flex w-full flex-col gap-0.5 rounded px-2 py-1.5 text-left hover:bg-white/5"
                     >
-                      <span className="mt-0.5 shrink-0 text-slate-500">
-                        {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                      </span>
-                      <span className="shrink-0 text-slate-500">
-                        {new Date(ev.timestamp).toLocaleTimeString()}
-                      </span>
-                      <span className={cn('w-[76px] shrink-0 font-semibold', tag.color)}>
-                        [{tag.label}]
-                      </span>
-                      <span className="min-w-0 flex-1 break-words text-slate-200">
+                      <div className="flex w-full items-center gap-1.5 text-[10.5px]">
+                        <span className="shrink-0 text-slate-500">
+                          {isExpanded ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                        </span>
+                        <span className={cn('shrink-0 font-semibold', tag.color)}>
+                          [{tag.label}]
+                        </span>
+                        <span className="shrink-0 text-slate-500">
+                          {new Date(ev.timestamp).toLocaleTimeString()}
+                        </span>
+                        <span className="ml-auto shrink-0 text-[10px] text-slate-600">#{ev.sequence}</span>
+                      </div>
+                      <div className="w-full break-words pl-[18px] text-[11.5px] leading-snug text-slate-200">
                         {ev.agent_name ? (
                           <span className="mr-1.5 text-sky-300">{ev.agent_name}:</span>
                         ) : ev.stage ? (
-                          <span className="mr-1.5 text-slate-400">{ev.stage}:</span>
+                          <span className="mr-1.5 text-slate-400">{ev.stage.replace(/_/g, ' ')}:</span>
                         ) : null}
                         {ev.message || ev.event_type}
-                      </span>
-                      <span className="shrink-0 text-[10px] text-slate-600">#{ev.sequence}</span>
+                      </div>
                     </button>
                     {isExpanded ? (
                       <div className="mx-6 mb-2 rounded border border-slate-800 bg-slate-950/80 p-2 text-[10.5px] text-slate-300">

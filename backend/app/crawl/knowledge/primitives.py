@@ -256,6 +256,10 @@ class GroundedAnswerSimulation(BaseModel):
     target_update_section: Optional[str] = None
     section_update_recommendation: Optional[str] = None
     ai_thinking_steps: List[Dict[str, Any]] = Field(default_factory=list)
+    answer_source: str = "deterministic"
+    """deterministic (composed from crawled passages, no LLM) | ai_main_brain (written by the main LLM router)."""
+    ai_failure_reason: Optional[str] = None
+    """Exact reason the main-brain LLM did not write this answer, when it was attempted or skipped."""
 
 
 # ─────────────────────────────────────────────────────────────────────────────

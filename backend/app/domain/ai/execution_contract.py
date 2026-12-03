@@ -13,7 +13,7 @@ from enum import Enum
 import re
 from typing import Any, Literal, Optional, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AIOperationStatus(str, Enum):
@@ -109,6 +109,18 @@ class AIOperationResult(BaseModel):
     status: AIOperationStatus = AIOperationStatus.PENDING
     provider: Optional[str] = None
     model: Optional[str] = None
+
+    @field_validator("provider", "model", mode="before")
+    @classmethod
+    def _identity_as_text(cls, v: Any) -> Optional[str]:
+        """Clients may report provider/model as an enum, object or proxy. Recording the
+        identity must never fail the AI call it describes; anything non-string is labelled."""
+        if v is None or isinstance(v, str):
+            return v
+        val = getattr(v, "value", None)
+        if isinstance(val, str):
+            return val
+        return None
     attempted: bool = False
     started_at: Optional[str] = None
     completed_at: Optional[str] = None

@@ -154,8 +154,13 @@ def test_toc_pagination_skips_cover_and_toc_pages(monkeypatch):
         toc_pages=2,
         starting_body_page=4,
     )
+    # Pass 1 (measuring) carries the invisible 1pt marker the paginator searches for…
+    pass1_html = PublicationHtmlRenderer.render(doc, resolved_pages=None)
+    assert "font-size:1pt" in pass1_html and "[[chapter_ref:" in pass1_html
+    # …the final pass never leaks [[chapter_ref]] tokens into the PDF text layer.
     rendered_html = PublicationHtmlRenderer.render(doc, resolved_pages=resolved)
-    assert "font-size:1pt" in rendered_html
+    assert "[[chapter_ref:" not in rendered_html
+    assert 'data-chapter-ref="ch_brief:ch_01"' in rendered_html
     assert "font-size: 0pt" not in rendered_html
 
     # QA gate rejects chapters stuck on TOC page 3

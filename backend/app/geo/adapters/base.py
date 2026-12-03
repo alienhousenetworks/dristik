@@ -7,6 +7,7 @@ fallback provenance.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 from abc import ABC, abstractmethod
@@ -36,6 +37,9 @@ class EngineRawResponse(BaseModel):
     engine_name: str
     model_version: str
     requested_model: str = ""
+    # The exact query sent. Every recorded answer carries its query, answer, citations
+    # and timestamp (§4.5); a rate computed from answers without queries is not auditable.
+    query: str = ""
     raw_content: str
     citations: List[str] = Field(default_factory=list)
     sources: List[Dict[str, Any]] = Field(default_factory=list)
@@ -58,8 +62,30 @@ class EngineRawResponse(BaseModel):
     )
 
 
+def _record_query(fn):
+    """Wrap an adapter's ``execute_query`` so its response always records the query."""
+    if getattr(fn, "_records_query", False):
+        return fn
+
+    @functools.wraps(fn)
+    async def wrapper(self, prompt: str, *args: Any, **kwargs: Any) -> "EngineRawResponse":
+        response = await fn(self, prompt, *args, **kwargs)
+        if isinstance(response, EngineRawResponse) and not response.query:
+            response.query = prompt
+        return response
+
+    wrapper._records_query = True  # type: ignore[attr-defined]
+    return wrapper
+
+
 class BaseGeoEngineAdapter(ABC):
     """Canonical GEOProvider interface for all generative AI platform adapters."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        impl = cls.__dict__.get("execute_query")
+        if impl is not None and not getattr(impl, "__isabstractmethod__", False):
+            cls.execute_query = _record_query(impl)  # type: ignore[method-assign]
 
     engine_id: str = "unknown"
     display_name: str = "Unknown Provider"
@@ -132,6 +158,7 @@ class BaseGeoEngineAdapter(ABC):
         return {
             "platform_id": response.engine_id,
             "platform_name": response.engine_name,
+            "query": response.query,
             "model_version": response.model_version,
             "requested_model": response.requested_model or self.model,
             "testing_mode": response.testing_mode.value,

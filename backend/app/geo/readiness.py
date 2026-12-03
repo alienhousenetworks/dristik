@@ -264,11 +264,15 @@ def _score_content_extractability(
     passage_res,
     supported: int,
 ) -> GeoDimensionScore:
+    # Structure and answer extraction only. Passage citability is its own dimension
+    # (citation_readiness); folding it in here would count it twice (§4.6).
+    # Heading density per page (4+ H2/H3 per page = full marks), so a 1-page sample and a
+    # 50-page crawl are judged on the same scale.
     headings = sum(len(p.h2 or []) + len(p.h3 or []) for p in pages)
-    heading_score = min(40.0, headings * 4.0)
-    passage_score = (passage_res.citation_readiness_score * 0.40) if passage_res else 0.0
-    question_score = min(20.0, supported * 5.0)
-    score = max(0.0, min(100.0, heading_score + passage_score + question_score))
+    per_page = headings / max(len(pages), 1)
+    heading_score = min(60.0, per_page / 4.0 * 60.0)
+    question_score = min(40.0, supported * 8.0)
+    score = max(0.0, min(100.0, heading_score + question_score))
 
     summary = f"{headings} H2/H3 blocks; {supported} questions have quotable answers."
     if not pages:
@@ -283,10 +287,6 @@ def _score_content_extractability(
             is_measured=False,
             measurement_note="A successful crawl with at least one analyzed page is required.",
         )
-    if passage_res:
-        summary += f" {passage_res.highly_citable_count} highly citation-ready passages."
-    else:
-        summary += " Passage analysis unavailable; no fallback passage points were added."
 
     return GeoDimensionScore(
         key=GeoDimensionKey.CONTENT_EXTRACTABILITY.value,
@@ -306,7 +306,7 @@ def _score_content_extractability(
 
 
 def _score_citation_readiness(passage_res) -> GeoDimensionScore:
-    if not passage_res:
+    if not passage_res or passage_res.citation_readiness_score is None:
         return GeoDimensionScore(
             key=GeoDimensionKey.CITATION_READINESS.value,
             label="Citation-ready passage density",
@@ -364,7 +364,8 @@ def _score_retrieval_accessibility(
     sitemap = bool(manifest.sitemap_found)
     https = (website_url or "").startswith("https://")
     ai_bots_ok = _ai_bots_allowed(getattr(manifest, "robots_txt_content", None))
-    llms_or_clean = bool(getattr(manifest, "llms_txt_found", False)) or (
+    from app.crawl.probe_status import llms_status as _llms_status
+    llms_or_clean = _llms_status(manifest) == "PRESENT" or (
         pages is None or len(pages) == 0 or all(200 <= getattr(p, "status_code", 200) < 400 for p in pages)
     )
 
@@ -763,6 +764,17 @@ def evaluate_geo_readiness(
     except Exception:
         passage_res = None
 
+    try:
+        from app.geo.entity_surfaces import evaluate_entity_surfaces
+        surfaces_res = evaluate_entity_surfaces(pages, brand_name=name).model_dump()
+    except Exception:
+        surfaces_res = None
+    try:
+        from app.geo.crawler_policy_matrix import build_crawler_policy_matrix
+        policy_res = build_crawler_policy_matrix(manifest, pages, brand=name) if (manifest is not None or pages) else None
+    except Exception:
+        policy_res = None
+
     schema_res = entity_graph
     if schema_res is None:
         try:
@@ -914,6 +926,8 @@ def evaluate_geo_readiness(
         question_graph_50=q_graph_res.model_dump() if q_graph_res else None,
         citation_passages=passage_res.model_dump() if passage_res else None,
         schema_crosscheck=schema_res.model_dump() if schema_res else None,
+        entity_surfaces=surfaces_res,
+        crawler_policy_matrix=policy_res,
     )
 
 

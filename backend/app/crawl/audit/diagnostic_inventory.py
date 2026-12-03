@@ -13,6 +13,7 @@ before narrative report generation. Tracks test status:
 """
 from __future__ import annotations
 
+from app.remediation.hsts_policy import HSTS_RECOMMENDATION
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -583,7 +584,7 @@ class DiagnosticInventoryEngine:
             status_reason="HSTS header confirmed on server responses." if hsts_ok else "Strict-Transport-Security header missing from server responses.",
             severity="MEDIUM" if not hsts_ok else "INFORMATIONAL",
             confidence=0.95,
-            remediation_requirement="Configure web server to return: Strict-Transport-Security: max-age=31536000; includeSubDomains." if not hsts_ok else None,
+            remediation_requirement=HSTS_RECOMMENDATION if not hsts_ok else None,
             validation_test="curl -s -I https://... | grep -i strict-transport-security returns max-age >= 31536000.",
         ))
 

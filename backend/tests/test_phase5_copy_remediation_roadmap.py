@@ -136,11 +136,17 @@ async def test_page_intelligence_uses_real_sections_aeo_gaps_and_no_double_body(
     await agent.run(bb)
 
     assert mock_router.generate_structured.await_count == 1
-    # Verify NO duplicate additional_context body dump!
-    assert "additional_context" not in captured_kwargs
+    # Page data appears exactly once. With prompt caching (LLM_PROMPT_CACHING) it moves to
+    # additional_context so the site-wide site_facts prefix is cacheable; otherwise it stays in
+    # site_facts. Either way it is never dumped twice.
+    import json as _json
     sf = captured_kwargs["site_facts"]
-    assert sf["observed_sections"][0]["section_id"] == "sec_hero"
-    brief = sf["analysis_brief"]
+    ctx_raw = captured_kwargs.get("additional_context")
+    page = _json.loads(ctx_raw) if ctx_raw else sf
+    if ctx_raw:
+        assert "observed_sections" not in sf and "analysis_brief" not in sf
+    assert page["observed_sections"][0]["section_id"] == "sec_hero"
+    brief = page["analysis_brief"]
     titles = [f["title"] for f in brief["findings"]]
     assert "Homepage title is too short" in titles
     assert brief["findings"][0]["id"] == "f_seo_1" and brief["findings"][0]["pillar"] == "seo"

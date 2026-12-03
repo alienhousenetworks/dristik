@@ -8,6 +8,8 @@ Covers all 4 enterprise tracks:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import asyncio
 import json
 import sqlite3
@@ -236,7 +238,7 @@ def test_live_citation_engine_passes_enable_search_caches_and_enforces_budget():
         r2 = engine.evaluate_query("acmeflow.io", "best workflow tool", "claude", tenant_id="org_1")
         # Cache hit on second identical query for same tenant -> $0.00 and only 1 live call
         assert r1.is_cited is True and r1.citation_rank == 1
-        assert r1.execution_mode == "api_with_search"
+        assert str(getattr(r1.execution_mode, "value", r1.execution_mode)).lower() == "api_with_search"
         assert calls[0]["enable_search"] is True
         assert r2.cache_hit is True and r2.estimated_cost_usd == 0.0
         assert len(calls) == 1
@@ -273,7 +275,14 @@ def test_geo_orchestrator_mode_tiered_prompts_and_max_live_calls(tmp_path: Path)
 # Track 2: Live External Connector Wiring (SEO & CRO)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def test_seo_connector_runner_pulls_real_gsc_and_crux_data_or_fails_closed(tmp_path: Path):
+def test_seo_connector_runner_pulls_real_gsc_and_crux_data_or_fails_closed(tmp_path: Path, monkeypatch):
+    # Credentials are encrypted at rest; tests use a generated key, never the developer's .env key.
+    from cryptography.fernet import Fernet
+    from app.core.config import settings as _settings
+    monkeypatch.setattr(_settings, "EXTERNAL_INTEGRATION_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    # Connecting a provider now requires a live probe; stub it so the test never calls Google.
+    import app.connectors.probes as _probes
+    monkeypatch.setattr(_probes, "run_probe_sync", lambda key, values: _probes.ProbeResult(ok=True, code="OK", message="stubbed live probe"))
     from app.connectors.authority.models import ExternalRecord
     from app.connectors.authority.service import ExternalAuthorityService
     from app.connectors.authority.store import ExternalStore
@@ -299,7 +308,7 @@ def test_seo_connector_runner_pulls_real_gsc_and_crux_data_or_fails_closed(tmp_p
         summary={"totals": {"clicks": 420, "impressions": 12000}},
         idempotency_key="gsc_test_1",
         records=[
-            ExternalRecord(
+            ExternalRecord(record_id="rec_1", project_id="org_alpha", source="gsc_api", collected_at="2026-10-28T00:00:00Z", 
                 record_type="search_performance",
                 provider="google_search_console",
                 domain="acme.example",
@@ -320,7 +329,7 @@ def test_seo_connector_runner_pulls_real_gsc_and_crux_data_or_fails_closed(tmp_p
         target_url="https://acme.example/",
         mode=AuditMode.STANDARD,
     )
-    orch = SEOAuditOrchestrator(config=cfg, db_path=db_path)
+    orch = SEOAuditOrchestrator(audit_id="seo_conn_1", domain="acme.example", config=cfg, db_path=db_path)
 
     # Connect PageSpeed/CrUX with field LCP subpart bottleneck
     orch.connectors.connect_provider(
@@ -340,8 +349,8 @@ def test_seo_connector_runner_pulls_real_gsc_and_crux_data_or_fails_closed(tmp_p
     )
 
     with patch("app.connectors.authority.service.get_service", return_value=ea_svc):
-        gsc_runner = orch._agent_runners["agent_search_console"]
-        gbp_runner = orch._agent_runners["agent_local_gbp"]
+        gsc_runner = orch.executor.task_runners["agent_search_console"]
+        gbp_runner = orch.executor.task_runners["agent_local_gbp"]
         gsc_out = asyncio.run(gsc_runner({}))
         gbp_out = asyncio.run(gbp_runner({}))
 
@@ -391,10 +400,10 @@ def test_cro_orchestrator_auto_hydrates_connected_ga4_and_fails_closed_when_abse
         summary={"totals": {"organic_sessions": 2400, "conversions": 72}},
         idempotency_key="ga4_test_1",
         records=[
-            ExternalRecord(record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="organic_sessions", value=2400, metadata={"comparison": "current"}),
-            ExternalRecord(record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="total_users", value=1900, metadata={"comparison": "current"}),
-            ExternalRecord(record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="conversions", value=72, metadata={"comparison": "current"}),
-            ExternalRecord(record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="revenue", value=14400.0, metadata={"comparison": "current"}),
+            ExternalRecord(record_id="rec_organic_sessions", project_id="org_with_ga4", source="ga4_api", collected_at="2026-10-28T00:00:00Z", record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="organic_sessions", value=2400, metadata={"comparison": "current"}),
+            ExternalRecord(record_id="rec_total_users", project_id="org_with_ga4", source="ga4_api", collected_at="2026-10-28T00:00:00Z", record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="total_users", value=1900, metadata={"comparison": "current"}),
+            ExternalRecord(record_id="rec_conversions", project_id="org_with_ga4", source="ga4_api", collected_at="2026-10-28T00:00:00Z", record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="conversions", value=72, metadata={"comparison": "current"}),
+            ExternalRecord(record_id="rec_revenue", project_id="org_with_ga4", source="ga4_api", collected_at="2026-10-28T00:00:00Z", record_type="search_performance", provider="google_analytics_4", domain="acme.example", metric="revenue", value=14400.0, metadata={"comparison": "current"}),
         ],
         raw_payloads=[],
         collected_at=datetime.now(timezone.utc).isoformat(),
@@ -568,6 +577,8 @@ def test_unified_sqlite_identity_and_audit_repository_coexist_and_migrate(tmp_pa
         created_by="usr_1",
         website_url="https://acme.example/",
         status=AnalysisStage.COMPLETED,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        updated_at=datetime.now(timezone.utc).isoformat(),
     )
     repo.save_run(run)
     fetched = repo.get_run("an_unified_1", org_id="org_u1")

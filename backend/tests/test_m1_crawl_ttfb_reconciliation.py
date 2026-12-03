@@ -160,7 +160,6 @@ def test_lighthouse_unmeasured_timing_does_not_fabricate_lcp_and_crux_aliases(mo
         "GOOGLE_CRUX_API_KEY",
         "PAGESPEED_API_KEY",
         "GOOGLE_PAGESPEED_API_KEY",
-        "GOOGLE_API_KEY",
     ):
         for k in (
             "CRUX_API_KEY",
@@ -172,6 +171,12 @@ def test_lighthouse_unmeasured_timing_does_not_fabricate_lcp_and_crux_aliases(mo
             monkeypatch.delenv(k, raising=False)
         monkeypatch.setenv(alias, f"key_from_{alias}")
         assert resolve_crux_api_key() == f"key_from_{alias}"
+
+    # GOOGLE_API_KEY is the Gemini key and must never be reused as the CrUX key.
+    for k in ("CRUX_API_KEY", "GOOGLE_CRUX_API_KEY", "PAGESPEED_API_KEY", "GOOGLE_PAGESPEED_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("GOOGLE_API_KEY", "gemini_key")
+    assert resolve_crux_api_key() != "gemini_key"
 
 
 def test_evidence_to_url_reconciliation_across_all_pipeline_stages():

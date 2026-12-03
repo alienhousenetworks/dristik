@@ -247,8 +247,9 @@ async def test_batched_critic_audits_100_percent_of_claims():
     critic = CognitiveCriticWorker("worker_critic", mock_router)
     res = await critic.execute_task("34_adversarial_verification", bb)
 
-    assert len(calls) == 2  # 20 + 5
-    assert res["batches_executed"] == 2
+    # Critic batch size is 10 (critic_worker.py): 25 claims -> 10 + 10 + 5; all are audited.
+    assert len(calls) == 3
+    assert res["batches_executed"] == 3
     assert res["total_audited"] == 25
     assert len(res["verified_claims"]) == 24
     assert len(res["rejected_claims"]) == 1

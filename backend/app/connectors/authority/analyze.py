@@ -518,6 +518,7 @@ def _citation_summary(records: List[ExternalRecord], profile: Dict[str, Any]) ->
     }
     checked = []
     mismatches = []
+    public_listings: List[Dict[str, Any]] = []
     for row in listings:
         meta = row.metadata or {}
         fields = {
@@ -541,6 +542,16 @@ def _citation_summary(records: List[ExternalRecord], profile: Dict[str, Any]) ->
                 issues.append(key)
         source = str(meta.get("source_directory") or "")
         checked.append({"source": source, "listing_url": meta.get("listing_url"), "issues": issues, "compared": compared, "matched": matched})
+        # Raw listing fields, so GEO can compare directories with the site and schema (§4.2).
+        public_listings.append({
+            "source": source,
+            "listing_url": meta.get("listing_url"),
+            "name": meta.get("business_name"),
+            "address": meta.get("address"),
+            "phone": meta.get("phone"),
+            "website": meta.get("website"),
+            "category": meta.get("category"),
+        })
         if issues:
             mismatches.append({"source": source, "issues": issues, "listing_url": meta.get("listing_url")})
     present = {_host(item["source"]) for item in checked}
@@ -553,6 +564,7 @@ def _citation_summary(records: List[ExternalRecord], profile: Dict[str, Any]) ->
         ratio = matched_total / compared_total
     summary = {
         "listings": len(listings),
+        "listing_details": public_listings,
         "nap_consistency": ratio,
         "missing_listings": missing,
         "duplicate_listings": duplicates,

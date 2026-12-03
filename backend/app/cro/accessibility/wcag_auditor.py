@@ -9,7 +9,7 @@ Audits comprehensive accessibility standards across crawled DOM:
 - Landmark structure (<main>, <nav>, <header>, <footer>)
 - Heading hierarchy (H1 integrity, single H1, sequential order, empty headings)
 - ARIA semantics, valid roles & state attributes (WCAG 4.1.2)
-- Duplicate DOM element IDs (WCAG 4.1.1)
+- Duplicate DOM element IDs (WCAG 4.1.1 — obsolete in WCAG 2.2, not reported as a violation)
 - Button & link accessible names, ambiguous link text (WCAG 2.4.4, 4.1.2)
 - Iframe descriptive titles
 - Language declaration (<html lang="...">)

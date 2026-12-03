@@ -461,13 +461,18 @@ class GroundedAnswerSimulator:
         strictly to the retrieved evidence passages.
         """
         sim = self.simulate(question_id=question_id, question=question)
-        if (
-            self.model_router is not None
-            and hasattr(self.model_router, "generate_prose")
-            and sim.assessment_status in ("SUFFICIENT", "PARTIAL")
+        if self.model_router is None or not hasattr(self.model_router, "generate_prose"):
+            sim.ai_failure_reason = "not_attempted: no main-brain model router attached to this run"
+        elif not (
+            sim.assessment_status in ("SUFFICIENT", "PARTIAL")
             and sim.retrieval_evidence_count > 0
             and sim.retrieved_extract
         ):
+            sim.ai_failure_reason = (
+                "not_attempted: no crawled evidence retrieved for this question, so the AI was not asked "
+                "(it is only allowed to answer from site evidence)"
+            )
+        else:
             try:
                 brand = self.graph.brand
                 sys_prompt = (
@@ -485,21 +490,36 @@ class GroundedAnswerSimulator:
                     f"Missing Aspects (not stated on site): {missing_str}\n"
                     f"Source URL: {sim.source_url or 'Website crawl'}"
                 )
-                llm_ans = await self.model_router.generate_prose(
-                    capability="ai_search_simulation",
-                    system_prompt=sys_prompt,
-                    user_prompt=user_prompt,
-                    temperature=0.2,
-                    max_tokens=260,
-                )
+                if hasattr(self.model_router, "generate_prose_detailed"):
+                    res = await self.model_router.generate_prose_detailed(
+                        capability="ai_search_simulation",
+                        system_prompt=sys_prompt,
+                        user_prompt=user_prompt,
+                        temperature=0.2,
+                        max_tokens=260,
+                    )
+                    llm_ans, llm_err = res.get("text") or "", res.get("error")
+                else:
+                    llm_ans = await self.model_router.generate_prose(
+                        capability="ai_search_simulation",
+                        system_prompt=sys_prompt,
+                        user_prompt=user_prompt,
+                        temperature=0.2,
+                        max_tokens=260,
+                    )
+                    llm_err = None if llm_ans else "empty_response: main brain returned no text"
                 cleaned = re.sub(r"\s+", " ", (llm_ans or "")).strip()
                 if len(cleaned) >= 25:
                     cite = _citation_line(sim.source_page_title, sim.source_section, sim.source_url)
                     if cite and "source:" not in cleaned.lower():
                         cleaned = f"{cleaned} {cite}"
                     sim.rag_answer = cleaned[:700]
-            except Exception:
-                pass
+                    sim.answer_source = "ai_main_brain"
+                    sim.ai_failure_reason = None
+                else:
+                    sim.ai_failure_reason = llm_err or f"too_short: main brain answer was {len(cleaned)} chars (<25)"
+            except Exception as exc:
+                sim.ai_failure_reason = f"{type(exc).__name__}: {exc}"
         return sim
 
     def _compute_answer_risk(

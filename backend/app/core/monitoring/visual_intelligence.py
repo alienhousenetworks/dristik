@@ -99,10 +99,15 @@ class VisualIntelligenceEngine:
             (0.6, _cat_score("TECHNICAL_SEO")),
             (0.4, _cat_score("ON_PAGE_SEO")),
         ])
-        geo_measured = honest_scores.ai_citation_score if honest_scores and honest_scores.ai_citation_score is not None else None
-        geo_score = round(float(geo_measured)) if geo_measured is not None else (
+        # Live visibility and on-site readiness are different measurements; the label
+        # follows whichever one this number actually is (§4.5: never present readiness
+        # as visibility).
+        geo_measured = honest_scores.live_ai_citation_score if honest_scores and getattr(honest_scores, "live_ai_citation_score", None) is not None else None
+        geo_is_live = geo_measured is not None
+        geo_score = round(float(geo_measured)) if geo_is_live else (
             round(_cat_score("GEO")) if _cat_score("GEO") is not None else None
         )
+        geo_label = "AI Citations (GEO, live)" if geo_is_live else "AI Readiness (GEO)"
         sxo_score = round(float(honest_scores.human_score)) if honest_scores and honest_scores.human_score is not None else _cat_score("UX_CONVERSION")
         if sxo_score is not None:
             sxo_score = round(sxo_score)
@@ -124,7 +129,7 @@ class VisualIntelligenceEngine:
         if max_ttfb is not None and (max_ttfb > 700 or (ttfb_variance > 300 and page_count >= 2)):
             case_tags.append("Latency Volatility Detected")
         if seo_score is not None and geo_score is not None and abs(seo_score - geo_score) >= 20:
-            case_tags.append("Asymmetric AI Citation Gap")
+            case_tags.append("Asymmetric AI Citation Gap" if geo_is_live else "Asymmetric AI Readiness Gap")
         if sev_counts["CRITICAL"] + sev_counts["HIGH"] >= 4:
             case_tags.append("High Critical Defect Concentration")
         if min_words is not None and min_words < 250 and page_count >= 2:
@@ -147,7 +152,7 @@ class VisualIntelligenceEngine:
         # Universal benchmark showing multi-vector balance
         pillar_points = [
             ("1. Search (SEO)", seo_score),
-            ("2. AI Citations (GEO)", geo_score),
+            (f"2. {geo_label}", geo_score),
             ("3. Experience (SXO)", sxo_score),
             ("4. Conversion (CRO)", cro_score),
             ("5. Brand & Entity", brand_score),
@@ -358,12 +363,16 @@ class VisualIntelligenceEngine:
             spotlight_metrics.append(
                 SpotlightMetric(
                     id="metric_citation_readiness",
-                    label="AI score from this audit",
+                    label="Live AI citation rate" if geo_is_live else "AI readiness (on-site)",
                     value=f"{geo_score}",
                     unit="/ 100",
                     change_indicator="Measured",
                     status="good" if geo_score >= 75 else ("warning" if geo_score >= 50 else "bad"),
-                    significance="On-page or live citation score recorded for this audit. Not a per-engine rank.",
+                    significance=(
+                        "Citation rate from recorded live engine answers. Not a per-engine rank."
+                        if geo_is_live else
+                        "On-site readiness: can engines extract answers. It is not live AI visibility."
+                    ),
                     category="GEO",
                 )
             )
@@ -408,7 +417,7 @@ class VisualIntelligenceEngine:
         # -------------------------------------------------------------
         selected_names = [c.title for c in charts]
         ai_rationale = (
-            f"AI Diagnostic Assessment for {domain}: Based on {page_count} crawled page(s) and {total_defects} verified findings, "
+            f"AI Diagnostic Assessment for {domain}: Based on {page_count} crawled page(s) and {total_defects} detected issue(s), "
             f"our cognition engine identified {audit_case_profile.lower()}. Rather than rendering generic fixed graphs, the AI "
             f"dynamically curated: {', '.join(selected_names)}. This specifically isolates latency bottlenecks, generative AI citation gaps, "
             f"and actionable defect remediation priorities for C-suite decision-makers."

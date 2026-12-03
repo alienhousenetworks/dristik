@@ -85,13 +85,10 @@ def test_search_console_attribution_endpoint():
     assert "is_connected" in data
     assert "total_monthly_clicks" in data
     assert "causal_chains" in data
-    assert len(data["causal_chains"]) > 0
-    
-    first_chain = data["causal_chains"][0]
-    assert "technical_problem" in first_chain
-    assert "search_visibility_impact" in first_chain
-    assert "traffic_consequence" in first_chain
-    assert "conversion_opportunity" in first_chain
+    # Chains are built only from a real audit's findings. A bare domain with no audit and no
+    # Search Console connection gets none (no generic, unevidenced chains).
+    assert data["is_connected"] is False
+    assert data["causal_chains"] == []
 
 def test_ai_citations_endpoint():
     from unittest.mock import patch, AsyncMock

@@ -116,6 +116,30 @@ class IdentityStore:
         self._migrate()
 
     def _migrate(self) -> None:
+        # identity and app/db/schema.py both use dristik.db and both "CREATE TABLE IF NOT EXISTS
+        # organizations/users"; whichever runs first wins. Reconcile the columns identity needs
+        # so sign-up never fails with "no such column: is_system" on a fresh database.
+        org_cols = {row["name"] for row in self._query("PRAGMA table_info(organizations)")}
+        for col, ddl in (
+            ("slug", "TEXT"),
+            ("is_system", "INTEGER NOT NULL DEFAULT 0"),
+            ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+            ("deleted_at", "REAL"),
+        ):
+            if col not in org_cols:
+                self._execute(f"ALTER TABLE organizations ADD COLUMN {col} {ddl}")
+        if "slug" not in org_cols:
+            self._execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_organizations_slug ON organizations(slug)")
+        pre_user_cols = {row["name"] for row in self._query("PRAGMA table_info(users)")}
+        for col, ddl in (
+            ("is_active", "INTEGER NOT NULL DEFAULT 1"),
+            ("is_system", "INTEGER NOT NULL DEFAULT 0"),
+            ("deleted_at", "REAL"),
+            ("password_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("full_name", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if pre_user_cols and col not in pre_user_cols:
+                self._execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
         user_cols = {row["name"] for row in self._query("PRAGMA table_info(users)")}
         if "last_login_at" not in user_cols:
             self._execute("ALTER TABLE users ADD COLUMN last_login_at REAL")
@@ -671,6 +695,9 @@ class IdentityStore:
             self._execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             self._execute("DELETE FROM password_resets WHERE user_id = ?", (user_id,))
         self._execute("DELETE FROM audits WHERE org_id = ?", (org_id,))
+        # credit_ledger references organizations; leaving its rows made every purge of an org
+        # that ever bought or spent credits fail with a FOREIGN KEY error.
+        self._execute("DELETE FROM credit_ledger WHERE org_id = ?", (org_id,))
         self._execute("DELETE FROM users WHERE org_id = ?", (org_id,))
         self._execute("DELETE FROM organizations WHERE org_id = ?", (org_id,))
 

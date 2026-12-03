@@ -63,11 +63,12 @@ class ModelRouter:
         self._explicit_budget_override = (max_budget_usd is not None) or (max_model_calls is not None)
         # Per-audit depth mode resolved from the purchased tier (set by apply_page_budget).
         self._audit_depth_mode: Optional[str] = None
-        resolved_budget = (
-            float(getattr(settings, "ANALYSIS_MAX_COST_USD", 2.50))
-            if max_budget_usd is None
-            else float(max_budget_usd)
-        )
+        # Only page-derived caps apply: the audit-wide USD budget scaled from page count
+        # (set by apply_page_budget) and the per-page token/copy caps. No flat default
+        # cost cap and no model-call-count cap.
+        self._page_budget_applied = False
+        self._ai_disabled_by_tier = False
+        resolved_budget = 0.0 if max_budget_usd is None else float(max_budget_usd)
         self.budget_manager = BudgetManager(max_budget_usd=resolved_budget)
         self.max_model_calls = (
             int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150))
@@ -91,7 +92,7 @@ class ModelRouter:
                 "max_budget_usd": round(st.max_budget_usd, 4),
                 "calls_used": calls_used,
                 "max_calls": self.max_model_calls,
-                "is_exhausted": bool(st.is_exceeded or (self.max_model_calls > 0 and calls_used >= self.max_model_calls)),
+                "is_exhausted": bool(st.is_exceeded),
             }
         return {
             "spent_usd": 0.0,
@@ -99,7 +100,7 @@ class ModelRouter:
             "max_budget_usd": round(self.budget_manager.max_budget_usd, 4),
             "calls_used": calls_used,
             "max_calls": self.max_model_calls,
-            "is_exhausted": bool(self.max_model_calls > 0 and calls_used >= self.max_model_calls),
+            "is_exhausted": bool(self._ai_disabled_by_tier),
         }
 
     async def _emit(self, event_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> None:
@@ -116,26 +117,25 @@ class ModelRouter:
         "finding_analysis", "finding_enrichment", "critic", "causal_reasoning",
         "synthesizer", "executive_narrative", "evidence_verification",
         "content_intelligence", "geo_analysis",
+        # Report narratives run last (Stage 7b); without this they always hit the
+        # non-critical cap and every PDF falls back to deterministic text.
+        "report_narrative",
     })
 
     def _is_budget_exhausted(self, capability: str = "") -> Optional[str]:
-        """Enforce hard per-audit USD and call-count budgets, reserving 30% of calls for critical stages."""
+        """
+        Enforce only page-derived caps: the audit-wide USD budget computed from the crawled
+        page count (apply_page_budget). There is no model-call-count cap and no reserved
+        share for "critical" stages. Per-page token/copy caps are enforced where pages are processed.
+        """
+        if self._ai_disabled_by_tier:
+            return "tier_has_no_ai_budget (basic tier is deterministic-only)"
         if not self._explicit_budget_override and not getattr(settings, "ENFORCE_HARD_BUDGET_CAP", True):
             return None
         td = getattr(self.telemetry, "telemetry", None)
         if td is None:
             return None
-        calls = td.model_calls_count or 0
-        if self.max_model_calls > 0:
-            cap_key = (capability or "").strip().lower()
-            is_critical = any(c in cap_key for c in self._CRITICAL_CAPABILITIES)
-            # Reserve 30% of max_model_calls for critical downstream stages so early loops cannot starve them.
-            non_critical_limit = max(1, int(self.max_model_calls * 0.70))
-            if not is_critical and calls >= non_critical_limit:
-                return f"reserved_budget_for_critical_stages ({calls}/{non_critical_limit} non-critical cap; total {self.max_model_calls})"
-            if calls >= self.max_model_calls:
-                return f"max_model_calls_reached ({calls}/{self.max_model_calls})"
-        if self.budget_manager.max_budget_usd > 0:
+        if self.budget_manager.max_budget_usd > 0 and (self._page_budget_applied or self._explicit_budget_override):
             status = self.budget_manager.check_budget(td)
             if status.is_exceeded:
                 return f"max_cost_usd_reached (${status.current_spent_usd:.4f}/${status.max_budget_usd:.4f})"
@@ -288,7 +288,9 @@ class ModelRouter:
         self._audit_depth_mode = (plan.depth_mode or "").strip().lower() or None
         if not self._explicit_budget_override:
             self.budget_manager.max_budget_usd = plan.max_budget_usd
-            self.max_model_calls = plan.max_model_calls
+            self.max_model_calls = plan.max_model_calls  # informational only; not enforced
+            self._page_budget_applied = True
+            self._ai_disabled_by_tier = plan.max_budget_usd <= 0 and plan.max_model_calls == 0
         return plan
 
     def effective_depth_mode(self) -> str:
@@ -355,10 +357,34 @@ class ModelRouter:
         """
         Generates free prose text (for reason passes) without forcing json_object response_format.
         """
-        budget_reason = self._is_budget_exhausted()
+        res = await self.generate_prose_detailed(
+            capability=capability,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return res["text"]
+
+    async def generate_prose_detailed(
+        self,
+        capability: str,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.2,
+        max_tokens: int = 3000
+    ) -> Dict[str, Any]:
+        """
+        Same as generate_prose but returns {"text", "error", "provider", "model"} so callers can
+        surface the exact reason an AI answer is missing instead of failing silently.
+        """
+        provider = getattr(self.client, "provider", "") or ""
+        budget_reason = self._is_budget_exhausted(capability)
         if budget_reason:
             logger.warning("[ModelRouter][%s] Skipping generate_prose due to budget cap: %s", capability, budget_reason)
-            return ""
+            return {"text": "", "error": f"budget_cap: {budget_reason}", "provider": provider, "model": None}
+        if not settings.has_active_llm_key and _ACTIVE_PROVIDER_OVERRIDE.get() is None:
+            return {"text": "", "error": "no_llm_key: no API key configured for the main LLM provider", "provider": provider, "model": None}
 
         model = self._select_model(capability)
         creds = settings.get_llm_credentials()
@@ -391,7 +417,13 @@ class ModelRouter:
                     agent_id=capability,
                     is_reasoning=True,
                 )
-                return response.get("content", "")
+                content = response.get("content", "") or ""
+                return {
+                    "text": content,
+                    "error": None if content.strip() else "empty_response: provider returned no text",
+                    "provider": provider,
+                    "model": current_model,
+                }
             except RateLimitException as rle:
                 last_error = rle
                 logger.warning("[ModelRouter][%s] Rate limit exhausted from LLMClient: %s", capability, rle)
@@ -412,7 +444,8 @@ class ModelRouter:
                 break
 
         logger.warning("generate_prose failed: %s", last_error)
-        return ""
+        err = f"{type(last_error).__name__}: {last_error}" if last_error else "llm_failed: unknown error"
+        return {"text": "", "error": err, "provider": provider, "model": current_model}
 
     async def generate_structured(
         self,

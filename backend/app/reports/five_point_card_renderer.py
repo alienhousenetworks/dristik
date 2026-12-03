@@ -313,6 +313,16 @@ def render_five_point_finding_card(
         diag_sections.append(
             f"<pre style='margin-top:4px;font-size:7.2pt;color:#0f172a;background:#f8fafc;padding:4px 6px;border-radius:3px;border:1px solid #e2e8f0;white-space:pre-wrap;font-family:ui-monospace,monospace;'>{_esc(str(code_example))}</pre>"
         )
+    # Blueprint §8.2: every finding states the exact test that proves it is resolved.
+    ver_steps = [str(x) for x in (finding_value(finding, "verification_steps", None) or []) if str(x).strip()]
+    ver_cmd = str(finding_value(finding, "verification_command", None) or "").strip()
+    if ver_steps or ver_cmd:
+        steps_html = "; ".join(_esc(x) for x in ver_steps[:4])
+        cmd_html = f" <code>{_esc(ver_cmd)}</code>" if ver_cmd else ""
+        diag_sections.append(
+            f"<div style='margin-top:4px;font-size:7.8pt;color:#14532d;background:#f0fdf4;padding:3px 6px;border-radius:3px;border-left:2px solid #16a34a;'>"
+            f"<strong>VERIFY THE FIX:</strong> {steps_html}{cmd_html}</div>"
+        )
     diag_html = "".join(diag_sections)
 
     verdict = resolve_connector_verdict(finding, active_connectors=list(active_connectors) if active_connectors else None)

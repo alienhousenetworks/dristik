@@ -32,10 +32,34 @@ async def _render_dristik_book(
     """Serve one of the five audit books (HTML viewer or two-pass PDF) from the unified renderer."""
     from app.reports.books.render import render_book_html, render_book_pdf
 
+    from app.reports.books.publication_gate import evaluate_report_book, override_for
+
     domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    # Phase 2 publication gate: runs before the cache so a stale PDF can never bypass it.
+    gate = await asyncio.to_thread(evaluate_report_book, report, family)
+    overridden = gate.blocked and override_for(report, gate) is not None
+    gate_state = "BLOCKED" if gate.blocked and not overridden else ("OVERRIDDEN" if overridden else "READY")
     if fmt.lower() != "pdf":
         html_out = await asyncio.to_thread(render_book_html, report, family)
-        return Response(content=html_out, media_type="text/html", headers={"X-Dristik-Report-Family": family})
+        if gate_state == "BLOCKED":
+            import html as _h
+            banner = (
+                '<div style="background:#7f1d1d;color:#fff;padding:12px 16px;font:14px sans-serif">'
+                "<b>Not publishable:</b> " + "; ".join(_h.escape(b) for b in gate.blockers) + "</div>"
+            )
+            html_out = re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + banner, html_out, count=1)
+        return Response(content=html_out, media_type="text/html",
+                        headers={"X-Dristik-Report-Family": family, "X-Dristik-Publication": gate_state})
+    if gate_state == "BLOCKED":
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Publication gate blocked this book. Review it in HTML, fix the cause, or record a reviewer override.",
+                "book": family,
+                "blockers": gate.blockers,
+                "fingerprint": gate.fingerprint,
+            },
+        )
     pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, book_key)
     if not pdf_bytes:
         pdf_bytes = await render_book_pdf(report, family)
@@ -54,6 +78,7 @@ async def _render_dristik_book(
         headers={
             "Content-Disposition": f'{disposition}; filename="{domain_clean}_{book_key}_audit_book.pdf"',
             "X-Dristik-Report-Family": family,
+            "X-Dristik-Publication": gate_state,
         },
     )
 

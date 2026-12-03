@@ -197,6 +197,9 @@ export interface GeoPromptRun {
   latency_ms?: number;
   cost_usd?: number;
   error_message?: string | null;
+  fallback_reason?: string | null;
+  requested_model?: string | null;
+  session_limitations?: string[];
   executed_at?: string;
 }
 

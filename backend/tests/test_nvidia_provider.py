@@ -118,16 +118,12 @@ async def test_chapter_synthesizer_reads_content_key_from_llm_client():
     mock_client.model = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     mock_client.generate_chat_completion = AsyncMock(return_value={
         "content": json.dumps({
-            "executive_summary": "Verified executive summary from content key.",
-            "business_risk": "Risk detail.",
-            "commercial_opportunity": "Opportunity detail.",
-            "why_reader_should_care": "Care detail.",
-            "recommended_action": "Action detail.",
-            "priority_tier": "P1 (HIGH BUSINESS IMPACT)",
-            "technical_mechanics": "Mechanics.",
-            "root_cause_analysis": "Root cause.",
-            "prescriptive_fix": "Fix.",
-            "verification_protocol": "Verify.",
+            "observed_condition": "Verified observation from content key.",
+            "expected_condition": "e", "evidence_references": [], "root_cause_diagnosis": "r",
+            "technical_explanation": "t", "business_implication": "b", "severity_justification": "s",
+            "affected_scope": "a", "remediation": "m", "implementation_instructions": "i",
+            "acceptance_criteria": "c", "independent_verification_procedure": "v",
+            "confidence_and_limitations": "l",
         }),
     })
 
@@ -139,7 +135,9 @@ async def test_chapter_synthesizer_reads_content_key_from_llm_client():
         client=mock_client,
     )
     assert mock_client.generate_chat_completion.await_args.kwargs["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
-    assert "Verified executive summary from content key." in result["executive_summary"]
+    # The synthesizer reads the "content" key and returns the 13-field analysis.
+    assert result["ai_analysis"]["status"] == "completed", result["ai_analysis"]["failure_reason"]
+    assert result["ai_analysis"]["analysis"]["observed_condition"] == "Verified observation from content key."
 
 
 @pytest.mark.asyncio

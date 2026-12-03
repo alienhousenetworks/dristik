@@ -22,9 +22,10 @@ def _pillars(**extra):
 
 
 def test_unproven_live_zero_is_excluded_from_the_composite():
-    # Canonical scorecard: GEO 52.7 and CRO 76.6 are measured; SEO needs crawl evidence; the
-    # unproven live-citation zero is excluded.
-    assert displayed_composite(_pillars()) == 64.7
+    # Canonical scorecard: CRO 76.6 is measured; SEO needs crawl evidence; GEO has only the
+    # readiness composite, which is never copied into a capability (plan §4.6); the unproven
+    # live-citation zero is excluded.
+    assert displayed_composite(_pillars()) == 76.6
 
 
 def test_proven_live_zero_stays_in_the_composite():
@@ -37,7 +38,9 @@ def test_proven_live_zero_stays_in_the_composite():
         "observatory_records": [{"engine_id": "claude", "brand_cited": False}],
     }))
     # A proven zero stays in and pulls the composite below the unproven case.
-    assert composite == 37.2
+    # 38.3 (was 34.3): the readiness composite (52.7) is no longer counted at all as a GEO
+    # capability (plan §4.6); the proven zero still counts through the live-engine capabilities.
+    assert composite == 38.3
     assert composite < displayed_composite(_pillars())
 
 

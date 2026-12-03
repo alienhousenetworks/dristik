@@ -161,8 +161,9 @@ async def test_model_router_does_not_repeat_exhausted_retries(monkeypatch):
         allow_fallback=False,
     )
 
-    assert result["status"] == "unavailable"
-    assert "llm_exhausted" in result["unavailable_reason"]
+    # Attempted and errored -> "failed" (unavailable is reserved for no key/provider).
+    assert result["status"] == "failed"
+    assert result["unavailable_reason"].startswith("llm_failed:")
     # ModelRouter should stop after 1 attempt when LLMClient already raised RateLimitException
     assert mock_client.generate_chat_completion.call_count == 1
 

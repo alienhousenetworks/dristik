@@ -364,6 +364,10 @@ def price_call(
         return PriceQuote(cost_usd=0.0, basis="local_self_hosted", is_actual=True)
 
     model_name = (model or "").strip()
+    # NVIDIA NIM serves some models under a "private/" alias of the requested id
+    # (requested nvidia/nemotron-..., returned private/nvidia/nemotron-...). Price both.
+    if model_name.lower().startswith("private/"):
+        model_name = model_name[len("private/"):]
     table = operator_rates or {}
     specific = table.get((provider_name, model_name)) or table.get(("", model_name))
     if specific:

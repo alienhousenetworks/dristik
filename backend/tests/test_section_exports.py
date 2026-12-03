@@ -98,7 +98,7 @@ def test_seo_section_pdf_includes_the_full_index():
     assert "Complete SEO audit" not in crawl
     frontend_index = Path(__file__).resolve().parents[2] / "frontend/src/report/auditIndex/catalog.json"
     backend_index = Path(__file__).resolve().parents[1] / "app/reports/seo_audit_index.json"
-    assert frontend_index.read_text(encoding="utf-8") == backend_index.read_text(encoding="utf-8")
+    _assert_catalog_parity(backend_index, frontend_index)
 
 
 def test_seo_section_pdf_writes_a_result_for_crawled_evidence():
@@ -166,7 +166,9 @@ def test_seo_section_pdf_writes_a_result_for_crawled_evidence():
     assert "+12%" not in html
     assert "DETERMINISTIC" not in html
     assert "Zero-Fake" not in html
-    assert "83.3" not in html
+    # The banned value is a fabricated headline ("83.3%" / "83.3/100"). A computed dimension
+    # score such as On-page SEO 83.33 (3 of 4 checks, shown with its basis) is legitimate.
+    assert "83.3%" not in html and "83.3/100" not in html
     assert "Lab performance simulated" not in html
 
 
@@ -201,7 +203,7 @@ def test_aeo_section_pdf_is_an_evidence_book():
     assert "Complete AEO audit" not in crawl
     frontend_index = Path(__file__).resolve().parents[2] / "frontend/src/report/aeoIndex/catalog.json"
     backend_index = Path(__file__).resolve().parents[1] / "app/reports/aeo_audit_index.json"
-    assert frontend_index.read_text(encoding="utf-8") == backend_index.read_text(encoding="utf-8")
+    _assert_catalog_parity(backend_index, frontend_index)
 
     measured = _mock_report()
     measured.dynamic_sandbox_evaluations = [
@@ -387,4 +389,12 @@ def test_seo_section_pdf_endpoint():
             assert "example.com_seo_audit_book.pdf" in res_pdf.headers["content-disposition"]
 
 
+def _assert_catalog_parity(backend_index, frontend_index):
+    """The backend index is the source of truth. The frontend copy under src/report was removed
+    in the UI rebuild (4e9d46b); if a copy is reintroduced it must stay identical."""
+    import json as _json
 
+    data = _json.loads(backend_index.read_text(encoding="utf-8"))
+    assert data, f"{backend_index.name} is empty"
+    if frontend_index.exists():
+        assert frontend_index.read_text(encoding="utf-8") == backend_index.read_text(encoding="utf-8")

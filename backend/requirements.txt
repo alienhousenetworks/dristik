@@ -17,6 +17,8 @@ jinja2>=3.1.2
 pypdf>=4.0.0
 requests>=2.31.0
 sqlalchemy>=2.0.28
+# PostgreSQL driver: DATABASE_URL accepts postgresql:// / postgresql+psycopg:// (app/core/config.py)
+psycopg[binary]>=3.1
 alembic>=1.13.1
 python-jose>=3.3.0
 passlib>=1.7.4

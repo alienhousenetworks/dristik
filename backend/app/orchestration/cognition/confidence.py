@@ -73,10 +73,11 @@ class CalibratedConfidenceEngine:
         contra_penalty = min(0.35, (contradictions_count + contested) * 0.08)
 
         # 4. Deterministic Verification Boost (weighted 20% in the composite below)
+        # Only deterministic agents earn this boost. Counting "has evidence_refs" here double-
+        # counted grounding_ratio and credited every evidenced LLM claim twice.
         deterministic_claims = sum(
             1 for c in claims
             if "deterministic" in (getattr(c, "agent_id", "") or "").lower()
-            or getattr(c, "evidence_refs", None)
         )
         det_ratio = deterministic_claims / max(1, total_claims)
         deterministic_boost = det_ratio * 0.20

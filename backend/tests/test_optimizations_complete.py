@@ -237,7 +237,7 @@ async def test_template_plan_writes_representatives_then_adapts_the_rest(monkeyp
                              body_text=f"item {i}", title=f"Item {i}", h1=[f"Item {i}"]) for i in range(10)]
     seen: Dict[str, Any] = {}
 
-    async def fake_analyze(self, page, profile, blackboard=None, enable_llm_copy=True, model_tier="reasoning_model", adapt_from=None):
+    async def fake_analyze(self, page, profile, blackboard=None, enable_llm_copy=True, model_tier="reasoning_model", adapt_from=None, **_kw):
         seen[page.url] = adapt_from
         copy = SimpleNamespace(llm_status="ok", suggested=SimpleNamespace(), issues=[], score=80)
         return SimpleNamespace(url=page.url, copywriting=copy, overall_score=80, findings=[])

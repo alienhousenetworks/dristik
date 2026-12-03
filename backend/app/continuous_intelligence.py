@@ -217,9 +217,23 @@ async def execute_continuous_run(profile,run_id,trigger_type):
                     and isinstance(prior.get("score_summary", {}).get(key), (int, float))
                 },
             }
+            # Phase 2: explain every score change (newly measured, no longer measured,
+            # coverage/methodology change, or a real movement) instead of raw before/after pairs.
+            prev_card, cur_card = prior.get("canonical_scorecard"), payload.get("canonical_scorecard")
+            if isinstance(prev_card, dict) and isinstance(cur_card, dict):
+                from app.domain.scoring.score_diff import diff_scorecards
+
+                sd = diff_scorecards(prev_card, cur_card)
+                comparison["scores_comparable"] = sd.comparable
+                comparison["score_changes"] = [
+                    {"kind": c.kind, "scope": c.scope, "before": c.before, "after": c.after,
+                     "delta": c.delta, "explanation": c.explanation}
+                    for c in sd.changes
+                ]
         result={"analysis_id":run.analysis_id,"status":"COMPLETED","pillars_requested":PILLARS,
           "findings_count":len(current_findings),"findings_summary":finding_summaries,
           "score_summary":score_summary,"copywriting_status":copywriting_status,
+          "canonical_scorecard":payload.get("canonical_scorecard") if isinstance(payload.get("canonical_scorecard"), dict) else None,
           "character_safe_copy":character_safe_copy,"page_reports_count":len(page_reports),
           "report_available":True,"report_url":f"/api/v1/analyses/{run.analysis_id}/report",
           "monthly_comparison":comparison,

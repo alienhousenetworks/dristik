@@ -164,4 +164,90 @@ class UnifiedRemediationEngine:
         )
 
 
+class RemediationReadiness(BaseModel):
+    ready_for_patch: bool
+    framework: str = "unknown"
+    missing_fields: List[Dict[str, str]] = Field(default_factory=list)
+    automatable_steps: List[str] = Field(default_factory=list)
+    manual_only_steps: List[str] = Field(default_factory=list)
+    unlock_action: str = ""
+
+
+_PROFILE_REQUIREMENTS: Dict[str, List[tuple]] = {
+    "schema": [
+        ("brand_name", "Required for Organization/Service JSON-LD name."),
+        ("primary_offer", "Required for Service/Product schema description."),
+    ],
+    "content": [
+        ("brand_name", "Required so rewritten H1/copy accurately names the brand."),
+        ("target_audience", "Required so value-proposition copy addresses the right buyer."),
+        ("primary_offer", "Required to differentiate core services without fabrication."),
+    ],
+    "metadata": [
+        ("brand_name", "Required for canonical title tag suffix."),
+    ],
+}
+
+
+def evaluate_remediation_readiness(
+    finding: Any,
+    business_profile: Optional[Dict[str, Any]] = None,
+    *,
+    framework: str = "html",
+) -> RemediationReadiness:
+    """Explicit missing-information & automation-boundary workflow (Part 7.5).
+
+    Withholds auto-generated patches when required business-profile fields are
+    absent and explains clearly what can vs. cannot be automated.
+    """
+    profile = business_profile or {}
+    title = str(getattr(finding, "title", finding.get("title", "") if isinstance(finding, dict) else "")).lower()
+
+    if any(k in title for k in ("schema", "json-ld", "structured data", "organization", "faqpage")):
+        kind = "schema"
+    elif any(k in title for k in ("h1", "heading", "value prop", "service description", "content", "answer")):
+        kind = "content"
+    elif any(k in title for k in ("title", "meta description", "opengraph")):
+        kind = "metadata"
+    else:
+        kind = "technical"
+
+    missing: List[Dict[str, str]] = []
+    for field_name, why in _PROFILE_REQUIREMENTS.get(kind, []):
+        val = profile.get(field_name)
+        if not val or not str(val).strip():
+            missing.append({"field": field_name, "reason": why})
+
+    automatable = [
+        f"Generate validated {framework} patch with atomic rollback instructions",
+        "Run 9-step syntax, dependency, and safety validation pipeline",
+        "Capture before-and-after HTML/header snapshots during retest",
+    ]
+    manual_only = [
+        "Human authorization before staging or production deployment",
+        "Legal, brand-voice, and commercial accuracy sign-off on customer-facing copy",
+        "DNS, CDN, or server-level credential provisioning if outside connected CMS/repo",
+    ]
+
+    if missing:
+        field_names = ", ".join(m["field"] for m in missing)
+        return RemediationReadiness(
+            ready_for_patch=False,
+            framework=framework,
+            missing_fields=missing,
+            automatable_steps=automatable,
+            manual_only_steps=manual_only,
+            unlock_action=f"Supply {field_names} in the Business Profile to unlock patch generation.",
+        )
+
+    return RemediationReadiness(
+        ready_for_patch=True,
+        framework=framework,
+        missing_fields=[],
+        automatable_steps=automatable,
+        manual_only_steps=manual_only,
+        unlock_action="Ready: generate patch, validate, obtain approval, apply in permitted environment, and retest.",
+    )
+
+
 unified_remediation_engine = UnifiedRemediationEngine()

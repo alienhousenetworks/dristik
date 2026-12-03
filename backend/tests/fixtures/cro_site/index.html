@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acme Robotics</title>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-ABC1234"></script>
+<style>.low{color:#bbb;background:#fff} .btn:focus{outline:none} .modal{display:none} .modal.open{display:block}
+nav ul{display:block} @media(max-width:600px){nav ul{display:none} nav ul.open{display:block}}</style></head>
+<body>
+<a href="#main" class="skip">Skip to content</a>
+<nav><button class="menu-toggle" aria-expanded="false" onclick="document.querySelector('nav ul').classList.toggle('open')">Menu</button>
+<ul><li><a href="/pricing.html">Pricing</a></li><li><a href="/contact.html">Contact</a></li></ul></nav>
+<main id="main"><h1>Industrial robot arms</h1>
+<p class="low">Low contrast text that fails WCAG.</p>
+<a class="btn" href="/demo.html">Book a demo</a>
+<a class="btn" href="/missing.html">Get a quote</a>
+<button class="btn" id="deadbtn">Get started</button>
+<a href="tel:+14155550101">Call us</a> <a href="mailto:sales@acme.test">Email sales</a>
+<a href="https://wa.me/14155550101">WhatsApp</a>
+<button data-toggle="modal" aria-haspopup="dialog" onclick="document.getElementById('m').classList.add('open')">Contact us</button>
+<div id="m" class="modal" role="dialog"><form id="contact" action="/api/lead" method="post">
+ <label for="nm">Name</label><input id="nm" name="name" required>
+ <input name="email" type="text" placeholder="Email">
+ <textarea name="message"></textarea>
+ <button type="submit">Send</button></form></div>
+<form id="news" onsubmit="event.preventDefault();"><input type="email" name="email" aria-label="Email" required><button>Subscribe</button></form>
+</main></body></html>

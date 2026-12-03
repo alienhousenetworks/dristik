@@ -19,15 +19,29 @@ except ImportError:  # pragma: no cover
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator
 
+import sys
+
+# Test isolation: under pytest, the developer's real backend/.env (live provider keys, model
+# overrides, OAuth URLs) must not leak into tests. It made "unconfigured" tests see configured
+# providers and printed real keys in assertion output. Opt back in with DRISTIK_TESTS_USE_DOTENV=1.
+_UNDER_PYTEST = "pytest" in sys.modules and os.environ.get("DRISTIK_TESTS_USE_DOTENV") != "1"
+
 # Ensure backend/.env variables are populated into os.environ for os.environ.get calls
 _backend_root = Path(__file__).resolve().parent.parent.parent
-for _candidate in (_backend_root / ".env", Path(".env").resolve(), Path("backend/.env").resolve()):
-    if _candidate.is_file():
-        load_dotenv(dotenv_path=_candidate, override=False)
-        break
+if not _UNDER_PYTEST:
+    for _candidate in (_backend_root / ".env", Path(".env").resolve(), Path("backend/.env").resolve()):
+        if _candidate.is_file():
+            load_dotenv(dotenv_path=_candidate, override=False)
+            break
 
 # Single data root: backend/data (env DATA_DIR overrides, e.g. /app/data in Docker).
 # Never use cwd-relative "data/..." paths; they spawn a data folder per launch dir.
+if _UNDER_PYTEST and not os.environ.get("DATA_DIR"):
+    # Tests must never read or write the developer's real backend/data (1+ GB of audits,
+    # identities and connector credentials). Each pytest process gets a fresh data root.
+    import tempfile as _tempfile
+
+    os.environ["DATA_DIR"] = _tempfile.mkdtemp(prefix="dristik-test-data-")
 DATA_DIR = Path(os.environ.get("DATA_DIR") or _backend_root / "data").resolve()
 
 
@@ -340,6 +354,9 @@ class Settings(BaseSettings):
             return full_cap
         return min(val, cap)
     
+    # Timezone used for every timestamp printed in reports (IANA name, e.g. "Asia/Kolkata").
+    REPORT_TIMEZONE: str = Field(default="UTC", description="Report display timezone; never the host's local zone")
+
     # Security
     SSRF_PROTECTION_ENABLED: bool = True
     ALLOWED_SCHEMES: List[str] = ["http", "https"]
@@ -767,7 +784,7 @@ class Settings(BaseSettings):
         return None
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "backend/.env", "../backend/.env"),
+        env_file=None if _UNDER_PYTEST else (".env", "backend/.env", "../backend/.env"),
         env_file_encoding="utf-8",
         extra="ignore"
     )

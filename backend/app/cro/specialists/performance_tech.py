@@ -94,8 +94,15 @@ def run_department_h(ctx: CROAuditContext) -> CROAgentOutput:
         perf_defects.append(f"{render_blocking_scripts} synchronous render-blocking external script(s)")
 
     has_any_perf = bool(perf_records or has_field or render_blocking_scripts > 0 or console_errors or network_failures)
-    perf_score = 1.0
-    perf_score -= min(0.5, len(perf_defects) * 0.2)
+    # Score = share of MEASURED thresholds passed. The old "-0.2 per defect, capped at -0.5"
+    # left a page failing every threshold (LCP, CLS, TTFB, blocking scripts) at 50/100.
+    measured_thresholds = sum(1 for v in (worst_lcp, worst_inp, worst_cls, worst_ttfb) if v is not None)
+    has_html = any(ctx.raw_html_map.get(p.url) for p in ctx.pages)
+    measured_thresholds += 1 if has_html else 0  # render-blocking check runs whenever HTML exists
+    if measured_thresholds:
+        perf_score = max(0.0, (measured_thresholds - len(perf_defects)) / measured_thresholds)
+    else:
+        perf_score = 1.0
     if console_errors:
         perf_score -= 0.25
     if network_failures:

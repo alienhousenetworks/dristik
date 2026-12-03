@@ -283,3 +283,93 @@ def query_ga4(
     """Run a 30-day GA4 report. Raises unless the Data API returns HTTP 200."""
     token = service_account_access_token(credentials_source, [_GA4_SCOPE], timeout=timeout)
     return query_ga4_with_token(token, property_id, include_pages=include_pages, timeout=timeout)
+
+
+# --------------------------------------------------------------------------- #
+# Conversion reports (CRO §6.6): events, device and source segments, revenue.
+# --------------------------------------------------------------------------- #
+
+def _conversion_report_bodies(key_metric: str) -> List[Dict[str, Any]]:
+    rng = [{"startDate": "30daysAgo", "endDate": "today"}]
+    return [
+        # Every event with its count: the funnel uses form_start, generate_lead, form_submit, click events, purchase.
+        {"dateRanges": rng, "dimensions": [{"name": "eventName"}], "metrics": [{"name": "eventCount"}], "limit": 100},
+        {"dateRanges": rng, "dimensions": [{"name": "deviceCategory"}],
+         "metrics": [{"name": "sessions"}, {"name": key_metric}, {"name": "totalRevenue"}], "limit": 10},
+        {"dateRanges": rng, "dimensions": [{"name": "sessionDefaultChannelGroup"}],
+         "metrics": [{"name": "sessions"}, {"name": key_metric}, {"name": "totalRevenue"}], "limit": 20},
+        {"dateRanges": rng, "dimensions": [{"name": "landingPagePlusQueryString"}],
+         "metrics": [{"name": "sessions"}, {"name": key_metric}, {"name": "totalRevenue"}, {"name": "bounceRate"}], "limit": 50},
+        {"dateRanges": rng, "metrics": [{"name": "totalRevenue"}, {"name": "purchaseRevenue"}, {"name": "transactions"},
+                                        {"name": key_metric}], "limit": 1},
+    ]
+
+
+def query_ga4_conversion_reports(access_token: str, property_id: str, timeout: float = 20.0) -> Dict[str, Any]:
+    """Five GA4 reports in one batch. ``keyEvents`` is tried first; older properties fall back to
+    ``conversions``. Raises on 401 so the caller can refresh the token."""
+    clean = (property_id or "").strip()
+    if clean.startswith("properties/"):
+        clean = clean.split("/", 1)[1]
+    if not clean.isdigit():
+        raise RuntimeError("GA4 property id is missing.")
+    url = f"https://analyticsdata.googleapis.com/v1beta/properties/{clean}:batchRunReports"
+    last = ""
+    with httpx.Client(timeout=timeout) as client:
+        for key_metric in ("keyEvents", "conversions"):
+            response = client.post(url, json={"requests": _conversion_report_bodies(key_metric)},
+                                   headers={"Authorization": f"Bearer {access_token}"})
+            if response.status_code == 401:
+                raise RuntimeError(f"401 {response.text[:200]}")
+            if response.status_code == 200:
+                payload = response.json() if isinstance(response.json(), dict) else {}
+                payload["_key_metric"] = key_metric
+                return payload
+            last = f"GA4 batch report failed ({response.status_code}): {response.text[:240]}"
+    raise RuntimeError(last)
+
+
+def parse_ga4_conversion_reports(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Turn the batch into {events, devices, sources, landing_pages, revenue}. Absent data stays absent."""
+    reports = list(payload.get("reports") or [])
+    key = payload.get("_key_metric") or "keyEvents"
+
+    def rows(report: Dict[str, Any]) -> List[Dict[str, Any]]:
+        mh = [m.get("name") for m in report.get("metricHeaders") or []]
+        dh = [d.get("name") for d in report.get("dimensionHeaders") or []]
+        out = []
+        for row in report.get("rows") or []:
+            dims = {dh[i]: (c or {}).get("value") for i, c in enumerate(row.get("dimensionValues") or []) if i < len(dh)}
+            mets = {}
+            for i, c in enumerate(row.get("metricValues") or []):
+                try:
+                    mets[mh[i]] = float((c or {}).get("value"))
+                except (TypeError, ValueError, IndexError):
+                    continue
+            out.append({**dims, **mets})
+        return out
+
+    def seg(report: Dict[str, Any], dim: str) -> List[Dict[str, Any]]:
+        return [{"segment": r.get(dim), "sessions": int(r.get("sessions") or 0),
+                 "key_events": int(r[key]) if r.get(key) is not None else None,
+                 "revenue": round(r["totalRevenue"], 2) if r.get("totalRevenue") is not None else None} for r in rows(report)]
+
+    result: Dict[str, Any] = {"key_metric": key}
+    if len(reports) > 0:
+        result["events"] = {r["eventName"]: int(r.get("eventCount") or 0) for r in rows(reports[0]) if r.get("eventName")}
+    if len(reports) > 1:
+        result["devices"] = seg(reports[1], "deviceCategory")
+    if len(reports) > 2:
+        result["sources"] = seg(reports[2], "sessionDefaultChannelGroup")
+    if len(reports) > 3:
+        result["landing_page_revenue"] = [
+            {"page": r.get("landingPagePlusQueryString"), "sessions": int(r.get("sessions") or 0),
+             "key_events": int(r[key]) if r.get(key) is not None else None,
+             "revenue": round(r["totalRevenue"], 2) if r.get("totalRevenue") is not None else None,
+             "bounce_rate_pct": round(r["bounceRate"] * 100.0, 1) if r.get("bounceRate") is not None else None}
+            for r in rows(reports[3])]
+    if len(reports) > 4:
+        tot = (rows(reports[4]) or [{}])[0]
+        result["revenue"] = {"total_revenue": tot.get("totalRevenue"), "purchase_revenue": tot.get("purchaseRevenue"),
+                             "transactions": int(tot["transactions"]) if tot.get("transactions") is not None else None}
+    return result

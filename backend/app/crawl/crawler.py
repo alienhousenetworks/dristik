@@ -177,6 +177,34 @@ class CrawlerService:
     def _normalize_url(self, raw_url: str, base_domain: str, base_origin: str) -> Optional[str]:
         return normalize_url(raw_url, base_domain, base_origin)
 
+    async def _probe_status(self, url: str, client: httpx.AsyncClient) -> str:
+        """PRESENT (2xx) | MISSING (404/410) | NOT_MEASURED (anything else, incl. network errors).
+
+        Absence is only ever reported from an explicit 404/410, never from a failed fetch.
+        """
+        try:
+            resp = await client.get(url, headers=self.headers, timeout=3.0)
+            if 200 <= resp.status_code < 300:
+                return "PRESENT"
+            if resp.status_code in (404, 410):
+                return "MISSING"
+        except Exception as exc:
+            logger.info("Status probe failed for %s: %s", url, type(exc).__name__)
+        return "NOT_MEASURED"
+
+    async def _probe_text(self, url: str, client: httpx.AsyncClient, max_bytes: int = 200_000) -> Tuple[str, Optional[str]]:
+        """Like ``_probe_status`` but keeps the body, so validity and accuracy can be checked."""
+        try:
+            async with client.stream("GET", url, headers=self.headers, timeout=5.0) as resp:
+                if 200 <= resp.status_code < 300:
+                    body = await read_response_limited(resp, max_bytes)
+                    return "PRESENT", body.decode("utf-8", errors="replace")
+                if resp.status_code in (404, 410):
+                    return "MISSING", None
+        except Exception as exc:
+            logger.info("Text probe failed for %s: %s", url, type(exc).__name__)
+        return "NOT_MEASURED", None
+
     async def _fetch_robots_txt(self, base_origin: str, client: httpx.AsyncClient) -> Tuple[bool, Optional[str], List[str]]:
         robots_url = f"{base_origin}/robots.txt"
         sitemap_urls: List[str] = []
@@ -187,7 +215,9 @@ class CrawlerService:
                     body = await read_response_limited(resp, max_bytes)
                     content = body.decode("utf-8", errors="replace")
                     sitemap_urls.extend(declared_sitemaps(content))
-                    return True, content[:2000], sitemap_urls
+                    # Keep enough of the file to evaluate every group's rules (a 2,000-character
+                    # cut could drop the very AI-crawler group being evaluated).
+                    return True, content[:100_000], sitemap_urls
         except Exception as exc:
             logger.info("robots.txt fetch failed for %s: %s", robots_url, type(exc).__name__)
         return False, None, sitemap_urls
@@ -758,6 +788,17 @@ class CrawlerService:
                 progress_callback(f"Connecting to {base_origin}...", 15)
                 
             robots_found, robots_content, declared_sitemaps = await self._fetch_robots_txt(base_origin, client)
+            # Both probes run concurrently so the tri-state check adds one round trip at most.
+            _probes = [
+                self._probe_text(f"{base_origin}/llms.txt", client),
+                self._probe_text(f"{base_origin}/llms-full.txt", client, max_bytes=1_000_000),
+            ]
+            if not robots_found:
+                _probes.append(self._probe_status(f"{base_origin}/robots.txt", client))
+            _probe_res = await asyncio.gather(*_probes)
+            llms_status, llms_content = _probe_res[0]
+            llms_full_status, llms_full_content = _probe_res[1]
+            robots_status = "PRESENT" if robots_found else _probe_res[2]
             discovery_cap = max(int(getattr(settings, "CRAWL_PAGE_CAP", 5000) or 5000), target_max_pages)
             deep_pool_cap = discovery_cap
             if pack_allowances:
@@ -768,6 +809,16 @@ class CrawlerService:
             sitemap_found, sitemap_url, sitemap_urls, discovery_truncated = await self._fetch_sitemap_urls(
                 base_origin, base_domain, declared_sitemaps, client, max_sitemap_urls=discovery_cap
             )
+            # SEO-17: "no sitemap" only on an explicit 404/410 for /sitemap.xml and no declared
+            # sitemap in robots.txt; a failed or unparseable fetch is NOT_MEASURED.
+            if sitemap_found:
+                sitemap_status = "PRESENT"
+            elif declared_sitemaps:
+                sitemap_status = "NOT_MEASURED"
+            else:
+                sitemap_status = await self._probe_status(f"{base_origin}/sitemap.xml", client)
+                if sitemap_status == "PRESENT":
+                    sitemap_status = "NOT_MEASURED"  # served, but not a parseable sitemap
             if pack_allowances:
                 inventory_urls = list(sitemap_urls)
                 sitemap_urls = sitemap_urls[:deep_pool_cap]
@@ -1186,6 +1237,9 @@ class CrawlerService:
                         external_links=links_res.get("external_links", []),
                         images_without_alt=dom_res.get("images_without_alt", 0),
                         total_images=dom_res.get("total_images", 0),
+                        visual_assets=dom_res.get("visual_assets") or {},
+                        resource_origins=dom_res.get("resource_origins") or {},
+                        inline_resource_kinds=dom_res.get("inline_resource_kinds") or [],
                         ttfb_ms=perf_res.get("ttfb_ms", 0.0),
                         lab_performance=perf_res.get("lab_performance"),
                         dom_elements_count=dom_res.get("dom_elements_count", 0),
@@ -1542,6 +1596,13 @@ class CrawlerService:
             crawl_profile_used=effective_profile.value,
             js_render_mode_used=js_render_mode,
         )
+        manifest.robots_txt_status = robots_status
+        manifest.llms_txt_status = llms_status
+        manifest.llms_txt_found = {"PRESENT": True, "MISSING": False}.get(llms_status)
+        manifest.llms_txt_content = (llms_content or "")[:200_000] or None
+        manifest.llms_full_txt_status = llms_full_status
+        manifest.llms_full_txt_content = (llms_full_content or "")[:200_000] or None
+        manifest.sitemap_status = sitemap_status
 
         if pack_allowances:
             try:

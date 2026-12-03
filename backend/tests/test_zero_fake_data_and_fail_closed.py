@@ -36,20 +36,20 @@ def test_heuristic_fallback_audit_fail_closed():
     engine = DeterministicFallbackEngine()
     # 1. Business capability fallback
     biz = engine.execute_fallback("business_intelligence", [])
-    assert biz["business_name"] == "Unknown Brand"
-    assert biz["services"] == []
-    assert biz["primary_cta"] is None
+    assert str(biz.get("status")).lower() == "unavailable"
+    assert "business_name" not in biz and biz.get("claims") == []
 
     # 2. GEO capability fallback
     geo = engine.execute_fallback("geo_analysis", [])
-    assert geo["status"] == "UNAVAILABLE"
-    assert geo["extractability_score"] is None
-    assert geo["citation_readiness_score"] is None
+    assert str(geo["status"]).lower() == "unavailable"
+    # No scores are fabricated: the keys are absent rather than defaulted.
+    assert geo.get("extractability_score") is None
+    assert geo.get("citation_readiness_score") is None
 
     # 3. AI Search capability fallback
     ai_search = engine.execute_fallback("ai_search_simulation", [])
-    assert ai_search["status"] == "UNAVAILABLE"
-    assert ai_search["evaluations"] == []
+    assert str(ai_search["status"]).lower() == "unavailable"
+    assert not ai_search.get("evaluations")
 
 
 def test_compat_schema_preserves_bands_without_numeric_hallucination():

@@ -61,7 +61,23 @@ def canonical_scores(report: Any) -> Dict[str, Any]:
         st = str(p.get("status") or "UNMEASURED").upper()
         status[key] = st
         pillars[key] = _score(p.get("measured_health_score")) if st in _MEASURED else None
-    return {"composite": composite, "grade": grade, "label": label, "pillars": pillars, "pillar_status": status}
+    confidence: Dict[str, str] = {}
+    measured_of: Dict[str, str] = {}
+    for key in PILLARS:
+        p = (card.get("pillars") or {}).get(key) or {}
+        confidence[key] = str(p.get("confidence") or "LOW")
+        if p.get("total_weight"):
+            measured_of[key] = f"{p.get('measured_weight', 0)}/{p.get('total_weight')}"
+    cov = card.get("crawl_coverage") or {}
+    return {
+        "composite": composite, "grade": grade, "label": label, "pillars": pillars, "pillar_status": status,
+        # Phase 2: a score is never shown without how much was measured and how confident it is.
+        "composite_confidence": str(card.get("composite_confidence") or "LOW"),
+        "score_basis": str(card.get("score_basis") or "SAMPLE"),
+        "pillar_confidence": confidence,
+        "pillar_measured_weight": measured_of,
+        "url_coverage": f"{cov.get('inspected_urls') or cov.get('crawled_urls') or 0}/{cov.get('discovered_urls') or 0}",
+    }
 
 
 _WHATSAPP_SCORE = re.compile(r"(\*Score:\*\s*)[0-9]+(?:\.[0-9]+)?\s*/\s*100(?:\s*\([^)]*\))?")

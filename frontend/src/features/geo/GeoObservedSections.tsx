@@ -5,6 +5,8 @@ import { DonutBreakdownChart, HorizontalScoreBarChart } from '@/components/chart
 import type { GeoSectionMeta } from './geoSections';
 import type { GeoAudit, GeoCitation, GeoMention, GeoRateBlock } from './geoTypes';
 import type { GeoWorkspaceData } from './useGeoWorkspaceData';
+import { AiFailureReason } from '@/components/trust/AiSource';
+import { notConfiguredReason, usePlatformFailureReasons } from './GeoAiStatusPanel';
 import {
   Card,
   DataTableCard,
@@ -154,6 +156,7 @@ export function VisibilitySection({ section, data }: GeoSectionProps) {
 
 export function PlatformsSection({ section, data, audit }: GeoSectionProps) {
   const platforms = data.platformsQuery.data?.platforms ?? [];
+  const failureReasons = usePlatformFailureReasons(data);
   return (
     <div className="space-y-4">
       <GeoSectionHeader section={section} />
@@ -192,11 +195,27 @@ export function PlatformsSection({ section, data, audit }: GeoSectionProps) {
                     status={p.data_quality_state === 'NOT_CONFIGURED' ? 'NOT_CONFIGURED' : 'DATA_UNAVAILABLE'}
                     reason={
                       p.data_quality_state === 'NOT_CONFIGURED'
-                        ? 'No provider credentials connected. This platform was not queried.'
-                        : 'All prompt executions failed for this platform.'
+                        ? notConfiguredReason(p.platform_id)
+                        : `All ${p.prompts_attempted ?? 0} prompt executions failed for this platform.`
                     }
                   />
                 )}
+                {!tested && p.data_quality_state !== 'NOT_CONFIGURED' ? (
+                  <div className="mt-2 space-y-1">
+                    {(failureReasons[p.platform_id] ?? []).slice(0, 3).map(([r, n]) => (
+                      <AiFailureReason key={r} prefix={`${n}× exact error`} reason={r} />
+                    ))}
+                    {(failureReasons[p.platform_id] ?? []).length === 0 ? (
+                      <AiFailureReason prefix="Exact error" reason="Provider returned no error text for these runs." />
+                    ) : null}
+                  </div>
+                ) : tested && (failureReasons[p.platform_id] ?? []).length > 0 ? (
+                  <div className="mt-2 space-y-1">
+                    {(failureReasons[p.platform_id] ?? []).slice(0, 2).map(([r, n]) => (
+                      <AiFailureReason key={r} prefix={`${n}× partial failure`} reason={r} />
+                    ))}
+                  </div>
+                ) : null}
               </Card>
             );
           })}
@@ -207,7 +226,7 @@ export function PlatformsSection({ section, data, audit }: GeoSectionProps) {
         {audit.platforms_unconfigured && audit.platforms_unconfigured.length > 0 ? (
           <NotMeasured
             status="NOT_CONFIGURED"
-            reason={`Requested but not configured: ${audit.platforms_unconfigured.join(', ')}. Google AI Overviews, AI Mode and Bing Copilot are not queried directly.`}
+            reason={`Requested but not configured: ${audit.platforms_unconfigured.map(notConfiguredReason).join(' ')} Google AI Overviews, AI Mode and Bing Copilot are not queried directly.`}
           />
         ) : (
           <p className="text-[11px] text-ink-muted">Google AI Overviews, AI Mode and Bing Copilot surfaces are not queried directly by this engine.</p>

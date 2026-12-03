@@ -66,16 +66,19 @@ async def test_chapter_narrative_ai_answers_non_tech_questions():
     mock_client.generate_chat_completion = AsyncMock(return_value={
         "text": '''
         {
-            "executive_summary": "Dristik evaluated the hosting response times across key pages of example.com and detected significant server latency during peak initial connection requests.",
-            "business_risk": "Prolonged server delays cause mobile visitors to abandon pages before viewing products, depressing lead generation and organic visibility.",
-            "commercial_opportunity": "Accelerating server delivery through edge caching keeps visitors engaged and satisfies Google core performance criteria.",
-            "why_reader_should_care": "Every second of avoidable server delay directly reduces buyer conversion rates.",
-            "recommended_action": "Direct the DevOps engineering team to implement CDN page caching and optimize database response queries.",
-            "priority_tier": "P1 (HIGH BUSINESS IMPACT)",
-            "technical_mechanics": "Time to First Byte (TTFB) exceeded 1800ms across origin responses without a caching header.",
-            "root_cause_analysis": "Origin web server executes uncached dynamic database queries on every incoming HTTP request.",
-            "prescriptive_fix": "Configure reverse-proxy cache-control headers with max-age=3600 for public marketing endpoints.",
-            "verification_protocol": "Execute 5 consecutive curl requests measuring time_starttransfer to confirm latency drops below 300ms."
+            "observed_condition": "Dristik evaluated the hosting response times across key pages of example.com and detected significant server latency.",
+            "expected_condition": "Server responds quickly with cache headers.",
+            "evidence_references": ["ev_1"],
+            "root_cause_diagnosis": "Origin web server executes uncached dynamic database queries on every request.",
+            "technical_explanation": "Time to First Byte (TTFB) exceeded 1800ms across origin responses.",
+            "business_implication": "Prolonged server delays cause mobile visitors to abandon pages, depressing lead generation.",
+            "severity_justification": "High: affects every sampled page.",
+            "affected_scope": "5 of 5 sampled URLs.",
+            "remediation": "Configure reverse-proxy caching for public endpoints.",
+            "implementation_instructions": "Add cache-control max-age=3600 at the CDN.",
+            "acceptance_criteria": "TTFB below 300ms on 5 consecutive requests.",
+            "independent_verification_procedure": "Run curl -w time_starttransfer five times.",
+            "confidence_and_limitations": "Sampled pages only."
         }
         '''
     })
@@ -89,14 +92,15 @@ async def test_chapter_narrative_ai_answers_non_tech_questions():
         client=mock_client,
     )
 
-    # Verify non-technical questions answered
-    assert "evaluated the hosting response times" in narrative["executive_summary"]
-    assert "depressing lead generation" in narrative["business_risk"]
-    assert "Accelerating server delivery" in narrative["commercial_opportunity"]
-    assert "Every second of avoidable server delay" in narrative["why_reader_should_care"]
-    assert "Direct the DevOps engineering team" in narrative["recommended_action"]
-    assert narrative["priority_tier"] == "P1 (HIGH BUSINESS IMPACT)"
-    assert "TTFB" in narrative["technical_mechanics"]
+    # Python measurements and AI analysis are kept apart; the AI part follows the 13-field contract.
+    assert narrative["python_result"]["defect_count"] == 1
+    ai = narrative["ai_analysis"]
+    assert ai["status"] == "completed", ai["failure_reason"]
+    analysis = ai["analysis"]
+    assert "evaluated the hosting response times" in analysis["observed_condition"]
+    assert "depressing lead generation" in analysis["business_implication"]
+    assert "TTFB" in analysis["technical_explanation"]
+    assert "five times" in analysis["independent_verification_procedure"]
 
 
 @pytest.mark.asyncio
@@ -112,16 +116,19 @@ async def test_chapter_narrative_ai_sanitizes_overclaims():
     mock_client.generate_chat_completion = AsyncMock(return_value={
         "text": '''
         {
-            "executive_summary": "Dristik inspected security directives across example.com.",
-            "business_risk": "Until this defect is resolved, additional SEO or design work will not change buyer or citation outcomes.",
-            "commercial_opportunity": "Resolving this fixes compliance.",
-            "why_reader_should_care": "Security headers protect client sessions.",
-            "recommended_action": "Deploy HSTS in reverse proxy.",
-            "priority_tier": "P2 (TACTICAL OPTIMIZATION)",
-            "technical_mechanics": "Missing Strict-Transport-Security header.",
-            "root_cause_analysis": "Nginx config missing header directive.",
-            "prescriptive_fix": "Add add_header Strict-Transport-Security.",
-            "verification_protocol": "Curl -I to verify header."
+            "observed_condition": "Strict-Transport-Security header missing on example.com.",
+            "expected_condition": "Server responds quickly with cache headers.",
+            "evidence_references": ["ev_1"],
+            "root_cause_diagnosis": "Origin web server executes uncached dynamic database queries on every request.",
+            "technical_explanation": "Time to First Byte (TTFB) exceeded 1800ms across origin responses.",
+            "business_implication": "Browsers may downgrade first visits to HTTP. Until this defect is resolved, additional SEO or design work will not change buyer or citation outcomes.",
+            "severity_justification": "High: affects every sampled page.",
+            "affected_scope": "5 of 5 sampled URLs.",
+            "remediation": "Configure reverse-proxy caching for public endpoints.",
+            "implementation_instructions": "Add cache-control max-age=3600 at the CDN.",
+            "acceptance_criteria": "TTFB below 300ms on 5 consecutive requests.",
+            "independent_verification_procedure": "Run curl -w time_starttransfer five times.",
+            "confidence_and_limitations": "Sampled pages only."
         }
         '''
     })
@@ -135,8 +142,10 @@ async def test_chapter_narrative_ai_sanitizes_overclaims():
         client=mock_client,
     )
 
-    # Overclaim must be sanitized
-    assert "will not change buyer or citation outcomes" not in narrative["business_risk"]
+    # Overclaim must be sanitized; the accurate sentence survives.
+    biz = narrative["ai_analysis"]["analysis"]["business_implication"]
+    assert "will not change buyer or citation outcomes" not in biz
+    assert "downgrade first visits" in biz
 
 
 def test_deterministic_chapter_narrative_consultative_answers():

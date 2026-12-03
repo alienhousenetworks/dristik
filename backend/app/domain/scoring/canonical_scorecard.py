@@ -1,5 +1,5 @@
 """
-Canonical Enterprise Scorecard Engine (dristik_enterprise_v4.0)
+Canonical Enterprise Scorecard Engine (see METHODOLOGY_VERSION)
 
 Single source of truth for scoring, crawl coverage, and capability acceptance
 across all 4 audit pillars (SEO, GEO, AEO, CRO) and all 5 PDF publications
@@ -25,10 +25,19 @@ import hashlib
 import html
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from pydantic import BaseModel, Field
 
-METHODOLOGY_VERSION = "dristik_enterprise_v4.0"
+# v4.1: own-measurement capabilities, International SEO (applicable only with hreflang),
+# NOT_APPLICABLE leaves the denominator, affected URLs and data source per capability.
+# v4.2: GEO split into ten independent capabilities (§4.6); no readiness composite fallback.
+# v4.3: AEO scored per buyer question (§5.5); brand-level GEO rates are not reused in AEO.
+# v4.4: CRO from the conversion lab (§6): axe-core, conversion paths, browser interactions, four-state forms.
+METHODOLOGY_VERSION = "dristik_enterprise_v4.4"
+
+from app.domain.scoring.geo_capabilities import geo_capabilities  # noqa: E402
+from app.domain.scoring.aeo_capabilities import aeo_capabilities  # noqa: E402
+from app.domain.scoring.cro_capabilities import cro_capabilities  # noqa: E402
 
 PILLAR_WEIGHTS: Dict[str, float] = {
     "SEO": 25.0,
@@ -47,40 +56,54 @@ PILLAR_CAPABILITY_WEIGHTS: Dict[str, Dict[str, float]] = {
         "structured_data": 10.0,
         "internal_linking": 10.0,
         "performance": 10.0,
-        "backlink_intelligence": 10.0,
+        "backlink_intelligence": 5.0,
+        "international_seo": 5.0,  # NOT_APPLICABLE (excluded) on single-locale sites
         "search_analytics": 5.0,
         "historical_and_verification": 5.0,
     },
+    # GEO §4.6: ten independent scores. Readiness (the first seven) and observed
+    # visibility (live retrieval, citation quality) are separate capabilities, and
+    # entity consistency (entity_intelligence) is separate from external authority.
     "GEO": {
-        "ai_crawler_access": 15.0,
-        "rendering_compatibility": 10.0,
-        "entity_intelligence": 15.0,
-        "content_extractability": 15.0,
-        "source_authority": 10.0,
-        "ai_retrieval_testing": 15.0,
-        "competitor_intelligence": 10.0,
-        "citation_monitoring_and_verification": 10.0,
+        "entity_intelligence": 15.0,      # entity clarity / cross-surface consistency
+        "claim_verifiability": 10.0,
+        "knowledge_coverage": 10.0,
+        "content_extractability": 10.0,
+        "citation_readiness": 10.0,
+        "geo_structured_data": 10.0,
+        "ai_crawler_access": 10.0,        # AI crawler accessibility
+        "source_authority": 10.0,         # external authority (connector only)
+        "ai_retrieval_testing": 10.0,     # live retrieval visibility
+        "citation_quality": 5.0,
     },
+    # AEO §5.5: question coverage, classification, answer quality and structure (on-site),
+    # then search, AI answer, citation and accuracy measurements (each only when measured).
     "AEO": {
-        "question_universe": 15.0,
-        "prompt_classification": 10.0,
-        "multi_engine_execution": 20.0,
-        "citation_extraction": 15.0,
-        "brand_mention_and_sov": 15.0,
+        "question_universe": 15.0,          # on-site coverage of the buyer question universe
+        "prompt_classification": 5.0,
+        "answer_quality": 15.0,
+        "answer_structure": 10.0,
+        "search_answer_visibility": 10.0,   # Search Console only
+        "ai_answer_visibility": 15.0,       # buyer questions asked live, verbatim
+        "citation_extraction": 10.0,
         "answer_accuracy": 10.0,
-        "ai_referral_analytics": 10.0,
+        "ai_referral_analytics": 5.0,
         "historical_citation_persistence": 5.0,
     },
+    # CRO §6: what the conversion lab and analytics actually measured.
     "CRO": {
-        "ux_and_accessibility": 15.0,
-        "session_replay": 10.0,
-        "heatmaps": 10.0,
-        "funnel_analytics": 15.0,
-        "revenue_attribution": 15.0,
+        "accessibility_automated": 10.0,
+        "ux_intelligence": 10.0,
+        "conversion_paths": 15.0,
+        "interactive_testing": 10.0,
         "form_intelligence": 10.0,
-        "ab_experiments": 10.0,
         "mobile_intelligence": 5.0,
-        "remediation_and_verification": 10.0,
+        "funnel_analytics": 15.0,
+        "revenue_attribution": 5.0,
+        "session_replay": 5.0,
+        "heatmaps": 5.0,
+        "ab_experiments": 5.0,
+        "remediation_and_verification": 5.0,
     },
 }
 
@@ -107,6 +130,172 @@ def _valid_score(val: Any) -> Optional[float]:
     if num != num:  # NaN
         return None
     return round(max(0.0, min(100.0, num)), 1)
+
+
+# --------------------------------------------------------------------------- #
+# Per-capability measurements (Phase 2, blueprint §2.3)
+#
+# Each capability is scored ONLY from its own measurement. A score borrowed from another
+# capability (the old seo_tech -> crawling/internal-linking, cro_score -> forms/mobile)
+# counts one observation several times and hides what was not measured. When the
+# capability's own data is absent the capability is UNMEASURED and leaves the denominator.
+# Every function returns (score | None, evidence_count, formula).
+# --------------------------------------------------------------------------- #
+
+CAPABILITY_FORMULAS: Dict[str, str] = {
+    "crawling_and_indexation": "indexable URLs / evaluated URLs x 100 (indexation rollup)",
+    "internal_linking": "URLs within 3 clicks / analysed URLs x 100, x (1 - orphan share)",
+    "accessibility_automated": "100 - 4 x impact-weighted axe-core rule violations (critical 4, serious 3, moderate 2, minor 1)",
+    "ux_intelligence": "measured UX category score",
+    "conversion_paths": "mean pass rate of the ten conversion-path dimensions over discovered conversion actions",
+    "interactive_testing": "browser interactions that worked / browser interactions tested",
+    "funnel_analytics": "funnel stages measured by analytics / 4 (measurement coverage, not conversion performance)",
+    "revenue_attribution": "GA4 revenue attribution dimensions available (channel, device, landing page) / 3, only when revenue is tracked",
+    "form_intelligence": "per lead form: visible, operable, submit response, labels, input types; static friction only when the lab did not run",
+    "mobile_intelligence": "mean of: share of crawled pages with a device-width viewport meta; share of forms with mobile keyboards",
+    "content_extractability": "GEO content_extractability dimension (never the readiness composite)",
+    "international_seo": "pages with valid, reciprocal hreflang / pages with hreflang x 100 (x-default required)",
+    "entity_intelligence": "GEO entity_clarity dimension",
+    "ai_crawler_access": "GEO ai_crawler_accessibility / retrieval_accessibility dimension",
+    "claim_verifiability": "GEO factual_grounding dimension: claims traceable to on-site evidence",
+    "knowledge_coverage": "GEO answerability dimension: share of the question graph answered on-site",
+    "citation_readiness": "mean citation-passage score over inspectable passages (specificity, directness, self-containment, attribution)",
+    "geo_structured_data": "GEO structured_data_quality dimension (entity graph completeness and grounding)",
+    "source_authority": "vendor authority metric, only when the external authority connector returned MEASURED",
+    "ai_retrieval_testing": "mean of brand mention rate and first-party citation rate over successful live answers (query, answer, citations and timestamp recorded)",
+    "citation_quality": "cited first-party URLs whose page supports the answer / cited first-party URLs checked",
+}
+
+
+def measure_indexation(report: Any) -> Tuple[Optional[float], int, str]:
+    idx = _get(report, "indexation_intelligence")
+    total = int(_get(idx, "total_pages_evaluated", 0) or 0)
+    if total <= 0:
+        return None, 0, "No indexation evaluation recorded."
+    indexable = int(_get(idx, "indexable_count", 0) or 0)
+    return _valid_score(indexable / total * 100.0), total, f"{indexable}/{total} evaluated URLs indexable."
+
+
+def measure_internal_linking(report: Any) -> Tuple[Optional[float], int, str]:
+    cd = _get(report, "click_depth")
+    total = int(_get(cd, "total_pages_analyzed", 0) or 0)
+    if total <= 1:
+        return None, total, "Click-depth analysis needs at least two linked URLs."
+    deep = int(_get(cd, "depth_4_plus_count", 0) or 0)
+    share = (total - deep) / total
+    orphan = _get(report, "orphan_pages")
+    orphan_pct = float(_get(orphan, "orphan_percentage", 0.0) or 0.0) if orphan is not None else 0.0
+    score = share * (1.0 - max(0.0, min(100.0, orphan_pct)) / 100.0) * 100.0
+    return _valid_score(score), total, f"{total - deep}/{total} URLs within 3 clicks; orphan share {orphan_pct:.1f}%."
+
+
+def measure_accessibility(report: Any, ux_score: Optional[float]) -> Tuple[Optional[float], int, str]:
+    parts: List[float] = []
+    notes: List[str] = []
+    w = _get(report, "wcag_audit")
+    checks = int(_get(w, "total_checks_performed", 0) or 0)
+    if checks > 0:
+        comp = _valid_score(_get(w, "compliance_score"))
+        if comp is not None:
+            parts.append(comp)
+            notes.append(f"WCAG automated compliance {comp:.1f} over {checks} checks")
+    if ux_score is not None:
+        parts.append(ux_score)
+        notes.append(f"UX score {ux_score:.1f}")
+    if not parts:
+        return None, 0, "No UX or automated accessibility measurement recorded."
+    return _valid_score(sum(parts) / len(parts)), checks, "; ".join(notes) + "."
+
+
+def measure_forms(report: Any) -> Tuple[Optional[float], int, str]:
+    fa = _get(report, "form_audit")
+    n = int(_get(fa, "total_forms_detected", 0) or 0)
+    if n <= 0:
+        return None, 0, "No forms detected, so form quality was not measured."
+    friction = float(_get(fa, "friction_score", 0.0) or 0.0)
+    return _valid_score(100.0 - friction), n, f"{n} form(s); friction score {friction:.1f}."
+
+
+def measure_mobile(report: Any) -> Tuple[Optional[float], int, str]:
+    manifest = _get(report, "crawl_manifest")
+    pages = list(_get(manifest, "pages", None) or [])
+    parts: List[float] = []
+    notes: List[str] = []
+    observed = [p for p in pages if _get(p, "viewport", None) is not None]
+    if observed:
+        ok = sum(1 for p in observed if "device-width" in str(_get(p, "viewport", "")).lower())
+        parts.append(ok / len(observed) * 100.0)
+        notes.append(f"{ok}/{len(observed)} pages declare a device-width viewport")
+    fa = _get(report, "form_audit")
+    n_forms = int(_get(fa, "total_forms_detected", 0) or 0)
+    if n_forms > 0:
+        mk = int(_get(fa, "forms_with_mobile_keyboards", 0) or 0)
+        parts.append(min(mk, n_forms) / n_forms * 100.0)
+        notes.append(f"{mk}/{n_forms} forms trigger mobile keyboards")
+    if not parts:
+        return None, 0, "No mobile viewport or mobile form measurement recorded."
+    return _valid_score(sum(parts) / len(parts)), len(observed) + n_forms, "; ".join(notes) + "."
+
+
+def measure_international(report: Any) -> Tuple[Optional[float], str, str]:
+    """(score, status, note). NOT_APPLICABLE when the site declares no hreflang."""
+    intl = _get(report, "international_seo")
+    if intl is None:
+        return None, "UNMEASURED", "International SEO audit did not run."
+    n = int(_get(intl, "total_pages_with_hreflang", 0) or 0)
+    if n == 0 and not _get(intl, "is_multilingual", False):
+        return None, "NOT_APPLICABLE", "No hreflang annotations: single-locale site; excluded from the denominator."
+    issues = list(_get(intl, "issues", []) or [])
+    bad_pages = {str(_get(i, "url", "") or _get(i, "page_url", "") or idx) for idx, i in enumerate(issues)}
+    score = max(0.0, (n - min(len(bad_pages), n)) / max(n, 1) * 100.0)
+    if not _get(intl, "has_x_default", False):
+        score = min(score, 90.0)
+    return _valid_score(score), "MEASURED", f"{n} page(s) with hreflang; {len(issues)} validation issue(s); x-default {'present' if _get(intl, 'has_x_default') else 'missing'}."
+
+
+# Finding category -> capability, for per-capability affected-URL counts (§3.4).
+_CATEGORY_TO_CAPABILITY = {
+    "TECHNICAL_SEO": "technical_seo", "ON_PAGE_SEO": "on_page_seo", "CONTENT": "content_intelligence",
+    "SCHEMA": "structured_data", "PERFORMANCE": "performance", "UX_CONVERSION": "conversion_paths",
+    "GEO": "content_extractability", "AI_SEARCH": "content_extractability",
+}
+
+
+def affected_urls_by_capability(report: Any) -> Dict[str, int]:
+    try:
+        from app.domain.canonical import publishable_findings
+        items = publishable_findings(report)
+    except Exception:
+        return {}
+    urls: Dict[str, set] = {}
+    for p in items:
+        cat = str(getattr(_get(p.raw, "category"), "value", _get(p.raw, "category")) or "").upper()
+        cap = _CATEGORY_TO_CAPABILITY.get(cat)
+        title = str(_get(p.raw, "title", "") or "").lower()
+        if "hreflang" in title:
+            cap = "international_seo"
+        elif "canonical" in title or "noindex" in title or "robots" in title or "indexab" in title:
+            cap = "crawling_and_indexation"
+        elif "internal link" in title or "orphan" in title or "click depth" in title:
+            cap = "internal_linking"
+        if cap and p.scope != "site":
+            urls.setdefault(cap, set()).update(u.rstrip("/").lower() for u in p.affected_urls)
+    return {k: len(v) for k, v in urls.items()}
+
+
+def core_web_vitals_measured(report: Any) -> Tuple[bool, str]:
+    """True when field (CrUX) or lab LCP/INP/CLS exists, not just TTFB (blueprint §3.3)."""
+    ledger = _get(report, "evidence_ledger") or {}
+    if isinstance(ledger, dict) and any(str(_get(v, "analyzer", "")).lower() == "crux" for v in ledger.values()):
+        return True, "Field Core Web Vitals from Chrome UX Report."
+    pages = list(_get(_get(report, "crawl_manifest"), "pages", None) or [])
+    for p in pages:
+        if any(_get(p, k) is not None for k in ("lcp_ms", "inp_ms", "cls_score", "p75_lcp_ms")):
+            return True, "Lab Core Web Vitals (LCP/INP/CLS) measured."
+        lab = _get(p, "lab_performance")
+        if lab and any(_get(lab, k) is not None for k in ("lcp_ms", "cls", "cls_score", "tbt_ms", "inp_ms")):
+            return True, "Lab Core Web Vitals (LCP/INP/CLS) measured."
+    return False, "TTFB/server timing only; field Core Web Vitals (LCP, INP, CLS) were not measured."
 
 
 def _connection_only_status(connected: bool) -> str:
@@ -151,6 +340,23 @@ class CapabilityAssessment(BaseModel):
     provider: Optional[str] = None
     evidence_count: int = 0
     note: str = ""
+    formula: str = ""  # how measured_score was computed (published with the score)
+    data_source: str = "crawler"  # crawler | gsc | crux | provider | live_engine | analytics
+    affected_urls: int = 0        # distinct URLs referenced by findings mapped to this capability
+
+
+def score_confidence(measured_weight_pct: float, url_coverage_pct: float) -> str:
+    """Confidence band for a score, from how much of it was measured and over how many URLs.
+
+    HIGH   >= 70% of capability weight measured and >= 90% of discovered URLs inspected
+    MEDIUM >= 40% of capability weight measured and >= 25% of discovered URLs inspected
+    LOW    anything less. A score is never shown without its band.
+    """
+    if measured_weight_pct >= 70.0 and url_coverage_pct >= 90.0:
+        return "HIGH"
+    if measured_weight_pct >= 40.0 and url_coverage_pct >= 25.0:
+        return "MEDIUM"
+    return "LOW"
 
 
 class PillarCanonicalScore(BaseModel):
@@ -163,6 +369,11 @@ class PillarCanonicalScore(BaseModel):
     total_capabilities: int = 0
     status: str = "UNMEASURED"  # MEASURED | PARTIAL | UNMEASURED
     capabilities: List[CapabilityAssessment] = Field(default_factory=list)
+    # Published denominator: health = sum(score x weight) / measured_weight over measured capabilities only.
+    measured_weight: float = 0.0
+    total_weight: float = 100.0
+    unmeasured_capabilities: List[str] = Field(default_factory=list)
+    confidence: str = "LOW"  # HIGH | MEDIUM | LOW (see score_confidence)
 
 
 class CanonicalEnterpriseScorecard(BaseModel):
@@ -186,6 +397,11 @@ class CanonicalEnterpriseScorecard(BaseModel):
     crawl_coverage: CrawlCoverageFunnel = Field(default_factory=CrawlCoverageFunnel)
     pillars: Dict[str, PillarCanonicalScore] = Field(default_factory=dict)
     disclosures: List[str] = Field(default_factory=list)
+    score_basis: str = "SAMPLE"  # SAMPLE | FULL_SITE: whether scores describe a sample or the whole site
+    composite_confidence: str = "LOW"
+    composite_formula: str = (
+        "sum(pillar health x pillar weight) / sum(weights of pillars with a measured health score)"
+    )
     scorecard_sha256: str = ""
 
     def seal(self) -> "CanonicalEnterpriseScorecard":
@@ -271,6 +487,9 @@ class CanonicalScorecardEngine:
                         provider=provided.provider,
                         evidence_count=max(0, int(provided.evidence_count or 0)),
                         note=provided.note,
+                        formula=provided.formula or CAPABILITY_FORMULAS.get(cap_id, ""),
+                        data_source=provided.data_source,
+                        affected_urls=provided.affected_urls,
                     )
 
                 resolved_caps.append(cap)
@@ -286,13 +505,15 @@ class CanonicalScorecardEngine:
                         f"{pillar}.{cap_id}: {cap.status} ({cap.note or 'provider unavailable'})"
                     )
 
-            total_w = sum(cap_weights.values()) or 100.0
+            # NOT_APPLICABLE capabilities (e.g. International SEO on a single-locale site) leave
+            # the denominator entirely, both for completeness and coverage.
+            total_w = sum(c.weight for c in resolved_caps if c.status != "NOT_APPLICABLE") or 100.0
             p_cap_complete = round((passed_weight / total_w) * 100.0, 1)
             p_ev_cov = round((measured_weight / total_w) * 100.0, 1)
             p_health = round(health_num / health_den, 1) if health_den > 0 else None
             if measured_cnt == 0:
                 p_status = "UNMEASURED"
-            elif measured_cnt == len(cap_weights):
+            elif measured_cnt == len([c for c in resolved_caps if c.status != "NOT_APPLICABLE"]):
                 p_status = "MEASURED"
             else:
                 p_status = "PARTIAL"
@@ -318,6 +539,13 @@ class CanonicalScorecardEngine:
                 total_capabilities=len(cap_weights),
                 status=p_status,
                 capabilities=resolved_caps,
+                measured_weight=round(measured_weight, 1),
+                total_weight=round(total_w, 1),
+                unmeasured_capabilities=[
+                    c.capability_id for c in resolved_caps
+                    if c.status != "NOT_APPLICABLE" and not (c.status in {"MEASURED", "PARTIAL"} and c.measured_score is not None)
+                ],
+                confidence=score_confidence(p_ev_cov, crawl_coverage.coverage_pct) if p_health is not None else "LOW",
             )
 
             weighted_cap_complete += p_cap_complete * (p_weight / 100.0)
@@ -363,6 +591,10 @@ class CanonicalScorecardEngine:
             crawl_coverage=crawl_coverage,
             pillars=pillars,
             disclosures=disclosures,
+            score_basis="FULL_SITE" if crawl_coverage.coverage_pct >= 90.0 else "SAMPLE",
+            composite_confidence=(
+                score_confidence(ev_cov_overall, crawl_coverage.coverage_pct) if composite_health is not None else "LOW"
+            ),
         )
         return card.seal()
 
@@ -435,8 +667,9 @@ class CanonicalScorecardEngine:
         if seo_tech is None:
             # Measured Google-perspective score from the honest scorer, when category scores are absent.
             seo_tech = _valid_score(_get(honest, "google_score")) if honest is not None else None
-        seo_onpage = _cat_val("ON_PAGE_SEO", "CONTENT")
-        seo_content = _cat_val("CONTENT", "ON_PAGE_SEO")
+        # No cross-fallback: on-page and content are separate measurements.
+        seo_onpage = _cat_val("ON_PAGE_SEO")
+        seo_content = _cat_val("CONTENT")
         seo_schema = _cat_val("SCHEMA", "STRUCTURED_DATA")
         seo_perf = _cat_val("PERFORMANCE")
 
@@ -449,19 +682,16 @@ class CanonicalScorecardEngine:
         gsc_connected = bool(gsc) and bool(_get(gsc, "gsc_connected", False) or _get(gsc, "is_connected", False))
         ga4_connected = bool(gsc) and bool(_get(gsc, "ga4_connected", False))
 
-        geo_readiness = _get(report, "geo_readiness")
-        geo_extract = _valid_score(_get(geo_readiness, "extractability_score"))
-        if geo_extract is None and _get(report, "honest_scores") is not None:
-            geo_extract = _valid_score(_get(_get(report, "honest_scores"), "ai_readiness_score"))
-        ai_card = _get(report, "ai_visibility_scorecard")
-        ai_runs = int(_get(ai_card, "successful_runs", 0) or 0) if ai_card else 0
-        ai_cit_rate = _valid_score(_get(ai_card, "citation_rate_pct")) if ai_runs > 0 else None
-        ai_mention_rate = _valid_score(_get(ai_card, "mention_rate_pct")) if ai_runs > 0 else None
-        answer_accuracy = _valid_score(_get(ai_card, "entity_accuracy_pct")) if ai_runs > 0 else None
 
         cro_score = _cat_val("UX_CONVERSION", "CRO", "EXPERIENCE")
         if cro_score is None and honest is not None:
             cro_score = _valid_score(_get(honest, "human_score"))
+        form_score, form_n, form_note = measure_forms(report)
+        mob_score, mob_n, mob_note = measure_mobile(report)
+        idx_score, idx_n, idx_note = measure_indexation(report)
+        link_score, link_n, link_note = measure_internal_linking(report)
+        cwv_ok, cwv_note = core_web_vitals_measured(report)
+        intl_score, intl_status, intl_note = measure_international(report)
         ai_ref = _get(report, "ai_referral_analytics")
         ai_ref_connected = bool(ai_ref) and str(_get(ai_ref, "status", "")).upper() in {"MEASURED", "CONNECTED"}
         replay_data = _get(report, "session_replay_summary")
@@ -492,11 +722,11 @@ class CanonicalScorecardEngine:
             ),
             CapabilityAssessment(
                 capability_id="crawling_and_indexation", pillar="SEO", weight=15.0,
-                status="MEASURED" if funnel.coverage_pct >= 90.0 else ("PARTIAL" if crawled > 0 else "UNMEASURED"),
-                acceptance_passed=funnel.coverage_pct >= 90.0,
-                measured_score=seo_tech if crawled > 0 else None,
-                evidence_count=crawled,
-                note=f"{crawled}/{funnel.discovered_urls} URLs crawled ({funnel.coverage_pct:.1f}% coverage; coverage is reported separately, not as health)",
+                status=("MEASURED" if funnel.coverage_pct >= 90.0 else "PARTIAL") if idx_score is not None else "UNMEASURED",
+                acceptance_passed=idx_score is not None and funnel.coverage_pct >= 90.0,
+                measured_score=idx_score,
+                evidence_count=idx_n,
+                note=f"{idx_note} {crawled}/{funnel.discovered_urls} URLs crawled ({funnel.coverage_pct:.1f}% coverage; coverage is reported separately, not as health).",
             ),
             CapabilityAssessment(
                 capability_id="on_page_seo", pillar="SEO", weight=10.0,
@@ -518,18 +748,19 @@ class CanonicalScorecardEngine:
             ),
             CapabilityAssessment(
                 capability_id="internal_linking", pillar="SEO", weight=10.0,
-                status="MEASURED" if crawled > 1 else ("PARTIAL" if crawled == 1 else "UNMEASURED"),
-                acceptance_passed=crawled > 1,
-                measured_score=seo_tech if crawled > 0 else None, evidence_count=crawled,
+                status="MEASURED" if link_score is not None else "UNMEASURED",
+                acceptance_passed=link_score is not None,
+                measured_score=link_score, evidence_count=link_n, note=link_note,
             ),
             CapabilityAssessment(
                 capability_id="performance", pillar="SEO", weight=10.0,
-                status="MEASURED" if seo_perf is not None else "UNMEASURED",
-                acceptance_passed=seo_perf is not None,
-                measured_score=seo_perf, evidence_count=tested,
+                # TTFB alone is not a Core Web Vitals assessment: PARTIAL until LCP/INP/CLS exist.
+                status=("MEASURED" if cwv_ok else "PARTIAL") if seo_perf is not None else "UNMEASURED",
+                acceptance_passed=seo_perf is not None and cwv_ok,
+                measured_score=seo_perf, evidence_count=tested, note=cwv_note,
             ),
             CapabilityAssessment(
-                capability_id="backlink_intelligence", pillar="SEO", weight=10.0,
+                capability_id="backlink_intelligence", pillar="SEO", weight=5.0, data_source="provider",
                 status="MEASURED" if ext_authority_measured else _connection_only_status(ext_connected),
                 acceptance_passed=ext_authority_measured,
                 measured_score=ext_authority_score if ext_authority_measured else None,
@@ -537,7 +768,13 @@ class CanonicalScorecardEngine:
                 note="" if ext_authority_measured else "Backlink provider connection does not establish measured authority.",
             ),
             CapabilityAssessment(
-                capability_id="search_analytics", pillar="SEO", weight=5.0,
+                capability_id="international_seo", pillar="SEO", weight=5.0,
+                status=intl_status,
+                acceptance_passed=intl_status == "MEASURED",
+                measured_score=intl_score, note=intl_note,
+            ),
+            CapabilityAssessment(
+                capability_id="search_analytics", pillar="SEO", weight=5.0, data_source="gsc",
                 status=_connection_only_status(gsc_connected),
                 acceptance_passed=False,
                 measured_score=None,
@@ -563,141 +800,17 @@ class CanonicalScorecardEngine:
                     else "Historical comparison data unavailable"
                 ),
             ),
-            # GEO
-            CapabilityAssessment(
-                capability_id="ai_crawler_access", pillar="GEO", weight=15.0,
-                status="MEASURED" if crawled > 0 else "UNMEASURED",
-                acceptance_passed=crawled > 0,
-                measured_score=geo_extract if geo_extract is not None else (seo_tech if crawled > 0 else None),
-                evidence_count=crawled,
-            ),
-            CapabilityAssessment(
-                capability_id="rendering_compatibility", pillar="GEO", weight=10.0,
-                status="MEASURED" if rendered > 0 else "UNMEASURED",
-                acceptance_passed=rendered > 0,
-                measured_score=round((rendered / max(crawled, 1)) * 100.0, 1) if rendered > 0 else None,
-                evidence_count=rendered,
-            ),
-            CapabilityAssessment(
-                capability_id="entity_intelligence", pillar="GEO", weight=15.0,
-                status="MEASURED" if (geo_extract is not None or seo_schema is not None) else "UNMEASURED",
-                acceptance_passed=bool(geo_extract is not None or seo_schema is not None),
-                measured_score=geo_extract if geo_extract is not None else seo_schema,
-            ),
-            CapabilityAssessment(
-                capability_id="content_extractability", pillar="GEO", weight=15.0,
-                status="MEASURED" if geo_extract is not None else "UNMEASURED",
-                acceptance_passed=geo_extract is not None,
-                measured_score=geo_extract,
-            ),
-            CapabilityAssessment(
-                capability_id="source_authority", pillar="GEO", weight=10.0,
-                status=_connection_only_status(ext_connected),
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note=(
-                    "Authority source is connected, but verified authority "
-                    "measurements are not established here."
-                    if ext_connected
-                    else "External authority connector not connected"
-                ),
-            ),
-            CapabilityAssessment(
-                capability_id="ai_retrieval_testing", pillar="GEO", weight=15.0,
-                status="MEASURED" if ai_runs > 0 else "NOT_CONNECTED",
-                acceptance_passed=ai_runs > 0,
-                measured_score=ai_cit_rate,
-                evidence_count=ai_runs,
-                note="" if ai_runs > 0 else "No live AI retrieval queries executed",
-            ),
-            CapabilityAssessment(
-                capability_id="competitor_intelligence", pillar="GEO", weight=10.0,
-                status="UNMEASURED",
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note="Brand mentions alone do not measure competitor visibility.",
-            ),
-            CapabilityAssessment(
-                capability_id="citation_monitoring_and_verification", pillar="GEO", weight=10.0,
-                status="MEASURED" if (ai_runs > 0 and hist_connected) else "UNMEASURED",
-                acceptance_passed=bool(ai_runs > 0 and hist_connected),
-                measured_score=ai_cit_rate if (ai_runs > 0 and hist_connected) else None,
-            ),
-            # AEO
-            CapabilityAssessment(
-                capability_id="question_universe", pillar="AEO", weight=15.0,
-                status="UNMEASURED",
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note="A crawl alone does not prove that a structured answer-engine question universe was generated and validated.",
-            ),
-            CapabilityAssessment(
-                capability_id="prompt_classification", pillar="AEO", weight=10.0,
-                status="UNMEASURED",
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note="Requires question-level intent classification evidence; crawl coverage is not a substitute.",
-            ),
-            CapabilityAssessment(
-                capability_id="multi_engine_execution", pillar="AEO", weight=20.0,
-                status="MEASURED" if ai_runs > 0 else "NOT_CONNECTED",
-                acceptance_passed=ai_runs > 0,
-                measured_score=ai_cit_rate,
-                evidence_count=ai_runs,
-                note="" if ai_runs > 0 else "Live answer engines not queried",
-            ),
-            CapabilityAssessment(
-                capability_id="citation_extraction", pillar="AEO", weight=15.0,
-                status="MEASURED" if ai_runs > 0 else "NOT_CONNECTED",
-                acceptance_passed=ai_runs > 0,
-                measured_score=ai_cit_rate,
-                evidence_count=ai_runs,
-            ),
-            CapabilityAssessment(
-                capability_id="brand_mention_and_sov", pillar="AEO", weight=15.0,
-                status="MEASURED" if ai_runs > 0 else "NOT_CONNECTED",
-                acceptance_passed=ai_runs > 0,
-                measured_score=ai_mention_rate,
-            ),
-            CapabilityAssessment(
-                capability_id="answer_accuracy", pillar="AEO", weight=10.0,
-                status="MEASURED" if answer_accuracy is not None else "UNMEASURED",
-                acceptance_passed=answer_accuracy is not None,
-                measured_score=answer_accuracy,
-                evidence_count=ai_runs if answer_accuracy is not None else 0,
-                note="" if answer_accuracy is not None else "No measured answer-accuracy result is available.",
-            ),
-            CapabilityAssessment(
-                capability_id="ai_referral_analytics", pillar="AEO", weight=10.0,
-                status=_connection_only_status(ai_ref_connected),
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note=(
-                    "AI referral analytics is connected, but actual referral "
-                    "and conversion measurements are not established."
-                    if ai_ref_connected
-                    else "AI referral analytics not connected"
-                ),
-            ),
-            CapabilityAssessment(
-                capability_id="historical_citation_persistence", pillar="AEO", weight=5.0,
-                status="MEASURED" if (ai_runs > 0 and hist_connected) else "UNMEASURED",
-                acceptance_passed=bool(ai_runs > 0 and hist_connected),
-                measured_score=ai_cit_rate if (ai_runs > 0 and hist_connected) else None,
-            ),
+            # GEO (§4.6): ten independent scores. Each comes from its own measurement or is
+            # UNMEASURED. The readiness composite is never copied into a capability, and no
+            # readiness value is ever used as live visibility.
+            *[CapabilityAssessment(**c) for c in geo_capabilities(report, crawled=crawled, hist_connected=hist_connected)],
+            # AEO (§5.5): question-level capabilities; six visibility measurements stay separate.
+            *[CapabilityAssessment(**c) for c in aeo_capabilities(report, hist_connected=hist_connected)],
             # CRO
-            CapabilityAssessment(
-                capability_id="ux_and_accessibility", pillar="CRO", weight=15.0,
-                status="MEASURED" if cro_score is not None else "UNMEASURED",
-                acceptance_passed=cro_score is not None,
-                measured_score=cro_score,
-                evidence_count=crawled,
-            ),
+            # CRO §6: accessibility, UX, conversion paths, interactive tests, forms and funnel are
+            # separate measurements from the conversion lab; none estimates conversions or revenue.
+            *[CapabilityAssessment(**c) for c in cro_capabilities(
+                report, ux_score=cro_score, legacy_forms=(form_score, form_n, form_note))],
             CapabilityAssessment(
                 capability_id="session_replay", pillar="CRO", weight=10.0,
                 status="MEASURED" if replay_measured else _connection_only_status(replay_connected),
@@ -717,28 +830,6 @@ class CanonicalScorecardEngine:
                       else "Connection is not proof of collected heatmap data."),
             ),
             CapabilityAssessment(
-                capability_id="funnel_analytics", pillar="CRO", weight=15.0,
-                status=_connection_only_status(ga4_connected),
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note="GA4 connection is not proof of a measured conversion funnel.",
-            ),
-            CapabilityAssessment(
-                capability_id="revenue_attribution", pillar="CRO", weight=15.0,
-                status=_connection_only_status(ga4_connected and ai_ref_connected),
-                acceptance_passed=False,
-                measured_score=None,
-                evidence_count=0,
-                note="Reconciliation requires connected analytics and conversion tracking with validated records.",
-            ),
-            CapabilityAssessment(
-                capability_id="form_intelligence", pillar="CRO", weight=10.0,
-                status="MEASURED" if cro_score is not None else "UNMEASURED",
-                acceptance_passed=cro_score is not None,
-                measured_score=cro_score,
-            ),
-            CapabilityAssessment(
                 capability_id="ab_experiments", pillar="CRO", weight=10.0,
                 status=_connection_only_status(exp_connected),
                 acceptance_passed=False,
@@ -748,9 +839,11 @@ class CanonicalScorecardEngine:
             ),
             CapabilityAssessment(
                 capability_id="mobile_intelligence", pillar="CRO", weight=5.0,
-                status="MEASURED" if rendered > 0 else "UNMEASURED",
-                acceptance_passed=rendered > 0,
-                measured_score=cro_score if rendered > 0 else None,
+                status="MEASURED" if mob_score is not None else "UNMEASURED",
+                acceptance_passed=mob_score is not None,
+                measured_score=mob_score,
+                evidence_count=mob_n,
+                note=mob_note,
             ),
             CapabilityAssessment(
                 capability_id="remediation_and_verification", pillar="CRO", weight=10.0,
@@ -762,12 +855,42 @@ class CanonicalScorecardEngine:
             ),
         ]
 
+        # §3.5: disclose any discovered URL that is not accounted for.
+        try:
+            from app.seo.crawl_accounting import account_crawl
+            _acc = account_crawl(manifest) if manifest is not None else None
+        except Exception:
+            _acc = None
+
+        # §3.4: every capability carries its data source and the URLs its findings affect.
+        _aff = affected_urls_by_capability(report)
+        _sources = {
+            "performance": "crux" if "Chrome UX" in cwv_note else "crawler",
+            "ai_retrieval_testing": "live_engine", "multi_engine_execution": "live_engine",
+            "citation_extraction": "live_engine", "brand_mention_and_sov": "live_engine",
+            "answer_accuracy": "live_engine", "citation_monitoring_and_verification": "live_engine",
+            "historical_citation_persistence": "live_engine", "source_authority": "provider",
+            "citation_quality": "live_engine", "ai_answer_visibility": "live_engine",
+            "search_answer_visibility": "gsc",
+            "funnel_analytics": "analytics", "revenue_attribution": "analytics", "ai_referral_analytics": "analytics",
+            "session_replay": "analytics", "heatmaps": "analytics", "ab_experiments": "provider",
+            "accessibility_automated": "browser", "interactive_testing": "browser", "funnel_analytics": "analytics",
+        }
+        for c in caps:
+            c.affected_urls = _aff.get(c.capability_id, 0)
+            if c.capability_id in _sources:
+                c.data_source = _sources[c.capability_id]
+
         card = cls.compute(
             audit_run_id=audit_run_id,
             domain=domain,
             crawl_coverage=funnel,
             capability_inputs=caps,
         )
+        if _acc is not None:
+            card.disclosures.append(f"Crawl accounting: {_acc.summary()}.")
+            card.disclosures.extend(f"Crawl accounting gap: {p}" for p in _acc.problems)
+            card.seal()
         try:
             object.__setattr__(report, "_canonical_enterprise_scorecard", card)
         except Exception:

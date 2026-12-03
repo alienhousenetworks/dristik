@@ -61,13 +61,15 @@ def test_wcag_auditor_detects_all_key_violations():
     assert "WCAG_1_3_1_HEADING_ORDER" in rule_ids
     assert "WCAG_3_1_1_LANGUAGE" in rule_ids
     assert "WCAG_1_3_1_LANDMARK_MAIN" in rule_ids
-    assert "WCAG_4_1_1_DUPLICATE_ID" in rule_ids
+    # WCAG 4.1.1 Parsing is obsolete in WCAG 2.2, the target standard; duplicate IDs are not
+    # reported as a 2.2 violation (see wcag_auditor.py).
+    assert "WCAG_4_1_1_DUPLICATE_ID" not in rule_ids
     assert "WCAG_4_1_2_IFRAME_TITLE" in rule_ids
     assert "WCAG_3_3_2_INPUT_PURPOSE" in rule_ids
 
-    assert len(summary.violations) == 9
+    assert len(summary.violations) == 8  # 4.1.1 duplicate-id dropped (obsolete in WCAG 2.2)
     assert summary.compliance_score <= 60.0
-    assert len(findings) == 9
+    assert len(findings) == 8  # see above: 4.1.1 not reported under WCAG 2.2
     assert summary.conformance_status == "NON_COMPLIANT"
 
 

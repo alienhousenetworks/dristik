@@ -87,5 +87,7 @@ def test_displayed_composite_matches_the_dossier_cover():
         },
         "geo_readiness": {"extractability_score": 52.7},
     })
-    # Measured extractability (52.7), not the GEO category score (100), drives GEO in the canonical composite.
-    assert composite == 64.7
+    # Neither the GEO category score (100) nor the readiness composite (52.7) is copied into a
+    # GEO capability (plan §4.6). With no per-dimension measurements GEO is unmeasured and
+    # leaves the denominator, so the composite is the measured CRO pillar alone.
+    assert composite == 76.6

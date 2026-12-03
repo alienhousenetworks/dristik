@@ -6,6 +6,7 @@ LLM specialists call the model with allow_fallback=False so a missing key
 or exhausted retries becomes status=unavailable, never a canned audit.
 Claims without evidence_refs are dropped.
 """
+from app.remediation.hsts_policy import HSTS_RECOMMENDATION
 from typing import Any, Dict, List, Optional
 
 from app.orchestration.runtime.base import BaseAgent
@@ -697,6 +698,9 @@ class SpecialistAgent(BaseAgent):
                     selector=selector,
                     text=observation_text,
                     value=payload,
+                    # Records WHERE a deterministic check looked, not WHAT it observed. Labelled so
+                    # deliverables never present it as an observation (Phase 3).
+                    metadata={"evidence_kind": "inspection_scope"},
                 )
                 if created and getattr(created, "id", None):
                     bound = [created.id]
@@ -774,15 +778,32 @@ class SpecialistAgent(BaseAgent):
         elif aid == "seo.crawl.v3" and manifest:
             observations["pages_crawled"] = len(pages)
             observations["sitemap_found"] = bool(manifest.sitemap_found)
+            from app.crawl.probe_status import robots_status as _robots_status
+
+            _rstatus = _robots_status(manifest)
             observations["robots_txt_found"] = bool(manifest.robots_txt_found)
-            if not manifest.sitemap_found:
-                is_small_site = len(pages) <= 50
+            observations["robots_txt_status"] = _rstatus
+            from app.crawl.probe_status import sitemap_status as _sitemap_status
+
+            _sstatus = _sitemap_status(manifest)
+            observations["sitemap_status"] = _sstatus
+            if _sstatus == "MISSING":
+                # SEO-17: contextual, not automatically a failure. A small site whose pages are all
+                # reachable through internal links is discovered without a sitemap.
+                discovered = int(getattr(manifest, "total_pages_discovered", 0) or len(pages))
+                orphans = len(getattr(manifest, "orphan_urls", None) or [])
+                small_and_linked = discovered <= 50 and orphans == 0
                 add(
-                    "XML sitemap was not found during crawl (Advisory: Google discovers comprehensively linked pages on small sites, but /sitemap.xml is recommended for rapid indexation)." if is_small_site else "XML sitemap was not found during crawl.",
-                    Severity.LOW if is_small_site else Severity.MEDIUM,
-                    "Publish /sitemap.xml and reference it in robots.txt as an indexing best practice."
+                    (f"XML sitemap returned 404 (advisory: all {discovered} discovered URLs are reachable through internal "
+                     "links, so discovery does not depend on a sitemap; one still speeds up indexing of new pages).")
+                    if small_and_linked else
+                    f"XML sitemap returned 404 on a site with {discovered} discovered URL(s)"
+                    + (f" and {orphans} orphan URL(s) that internal links do not reach." if orphans else "."),
+                    Severity.LOW if small_and_linked else Severity.MEDIUM,
+                    "Publish /sitemap.xml listing canonical, indexable URLs and reference it in robots.txt.",
                 )
-            if not manifest.robots_txt_found:
+            # A failed fetch is NOT_MEASURED, never "missing" (only an explicit 404/410 is).
+            if _rstatus == "MISSING":
                 add("robots.txt was not found at the domain root.", Severity.MEDIUM, "Add a robots.txt with crawler policy and sitemap reference.")
             http_errs = [p.url for p in pages if getattr(p, "status_code", 200) >= 400]
             observations["http_errors_count"] = len(http_errs)
@@ -934,7 +955,7 @@ class SpecialistAgent(BaseAgent):
             observations["headers_audited"] = list(all_headers.keys())
             if all_headers:
                 if "strict-transport-security" not in all_headers:
-                    add("Strict-Transport-Security (HSTS) header is missing.", Severity.HIGH, "Configure HSTS with max-age=31536000 and includeSubDomains.")
+                    add("Strict-Transport-Security (HSTS) header is missing.", Severity.HIGH, HSTS_RECOMMENDATION)
                 if "content-security-policy" not in all_headers:
                     add("Content-Security-Policy (CSP) header is missing.", Severity.HIGH, "Implement a Content-Security-Policy header to prevent cross-site scripting.")
                 if "x-frame-options" not in all_headers:
@@ -1223,11 +1244,15 @@ class SpecialistAgent(BaseAgent):
 
         elif aid == "geo.structure.v3":
             # Audits /llms.txt presence, FAQPage schema, and H1/meta clarity for LLM extraction
-            has_llms_txt = bool(manifest and getattr(manifest, "llms_txt_found", False))
+            # Only an explicit 404/410 probe establishes absence; "not measured" is never "missing".
+            from app.crawl.probe_status import llms_status as _llms_status
+            llms_status = _llms_status(manifest)
+            has_llms_txt = llms_status == "PRESENT"
             has_faq = any(any("faq" in st.lower() for st in (p.schema_types or [])) for p in pages)
-            observations["llms_txt_found"] = has_llms_txt
+            observations["llms_txt_status"] = llms_status
+            observations["llms_txt_found"] = {"PRESENT": True, "MISSING": False}.get(llms_status)
             observations["has_faq_schema"] = has_faq
-            if not has_llms_txt:
+            if llms_status == "MISSING":
                 add(
                     "Domain does not serve an /llms.txt or /llms-full.txt machine-readable crawler directive at root.",
                     Severity.MEDIUM,
@@ -1779,7 +1804,7 @@ class SpecialistAgent(BaseAgent):
             "mode": llm.get("mode") or det.get("mode") or "OBSERVED",
             "claims": claims,
             "observations": obs,
-            "unavailable_reason": llm.get("unavailable_reason") if status == "unavailable" and not claims else None,
+            "unavailable_reason": llm.get("unavailable_reason") if status in ("unavailable", "failed") and not claims else None,
         }
 
     def _prior_context(self, blackboard: CognitiveBlackboard) -> str:

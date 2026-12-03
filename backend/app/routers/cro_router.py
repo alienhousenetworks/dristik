@@ -1068,3 +1068,81 @@ async def download_cro_report(report_id: str, user: UserIdentity = Depends(get_c
         media_type=media,
         headers={"Content-Disposition": f'inline; filename="{rep.profile}_{rep.audit_id}.{rep.format}"'},
     )
+
+
+# --------------------------------------------------------------------------- #
+# Conversion-lab test authorisations and evidence artifacts (plan §6.3)
+# --------------------------------------------------------------------------- #
+
+class LoginConfig(BaseModel):
+    login_url: str
+    username_selector: str
+    password_selector: str
+    submit_selector: str
+    username: str
+    password: str
+
+
+class TestAuthorizationRequest(BaseModel):
+    domain: str
+    journeys: List[str] = Field(..., description="Subset of lead_forms, booking, login, checkout")
+    sandbox_endpoints: List[str] = Field(default_factory=list, description="https URL prefixes allowed to receive submissions")
+    attest_test_environment: bool = Field(..., description="Endpoints are test/sandbox; submissions reach no real customer, inbox or payment")
+    third_party_endpoints_confirmed: bool = False
+    login: Optional[LoginConfig] = None
+    post_login_urls: List[str] = Field(default_factory=list)
+    test_values: Dict[str, str] = Field(default_factory=dict)
+    valid_days: int = 7
+    note: str = ""
+
+
+@router.post("/test-authorizations", status_code=status.HTTP_201_CREATED)
+async def create_test_authorization(
+    req: TestAuthorizationRequest,
+    user: UserIdentity = Depends(require_permission("org:manage")),
+) -> Dict[str, Any]:
+    """Authorise real submissions to named sandbox endpoints for one domain. Credentials are encrypted
+    at rest and never returned."""
+    from app.connectors.authority.crypto import EncryptionKeyMissing
+    from app.cro.lab_store import AuthorizationError, get_lab_store
+
+    try:
+        record = get_lab_store().create(_tenant(user), user.user_id, req.domain, req.model_dump())
+    except AuthorizationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except EncryptionKeyMissing as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    _audit_log(user, "cro.test_authorization.create", "cro_test_authorization", record["authorization_id"],
+               {k: record[k] for k in ("domain", "journeys", "sandbox_endpoints", "expires_at")})
+    return record
+
+
+@router.get("/test-authorizations")
+async def list_test_authorizations(user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
+    from app.cro.lab_store import get_lab_store
+    return {"authorizations": get_lab_store().list(_tenant(user))}
+
+
+@router.delete("/test-authorizations/{authorization_id}")
+async def revoke_test_authorization(authorization_id: str, user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
+    from app.cro.lab_store import get_lab_store
+    if not get_lab_store().revoke(_tenant(user), authorization_id, user.user_id):
+        raise HTTPException(status_code=404, detail="Authorization not found or already revoked.")
+    _audit_log(user, "cro.test_authorization.revoke", "cro_test_authorization", authorization_id, {})
+    return {"authorization_id": authorization_id, "status": "REVOKED"}
+
+
+@router.get("/artifacts/{content_hash}")
+async def get_lab_artifact(content_hash: str, user: UserIdentity = Depends(require_permission("audit:read"))) -> Response:
+    """A screenshot or video recorded by the conversion lab, served only to the organisation that owns it."""
+    from app.cro.lab_store import get_lab_store
+    from app.db.storage_cas import get_cas_storage
+
+    meta = get_lab_store().artifact(_tenant(user), content_hash)
+    if not meta:
+        raise HTTPException(status_code=404, detail="Artifact not found.")
+    data = get_cas_storage().get(meta["storage_uri"])
+    if data is None:
+        raise HTTPException(status_code=404, detail="Artifact content missing.")
+    media = "video/webm" if meta["kind"] == "video" else "image/png"
+    return Response(content=data, media_type=media, headers={"Cache-Control": "private, max-age=3600"})

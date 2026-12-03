@@ -4,6 +4,7 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 """
 import asyncio
 import json
+import re
 import math
 import shutil
 from pathlib import Path
@@ -61,6 +62,11 @@ def _canonical_listing(report: Any, fallback_overall: Any = None) -> Dict[str, A
         "score_cro": cs["pillars"]["CRO"],
         "score_band": cs["label"] if cs["composite"] is not None else None,
         "pillar_status": cs["pillar_status"],
+        "score_confidence": cs.get("composite_confidence"),
+        "score_basis": cs.get("score_basis"),
+        "pillar_confidence": cs.get("pillar_confidence", {}),
+        "pillar_measured_weight": cs.get("pillar_measured_weight", {}),
+        "url_coverage": cs.get("url_coverage"),
     }
 
 
@@ -223,6 +229,10 @@ async def list_analyses(
                 "score_aeo": canon["score_aeo"],
                 "score_band": canon["score_band"] or getattr(r, "score_band", None),
                 "pillar_status": canon["pillar_status"],
+                "score_confidence": canon.get("score_confidence"),
+                "score_basis": canon.get("score_basis"),
+                "pillar_confidence": canon.get("pillar_confidence", {}),
+                "url_coverage": canon.get("url_coverage"),
                 "score_cro": cro_score,
                 "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
                 "cro_score_reason": _listed_cro_reason(r.report, run_status),
@@ -252,6 +262,10 @@ async def list_analyses(
             "score_aeo": canon["score_aeo"],
             "score_band": canon["score_band"] or r.get("score_band"),
             "pillar_status": canon["pillar_status"],
+            "score_confidence": canon.get("score_confidence"),
+            "score_basis": canon.get("score_basis"),
+            "pillar_confidence": canon.get("pillar_confidence", {}),
+            "url_coverage": canon.get("url_coverage"),
             "score_cro": cro_score,
             "cro_score_status": "MEASURED" if cro_score is not None else "UNAVAILABLE",
             "cro_score_reason": _listed_cro_reason(raw_rep, run_status),
@@ -542,6 +556,38 @@ def _ensure_canonical_scorecard(report: Any) -> None:
         CanonicalScorecardEngine.evaluate_from_report(report)
     except Exception:
         pass
+
+
+@router.get("/calibration")
+async def get_agent_calibration(limit: int = 200, user: UserIdentity = Depends(get_current_user)):
+    """Measured precision per detecting agent across this organisation's audits.
+
+    Built from human adjudications and deterministic claim checks, the outcomes that should
+    replace agents' self-reported confidence. Agents with fewer than 20 outcomes are flagged
+    as insufficient samples.
+    """
+    if not Authorizer.can_perform(user, "findings:read"):
+        raise HTTPException(status_code=403, detail="You do not have permission to view calibration.")
+    from app.verification.adjudication import calibration
+
+    reports: List[Any] = []
+    seen = set()
+    for r in orchestrator.runs.values():
+        if Authorizer.can_access_org(user, r.org_id) and r.report is not None:
+            seen.add(r.analysis_id)
+            reports.append(r.report)
+    for row in orchestrator.repository.list_runs(org_id=user.org_id, limit=max(1, min(limit, 1000))):
+        if row.get("analysis_id") in seen:
+            continue
+        raw = row.get("raw_report_json")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raw = None
+        if isinstance(raw, dict):
+            reports.append(raw)
+    return {"audits_considered": len(reports), "agents": calibration(reports)}
 
 
 @router.get("/{analysis_id}", response_model=AnalysisRun)
@@ -1332,6 +1378,127 @@ async def get_score_explanation(analysis_id: str, user: UserIdentity = Depends(g
     if not expl:
         raise HTTPException(status_code=404, detail=f"Score explanation for audit '{analysis_id}' not found.")
     return expl.model_dump()
+
+
+@router.get("/{analysis_id}/score-diff")
+async def get_score_diff(analysis_id: str, against: str, user: UserIdentity = Depends(get_current_user)):
+    """Explain every score change between ``against`` (earlier run) and ``analysis_id``.
+
+    Each change is classified as methodology change, coverage change, newly measured,
+    no longer measured, or a real score movement. Both runs must be accessible to the caller.
+    """
+    current = _get_org_run(analysis_id, user)
+    previous = _get_org_run(against, user)
+    if current.report is None or previous.report is None:
+        raise HTTPException(status_code=409, detail="Both audits must have a completed report to compare scores.")
+    _ensure_canonical_scorecard(current.report)
+    _ensure_canonical_scorecard(previous.report)
+    from app.domain.scoring.score_diff import diff_scorecards
+
+    d = diff_scorecards(previous.report.canonical_scorecard, current.report.canonical_scorecard)
+    return {
+        "previous_run": against,
+        "current_run": analysis_id,
+        "comparable": d.comparable,
+        "changes": [
+            {"kind": c.kind, "scope": c.scope, "before": c.before, "after": c.after, "delta": c.delta, "explanation": c.explanation}
+            for c in d.changes
+        ],
+    }
+
+
+class PublicationOverrideRequest(BaseModel):
+    book: str = Field(..., description="COMPLETE | SEO | GEO | AEO | CRO")
+    reason: str = Field(..., min_length=20, max_length=2000, description="Why publishing despite the blockers is acceptable.")
+
+
+@router.get("/{analysis_id}/publication-gate")
+async def get_publication_gate(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    """Current publication blockers for all five books, and any recorded overrides."""
+    run = _get_org_run(analysis_id, user)
+    if run.report is None:
+        raise HTTPException(status_code=409, detail="Audit has no report yet.")
+    from app.reports.books.publication_gate import evaluate_report_book, override_for
+
+    out = {}
+    for book in ("COMPLETE", "SEO", "GEO", "AEO", "CRO"):
+        res = await asyncio.to_thread(evaluate_report_book, run.report, book)
+        ov = override_for(run.report, res) if res.blocked else None
+        out[book] = {
+            "state": "READY" if not res.blocked else ("OVERRIDDEN" if ov else "BLOCKED"),
+            "blockers": res.blockers, "warnings": res.warnings, "fingerprint": res.fingerprint, "override": ov,
+        }
+    return {"analysis_id": analysis_id, "books": out}
+
+
+@router.post("/{analysis_id}/publication-override")
+async def record_publication_override(
+    analysis_id: str,
+    body: PublicationOverrideRequest,
+    user: UserIdentity = Depends(require_permission("findings:approve")),
+):
+    """Reviewer accepts the CURRENT blockers for one book. New blockers invalidate the override."""
+    run = _get_org_run(analysis_id, user)
+    if run.report is None:
+        raise HTTPException(status_code=409, detail="Audit has no report yet.")
+    book = body.book.upper()
+    if book not in ("COMPLETE", "SEO", "GEO", "AEO", "CRO"):
+        raise HTTPException(status_code=422, detail="book must be one of COMPLETE, SEO, GEO, AEO, CRO.")
+    from app.reports.books.publication_gate import evaluate_report_book, record_override
+
+    res = await asyncio.to_thread(evaluate_report_book, run.report, book)
+    if not res.blocked:
+        raise HTTPException(status_code=400, detail="This book has no publication blockers to override.")
+    entry = record_override(run.report, res, user_id=str(getattr(user, "user_id", "") or getattr(user, "id", "")), reason=body.reason)
+    orchestrator.repository.save_run(run)
+    return {"analysis_id": analysis_id, "book": book, "override": entry}
+
+
+class AdjudicationRequest(BaseModel):
+    finding_id: str
+    decision: str = Field(..., description="CONFIRM | REJECT")
+    note: str = Field(..., min_length=10, max_length=2000)
+
+
+@router.get("/{analysis_id}/adjudication")
+async def get_adjudication_queue(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    """Findings that need a human decision: contradicted, contested, unresolved evidence, or unverified high severity."""
+    run = _get_org_run(analysis_id, user)
+    if run.report is None:
+        raise HTTPException(status_code=409, detail="Audit has no report yet.")
+    from app.verification.adjudication import ADJ_KEY, review_queue
+
+    return {
+        "analysis_id": analysis_id,
+        "queue": [q.__dict__ for q in review_queue(run.report)],
+        "decided": (run.report.quality_gate_results or {}).get(ADJ_KEY) or [],
+    }
+
+
+@router.post("/{analysis_id}/adjudication")
+async def post_adjudication(
+    analysis_id: str,
+    body: AdjudicationRequest,
+    user: UserIdentity = Depends(require_permission("findings:approve")),
+):
+    """Record a reviewer decision. CONFIRM verifies the finding (human_review); REJECT withholds it everywhere."""
+    run = _get_org_run(analysis_id, user)
+    if run.report is None:
+        raise HTTPException(status_code=409, detail="Audit has no report yet.")
+    from app.verification.adjudication import record_decision
+
+    try:
+        entry = record_decision(run.report, body.finding_id, body.decision, reviewer=user.user_id, note=body.note)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Finding '{body.finding_id}' not found in this audit.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    orchestrator.repository.save_run(run)
+    # Decisions change which findings are published, so cached book PDFs are now stale.
+    from app.reports.pdf_generator import _RUNS_ROOT
+    import shutil as _sh
+    _sh.rmtree(_RUNS_ROOT / re.sub(r"[^a-zA-Z0-9_.-]", "", analysis_id) / "books", ignore_errors=True)
+    return {"analysis_id": analysis_id, "decision": entry}
 
 
 @router.get("/{analysis_id}/checkpoints")

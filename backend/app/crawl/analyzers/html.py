@@ -127,7 +127,8 @@ def analyze_html_content(
     visible_words = snapshot["word_count"]
     if extras and visible_words < 80:
         from app.crawl.analyzers.visible import normalize_space
-        body_text = normalize_space(f"{body_text}\n{extras}")[:100_000]
+        from app.crawl.analyzers.visible import CONTENT_CHAR_LIMIT
+        body_text = normalize_space(f"{body_text}\n{extras}")[:CONTENT_CHAR_LIMIT]
 
     words = re.findall(r"\b\w+\b", body_text)
     word_count = len(words)

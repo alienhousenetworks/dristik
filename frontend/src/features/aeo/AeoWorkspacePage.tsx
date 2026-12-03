@@ -18,6 +18,7 @@ import { useAeoWorkspaceData } from './useAeoWorkspaceData';
 import { AeoCoreSections } from './AeoCoreSections';
 import { AeoExtendedSections } from './AeoExtendedSections';
 import { AeoSectionCharts } from './AeoSectionCharts';
+import { AeoAiStatusPanel } from './AeoAiStatusPanel';
 
 const CORE_AEO_SECTION_IDS = new Set<AeoSectionId>([
   'overview',
@@ -141,6 +142,8 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
           );
         })}
       </nav>
+
+      <AeoAiStatusPanel evaluations={data.reportQuery.data?.dynamic_sandbox_evaluations} />
 
       <AeoSectionCharts
         sectionId={activeSectionId}

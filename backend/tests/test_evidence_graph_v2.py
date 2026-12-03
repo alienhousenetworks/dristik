@@ -63,15 +63,17 @@ def test_calibrated_confidence_engine():
             evidence_refs=[ev1.id]
         )
     ]
-    # With single page (low coverage), confidence is calibrated at 0.60 (UNCERTAIN)
+    # With a single page (1 of the 5-page sample target), coverage contributes 0.30 x 0.2:
+    # 0.50 grounding + 0.06 coverage + 0.20 deterministic = 0.76 (PROBABLE, not STRONGLY_SUPPORTED).
     pages_single = [PageEvidence(url="https://test.com")]
     result_single = engine.calculate_confidence(claims, store, pages_single, contradictions_count=0)
-    assert result_single.confidence_score == 0.60
-    assert result_single.status == "UNCERTAIN"
+    assert result_single.confidence_score == 0.76
+    assert result_single.status == "PROBABLE"
 
     # With full 5-page coverage, confidence scales to strongly supported
     pages_full = [PageEvidence(url=f"https://test.com/page{i}") for i in range(5)]
     result = engine.calculate_confidence(claims, store, pages_full, contradictions_count=0)
+    assert result.confidence_score > result_single.confidence_score  # more coverage, more confidence
     assert result.confidence_score >= 0.70
     assert result.status in ["VERIFIED", "STRONGLY_SUPPORTED", "PROBABLE"]
     assert "deterministic_verification" in result.signals_breakdown

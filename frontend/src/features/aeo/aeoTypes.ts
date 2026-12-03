@@ -194,6 +194,8 @@ export interface DynamicSandboxEvaluation {
   is_answerable?: boolean;
   answerability_status?: string;
   crawled_answer?: string;
+  /** Answer text; written by the main brain only when answer_source === 'ai_main_brain'. */
+  rag_answer?: string | null;
   evidence_url?: string | null;
   evidence_snippet?: string | null;
   gap_analysis?: string | null;
@@ -207,6 +209,13 @@ export interface DynamicSandboxEvaluation {
   section_update_recommendation?: string | null;
   requires_owner_confirmation?: boolean | null;
   owner_confirmation_brief?: string | null;
+  /** ai_main_brain | template */
+  question_source?: string | null;
+  question_failure_reason?: string | null;
+  /** ai_main_brain | deterministic */
+  answer_source?: string | null;
+  ai_failure_reason?: string | null;
+  ai_provider?: string | null;
 }
 
 export interface CompetitorBakeoffResult {

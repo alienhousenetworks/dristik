@@ -1396,6 +1396,12 @@ class DynamicSandboxQuestionEvaluation(BaseModel):
     owner_confirmation_brief: Optional[str] = None
     retrieval_status: Optional[str] = "RETRIEVED"
     ai_thinking_steps: Optional[List[Dict[str, Any]]] = None
+    # AI provenance — lets the UI separate AI-written output from deterministic output
+    question_source: Optional[str] = None     # ai_main_brain | template
+    question_failure_reason: Optional[str] = None  # why the question came from a template instead of AI
+    answer_source: Optional[str] = None       # ai_main_brain | deterministic
+    ai_failure_reason: Optional[str] = None   # exact reason the main brain did not write the answer
+    ai_provider: Optional[str] = None         # main-brain provider/model used for this run
 
 
 class CompetitorBakeoffItem(BaseModel):
@@ -1541,6 +1547,9 @@ class GeoReadinessReport(BaseModel):
     question_graph_50: Optional[Dict[str, Any]] = None
     citation_passages: Optional[Dict[str, Any]] = None
     schema_crosscheck: Optional[Dict[str, Any]] = None
+    # §4.2 / §4.3
+    entity_surfaces: Optional[Dict[str, Any]] = None
+    crawler_policy_matrix: Optional[Dict[str, Any]] = None
 
 
 # ---------------------------------------------------------------------------
@@ -1647,6 +1656,19 @@ class AiVisibilityScorecard(BaseModel):
     matrix_grounding: Optional[str] = None
     observatory_records: List[Dict[str, Any]] = Field(default_factory=list)
     observatory_summary: Optional[Dict[str, Any]] = None
+    # §4.5: the audit trail and the metrics that need it. None = not measured.
+    query_log: List[Dict[str, Any]] = Field(
+        default_factory=list,
+        description="One row per successful live answer: query, intent, engine, model, timestamp, answer, citations.",
+    )
+    share_of_voice_pct: Optional[float] = None
+    recommendation_rate_pct: Optional[float] = None
+    answer_accuracy_pct: Optional[float] = None
+    citation_persistence_pct: Optional[float] = None
+    query_coverage_pct: Optional[float] = None
+    citations_checked: int = 0
+    citation_checks: List[Dict[str, Any]] = Field(default_factory=list)
+    competitor_basis: Optional[str] = None
 
 
 class HonestScores(BaseModel):
@@ -2139,6 +2161,11 @@ class PageEvidence(BaseModel):
     external_links: List[str] = Field(default_factory=list)
     images_without_alt: int = 0
     total_images: int = 0
+    # img / picture / svg / css_background / lazy_placeholder counts (SEO-08)
+    visual_assets: Dict[str, int] = Field(default_factory=dict)
+    # External origins loaded per resource kind (script/style/frame/img/font/media) for CSP (SEO-02)
+    resource_origins: Dict[str, List[str]] = Field(default_factory=dict)
+    inline_resource_kinds: List[str] = Field(default_factory=list)
     ttfb_ms: float = 0.0
     dom_elements_count: int = 0
     scripts_count: int = 0
@@ -2492,6 +2519,15 @@ class CrawlManifest(BaseModel):
     sitemap_url: Optional[str] = None
     robots_txt_found: bool = False
     robots_txt_content: Optional[str] = None
+    # Tri-state probe results. robots_txt_found=False alone cannot distinguish "404" from
+    # "fetch failed / never checked"; only status MISSING means the file is absent.
+    robots_txt_status: str = "NOT_MEASURED"  # PRESENT | MISSING | NOT_MEASURED
+    llms_txt_status: str = "NOT_MEASURED"    # PRESENT | MISSING | NOT_MEASURED
+    llms_txt_found: Optional[bool] = None    # None = not measured
+    llms_txt_content: Optional[str] = None
+    llms_full_txt_status: str = "NOT_MEASURED"  # PRESENT | MISSING | NOT_MEASURED
+    llms_full_txt_content: Optional[str] = None
+    sitemap_status: str = "NOT_MEASURED"     # PRESENT | MISSING | NOT_MEASURED (SEO-17)
     crawl_health: Dict[str, Any] = Field(default_factory=dict)
     redirect_chains: List[Dict[str, Any]] = Field(default_factory=list)
     crawl_budget: Dict[str, Any] = Field(default_factory=dict)
@@ -3554,6 +3590,8 @@ class ExecutiveReport(BaseModel):
     orphan_pages: Optional[OrphanPageReport] = None
     anchor_text_audit: Optional[AnchorTextAudit] = None
     form_audit: Optional[FormAuditReport] = None
+    # §6: conversion routes, four-state forms, axe results, UX issues by evidence level, funnel.
+    conversion_intelligence: Optional[Dict[str, Any]] = None
     cro_audit: Optional[CroAuditReport] = None
     media_assets: Optional[MediaAssetAuditReport] = None
     per_engine_geo: Optional[PerEngineAiMatrix] = None

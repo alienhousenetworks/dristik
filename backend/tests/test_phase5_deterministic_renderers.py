@@ -52,7 +52,10 @@ def test_phase5_deterministic_renderers_run_id_and_score_reconciliation():
     """Verify that all report renderers consume the same canonical audit_run_id and scores."""
     report = _build_test_report()
     expected_run_id = "RUN_AF865F8B"
-    expected_score = 75.2
+    # Every deliverable shows the canonical composite. This fixture has no crawl, so nothing is
+    # measured and the composite is None; the legacy scores.overall_score (75.2) must NOT leak in.
+    from app.domain.scoring.displayed_score import displayed_composite
+    expected_score = displayed_composite(report)
 
     # 1. SEO deliverable
     seo_gen = CompleteSeoReportGenerator()
@@ -76,6 +79,7 @@ def test_phase5_deterministic_renderers_run_id_and_score_reconciliation():
     doc = build_adaptive_publication_document(report, report_type="COMPLETE")
     assert doc.metadata.domain == "perforacare.com"
     assert doc.metadata.overall_score == expected_score
+    assert doc.metadata.overall_score != 75.2
 
     # 4. Executive deck deliverable
     deck_orchestrator = DeckOrchestrator()

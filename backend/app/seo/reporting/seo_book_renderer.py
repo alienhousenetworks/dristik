@@ -858,7 +858,14 @@ def is_chapter_applicable(chapter_meta: Dict[str, Any], report: Any) -> bool:
         cls_res = classify_business_model(manifest_pages, business_profile=profile)
         decision = resolve_rule_applicability("ecommerce_catalog_facets", classification=cls_res)
         if decision.applicable:
-            return True
+            # A product-looking URL path alone (/catalog/1) must not override a declared
+            # non-commerce business model; require a structural signal (cart, Product schema, …).
+            declared = str(_get_val(profile, "business_model") or "").lower()
+            signal_kinds = {str(getattr(sg, "signal_kind", "")) for sg in (getattr(cls_res, "signals", None) or [])}
+            url_only = bool(signal_kinds) and signal_kinds <= {"product_page_url"}
+            commerce_declared = any(k in declared for k in ("ecom", "retail", "d2c", "dtc", "shop", "store", "marketplace"))
+            if not (url_only and declared and not commerce_declared):
+                return True
         ecom = _get_val(report, "ecommerce_seo")
         if ecom and _is_pos(_get_val(ecom, "product_pages_evaluated")):
             return True
@@ -2850,8 +2857,11 @@ def build_seo_book_context(report: Any, page_numbers: Optional[Dict[str, int]] =
     analysis_id_val = str(_get_val(report, "analysis_id") or run_id)
     report_dict = {
         "domain": domain,
-        "run_id": analysis_id_val,
+        # Customer-facing reference is the shared snapshot ref (same as every other book);
+        # the raw analysis id stays available for links.
+        "run_id": run_id,
         "analysis_id": analysis_id_val,
+        "audit_date": audit_date,  # shared snapshot timestamp (same string in every book)
         "report_id": str(_get_val(report, "report_id") or run_id),
         "scope_label": (
             f"Sampled Audit (Discovery Coverage: {discovery_coverage_display} · Sample Coverage: {sample_coverage_display})"

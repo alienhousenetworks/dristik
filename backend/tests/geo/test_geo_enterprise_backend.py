@@ -46,8 +46,13 @@ def test_provider_adapter_contracts_and_capability_matrix():
     perplexity = next(c for c in matrix if c["platform_id"] == "perplexity")
     claude = next(c for c in matrix if c["platform_id"] == "claude")
     assert perplexity["search_grounded_response"] == "Yes"
-    assert claude["search_grounded_response"] == "No"
-    assert claude["default_testing_mode"] == GEOTestingMode.API_MODEL_ONLY.value
+    # The Claude adapter uses Anthropic's native web_search tool (adapters/claude.py), so its
+    # answers are search-grounded and it defaults to API_WITH_SEARCH.
+    assert claude["search_grounded_response"] == "Yes"
+    assert claude["default_testing_mode"] == GEOTestingMode.API_WITH_SEARCH.value
+    # Engines without web search must say so.
+    grok = next(c for c in matrix if c["platform_id"] == "grok")
+    assert grok["search_grounded_response"] == "No"
 
 
 def test_prompt_intelligence_12_categories_branded_separation_and_validator():
