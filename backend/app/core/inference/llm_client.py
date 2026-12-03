@@ -217,7 +217,8 @@ def _nvidia_reasoning_fields(
     if tier in ("analytical", "deep") and getattr(settings, "NVIDIA_ENABLE_THINKING", False):
         return {"chat_template_kwargs": {"enable_thinking": True}}
     # reasoning_effort is the documented control for fast-path calls.
-    if _wants_json_response(response_format):
+    # Thinking stays off unless NVIDIA_ENABLE_THINKING is set (prose calls could spend the whole budget on the trace).
+    if _wants_json_response(response_format) or not getattr(settings, "NVIDIA_ENABLE_THINKING", False):
         return {"reasoning_effort": "none"}
     return {"reasoning_effort": "low"}
 
