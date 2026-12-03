@@ -914,10 +914,18 @@ class _Builder:
                                      expected="Claims carry a number, source, date or named proof that an engine can cite.",
                                      fix="Attach a concrete anchor (figure, study, certification, date) to the claim or soften it.",
                                      source="Claim extraction", source_refs=["geo_readiness.claims_analysis"])
-                    why = ", ".join(g(c, "fluff_terms", []) or []) or "no verifiable anchor"
+                    reasons = []
+                    fluff = g(c, "fluff_terms", []) or []
+                    if g(c, "is_fluff"):
+                        reasons.append(f"marketing fluff ({', '.join(fluff[:3])})" if fluff else "promotional/vague wording")
+                    spec = g(c, "specificity_score")
+                    if spec is not None and float(spec) < 0.65:
+                        reasons.append(f"low specificity ({round(float(spec) * 100)}/100)")
                     vs = g(c, "verifiability_score")
-                    self.add_instance(iss, g(c, "source_url"), f"“{clean(g(c, 'object') or g(c, 'evidence_passage'), 110)}” · {why}"
-                                      + (f" · verifiable {round(float(vs) * 100)}%" if vs is not None else ""))
+                    if vs is not None and float(vs) < 0.70:
+                        reasons.append(f"low verifiability ({round(float(vs) * 100)}/100; no source/metric/date)")
+                    why = "; ".join(reasons) or "lacks verifiable anchor"
+                    self.add_instance(iss, g(c, "source_url"), f"“{clean(g(c, 'object') or g(c, 'evidence_passage'), 110)}” · {why}")
                 else:
                     rc.passed += 1
             if iss:
@@ -937,7 +945,13 @@ class _Builder:
                                      expected="Passages that name their subject and state a specific, self-contained fact.",
                                      fix="Rewrite the passage to name the subject in the first sentence and add a concrete fact.",
                                      source="Citation-passage scoring", source_refs=["geo_readiness.citation_passages"])
-                    self.add_instance(iss, g(p, "source_url"), f"score {g(p, 'total_score', '—')} · “{clean(g(p, 'raw_text'), 110)}”")
+                    failed = [
+                        str(k).replace("_", " ")
+                        for k, v in (g(p, "checks", {}) or {}).items()
+                        if v is False
+                    ]
+                    why_p = f" · failed: {', '.join(failed[:4])}" if failed else ""
+                    self.add_instance(iss, g(p, "source_url"), f"score {g(p, 'total_score', '—')}{why_p} · “{clean(g(p, 'raw_text'), 110)}”")
                 else:
                     rc.passed += 1
             if iss:

@@ -688,173 +688,26 @@ class AnalysisOrchestrator:
         business_profile: Any,
         site_facts: Dict[str, Any],
         website_url: str,
-        batch_size: int = 10,
+        pages: Optional[List[Any]] = None,
+        batch_size: Optional[int] = None,
     ) -> int:
         """
-        Ensures every final finding (including Stage-1 deterministic findings and
-        ROOT_RC_* deduplicated clusters) receives grounded, site-specific AI diagnosis,
-        business-impact framing, recommendation, and validation criteria.
+        Gives every final finding (Stage-1 deterministic findings and ROOT_RC_* clusters included)
+        a grounded, site-specific diagnosis and a fix that is checked against the crawled pages
+        before it is shown. See app.orchestration.finding_ai.
         Preserves finding_id, severity, evidence_refs, affected_urls, and scores.
         """
-        if not findings or not model_router or not hasattr(model_router, "generate_structured"):
-            return 0
+        from app.orchestration.finding_ai import DIAGNOSE_BATCH_SIZE, enrich_findings
 
-        _GENERIC_REC = "implement recommended architectural fix based on evidence."
-
-        def _needs_ai_analysis(f: Any) -> bool:
-            if getattr(f, "held_from_executive", False):
-                return False
-            fid = str(getattr(f, "finding_id", "") or "")
-            why = str(getattr(f, "why_it_matters", "") or "").strip()
-            rec = str(getattr(f, "recommendation", "") or "").strip()
-            desc = str(getattr(f, "description", "") or "").strip()
-            title = str(getattr(f, "title", "") or "").strip()
-            if fid.startswith("ROOT_RC_") or not getattr(f, "agent_id", None):
-                return True
-            if not why or why.startswith("This canonical defect consolidates") or why == title or why == desc:
-                return True
-            if not rec or rec.lower() == _GENERIC_REC:
-                return True
-            return False
-
-        candidates = [f for f in findings if _needs_ai_analysis(f)]
-        if not candidates:
-            return 0
-
-        biz_name = getattr(business_profile, "business_name", None) or website_url
-        industry = getattr(business_profile, "industry", None) or "Unknown"
-        value_prop = getattr(business_profile, "value_proposition", None) or ""
-        schema_desc = (
-            '{"analyses":[{"finding_id":"string (MUST match an input finding_id)",'
-            '"ai_understanding":"string (2-3 plain-English sentences: what is happening and why, citing evidence IDs)",'
-            '"ai_analysis":"string (3-5 sentences: business impact, likely root cause, confidence level, and what is NOT known)",'
-            '"fix_prompt":"string (<=60 words, paste-ready Claude Code/Cursor prompt referencing exact template/URL)",'
-            '"detailed_diagnosis":"string (2-3 concrete sentences citing observed URLs/elements from evidence)",'
-            '"why_it_matters":"string (business, conversion, or organic visibility impact for this specific brand)",'
-            '"recommendation":"string (concrete, actionable engineering/content fix for this site)",'
-            '"validation_criteria":"string (present-tense checkable acceptance test)"}]}'
+        return await enrich_findings(
+            findings=findings,
+            model_router=model_router,
+            business_profile=business_profile,
+            site_facts=site_facts,
+            website_url=website_url,
+            pages=pages,
+            batch_size=batch_size or DIAGNOSE_BATCH_SIZE,
         )
-
-        enriched_count = 0
-        by_id = {f.finding_id: f for f in candidates}
-
-        for start in range(0, len(candidates), batch_size):
-            batch = candidates[start:start + batch_size]
-            payload = []
-            for f in batch:
-                ev_items = []
-                for ev in (f.evidence or [])[:4]:
-                    ev_items.append({
-                        "evidence_id": getattr(ev, "evidence_id", None),
-                        "url": getattr(ev, "url", None),
-                        "selector": getattr(ev, "selector", None) or getattr(ev, "element", None),
-                        "snippet": str(getattr(ev, "snippet", None) or getattr(ev, "value", "") or "")[:160],
-                    })
-                sub_obs = [
-                    {
-                        "title": getattr(o, "title", ""),
-                        "url": getattr(o, "url", None),
-                        "selector": getattr(o, "selector", None),
-                    }
-                    for o in (getattr(f, "detailed_observations", None) or [])[:5]
-                ]
-                payload.append({
-                    "finding_id": f.finding_id,
-                    "category": f.category.value if hasattr(f.category, "value") else str(f.category),
-                    "severity": f.severity.value if hasattr(f.severity, "value") else str(f.severity),
-                    "title": (f.title or "")[:180],
-                    "current_description": (f.description or "")[:240],
-                    "affected_urls": (f.affected_urls or [website_url])[:5],
-                    "evidence": ev_items,
-                    "sub_observations": sub_obs,
-                })
-
-            contract = (
-                f"WEBSITE: {website_url}\n"
-                f"BRAND: {biz_name} | INDUSTRY: {industry}\n"
-                f"VALUE PROPOSITION: {value_prop[:200]}\n"
-                f"FINDINGS TO ANALYZE:\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n\n"
-                "INSTRUCTIONS:\n"
-                "1. Analyze every input finding using ONLY the supplied evidence, sub_observations, affected_urls, and brand context.\n"
-                "2. Write a site-specific `detailed_diagnosis`, brand-specific `why_it_matters`, concrete `recommendation`, "
-                "and checkable `validation_criteria` for each `finding_id`.\n"
-                "3. ZERO FABRICATION: Never invent URLs, metrics, percentages, or claims not present in the input evidence."
-            )
-            try:
-                raw = await model_router.generate_structured(
-                    capability="finding_analysis",
-                    agent_role="Principal SEO/GEO/CRO Diagnostic Analyst",
-                    task_contract=contract,
-                    evidence_list=[],
-                    output_schema_desc=schema_desc,
-                    site_facts=site_facts,
-                    max_claims=0,
-                    allow_fallback=False,
-                    model_tier="fast_slm",
-                    max_tokens=3000,
-                )
-            except Exception as exc:
-                logger.warning("[FindingAI] Batch enrichment failed: %s", exc)
-                continue
-
-            if not isinstance(raw, dict) or str(raw.get("status") or "").lower() in ("unavailable", "budget_exceeded"):
-                logger.info("[FindingAI] Skipped batch enrichment (status=%s)", raw.get("status") if isinstance(raw, dict) else "invalid")
-                continue
-
-            for item in (raw.get("analyses") or []):
-                if not isinstance(item, dict):
-                    continue
-                fid = str(item.get("finding_id") or "").strip()
-                target = by_id.get(fid)
-                if target is None:
-                    continue
-                diag = str(item.get("detailed_diagnosis") or "").strip()
-                why = str(item.get("why_it_matters") or "").strip()
-                rec = str(item.get("recommendation") or "").strip()
-                val = str(item.get("validation_criteria") or "").strip()
-                ai_und = str(item.get("ai_understanding") or diag or "").strip()
-                ai_ana = str(item.get("ai_analysis") or why or "").strip()
-                fix_p = str(item.get("fix_prompt") or rec or "").strip()
-                updated = False
-                if diag:
-                    target.description = diag
-                    target.detailed_diagnosis = diag
-                    target.diagnosis = diag
-                    target.concise_summary = diag[:280]
-                    updated = True
-                if why:
-                    target.why_it_matters = why
-                    target.business_context = why
-                    target.business_impact = why
-                    updated = True
-                if rec:
-                    target.recommendation = rec
-                    target.recommended_solution = rec
-                    updated = True
-                if val:
-                    target.validation_criteria = val
-                    target.acceptance_criteria = val
-                    updated = True
-                if ai_und:
-                    target.ai_understanding = ai_und
-                    updated = True
-                if ai_ana:
-                    target.ai_analysis = ai_ana
-                    updated = True
-                if fix_p:
-                    # Enforce <= 60 words for paste-ready Claude Code/Cursor prompt
-                    words = fix_p.split()
-                    target.fix_prompt = " ".join(words[:60])
-                    updated = True
-                from app.report_finding_registry import resolve_connector_verdict
-                target.connector_effect = resolve_connector_verdict(target)
-                if updated:
-                    if not target.agent_id:
-                        target.agent_id = "ai.finding_analyst"
-                    enriched_count += 1
-
-        logger.info("[FindingAI] Enriched %d/%d findings via AI (total=%d)", enriched_count, len(candidates), len(findings))
-        return enriched_count
 
     @staticmethod
     def _pack_allowance(tier_id: Optional[str], pages: Optional[int], key: str) -> Optional[int]:
@@ -2850,6 +2703,7 @@ class AnalysisOrchestrator:
                     business_profile=blackboard.business_profile,
                     site_facts=getattr(blackboard, "site_facts", None) or {},
                     website_url=website_url,
+                    pages=eval_pages,
                 )
             from app.domain.evidence.taxonomy import assign_evidence_scope
             for f in final_findings:
@@ -3481,6 +3335,10 @@ class AnalysisOrchestrator:
 
             from app.reports.evidence_ledger import merge_finding_evidence
             merge_finding_evidence(evidence_ledger_map, final_findings)
+            if evidence_ledger_map:
+                # Finding evidence merged after the first seal is part of the report, not tampering.
+                from app.domain.evidence.ledger_seal import seal_new_entries
+                evidence_ledger_root = seal_new_entries(evidence_ledger_map)
 
             # -----------------------------------------------------------------
             # Step 25b: Unified Remediation Pack & Multi-Pillar Action Roadmap

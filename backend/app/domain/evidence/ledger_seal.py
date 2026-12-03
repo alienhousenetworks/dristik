@@ -40,6 +40,16 @@ def seal_ledger(ledger: Dict[str, Dict[str, Any]]) -> str:
     return ledger_root(ledger)
 
 
+def seal_new_entries(ledger: Dict[str, Dict[str, Any]]) -> str:
+    """Seal entries added after the first seal (e.g. finding evidence merged later) and return
+    the new root. Entries that already carry a seal keep it, so an edit to them still shows up
+    as tampered."""
+    for entry in ledger.values():
+        if isinstance(entry, dict) and not entry.get(SEAL_FIELD):
+            entry[SEAL_FIELD] = entry_hash(entry)
+    return ledger_root(ledger)
+
+
 def ledger_root(ledger: Dict[str, Dict[str, Any]]) -> str:
     leaves = "\n".join(f"{k}:{(ledger[k] or {}).get(SEAL_FIELD, '')}" for k in sorted(ledger))
     return hashlib.sha256(leaves.encode("utf-8")).hexdigest()

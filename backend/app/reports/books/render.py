@@ -1271,6 +1271,14 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
             rows.append(tr("<b>Schema-to-text grounding</b>", score_cell(g(sx, "grounding_score")),
                            esc(f"{g(sx, 'verified_count', 0)} of {g(sx, 'total_properties_checked')} structured-data properties match visible copy; {g(sx, 'unmatched_count', 0)} unmatched. Missing recommended types: {', '.join(g(sx, 'missing_recommended_schemas', []) or []) or 'none'}.")))
         out.append(S.h("4", "Entity graph, claims & schema grounding"))
+        if not (g(av, "live_prompts_tested") or g(av, "prompts_tested")):
+            out.append(
+                '<p class="note"><b>AI Search Readiness vs. Live Citations:</b> '
+                'The scores below measure <b>on-site technical and content readiness</b> for AI search '
+                '(entity consistency, claim verifiability, passage structure, and schema grounding). '
+                'Live citation visibility in ChatGPT, Perplexity, Gemini, and Claude was <b>not measured</b> '
+                'in this run (not failed)—connect live answer-engine testing to verify actual citations.</p>'
+            )
         out.append(table([("Layer", "width:24%"), ("Score", "width:17%"), ("Observed", "")], rows))
         out.append(entity_surfaces_block(geo))
 
@@ -1290,11 +1298,24 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
             out.append('<p class="note"><b>Rewrites not generated.</b> The AI passage-rewrite step returned no structured output in this run, so no rewritten passages are shown. Original passages are preserved above.</p>')
         claims = [c for c in (g(ca, "claims", []) or []) if g(c, "is_fluff") or not g(c, "machine_citable")]
         if claims:
+            def _why_claim_uncitable(c: Any) -> str:
+                reasons = []
+                fluff = g(c, "fluff_terms", []) or []
+                if g(c, "is_fluff"):
+                    reasons.append(f"marketing fluff ({', '.join(fluff[:3])})" if fluff else "promotional/vague language")
+                spec = g(c, "specificity_score")
+                if spec is not None and float(spec) < 0.65:
+                    reasons.append(f"low specificity ({round(float(spec) * 100)}/100; needs ≥65)")
+                verif = g(c, "verifiability_score")
+                if verif is not None and float(verif) < 0.70:
+                    reasons.append(f"low verifiability ({round(float(verif) * 100)}/100; lacks source/metric/date)")
+                return "; ".join(reasons) or "lacks a verifiable numeric, dated, or sourced anchor"
+
             crow = [tr(f'<span class="mono">{esc(url_path(g(c, "source_url")))}</span>', f"“{esc(clean(g(c, 'object') or g(c, 'evidence_passage'), 140))}”",
                        f'<span class="mono">{fmt_score((g(c, "verifiability_score") or 0) * 100)}</span>',
-                       esc(", ".join(g(c, "fluff_terms", []) or []) or "no verifiable anchor")) for c in claims[:6]]
+                       esc(_why_claim_uncitable(c))) for c in claims[:6]]
             out.append("<h4>Claims an AI engine cannot verify</h4>")
-            out.append(table([("URL", "width:18%"), ("Claim", ""), ("Verifiable", "width:11%"), ("Why", "width:24%")], crow))
+            out.append(table([("URL", "width:18%"), ("Claim", ""), ("Verifiable", "width:11%"), ("Why difficult to cite", "width:30%")], crow))
 
     geo_ex = (d.enterprise_extras or {}).get("geo") or {}
     if geo_ex:

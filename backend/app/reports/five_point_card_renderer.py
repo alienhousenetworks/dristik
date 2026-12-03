@@ -42,6 +42,15 @@ _SEV_STYLE = {
     "INFO": ("#64748b", "#f1f5f9", "#475569"),
 }
 
+# Fix check shown under the fix plan: (label, foreground, background).
+_FIX_CHECK_STYLE = {
+    "verified": ("Checked against page", "#166534", "#dcfce7"),
+    "revised": ("Corrected after check", "#1e40af", "#dbeafe"),
+    "needs_manual_check": ("Needs manual check", "#92400e", "#fef3c7"),
+    "unchecked": ("Not checked", "#475569", "#e2e8f0"),
+    "ai_unavailable": ("AI analysis unavailable", "#991b1b", "#fee2e2"),
+}
+
 _VERDICT_STYLE = {
     "YES": ("#166534", "#dcfce7"),
     "PARTIAL": ("#92400e", "#fef3c7"),
@@ -322,6 +331,48 @@ def render_five_point_finding_card(
         diag_sections.append(
             f"<div style='margin-top:4px;font-size:7.8pt;color:#14532d;background:#f0fdf4;padding:3px 6px;border-radius:3px;border-left:2px solid #16a34a;'>"
             f"<strong>VERIFY THE FIX:</strong> {steps_html}{cmd_html}</div>"
+        )
+    sa = finding_value(finding, "structured_analysis", None)
+    if isinstance(sa, dict) and sa.get("version"):
+        def _row(label: str, text: Any, color: str = "#334155") -> None:
+            t = strip_leaked_tokens(str(text or "")).strip()
+            if t:
+                diag_sections.append(
+                    f"<div style='margin-top:3px;font-size:7.6pt;color:{color};'><strong>{label}:</strong> {_esc(t)}</div>"
+                )
+
+        imp = sa.get("impact") or {}
+        _row("IMPACT (observed)", imp.get("observed"))
+        _row("IMPACT (measured)", imp.get("measured"))
+        _row("IMPACT (potential, not measured)", imp.get("potential"))
+        _row("EXPECTED OUTCOME", sa.get("expected_outcome"))
+        conf = sa.get("confidence") or {}
+        if conf.get("level"):
+            _row("AI CONFIDENCE", f"{str(conf.get('level')).capitalize()}. {conf.get('explanation') or ''}")
+        crit = sa.get("critique") or {}
+        if crit.get("detection_verdict") and crit.get("detection_verdict") != "confirmed":
+            _row(
+                "INDEPENDENT REVIEW",
+                f"Detection {str(crit['detection_verdict']).replace('_', ' ')}. {crit.get('detection_reasoning') or ''} "
+                + ("Alternative explanations: " + "; ".join(crit.get("alternative_explanations") or []) if crit.get("alternative_explanations") else ""),
+                "#92400e",
+            )
+        _row("LIMITATIONS", sa.get("limitations"), "#475569")
+    fix_check = finding_value(finding, "fix_verification", None)
+    if isinstance(fix_check, dict) and fix_check.get("status"):
+        fc_status = str(fix_check.get("status"))
+        fc_label, fc_fg, fc_bg = _FIX_CHECK_STYLE.get(fc_status, _FIX_CHECK_STYLE["unchecked"])
+        fc_parts = [f"<strong>FIX CHECK:</strong> <span style='background:{fc_bg};color:{fc_fg};padding:0 4px;border-radius:3px;font-weight:700;'>{_esc(fc_label)}</span>"]
+        fc_notes = strip_leaked_tokens(str(fix_check.get("notes") or ""))
+        if fc_notes:
+            fc_parts.append(_esc(fc_notes))
+        fc_risks = [strip_leaked_tokens(str(r)) for r in (fix_check.get("risks") or []) if str(r).strip()]
+        if fc_risks:
+            fc_parts.append("<strong>Watch out:</strong> " + "; ".join(_esc(r) for r in fc_risks[:3]))
+        diag_sections.append(
+            f"<div class='fp-fix-check' style='margin-top:4px;font-size:7.6pt;color:#334155;background:#f8fafc;padding:3px 6px;border-radius:3px;border-left:2px solid {fc_fg};'>"
+            + " &middot; ".join(fc_parts)
+            + "</div>"
         )
     diag_html = "".join(diag_sections)
 

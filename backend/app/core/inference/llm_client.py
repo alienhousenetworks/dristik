@@ -157,6 +157,9 @@ def build_cached_user_content(user_prompt: str, cache_points: List[str]) -> Opti
     return blocks or None
 
 
+_MODEL_DISCREPANCIES_SEEN: set = set()
+
+
 def resolve_thinking_effort(capability: str) -> Optional[str]:
     """Return configured per-capability thinking effort ('low'|'medium'|'high') or None for provider default."""
     raw = getattr(settings, "LLM_EFFORT_OVERRIDES", "{}") or "{}"
@@ -852,10 +855,15 @@ class LLMClient:
 
         returned_model = data.get("model")
         if returned_model and returned_model != model:
-            logger.warning(
-                "[LLMClient] Provider '%s' model ID discrepancy: requested='%s' returned='%s'",
-                provider, model, returned_model,
-            )
+            # Gateways often answer with an internal alias; one warning per pair is enough.
+            pair = (provider, model, returned_model)
+            if pair not in _MODEL_DISCREPANCIES_SEEN:
+                _MODEL_DISCREPANCIES_SEEN.add(pair)
+                logger.warning(
+                    "[LLMClient] Provider '%s' model ID discrepancy: requested='%s' returned='%s' "
+                    "(logged once per process; check the served model supports the inputs you send, e.g. images)",
+                    provider, model, returned_model,
+                )
 
         choice = data.get("choices", [{}])[0]
         msg = choice.get("message", {}) or {}

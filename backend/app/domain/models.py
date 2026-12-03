@@ -621,6 +621,23 @@ class Finding(BaseModel):
         default=None,
         description="Block 5: Paste-ready Claude Code / Cursor fix prompt (<= 60 words).",
     )
+    structured_analysis: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Standard finding analysis (finding_analysis.v2), same shape for all pillars: problem, observation, "
+            "evidence [{evidence_id, proves, does_not_prove}], diagnosis, root_cause, business_context, "
+            "impact {observed, measured, potential}, recommendation, implementation {steps, code_or_copy}, "
+            "expected_outcome, verification {retest, steps, cannot_verify_without}, limitations, "
+            "confidence {level, explanation}, critique, priority."
+        ),
+    )
+    fix_verification: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Fix check before display: {status: verified|revised|needs_manual_check|unchecked|ai_unavailable, "
+            "checks: [str], risks: [str], problems: [str], notes: str}."
+        ),
+    )
     connector_effect: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Connector verdict: {resolves_issue: YES|PARTIAL|CANNOT_CONFIRM, needs_connector: str|None, why: str}.",
