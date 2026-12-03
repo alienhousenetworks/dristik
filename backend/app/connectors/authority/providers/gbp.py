@@ -24,6 +24,7 @@ METRICS = [
     "CALL_CLICKS",
     "BUSINESS_DIRECTION_REQUESTS",
     "BUSINESS_BOOKINGS",
+    "BUSINESS_CONVERSATIONS",
     "BUSINESS_FOOD_MENU_CLICKS",
 ]
 METRIC_NAMES = {
@@ -35,6 +36,7 @@ METRIC_NAMES = {
     "CALL_CLICKS": "calls",
     "BUSINESS_DIRECTION_REQUESTS": "direction_requests",
     "BUSINESS_BOOKINGS": "bookings",
+    "BUSINESS_CONVERSATIONS": "messages",
     "BUSINESS_FOOD_MENU_CLICKS": "menu_interactions",
 }
 
@@ -165,9 +167,17 @@ def _sum_metrics(ctx: CollectContext, payload: Dict[str, Any], location_name: st
         for series in group.get("dailyMetricTimeSeries") or []:
             metric = series.get("dailyMetric")
             total = 0.0
+            daily_series = []
             for point in (series.get("timeSeries") or {}).get("datedValues") or []:
                 try:
-                    total += float(point.get("value") or 0)
+                    val = float(point.get("value") or 0)
+                    total += val
+                    d = point.get("date") or {}
+                    if d.get("year") and d.get("month") and d.get("day"):
+                        daily_series.append({
+                            "date": f"{int(d['year']):04d}-{int(d['month']):02d}-{int(d['day']):02d}",
+                            "value": val,
+                        })
                 except (TypeError, ValueError):
                     continue
             built.append(record(
@@ -177,7 +187,12 @@ def _sum_metrics(ctx: CollectContext, payload: Dict[str, Any], location_name: st
                 value=total,
                 unit="count",
                 url=location_name,
-                metadata={"location": location_name, "title": title, "daily_metric": metric},
+                metadata={
+                    "location": location_name,
+                    "title": title,
+                    "daily_metric": metric,
+                    "daily_series": daily_series,
+                },
                 raw_ref="businessprofileperformance.fetchMultiDailyMetricsTimeSeries",
             ))
     return built

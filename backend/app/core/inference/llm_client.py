@@ -701,7 +701,24 @@ class LLMClient:
             and workload_tier in ("analytical", "deep")
         )
 
-        logger.info("[LLMClient] Calling %s endpoint (model: '%s', tier: '%s', stream: %s)", provider, model, workload_tier, use_nvidia_stream)
+        _msgs = payload.get("messages") or []
+        _input_chars = sum(len(str(m.get("content") or "")) for m in _msgs if isinstance(m, dict))
+        _last_user = next(
+            (str(m.get("content") or "") for m in reversed(_msgs) if isinstance(m, dict) and m.get("role") == "user"),
+            str(_msgs[-1].get("content") or "") if _msgs and isinstance(_msgs[-1], dict) else "",
+        )
+        _input_preview = _last_user[:400].replace("\n", "\\n")
+        logger.info(
+            "[LLMClient] Calling %s endpoint (model: '%s', tier: '%s', stream: %s, messages: %d, input_chars: %d, max_tokens: %s) | input_preview: %s",
+            provider,
+            model,
+            workload_tier,
+            use_nvidia_stream,
+            len(_msgs),
+            _input_chars,
+            payload.get("max_tokens"),
+            _input_preview or "<EMPTY>",
+        )
         start_time = time.time()
         call_timeout = timeout or self.timeout
 
@@ -863,6 +880,20 @@ class LLMClient:
             or usage.get("cache_creation_input_tokens")
             or 0
         )
+        latency_ms = (time.time() - start_time) * 1000
+        _output_str = str(content or "")
+        _output_preview = _output_str[:600].replace("\n", "\\n")
+        logger.info(
+            "[LLMClient] Response from %s (model: '%s', finish_reason: '%s', latency_ms: %.0f, in_tokens: %s, out_tokens: %s, content_chars: %d) | output_preview: %s",
+            provider,
+            data.get("model") or model,
+            choice.get("finish_reason"),
+            latency_ms,
+            usage.get("prompt_tokens", 0),
+            usage.get("completion_tokens", 0),
+            len(_output_str),
+            _output_preview or "<EMPTY>",
+        )
         return {
             "content": content,
             "input_tokens": usage.get("prompt_tokens", 0),
@@ -870,7 +901,7 @@ class LLMClient:
             "thinking_tokens": thinking_tokens,
             "cache_read_tokens": cache_read_tokens,
             "cache_write_tokens": cache_write_tokens,
-            "latency_ms": (time.time() - start_time) * 1000,
+            "latency_ms": latency_ms,
             "model": data.get("model") or model,
             "provider": provider,
             "stop_reason": choice.get("finish_reason"),

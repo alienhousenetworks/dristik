@@ -1084,3 +1084,109 @@ async def generate_content_brief_endpoint(
         existing_word_count=req.existing_word_count,
     )
     return brief.model_dump(mode="json") if hasattr(brief, "model_dump") else dict(brief)
+
+
+@router.post("/audits/{audit_id}/monthly-report")
+async def generate_monthly_seo_report(
+    audit_id: str,
+    req: Optional[Dict[str, Any]] = Body(default=None),
+    user: UserIdentity = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Builds and archives a 13-page Monthly SEO Report (PDF/HTML/CSV/XLSX/JSON)."""
+    import hashlib
+    from app.reporting.monthly import (
+        MonthlyPdfRenderer,
+        MonthlyReportAggregator,
+        MonthlyReportRequest,
+    )
+
+    bundle = _resolve_audit_bundle(audit_id, user)
+    parsed_req = MonthlyReportRequest(**(req or {}))
+    report_data = MonthlyReportAggregator.build(bundle, parsed_req)
+    html_content = MonthlyPdfRenderer.render_html(report_data)
+    sha256_hash = hashlib.sha256(html_content.encode("utf-8")).hexdigest()
+
+    pub_id = f"mrep_{uuid.uuid4().hex[:12]}"
+    now = datetime.now(timezone.utc).isoformat()
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO seo_report_publications (
+                id, audit_id, org_id, workspace_id, profile, format, status,
+                qa_status, qa_report_json, included_chapters_json,
+                sha256_integrity_hash, publication_url, html_content, created_by, published_at
+            ) VALUES (?, ?, ?, ?, 'monthly_seo', 'HTML', 'PUBLISHED', 'CERTIFIED', ?, '[]', ?, ?, ?, ?, ?)
+            """,
+            (
+                pub_id, audit_id, bundle["org_id"], bundle["workspace_id"],
+                report_data.model_dump_json(), sha256_hash,
+                f"/api/v1/seo/monthly-reports/{pub_id}?format=pdf", html_content, user.email, now,
+            ),
+        )
+        conn.commit()
+
+    return {
+        "report_id": pub_id,
+        "audit_id": audit_id,
+        "domain": report_data.domain,
+        "period_label": report_data.period_label,
+        "sha256_integrity_hash": sha256_hash,
+        "download_pdf_url": f"/api/v1/seo/monthly-reports/{pub_id}?format=pdf",
+        "download_html_url": f"/api/v1/seo/monthly-reports/{pub_id}?format=html",
+        "download_csv_url": f"/api/v1/seo/monthly-reports/{pub_id}?format=csv",
+        "download_xlsx_url": f"/api/v1/seo/monthly-reports/{pub_id}?format=xlsx",
+        "download_json_url": f"/api/v1/seo/monthly-reports/{pub_id}?format=json",
+    }
+
+
+@router.get("/monthly-reports/{report_id}")
+async def get_monthly_seo_report(
+    report_id: str,
+    format: str = Query(default="pdf"),
+    download: bool = Query(default=False),
+    user: UserIdentity = Depends(get_current_user),
+) -> Response:
+    """Downloads an archived Monthly SEO Report as PDF, HTML, CSV, XLSX, or JSON."""
+    from app.reporting.monthly import MonthlySeoReportData, MonthlySpreadsheetExporter
+
+    require_org_context(user)
+    with _db_conn() as conn:
+        pub = conn.execute(
+            "SELECT * FROM seo_report_publications WHERE id = ? AND profile = 'monthly_seo'",
+            (report_id,),
+        ).fetchone()
+    if not pub or (pub["org_id"] and not Authorizer.can_access_org(user, pub["org_id"])):
+        raise HTTPException(status_code=404, detail="Monthly report not found.")
+
+    data = MonthlySeoReportData.model_validate_json(pub["qa_report_json"])
+    fmt = format.lower().strip()
+    disp = "attachment" if download else "inline"
+    safe_domain = data.domain.replace("/", "_")
+
+    if fmt == "json":
+        return Response(content=data.model_dump_json(indent=2), media_type="application/json")
+    if fmt == "csv":
+        csv_text = MonthlySpreadsheetExporter.export_csv(data)
+        return Response(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{safe_domain}_monthly_seo_report.csv"'},
+        )
+    if fmt == "xlsx":
+        try:
+            xlsx_bytes = MonthlySpreadsheetExporter.export_xlsx(data)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=501, detail=str(exc))
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{safe_domain}_monthly_seo_report.xlsx"'},
+        )
+    if fmt == "pdf":
+        pdf_bytes = await enterprise_pdf_engine.render_pdf_bytes(pub["html_content"])
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'{disp}; filename="{safe_domain}_monthly_seo_report.pdf"'},
+        )
+    return Response(content=pub["html_content"], media_type="text/html; charset=utf-8")
