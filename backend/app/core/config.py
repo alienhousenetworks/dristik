@@ -165,6 +165,10 @@ class Settings(BaseSettings):
     NVIDIA_MODEL_REASONING: Optional[str] = None
     NVIDIA_ENABLE_THINKING: bool = Field(default=False, description="Opt-in thinking mode for NVIDIA Nemotron analytical/deep tiers")
     NVIDIA_STREAMING: bool = Field(default=False, description="Opt-in SSE streaming for NVIDIA NIM analytical/deep calls")
+    NVIDIA_RPM: int = Field(default=60, description="Client-side request budget per minute for NVIDIA NIM")
+    NVIDIA_TPM: int = Field(default=250000, description="Client-side token budget per minute for NVIDIA NIM (estimate includes half of max_tokens)")
+    NVIDIA_MIN_CALL_TIMEOUT_SECONDS: int = Field(default=60, description="Floor for a single NVIDIA call; large evidence prompts often take 20-40s")
+    NVIDIA_AGENT_TIMEOUT_SECONDS: int = Field(default=240, description="Wall-clock budget per specialist agent on NVIDIA, including queueing for a call slot")
     NVIDIA_DEEP_ANALYSIS_MAX_TOKENS: int = Field(default=16384, description="Total generation token budget for NVIDIA deep analysis calls")
 
     # AI Citation Tracker Engine Configuration

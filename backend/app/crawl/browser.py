@@ -214,7 +214,7 @@ class BrowserRenderService:
                         try:
                             safe, reason = await asyncio.wait_for(
                                 asyncio.to_thread(is_safe_url, req.url),
-                                timeout=3.0,
+                                timeout=8.0,  # slow upstream DNS must not block page resources
                             )
                         except asyncio.TimeoutError:
                             if req.is_navigation_request():

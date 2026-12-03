@@ -20,9 +20,14 @@ def test_nemotron_json_calls_disable_reasoning():
     assert fields == {"reasoning_effort": "none"}
 
 
-def test_nemotron_prose_uses_low_effort_reasoning():
-    fields = _nvidia_reasoning_fields("nvidia/nemotron-3.5-super-vl-120b-a12b", None)
-    assert fields == {"reasoning_effort": "low"}
+def test_nemotron_prose_keeps_thinking_off_unless_enabled(monkeypatch):
+    # With "low", prose calls could spend the whole budget on the trace and return no answer.
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "NVIDIA_ENABLE_THINKING", False, raising=False)
+    assert _nvidia_reasoning_fields("nvidia/nemotron-3.5-super-vl-120b-a12b", None) == {"reasoning_effort": "none"}
+    monkeypatch.setattr(settings, "NVIDIA_ENABLE_THINKING", True, raising=False)
+    assert _nvidia_reasoning_fields("nvidia/nemotron-3.5-super-vl-120b-a12b", None) == {"reasoning_effort": "low"}
+    assert _nvidia_reasoning_fields("nvidia/nemotron-3.5-super-vl-120b-a12b", "DEFAULT") == {"reasoning_effort": "none"}
 
 
 def test_non_nemotron_models_are_unchanged():

@@ -27,7 +27,14 @@ services:
       - hf-cache:/root/.cache/huggingface
     dns:
       - 1.1.1.1
+      - 208.67.222.222
       - 8.8.8.8
+    # UDP DNS from this host drops packets; TCP lookups are reliable.
+    dns_opt:
+      - use-vc
+      - timeout:2
+      - attempts:3
+      - rotate
     restart: unless-stopped
 
   web:

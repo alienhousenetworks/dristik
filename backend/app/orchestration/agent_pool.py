@@ -440,13 +440,13 @@ class AgentPool:
         if hasattr(self.model_router, "client") and hasattr(self.model_router.client, "provider"):
             active_prov = self.model_router.client.provider or ""
         if not active_prov:
-            from app.core.config import settings
-            active_prov = settings.get_active_provider()
+            active_prov = settings.get_active_provider()  # module-level import; a local import here would shadow it
 
         # Under Groq free tier (429 backoffs) or NVIDIA NIM (120B reasoning queued behind semaphore),
         # provide a generous outer buffer so agents do not time out while waiting for a slot.
         if (active_prov or "").lower() in ("groq", "nvidia", "nvidiaapi", "nim"):
-            timeout_sec = max(60.0, float(getattr(agent.definition, "timeout_sec", 60) or 60) + 35.0)
+            timeout_sec = max(float(getattr(settings, "NVIDIA_AGENT_TIMEOUT_SECONDS", 240)) if (active_prov or "").lower() in ("nvidia", "nvidiaapi", "nim") else 60.0,
+                              float(getattr(agent.definition, "timeout_sec", 60) or 60) + 35.0)
         else:
             timeout_sec = float(getattr(agent.definition, "timeout_sec", 60) or 60) + 15.0
         try:

@@ -547,6 +547,9 @@ class ModelRouter:
         if capability in ("content_intelligence", "synthesizer", "geo_analysis") and max_tokens < 4096:
             max_tokens = 4096
         call_timeout = int(timeout_sec) if timeout_sec else None
+        if call_timeout and str(getattr(self.client, "provider", "") or "").lower() in ("nvidia", "nvidiaapi", "nim"):
+            # Agent timeouts (15-30s) are tuned for fast providers; NVIDIA evidence calls need longer.
+            call_timeout = max(call_timeout, int(getattr(settings, "NVIDIA_MIN_CALL_TIMEOUT_SECONDS", 60)))
 
         # Evidence text for number grounding check
         ev_text = " ".join([f"{ev.text or ''} {str(ev.value or '')}" for ev in evidence_list])

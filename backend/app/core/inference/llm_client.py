@@ -349,7 +349,8 @@ _GLOBAL_RATE_LIMITERS: Dict[str, TokenBucketRateLimiter] = {
     # Groq on-demand / free tier enforces strict 8,000 TPM limit on openai/gpt-oss-* models.
     "groq": TokenBucketRateLimiter(rpm=30, tpm=7500),
     "together": TokenBucketRateLimiter(rpm=60, tpm=50000),
-    "nvidia": TokenBucketRateLimiter(rpm=60, tpm=60000),
+    # 60k TPM admitted only ~6 evidence-sized calls a minute, so agents timed out queueing here.
+    "nvidia": TokenBucketRateLimiter(rpm=getattr(settings, "NVIDIA_RPM", 60), tpm=getattr(settings, "NVIDIA_TPM", 250000)),
     "openrouter": TokenBucketRateLimiter(rpm=60, tpm=60000),
     "gemini": TokenBucketRateLimiter(rpm=60, tpm=100000),
     "anthropic": TokenBucketRateLimiter(rpm=getattr(settings, "ANTHROPIC_RPM", 15), tpm=getattr(settings, "ANTHROPIC_TPM", 40000)),
