@@ -397,9 +397,23 @@ class AnalysisOrchestrator:
 
         event_payload = {
             "stage": stage,
+            "phase_id": payload_data.get("phase_id") or stage,
             "progress": progress,
             "message": message,
             "timestamp": datetime.now().isoformat(),
+            "status": payload_data.get("status") or stage,
+            "stream": payload_data.get("stream"),
+            "pillar": payload_data.get("pillar"),
+            "agent_id": payload_data.get("agent_id"),
+            "agent_name": payload_data.get("agent_name"),
+            "task_id": payload_data.get("task_id"),
+            "model": payload_data.get("model"),
+            "tool": payload_data.get("tool"),
+            "page_url": payload_data.get("page_url") or payload_data.get("active_page_url"),
+            "page_hash": payload_data.get("page_hash"),
+            "section_id": payload_data.get("section_id"),
+            "finding_id": payload_data.get("finding_id"),
+            "evidence_ids": payload_data.get("evidence_ids"),
             "data": payload_data,
             "telemetry": telemetry_snapshot,
         }
@@ -4588,7 +4602,20 @@ class AnalysisOrchestrator:
             run.status = AnalysisStage.PAUSED
             run.current_step = "Audit paused by user"
         controller.log_activity("node_crawl", "warning", "pipeline.pause", "Audit paused by user")
-        asyncio.create_task(self._emit_event(analysis_id, "paused", run.progress_percentage if run else 0, "Audit paused by user"))
+        asyncio.create_task(self._emit_event(analysis_id, "paused", run.progress_percentage if run else 0, "Audit paused by user", {"event_type": "audit.paused", "stream": "SYSTEM"}))
+        return True
+
+    def stop_analysis_pipeline(self, analysis_id: str) -> bool:
+        """Cooperatively stops a running or paused analysis."""
+        controller = get_pipeline_controller(analysis_id)
+        controller.request_stop()
+        run = self.runs.get(analysis_id)
+        if run:
+            run.status = AnalysisStage.STOPPED
+            run.current_step = "Audit stopped by user"
+            self._maybe_persist_progress(run, force=True)
+        controller.log_activity("node_crawl", "warning", "pipeline.stop", "Audit stopped by user")
+        asyncio.create_task(self._emit_event(analysis_id, "stopped", run.progress_percentage if run else 0, "Audit stopped by user", {"event_type": "audit.stopped", "stream": "SYSTEM"}))
         return True
 
     def get_pipeline_graph(self, analysis_id: str) -> Dict[str, Any]:

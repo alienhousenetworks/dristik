@@ -97,6 +97,18 @@ class DristikScheduler:
         except Exception as exc:
             logger.warning("Failed processing due external jobs: %s", exc)
 
+        # 1b. Run due T+1d/T+14d/T+30d/T+60d post-deployment outcome attribution jobs
+        try:
+            from app.monitoring.outcome_scheduler import outcome_scheduler
+            due_attr = outcome_scheduler.list_due_jobs(now=now, limit=10)
+            for attr_job in due_attr:
+                await outcome_scheduler.evaluate_job(attr_job["job_id"])
+            if due_attr:
+                self.total_jobs_executed += len(due_attr)
+                executed.append(f"outcome_attribution_jobs_{len(due_attr)}")
+        except Exception as exc:
+            logger.warning("Failed processing due outcome attribution jobs: %s", exc)
+
         # 2. Daily SERP Sync (runs once per UTC day)
         if self._last_serp_day != today_str:
             try:

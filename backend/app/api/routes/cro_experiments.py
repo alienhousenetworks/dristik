@@ -1,0 +1,127 @@
+"""CRO Experimentation Orchestrator API Routes."""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.cro.experiment_orchestrator import cro_experiment_orchestrator
+from app.identity.access import require_analysis
+from app.identity.authorizer import Authorizer, UserIdentity
+from app.identity.deps import get_current_user, require_permission
+
+router = APIRouter(prefix="/cro-experiments", tags=["CRO Experimentation"])
+
+
+class CreateCROExperimentRequest(BaseModel):
+    name: str = Field(..., min_length=3, max_length=160)
+    hypothesis: str = Field(..., min_length=10, max_length=600)
+    target_url: str
+    primary_metric: str = "conversion_rate"
+    baseline_cr: float = Field(default=0.03, gt=0.0, lt=1.0)
+    relative_mde: float = Field(default=0.15, gt=0.01, lt=5.0)
+    variant_patch_snippet: Optional[str] = None
+
+
+class LaunchCROExperimentRequest(BaseModel):
+    provider: str = Field(..., description="growthbook | posthog")
+    api_key: Optional[str] = None
+    project_id: Optional[str] = None
+    api_host: Optional[str] = None
+
+
+class EvaluateReadoutRequest(BaseModel):
+    control_visitors: int = Field(..., ge=1)
+    control_conversions: int = Field(..., ge=0)
+    variant_visitors: int = Field(..., ge=1)
+    variant_conversions: int = Field(..., ge=0)
+
+
+def _owned_exp(exp_id: str, user: UserIdentity):
+    exp = cro_experiment_orchestrator.get_experiment(exp_id)
+    if not exp or not Authorizer.can_access_org(user, exp["org_id"]):
+        raise HTTPException(status_code=404, detail="Experiment not found")
+    return exp
+
+
+@router.get("/{analysis_id}")
+async def list_cro_experiments(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    run = require_analysis(analysis_id, user)
+    return {
+        "analysis_id": run.analysis_id,
+        "experiments": cro_experiment_orchestrator.list_experiments(analysis_id=run.analysis_id, org_id=run.org_id),
+    }
+
+
+@router.post("/{analysis_id}")
+async def create_cro_experiment(
+    analysis_id: str,
+    req: CreateCROExperimentRequest,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    run = require_analysis(analysis_id, user)
+    exp = cro_experiment_orchestrator.create_experiment(
+        analysis_id=run.analysis_id,
+        org_id=run.org_id,
+        name=req.name,
+        hypothesis=req.hypothesis,
+        target_url=req.target_url,
+        primary_metric=req.primary_metric,
+        baseline_cr=req.baseline_cr,
+        relative_mde=req.relative_mde,
+        variant_patch_snippet=req.variant_patch_snippet,
+        created_by=user.email or user.user_id,
+    )
+    return {"experiment": exp}
+
+
+@router.post("/{exp_id}/launch")
+async def launch_cro_experiment(
+    exp_id: str,
+    req: LaunchCROExperimentRequest,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    _owned_exp(exp_id, user)
+    res = cro_experiment_orchestrator.launch_experiment(
+        exp_id,
+        provider=req.provider,
+        api_key=req.api_key,
+        project_id=req.project_id,
+        api_host=req.api_host,
+    )
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("message") or "Experiment launch failed")
+    return res
+
+
+@router.post("/{exp_id}/evaluate")
+async def evaluate_cro_experiment(
+    exp_id: str,
+    req: EvaluateReadoutRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    _owned_exp(exp_id, user)
+    updated = cro_experiment_orchestrator.evaluate_readout(
+        exp_id,
+        control_visitors=req.control_visitors,
+        control_conversions=req.control_conversions,
+        variant_visitors=req.variant_visitors,
+        variant_conversions=req.variant_conversions,
+    )
+    return {"experiment": updated}
+
+
+@router.post("/{exp_id}/promote")
+async def promote_cro_winner(
+    exp_id: str,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    _owned_exp(exp_id, user)
+    res = cro_experiment_orchestrator.promote_winner_to_patch(
+        exp_id,
+        approver_email=user.email or user.user_id,
+    )
+    if not res.get("success"):
+        raise HTTPException(status_code=409, detail=res.get("message") or "Cannot promote experiment")
+    return res

@@ -1537,6 +1537,16 @@ async def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_
     return {"status": "paused" if success else "failed", "analysis_id": analysis_id}
 
 
+@router.post("/{analysis_id}/stop")
+async def stop_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+    """
+    Cooperatively stops a running or paused analysis run.
+    """
+    _get_org_run(analysis_id, user)
+    success = orchestrator.stop_analysis_pipeline(analysis_id)
+    return {"status": "stopped" if success else "failed", "analysis_id": analysis_id}
+
+
 @router.post("/{analysis_id}/resume")
 async def resume_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """

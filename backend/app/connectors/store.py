@@ -26,6 +26,7 @@ from app.connectors.wordpress import WordPressConnector
 from app.connectors.github import GitHubConnector
 from app.connectors.shopify import ShopifyConnector
 from app.connectors.webflow import WebflowConnector
+from app.connectors.edge_seo import CloudflareEdgeConnector
 from app.connectors.generic import GenericWebsiteConnector
 from app.connectors.google.connector import GoogleSearchConsoleConnector
 
@@ -459,6 +460,8 @@ class ConnectorStore:
             return ShopifyConnector(creds)
         elif integ.provider == ConnectorType.WEBFLOW:
             return WebflowConnector(creds)
+        elif integ.provider == ConnectorType.CLOUDFLARE_EDGE:
+            return CloudflareEdgeConnector(creds)
         elif integ.provider == ConnectorType.GOOGLE_SEARCH_CONSOLE:
             return GoogleSearchConsoleConnector(creds)
         elif integ.provider in (ConnectorType.GOOGLE_ANALYTICS_4, ConnectorType.GOOGLE_ANALYTICS):

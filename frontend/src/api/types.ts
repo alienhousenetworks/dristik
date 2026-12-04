@@ -91,21 +91,57 @@ export interface HonestScores {
   ai_visibility: ScoreValue;
 }
 
+export type TerminalStreamKind =
+  | 'SYSTEM'
+  | 'MODEL'
+  | 'AGENT'
+  | 'TOOL'
+  | 'STDOUT'
+  | 'STDERR'
+  | 'FINDINGS'
+  | 'VERIFICATION';
+
+export interface ExecutionEventModelMeta {
+  provider?: string | null;
+  model_id?: string | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  latency_ms?: number | null;
+}
+
+export interface ExecutionEventToolMeta {
+  name?: string | null;
+  operation?: string | null;
+  duration_ms?: number | null;
+  status?: string | null;
+  target?: string | null;
+}
+
 export interface ExecutionEvent {
   event_id: string;
   sequence: number;
   event_type: string;
   timestamp: string;
   stage?: string | null;
+  phase_id?: string | null;
   pillar?: string | null;
   agent_id?: string | null;
   agent_name?: string | null;
+  task_id?: string | null;
+  status?: string | null;
+  stream?: TerminalStreamKind | string | null;
   message?: string | null;
+  progress?: number | null;
+  page_url?: string | null;
   page_hash?: string | null;
   capture_id?: string | null;
   section_id?: string | null;
   finding_id?: string | null;
+  evidence_ids?: string[] | null;
+  model?: ExecutionEventModelMeta | null;
+  tool?: ExecutionEventToolMeta | null;
   payload?: Record<string, unknown>;
+  data?: Record<string, unknown>;
 }
 
 export interface VisualSectionBox {

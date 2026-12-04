@@ -36,6 +36,9 @@ class GitHubConnector(BaseConnector):
     async def apply_patch(self, patch: RemediationPatch) -> PatchApplicationResult:
         return await self.remediation.apply(patch)
 
+    async def apply_sprint(self, patches, *, sprint_id: str, sprint_name: str) -> Dict[str, Any]:
+        return await self.remediation.apply_sprint(patches, sprint_id=sprint_id, sprint_name=sprint_name)
+
     async def rollback_patch(self, patch: RemediationPatch) -> RollbackResult:
         return await self.remediation.rollback(patch)
 

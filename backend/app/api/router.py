@@ -39,6 +39,10 @@ from app.api.routes.integrations.google import router as integrations_router
 from app.api.routes.integrations.hub import router as integration_hub_router
 from app.api.routes.integrations.performance_data import router as performance_data_router
 from app.api.routes.remediation.patches import router as remediation_router
+from app.api.routes.content_studio import router as content_studio_router
+from app.api.routes.cro_experiments import router as cro_experiments_router
+from app.api.routes.authority_growth import router as authority_growth_router
+from app.api.routes.agency_desk import router as agency_desk_router
 from app.aeo.router import router as aeo_reports_router
 from app.core.security.enterprise_audit_logger import router as audit_logs_router
 from app.intelligence.citations.live import router as live_ai_citation_router
@@ -82,6 +86,10 @@ _PREFIXED_ROUTERS = (
     provider_adapters_router,
     external_authority_router,
     remediation_router,
+    content_studio_router,
+    cro_experiments_router,
+    authority_growth_router,
+    agency_desk_router,
     intelligence_router,
     outcomes_router,
     geo_pipeline_router,

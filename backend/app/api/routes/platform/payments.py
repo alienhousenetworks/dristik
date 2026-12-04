@@ -567,6 +567,21 @@ async def get_plans():
         "value_proposition": "Investigates your website like a dedicated cross-functional team of technical, SEO, GEO, AI-search, and business analysts—with verified evidence for every conclusion."
     }
 
+def _all_purchasable_plans():
+    from app.domain.commercial.execution_addons import list_execution_addons
+    addon_plans = [
+        {
+            "id": a["id"],
+            "name": a["name"],
+            "price_inr": int(a["price_inr"]),
+            "credits": int(a["included_credits"]),
+            "category": a["category"],
+        }
+        for a in list_execution_addons()
+    ]
+    return AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS + addon_plans
+
+
 @router.post("/create-order", response_model=OrderResponse)
 async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get_current_user)):
     """
@@ -574,8 +589,8 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
     Communicates directly with the live Razorpay Orders API.
     Fails closed if payment gateway is not configured or if the gateway returns an error.
     """
-    # Find matching plan or credit pack
-    all_plans = AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS
+    # Find matching plan, credit pack, or execution add-on SKU
+    all_plans = _all_purchasable_plans()
     plan = next((p for p in all_plans if p["id"] == req.plan_id), None)
     if not plan:
         raise HTTPException(
@@ -726,7 +741,7 @@ async def verify_payment(req: VerifyPaymentRequest):
                 detail="PAYMENT_VERIFICATION_FAILED: Order ID does not match any active persisted order."
             )
 
-    all_plans = AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS
+    all_plans = _all_purchasable_plans()
     plan = next((p for p in all_plans if p["id"] == req.plan_id), None)
     if not plan:
         raise HTTPException(
@@ -894,7 +909,7 @@ def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url:
     order, _newly_paid = store.mark_order_paid_once(order_id, payment_id, signature)
     if order is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PAYMENT_VERIFICATION_FAILED: Unknown order.")
-    all_plans = AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS
+    all_plans = _all_purchasable_plans()
     plan = next((p for p in all_plans if p["id"] == order.plan_id), None) or {}
     voucher = store.issue_voucher(
         order_id=order_id,

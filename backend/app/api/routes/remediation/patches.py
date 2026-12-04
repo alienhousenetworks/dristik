@@ -18,11 +18,19 @@ from app.remediation.approval import approval_manager
 from app.connectors.store import connector_store
 from app.remediation.verifier import verification_engine
 from app.remediation.verification_loop import verification_loop_service
+from app.remediation.store import remediation_store
+from app.monitoring.outcome_scheduler import outcome_scheduler
+from app.domain.commercial.execution_addons import (
+    credits_for_patch,
+    execution_billing,
+    list_execution_addons,
+    quote_sprint_credits,
+)
 from app.orchestration.orchestrator import orchestrator
 
 router = APIRouter(prefix="/remediation", tags=["Remediation & Universal Patches"])
 
-# In-memory store for generated patches by analysis_id / patch_id
+# Write-through cache backed by durable remediation_store
 _PATCH_REGISTRY: Dict[str, RemediationPatch] = {}
 
 class PatchesResponse(BaseModel):
@@ -52,6 +60,17 @@ class ApplyPatchRequest(BaseModel):
     integration_id: str = Field(..., description="ID of the connected platform (WordPress, GitHub, etc.)")
 
 
+class CreateSprintRequest(BaseModel):
+    analysis_id: str
+    name: str = Field(..., min_length=2, max_length=120)
+    patch_ids: List[str] = Field(..., min_length=1)
+    integration_id: Optional[str] = None
+
+
+class DeploySprintRequest(BaseModel):
+    integration_id: str = Field(..., description="Target connected integration for sprint deployment")
+
+
 def _persist_run_safely(run: Any) -> None:
     if not run:
         return
@@ -61,28 +80,51 @@ def _persist_run_safely(run: Any) -> None:
     except Exception:
         pass
 
+
+def _persist_patch(patch: RemediationPatch) -> RemediationPatch:
+    meta = patch.metadata_payload or {}
+    analysis_id = str(meta.get("analysis_id") or "")
+    org_id = str(meta.get("org_id") or "")
+    if analysis_id and org_id:
+        remediation_store.upsert_patch(patch, analysis_id=analysis_id, org_id=org_id)
+    _PATCH_REGISTRY[patch.patch_id] = patch
+    return patch
+
+
 def _owned_patch(patch_id: str, user: UserIdentity) -> RemediationPatch:
-    patch = _PATCH_REGISTRY.get(patch_id)
+    patch = _PATCH_REGISTRY.get(patch_id) or remediation_store.get_patch(patch_id)
     org_id = (patch.metadata_payload or {}).get("org_id") if patch else None
     if not patch or not org_id or not Authorizer.can_access_org(user, org_id):
         raise HTTPException(status_code=404, detail="Patch not found")
+    _PATCH_REGISTRY[patch.patch_id] = patch
     return patch
 
 
 def _stamp_patch(patch: RemediationPatch, analysis_id: str, org_id: str) -> None:
     patch.metadata_payload["analysis_id"] = analysis_id
     patch.metadata_payload["org_id"] = org_id
+    patch.metadata_payload["execution_credits"] = credits_for_patch(patch)
 
 
 def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[RemediationPatch]:
     run = require_analysis(analysis_id, user)
-    existing = [
+    persisted = remediation_store.list_patches(analysis_id=run.analysis_id, org_id=run.org_id)
+    if persisted:
+        for p in persisted:
+            p.metadata_payload["execution_credits"] = credits_for_patch(p)
+            _PATCH_REGISTRY[p.patch_id] = p
+        return persisted
+
+    cached = [
         p for p in _PATCH_REGISTRY.values()
         if p.metadata_payload.get("analysis_id") == run.analysis_id
         and p.metadata_payload.get("org_id") == run.org_id
     ]
-    if existing:
-        return existing
+    if cached:
+        for p in cached:
+            _stamp_patch(p, run.analysis_id, run.org_id)
+            _persist_patch(p)
+        return cached
 
     if not run.report:
         raise HTTPException(
@@ -93,7 +135,7 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
     if run.report.remediation_patches:
         for patch in run.report.remediation_patches:
             _stamp_patch(patch, run.analysis_id, run.org_id)
-            _PATCH_REGISTRY[patch.patch_id] = patch
+            _persist_patch(patch)
         return run.report.remediation_patches
 
     patches = patch_engine.generate_patches(
@@ -104,7 +146,7 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
     )
     for patch in patches:
         _stamp_patch(patch, run.analysis_id, run.org_id)
-        _PATCH_REGISTRY[patch.patch_id] = patch
+        _persist_patch(patch)
 
     run.report.remediation_patches = patches
     return patches
@@ -138,7 +180,8 @@ async def approve_patch(
 ):
     """Record approval by the signed-in owner or admin. The request body cannot name the approver."""
     patch = _owned_patch(patch_id, user)
-    return approval_manager.approve_patch(patch, approver=user.email, notes=req.notes)
+    updated = approval_manager.approve_patch(patch, approver=user.email, notes=req.notes)
+    return _persist_patch(updated)
 
 @router.post("/patches/{patch_id}/reject", response_model=RemediationPatch)
 async def reject_patch(
@@ -148,7 +191,8 @@ async def reject_patch(
 ):
     """Reject a patch as the signed-in owner or admin."""
     patch = _owned_patch(patch_id, user)
-    return approval_manager.reject_patch(patch, rejector=user.email, reason=req.reason)
+    updated = approval_manager.reject_patch(patch, rejector=user.email, reason=req.reason)
+    return _persist_patch(updated)
 
 
 @router.post("/patches/{patch_id}/assign", response_model=RemediationPatch)
@@ -291,28 +335,117 @@ def _owned_connector(integration_id: str, user: UserIdentity):
     return connector
 
 
+@router.get("/addons")
+async def get_execution_addons(user: UserIdentity = Depends(get_current_user)):
+    """Return purchasable Fix Execution Credit Packs, Autopilot, and Managed Agency Retainer SKUs."""
+    return {
+        "addons": list_execution_addons(),
+        "credit_balance": execution_billing.wallet.get_credit_balance(user.org_id),
+    }
+
+
+@router.post("/patches/{patch_id}/preview")
+async def preview_patch_deployment(
+    patch_id: str,
+    req: ApplyPatchRequest,
+    user: UserIdentity = Depends(require_permission("patches:export_pr")),
+):
+    """Run a dry-run connector preview and return exact execution credit cost before deploying."""
+    patch = _owned_patch(patch_id, user)
+    connector = _owned_connector(req.integration_id, user)
+    preview = await connector.preview_patch(patch)
+    return {
+        "patch_id": patch.patch_id,
+        "integration_id": req.integration_id,
+        "credit_cost": credits_for_patch(patch),
+        "credit_balance": execution_billing.wallet.get_credit_balance(user.org_id),
+        "preview": preview,
+    }
+
+
 @router.post("/patches/{patch_id}/apply")
 async def apply_patch(
     patch_id: str,
     req: ApplyPatchRequest,
     user: UserIdentity = Depends(require_permission("patches:export_pr")),
 ):
-    """Deploy an approved patch through an integration in the same organization."""
+    """Deploy an approved patch through an integration in the same organization with atomic credit metering."""
     patch = _owned_patch(patch_id, user)
     if patch.approval_status != PatchApprovalStatus.APPROVED:
         raise HTTPException(status_code=403, detail="Approve the patch before deploying it.")
     connector = _owned_connector(req.integration_id, user)
 
+    org_id = str((patch.metadata_payload or {}).get("org_id") or user.org_id)
+    analysis_id = str((patch.metadata_payload or {}).get("analysis_id") or "")
+    cost = credits_for_patch(patch)
+
+    debited, balance_after = execution_billing.authorize_and_debit(
+        org_id=org_id,
+        credits=cost,
+        reference_id=f"patch:{patch.patch_id}",
+        note=f"Deploy remediation patch {patch.patch_id} ({patch.title[:60]})",
+        patch_count=1,
+    )
+    if not debited:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "code": "INSUFFICIENT_EXECUTION_CREDITS",
+                "message": f"Deploying this fix requires {cost} credits (available: {balance_after}).",
+                "required_credits": cost,
+                "credit_balance": balance_after,
+            },
+        )
+
     result = await connector.apply_patch(patch)
+    credits_charged = cost
+    if not result.success:
+        balance_after = execution_billing.refund(
+            org_id=org_id,
+            credits=cost,
+            reference_id=f"patch:{patch.patch_id}",
+            reason=result.message or "Connector apply returned success=False",
+        )
+        credits_charged = 0
+
+    _persist_patch(patch)
+    deployment = remediation_store.record_deployment(
+        patch_id=patch.patch_id,
+        analysis_id=analysis_id,
+        org_id=org_id,
+        integration_id=req.integration_id,
+        provider=str(getattr(result.provider, "value", result.provider)),
+        execution_mode=result.execution_mode,
+        status="DEPLOYED" if result.success else "FAILED",
+        target_resource=result.target_resource,
+        pr_url=result.pr_url or patch.pr_url,
+        pr_number=result.pr_number or patch.pr_number,
+        credits_charged=credits_charged,
+        diff_summary=result.diff_summary,
+        message=result.message,
+        deployed_by=user.email or user.user_id,
+    )
+    if result.success and deployment.get("deployment_id"):
+        outcome_scheduler.schedule_for_deployment(
+            deployment_id=str(deployment["deployment_id"]),
+            patch_id=patch.patch_id,
+            analysis_id=analysis_id,
+            org_id=org_id,
+            target_url=patch.target_url or result.target_resource,
+        )
     return {
         "success": result.success,
         "patch_id": patch.patch_id,
+        "deployment_id": deployment.get("deployment_id"),
         "status": patch.approval_status.value,
         "applied_via": patch.applied_via,
-        "pr_url": patch.pr_url,
-        "pr_number": patch.pr_number,
-        "message": result.message
+        "pr_url": result.pr_url or patch.pr_url,
+        "pr_number": result.pr_number or patch.pr_number,
+        "credits_charged": credits_charged,
+        "credit_balance": balance_after,
+        "message": result.message,
     }
+
 
 @router.post("/patches/{patch_id}/rollback")
 async def rollback_patch(
@@ -320,17 +453,227 @@ async def rollback_patch(
     req: ApplyPatchRequest,
     user: UserIdentity = Depends(require_permission("patches:export_pr")),
 ):
-    """Rollback an applied patch through an integration in the same organization."""
+    """Rollback an applied patch through its connected platform and persist verified revert state."""
     patch = _owned_patch(patch_id, user)
     connector = _owned_connector(req.integration_id, user)
 
     result = await connector.rollback_patch(patch)
+    _persist_patch(patch)
+    if result.success:
+        analysis_id = str((patch.metadata_payload or {}).get("analysis_id") or "")
+        org_id = str((patch.metadata_payload or {}).get("org_id") or user.org_id)
+        for dep in remediation_store.list_deployments(analysis_id=analysis_id, org_id=org_id):
+            if dep.get("patch_id") == patch.patch_id and dep.get("status") == "DEPLOYED":
+                remediation_store.mark_deployment_rolled_back(dep["deployment_id"], result.message)
+                break
     return {
         "success": result.success,
         "patch_id": patch.patch_id,
         "status": patch.approval_status.value,
-        "message": result.message
+        "message": result.message,
     }
+
+
+@router.post("/sprints")
+async def create_remediation_sprint(
+    req: CreateSprintRequest,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    """Create a durable Remediation Sprint from selected patches with bundled credit quote."""
+    run = require_analysis(req.analysis_id, user)
+    patches = [_owned_patch(pid, user) for pid in req.patch_ids]
+    quote = quote_sprint_credits(patches)
+    sprint = remediation_store.create_sprint(
+        analysis_id=run.analysis_id,
+        org_id=run.org_id,
+        name=req.name.strip(),
+        patch_ids=[p.patch_id for p in patches],
+        credit_cost=quote["final_credits"],
+        created_by=user.email or user.user_id,
+        integration_id=req.integration_id,
+    )
+    return {"sprint": sprint, "quote": quote}
+
+
+@router.get("/sprints/{analysis_id}")
+async def list_remediation_sprints(
+    analysis_id: str,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """List durable remediation sprints and deployments for an audit."""
+    run = require_analysis(analysis_id, user)
+    return {
+        "analysis_id": run.analysis_id,
+        "sprints": remediation_store.list_sprints(analysis_id=run.analysis_id, org_id=run.org_id),
+        "deployments": remediation_store.list_deployments(analysis_id=run.analysis_id, org_id=run.org_id),
+        "credit_balance": execution_billing.wallet.get_credit_balance(run.org_id),
+    }
+
+
+@router.post("/sprints/{sprint_id}/deploy")
+async def deploy_remediation_sprint(
+    sprint_id: str,
+    req: DeploySprintRequest,
+    user: UserIdentity = Depends(require_permission("patches:export_pr")),
+):
+    """Deploy all approved patches in a Sprint (bundled PR on GitHub, sequential in-place on CMS)."""
+    sprint = remediation_store.get_sprint(sprint_id)
+    if not sprint or not Authorizer.can_access_org(user, sprint["org_id"]):
+        raise HTTPException(status_code=404, detail="Sprint not found")
+
+    patches = [_owned_patch(pid, user) for pid in sprint["patch_ids"]]
+    unapproved = [p.patch_id for p in patches if p.approval_status != PatchApprovalStatus.APPROVED]
+    if unapproved:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Approve all sprint patches before deploying ({len(unapproved)} unapproved).",
+        )
+
+    connector = _owned_connector(req.integration_id, user)
+    org_id = sprint["org_id"]
+    cost = int(sprint["credit_cost"] or quote_sprint_credits(patches)["final_credits"])
+
+    debited, balance_after = execution_billing.authorize_and_debit(
+        org_id=org_id,
+        credits=cost,
+        reference_id=f"sprint:{sprint_id}",
+        note=f"Deploy remediation sprint {sprint['name']} ({len(patches)} fixes)",
+        patch_count=len(patches),
+    )
+    if not debited:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "code": "INSUFFICIENT_EXECUTION_CREDITS",
+                "message": f"Deploying this sprint requires {cost} credits (available: {balance_after}).",
+                "required_credits": cost,
+                "credit_balance": balance_after,
+            },
+        )
+
+    # GitHub supports a single bundled Sprint PR; other connectors execute sequentially with snapshot isolation.
+    if hasattr(connector, "apply_sprint"):
+        summary = await connector.apply_sprint(patches, sprint_id=sprint_id, sprint_name=sprint["name"])
+        success = bool(summary.get("success"))
+        committed_ids = set(summary.get("committed_patch_ids") or [])
+        for p in patches:
+            if p.patch_id in committed_ids:
+                _persist_patch(p)
+                dep = remediation_store.record_deployment(
+                    patch_id=p.patch_id,
+                    sprint_id=sprint_id,
+                    analysis_id=sprint["analysis_id"],
+                    org_id=org_id,
+                    integration_id=req.integration_id,
+                    provider="github",
+                    execution_mode=str(summary.get("execution_mode") or "LIVE"),
+                    status="DEPLOYED" if success else "FAILED",
+                    target_resource=summary.get("repository"),
+                    pr_url=summary.get("pr_url"),
+                    pr_number=summary.get("pr_number"),
+                    credits_charged=0,
+                    diff_summary={"branch": summary.get("branch"), "sprint_id": sprint_id},
+                    message=str(summary.get("message") or ""),
+                    deployed_by=user.email or user.user_id,
+                )
+                if success and dep.get("deployment_id"):
+                    outcome_scheduler.schedule_for_deployment(
+                        deployment_id=str(dep["deployment_id"]),
+                        patch_id=p.patch_id,
+                        analysis_id=sprint["analysis_id"],
+                        org_id=org_id,
+                        target_url=p.target_url or summary.get("repository"),
+                    )
+    else:
+        deployed_ids: List[str] = []
+        failed_list: List[Dict[str, str]] = []
+        for p in patches:
+            res = await connector.apply_patch(p)
+            _persist_patch(p)
+            dep = remediation_store.record_deployment(
+                patch_id=p.patch_id,
+                sprint_id=sprint_id,
+                analysis_id=sprint["analysis_id"],
+                org_id=org_id,
+                integration_id=req.integration_id,
+                provider=str(getattr(res.provider, "value", res.provider)),
+                execution_mode=res.execution_mode,
+                status="DEPLOYED" if res.success else "FAILED",
+                target_resource=res.target_resource,
+                pr_url=res.pr_url,
+                pr_number=res.pr_number,
+                credits_charged=0,
+                diff_summary=res.diff_summary,
+                message=res.message,
+                deployed_by=user.email or user.user_id,
+            )
+            if res.success:
+                deployed_ids.append(p.patch_id)
+                if dep.get("deployment_id"):
+                    outcome_scheduler.schedule_for_deployment(
+                        deployment_id=str(dep["deployment_id"]),
+                        patch_id=p.patch_id,
+                        analysis_id=sprint["analysis_id"],
+                        org_id=org_id,
+                        target_url=p.target_url or res.target_resource,
+                    )
+            else:
+                failed_list.append({"patch_id": p.patch_id, "error": res.message})
+        success = len(deployed_ids) > 0
+        summary = {
+            "success": success,
+            "sprint_id": sprint_id,
+            "committed_patch_ids": deployed_ids,
+            "failed_patches": failed_list,
+            "message": f"Deployed {len(deployed_ids)}/{len(patches)} sprint patches.",
+        }
+
+    credits_charged = cost
+    if not success:
+        balance_after = execution_billing.refund(
+            org_id=org_id,
+            credits=cost,
+            reference_id=f"sprint:{sprint_id}",
+            reason=str(summary.get("message") or "Sprint deploy failed"),
+        )
+        credits_charged = 0
+
+    updated_sprint = remediation_store.update_sprint_status(
+        sprint_id,
+        status="DEPLOYED" if success else "FAILED",
+        integration_id=req.integration_id,
+        deployment_summary=summary,
+    )
+    return {
+        "success": success,
+        "sprint": updated_sprint,
+        "summary": summary,
+        "credits_charged": credits_charged,
+        "credit_balance": balance_after,
+    }
+
+
+@router.get("/growth-board/{analysis_id}")
+async def get_monthly_growth_board(
+    analysis_id: str,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Return closed-loop Monthly Growth & ROI Board data (sprints, deployments, T+1/14/30/60d outcomes)."""
+    run = require_analysis(analysis_id, user)
+    return outcome_scheduler.build_growth_board(org_id=run.org_id, analysis_id=run.analysis_id)
+
+
+@router.post("/outcomes/{job_id}/run")
+async def run_outcome_attribution_job(
+    job_id: str,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    """Manually evaluate a scheduled T+1d/T+14d/T+30d/T+60d verification or attribution milestone."""
+    job = outcome_scheduler.get_job(job_id)
+    if not job or not Authorizer.can_access_org(user, job["org_id"]):
+        raise HTTPException(status_code=404, detail="Outcome attribution job not found")
+    updated = await outcome_scheduler.evaluate_job(job_id)
+    return {"job": updated}
 
 @router.post("/patches/{patch_id}/verify", response_model=VerificationResult)
 async def verify_patch(patch_id: str, user: UserIdentity = Depends(get_current_user)):

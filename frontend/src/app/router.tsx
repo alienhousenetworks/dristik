@@ -13,6 +13,11 @@ const SignupPage = lazy(() =>
 const PublicGraderPage = lazy(() =>
   import('@/features/auth-public/PublicGraderPage').then((m) => ({ default: m.PublicGraderPage })),
 );
+const ClientApprovalPortalPage = lazy(() =>
+  import('@/features/remediation/ClientApprovalPortalPage').then((m) => ({
+    default: m.ClientApprovalPortalPage,
+  })),
+);
 const RubricPage = lazy(() =>
   import('@/features/tools/RubricPage').then((m) => ({ default: m.RubricPage })),
 );
@@ -336,6 +341,7 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: withSuspense(<ForgotPasswordPage />) },
   { path: '/reset-password', element: withSuspense(<ResetPasswordPage />) },
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },
+  { path: '/portal/:token', element: withSuspense(<ClientApprovalPortalPage />) },
   { path: '/rubric', element: withSuspense(<RubricPage />) },
   {
     path: '/',

@@ -575,6 +575,7 @@ class ConnectorType(str, Enum):
     GITHUB = "github"
     SHOPIFY = "shopify"
     WEBFLOW = "webflow"
+    CLOUDFLARE_EDGE = "cloudflare_edge"
     GOOGLE_SEARCH_CONSOLE = "google_search_console"
     GOOGLE_ANALYTICS_4 = "google_analytics_4"
     GOOGLE_ANALYTICS = "google_analytics"

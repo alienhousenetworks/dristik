@@ -59,6 +59,44 @@ class GrowthBookConnector:
         except Exception as exc:
             return {"provider": "GrowthBook", "status": "FAILED", "experiments": [], "note": str(exc)}
 
+    def create_experiment(
+        self,
+        *,
+        name: str,
+        tracking_key: str,
+        hypothesis: str,
+        http_post: Optional[Callable[..., Any]] = None,
+    ) -> Dict[str, Any]:
+        if not self.is_configured:
+            return {
+                "provider": "GrowthBook",
+                "status": "NOT_CONNECTED",
+                "external_id": None,
+                "note": "Configure GrowthBook credentials to launch live experiments.",
+            }
+        url = f"{self.api_host}/api/v1/experiments"
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        payload = {
+            "name": name,
+            "trackingKey": tracking_key,
+            "hypothesis": hypothesis,
+            "variations": [{"key": "0", "name": "Control"}, {"key": "1", "name": "Variant"}],
+            "status": "running",
+        }
+        try:
+            if http_post is None:
+                import httpx
+                resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+                code, body = resp.status_code, resp.json() if resp.status_code in (200, 201) else {}
+            else:
+                code, body = http_post(url, headers=headers, json=payload)
+            if code not in (200, 201):
+                return {"provider": "GrowthBook", "status": "FAILED", "external_id": None, "note": f"HTTP {code}"}
+            exp = body.get("experiment") or body
+            return {"provider": "GrowthBook", "status": "RUNNING", "external_id": exp.get("id") or tracking_key}
+        except Exception as exc:
+            return {"provider": "GrowthBook", "status": "FAILED", "external_id": None, "note": str(exc)}
+
 
 class PostHogExperimentsConnector:
     def __init__(
@@ -97,6 +135,47 @@ class PostHogExperimentsConnector:
             return {"provider": "PostHog Experiments", "status": "CONNECTED", "experiments": body.get("results") or []}
         except Exception as exc:
             return {"provider": "PostHog Experiments", "status": "FAILED", "experiments": [], "note": str(exc)}
+
+    def create_experiment(
+        self,
+        *,
+        name: str,
+        feature_flag_key: str,
+        description: str,
+        http_post: Optional[Callable[..., Any]] = None,
+    ) -> Dict[str, Any]:
+        if not self.is_configured:
+            return {
+                "provider": "PostHog Experiments",
+                "status": "NOT_CONNECTED",
+                "external_id": None,
+                "note": "Configure PostHog credentials to launch live experiments.",
+            }
+        url = f"{self.host}/api/projects/{self.project_id}/experiments/"
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        payload = {
+            "name": name,
+            "feature_flag_key": feature_flag_key,
+            "description": description,
+            "parameters": {
+                "feature_flag_variants": [
+                    {"key": "control", "rollout_percentage": 50},
+                    {"key": "test", "rollout_percentage": 50},
+                ]
+            },
+        }
+        try:
+            if http_post is None:
+                import httpx
+                resp = httpx.post(url, headers=headers, json=payload, timeout=15.0)
+                code, body = resp.status_code, resp.json() if resp.status_code in (200, 201) else {}
+            else:
+                code, body = http_post(url, headers=headers, json=payload)
+            if code not in (200, 201):
+                return {"provider": "PostHog Experiments", "status": "FAILED", "external_id": None, "note": f"HTTP {code}"}
+            return {"provider": "PostHog Experiments", "status": "RUNNING", "external_id": str(body.get("id") or feature_flag_key)}
+        except Exception as exc:
+            return {"provider": "PostHog Experiments", "status": "FAILED", "external_id": None, "note": str(exc)}
 
 
 class ExperimentRolloutDecision(BaseModel):
