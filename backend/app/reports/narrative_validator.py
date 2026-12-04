@@ -46,6 +46,11 @@ _LEAKED_TOKEN_RE = re.compile(
     r"\[metric not in evidence\]|\[ADD VERIFIED[^\]]*\]|\[INSERT[^\]]*\]|\[TBD\]|\[TODO[^\]]*\]|\[PLACEHOLDER[^\]]*\]",
     re.IGNORECASE,
 )
+# The model echoing a missing ID: "(evidence IDs null)", "(ev: none)".
+_NULL_EVIDENCE_RE = re.compile(
+    r"\s*\(\s*(?:evidence(?:\s+ids?)?|ev(?:_?ids?)?)\s*[:=]?\s*(?:null|none|n/?a|unavailable|missing)\s*\)",
+    re.IGNORECASE,
+)
 _RELEASE_BLOCKING_RE = re.compile(
     r"\[metric not in evidence\]|\[\[chapter_ref:[^\]]*\]\]|\{\{[^}]*\}\}|\[\s*\]|"
     r"\[ADD VERIFIED[^\]]*\]|\[INSERT[^\]]*\]|\[TBD\]|\[TODO[^\]]*\]|\[PLACEHOLDER[^\]]*\]|"
@@ -127,6 +132,7 @@ def strip_leaked_tokens(text: str) -> str:
     if not text:
         return ""
     cleaned = _LEAKED_TOKEN_RE.sub("", str(text))
+    cleaned = _NULL_EVIDENCE_RE.sub("", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
 

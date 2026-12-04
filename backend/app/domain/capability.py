@@ -349,3 +349,235 @@ def get_capabilities_by_domain(domain: CapabilityDomain) -> List[CapabilitySpec]
 
 def get_capabilities_by_tier(tier: ExecutionTier) -> List[CapabilitySpec]:
     return [cap for cap in CAPABILITY_REGISTRY.values() if cap.tier == tier]
+
+
+class CapabilityExecutionStatus(str, Enum):
+    """Unified 6-state capability status across SEO, GEO, AEO, and CRO reports."""
+    MEASURED = "MEASURED"
+    AI_ANALYSED = "AI_ANALYSED"
+    CONNECTOR_REQUIRED = "CONNECTOR_REQUIRED"
+    NOT_CONNECTED = "NOT_CONNECTED"
+    NOT_TESTED = "NOT_TESTED"
+    DATA_UNAVAILABLE = "DATA_UNAVAILABLE"
+
+
+class CapabilityLayer(str, Enum):
+    """4-layer Dristik capability architecture."""
+    INTERNAL_ENGINE = "INTERNAL_ENGINE"            # Layer 1: Crawler, Playwright, DOM/HTML
+    THIRD_PARTY_CONNECTOR = "THIRD_PARTY_CONNECTOR"  # Layer 2: GSC, GA4, CRM, Backlinks, Heatmaps
+    AI_SEARCH = "AI_SEARCH"                        # Layer 3: Live AI engines (Perplexity, ChatGPT, Gemini, Claude)
+    INTELLIGENCE_ENGINE = "INTELLIGENCE_ENGINE"    # Layer 4: Dristik AI synthesis, intent, root-cause, scoring
+
+
+class CapabilityCoverageItem(BaseModel):
+    topic: str
+    pillar: str
+    layer: CapabilityLayer
+    status: CapabilityExecutionStatus
+    reason: str
+    evidence_count: int = 0
+
+
+def _field(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def _has_data(val: Any) -> bool:
+    if val is None or val is False:
+        return False
+    if isinstance(val, (list, dict, tuple, set, str)):
+        return len(val) > 0
+    return True
+
+
+def build_capability_coverage_matrix(pillar: str, report: Any) -> List[CapabilityCoverageItem]:
+    """Build a deterministic 6-state Capability Coverage Matrix for a pillar report."""
+    p = (pillar or "").strip().upper()
+    items: List[CapabilityCoverageItem] = []
+
+    if p == "SEO":
+        has_pages = _has_data(_field(report, "pages") or _field(report, "crawled_pages"))
+        has_gsc = _has_data(_field(report, "google_performance") or _field(report, "gsc_data"))
+        has_demand = _has_data(_field(report, "search_demand"))
+        has_backlinks = _has_data(_field(report, "backlinks") or _field(report, "domain_authority"))
+        items = [
+            CapabilityCoverageItem(
+                topic="Technical SEO & Crawlability",
+                pillar="SEO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.MEASURED if has_pages else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Measured directly via Dristik crawler and DOM analysis." if has_pages else "No crawled pages in report.",
+            ),
+            CapabilityCoverageItem(
+                topic="Search Intent & Content Quality",
+                pillar="SEO",
+                layer=CapabilityLayer.INTELLIGENCE_ENGINE,
+                status=CapabilityExecutionStatus.AI_ANALYSED if has_pages else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Analysed from crawled content and structure." if has_pages else "Requires crawled pages.",
+            ),
+            CapabilityCoverageItem(
+                topic="Keyword Research & Search Demand",
+                pillar="SEO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if has_demand else CapabilityExecutionStatus.CONNECTOR_REQUIRED,
+                reason="Measured via connected search demand provider." if has_demand else "Requires GSC or keyword research API connector.",
+            ),
+            CapabilityCoverageItem(
+                topic="Keyword Cannibalisation",
+                pillar="SEO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if has_gsc else (CapabilityExecutionStatus.AI_ANALYSED if has_pages else CapabilityExecutionStatus.NOT_TESTED),
+                reason="Confirmed with Google Search Console query data." if has_gsc else "Preliminary crawl-based detection only; connect GSC to confirm query overlap.",
+            ),
+            CapabilityCoverageItem(
+                topic="Backlinks & Domain Authority",
+                pillar="SEO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if has_backlinks else CapabilityExecutionStatus.CONNECTOR_REQUIRED,
+                reason="Measured via external backlink provider." if has_backlinks else "Requires third-party backlink connector.",
+            ),
+            CapabilityCoverageItem(
+                topic="E-E-A-T, Local & International Signals",
+                pillar="SEO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.AI_ANALYSED if has_pages else CapabilityExecutionStatus.NOT_TESTED,
+                reason="On-site hreflang, LocalBusiness schema, and trust signals analysed; external rankings require connector." if has_pages else "No crawled pages in report.",
+            ),
+        ]
+    elif p == "GEO":
+        has_geo = report is not None
+        live_vis = _field(report, "live_visibility") or _field(report, "live_visibility_metrics")
+        has_live = _has_data(live_vis) and bool(_field(live_vis, "queries_run", 0) or _field(live_vis, "measured", False) or isinstance(live_vis, dict) and live_vis.get("status") == "MEASURED")
+        items = [
+            CapabilityCoverageItem(
+                topic="On-Site Entity Clarity, Extractability & Crawler Access",
+                pillar="GEO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.MEASURED if has_geo else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Measured from crawled DOM, schema, robots.txt, and llms.txt." if has_geo else "GEO audit not executed.",
+            ),
+            CapabilityCoverageItem(
+                topic="Information Gain & Claim Verifiability",
+                pillar="GEO",
+                layer=CapabilityLayer.INTELLIGENCE_ENGINE,
+                status=CapabilityExecutionStatus.AI_ANALYSED if has_geo else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Evaluated via claim extraction and originality analysis." if has_geo else "GEO audit not executed.",
+            ),
+            CapabilityCoverageItem(
+                topic="Live AI Mentions, Citations & Cross-Engine Consistency",
+                pillar="GEO",
+                layer=CapabilityLayer.AI_SEARCH,
+                status=CapabilityExecutionStatus.MEASURED if has_live else CapabilityExecutionStatus.NOT_CONNECTED,
+                reason="Measured across configured live AI search engines." if has_live else "No live AI search engine API keys connected (Perplexity/OpenAI/Gemini/Claude).",
+            ),
+        ]
+    elif p == "AEO":
+        has_aeo = report is not None
+        live_aeo = _field(report, "live_answer_evaluation")
+        has_live_aeo = _has_data(live_aeo) and bool(_field(live_aeo, "queries_evaluated", 0) or _field(live_aeo, "measured", False))
+        has_referral = _has_data(_field(report, "ai_referral_traffic") or _field(report, "ga4_ai_referrals"))
+        items = [
+            CapabilityCoverageItem(
+                topic="Buyer Question Discovery & On-Site Answer Coverage",
+                pillar="AEO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.MEASURED if has_aeo else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Measured from site FAQ/question structure and content extraction." if has_aeo else "AEO audit not executed.",
+            ),
+            CapabilityCoverageItem(
+                topic="Answer Quality, Usefulness & Question-to-Page Mapping",
+                pillar="AEO",
+                layer=CapabilityLayer.INTELLIGENCE_ENGINE,
+                status=CapabilityExecutionStatus.AI_ANALYSED if has_aeo else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Analysed against buyer intent and semantic completeness." if has_aeo else "AEO audit not executed.",
+            ),
+            CapabilityCoverageItem(
+                topic="Live Answer Engine Visibility & Citation Correctness",
+                pillar="AEO",
+                layer=CapabilityLayer.AI_SEARCH,
+                status=CapabilityExecutionStatus.MEASURED if has_live_aeo else CapabilityExecutionStatus.NOT_CONNECTED,
+                reason="Evaluated against live answer engines." if has_live_aeo else "Requires live AI search engine keys.",
+            ),
+            CapabilityCoverageItem(
+                topic="Answer-Engine Referral Traffic",
+                pillar="AEO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if has_referral else CapabilityExecutionStatus.CONNECTOR_REQUIRED,
+                reason="Measured from connected GA4/telemetry data." if has_referral else "Requires GA4 or Dristik telemetry SDK connector.",
+            ),
+        ]
+    elif p == "CRO":
+        has_cro = report is not None
+        browser_tested = bool(_field(report, "browser_testing_enabled", False) and _has_data(_field(report, "browser_test_results") or _field(report, "device_checks")))
+        analytics_conn = bool(_field(report, "analytics_connected", False))
+        has_heatmaps = _has_data(_field(report, "heatmaps") or _field(report, "behavior_data"))
+        items = [
+            CapabilityCoverageItem(
+                topic="UX, Accessibility, Value Proposition & CTA Readiness",
+                pillar="CRO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.MEASURED if has_cro else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Measured from DOM, accessibility tree, and conversion-path inspection." if has_cro else "CRO audit not executed.",
+            ),
+            CapabilityCoverageItem(
+                topic="Live Browser Interaction, Mobile & Form Testing",
+                pillar="CRO",
+                layer=CapabilityLayer.INTERNAL_ENGINE,
+                status=CapabilityExecutionStatus.MEASURED if browser_tested else CapabilityExecutionStatus.NOT_TESTED,
+                reason="Executed via Dristik Playwright browser testing engine." if browser_tested else "Browser interaction testing was not executed or Playwright was unavailable.",
+            ),
+            CapabilityCoverageItem(
+                topic="Funnel Analytics, Conversion Rate & Revenue Attribution",
+                pillar="CRO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if analytics_conn else CapabilityExecutionStatus.NOT_CONNECTED,
+                reason="Measured via connected GA4/CRM analytics." if analytics_conn else "GA4/CRM analytics connector not connected.",
+            ),
+            CapabilityCoverageItem(
+                topic="Heatmaps & Session Recordings",
+                pillar="CRO",
+                layer=CapabilityLayer.THIRD_PARTY_CONNECTOR,
+                status=CapabilityExecutionStatus.MEASURED if has_heatmaps else CapabilityExecutionStatus.CONNECTOR_REQUIRED,
+                reason="Imported from connected behaviour analytics tool." if has_heatmaps else "Requires Hotjar, Microsoft Clarity, or PostHog connector.",
+            ),
+        ]
+
+    return items
+
+
+def get_platform_managed_capabilities() -> Dict[str, Any]:
+    """Report which zero-setup capabilities are active via Dristik platform keys."""
+    import os
+    from app.core.config import settings
+
+    def _present(*names: str) -> bool:
+        for name in names:
+            val = getattr(settings, name, None) or os.getenv(name)
+            if val and str(val).strip():
+                return True
+        return False
+
+    live_ai_engines: List[str] = []
+    if _present("PERPLEXITY_API_KEY"):
+        live_ai_engines.append("perplexity")
+    if _present("OPENAI_API_KEY"):
+        live_ai_engines.append("openai")
+    if _present("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        live_ai_engines.append("gemini")
+    if _present("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"):
+        live_ai_engines.append("anthropic")
+
+    dataforseo_managed = _present("DATAFORSEO_LOGIN") and _present("DATAFORSEO_PASSWORD")
+
+    return {
+        "live_ai_managed": len(live_ai_engines) > 0,
+        "live_ai_engines": live_ai_engines,
+        "dataforseo_managed": dataforseo_managed,
+        "telemetry_sdk_ready": True,
+        "telemetry_snippet_path": "/api/v1/analytics/sdk/dristik-events.js",
+        "oauth_required_connectors": ["gsc", "ga4", "hubspot", "salesforce"],
+    }

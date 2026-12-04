@@ -319,6 +319,14 @@ def _engine_matches_active_provider(engine_provider: str) -> bool:
     return (engine_provider or "").lower().strip() in family
 
 
+# OpenRouter retired moonshotai/kimi-k2 (404: no provider serves it) and x-ai/grok-3-mini
+# (404: deprecated, xAI points to Grok 4.3) in Dec 2026. Old .env values are mapped forward.
+OPENROUTER_KIMI_MODEL = "moonshotai/kimi-k3"
+OPENROUTER_GROK_MODEL = "x-ai/grok-4.3"
+_RETIRED_OPENROUTER_KIMI = ("moonshot-v1-8k", "moonshotai/moonshot-v1-8k", "moonshotai/kimi-k2")
+_RETIRED_OPENROUTER_GROK = ("grok-2-latest", "x-ai/grok-2-1212", "x-ai/grok-3-mini", "grok-3-mini")
+
+
 def get_configured_ai_engines() -> List[Dict[str, Any]]:
     """
     Builds the AI answer engines list dynamically from environment variables
@@ -478,10 +486,10 @@ def get_configured_ai_engines() -> List[Dict[str, Any]]:
         kimi_key = kimi_explicit_key or kimi_native
     kimi_active = _engine_active("AI_CITATION_KIMI_ACTIVE", bool(kimi_key))
     kimi_model = os.environ.get("AI_CITATION_KIMI_MODEL") or (
-        "moonshotai/kimi-k2" if kimi_provider == "openrouter" else "moonshot-v1-8k"
+        OPENROUTER_KIMI_MODEL if kimi_provider == "openrouter" else "moonshot-v1-8k"
     )
-    if kimi_provider == "openrouter" and kimi_model in ("moonshot-v1-8k", "moonshotai/moonshot-v1-8k"):
-        kimi_model = "moonshotai/kimi-k2"
+    if kimi_provider == "openrouter" and kimi_model in _RETIRED_OPENROUTER_KIMI:
+        kimi_model = OPENROUTER_KIMI_MODEL
 
     # 8. xAI Grok
     grok_explicit_key = os.environ.get("AI_CITATION_GROK_API_KEY")
@@ -497,10 +505,10 @@ def get_configured_ai_engines() -> List[Dict[str, Any]]:
         grok_key = grok_explicit_key or grok_native
     grok_active = _engine_active("AI_CITATION_GROK_ACTIVE", bool(grok_key))
     grok_model = os.environ.get("AI_CITATION_GROK_MODEL") or (
-        "x-ai/grok-3-mini" if grok_provider == "openrouter" else "grok-2-latest"
+        OPENROUTER_GROK_MODEL if grok_provider == "openrouter" else "grok-2-latest"
     )
-    if grok_provider == "openrouter" and grok_model in ("grok-2-latest", "x-ai/grok-2-1212"):
-        grok_model = "x-ai/grok-3-mini"
+    if grok_provider == "openrouter" and grok_model in _RETIRED_OPENROUTER_GROK:
+        grok_model = OPENROUTER_GROK_MODEL
 
     # 9. Meta Llama — Dedicated Groq / Together or OpenRouter / NVIDIA
     llama_explicit_key = os.environ.get("AI_CITATION_LLAMA_API_KEY")

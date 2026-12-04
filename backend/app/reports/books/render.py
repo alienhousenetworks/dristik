@@ -37,6 +37,7 @@ from app.reports.books.data import (
     grade_for,
     human,
     url_path,
+    valid_contradictions,
 )
 from app.reports.books.issue_register import (
     TIER_LABEL,
@@ -251,6 +252,8 @@ def finding_card(f: BookFinding, *, for_pdf: bool, show_figure: bool = True) -> 
     if ev:
         paras.append('<div class="evidence"><p class="ev-head">Evidence</p>' + "".join(ev) + "</div>")
 
+    if f.copy_rec:
+        paras.append(copy_rec_block(f.copy_rec))
     if f.action:
         fix = f"<p><b>How to fix.</b> {esc(f.action)}</p>"
         if f.steps:
@@ -269,6 +272,22 @@ def finding_card(f: BookFinding, *, for_pdf: bool, show_figure: bool = True) -> 
             paras.append(f"<p><b>How to verify.</b> {esc(f.verification[0])}</p>")
         else:
             paras.append("<p><b>How to verify.</b></p><ul class=\"steps\">" + "".join(f"<li>{esc(v)}</li>" for v in f.verification) + "</ul>")
+    if f.review_note:
+        paras.append(f'<p class="small"><span class="ai-mark">Review</span> {esc(f.review_note)}</p>')
+    qg = f.quality or {}
+    if qg.get("outcome"):
+        lab = {"APPROVED": ("pass", "Approved"), "NEEDS_REVISION": ("risk", "Needs revision"),
+               "INSUFFICIENT_EVIDENCE": ("broken", "Insufficient evidence"), "MANUAL_REVIEW_REQUIRED": ("risk", "Manual review required"),
+               "REJECTED": ("broken", "Rejected")}.get(qg["outcome"], ("unchecked", qg["outcome"]))
+        failed = ", ".join(k.replace("_", " ") for k in (qg.get("failed") or []))
+        txt = ("" if qg["outcome"] == "APPROVED" else esc(qg.get("reason", "")))
+        if failed and qg["outcome"] != "APPROVED":
+            txt += f" <span class='muted'>(failed: {esc(failed)})</span>"
+        if qg.get("verification_method"):
+            txt += f" <b>Independent retest:</b> {esc(qg['verification_method'])}"
+        paras.append(f'<p class="small"><span class="ai-mark">Quality control</span> {status(lab[0], lab[1])} {txt}</p>')
+    if f.limitations:
+        paras.append(f'<p class="muted small"><b>Limitations.</b> {esc(f.limitations)}</p>')
     if f.connector_note:
         paras.append(f'<p class="muted small">{esc(f.connector_note)}</p>')
 
@@ -278,6 +297,34 @@ def finding_card(f: BookFinding, *, for_pdf: bool, show_figure: bool = True) -> 
         f'<p class="f-meta">{meta_html}</p></div>'
         + "".join(paras) + "</article>"
     )
+
+
+_EL_LABEL = {"h1": "H1", "title": "Title", "meta_description": "Meta description"}
+
+
+def copy_rec_block(cr: Dict[str, Any]) -> str:
+    """Observed -> Diagnosis -> Recommended -> Further content required -> Verification (illustrative)."""
+    label = _EL_LABEL.get(str(cr.get("element") or ""), "Copy")
+    rows = []
+    if cr.get("url"):
+        rows.append(f'<p class="ev-line"><i>Page:</i> <span class="mono">{esc(url_path(cr.get("url")))}</span></p>')
+    if cr.get("observed"):
+        rows.append(f'<p class="ev-line"><i>Observed:</i> the {esc(label)} is “{esc(cr.get("observed"))}”.</p>')
+    if cr.get("diagnosis"):
+        rows.append(f'<p class="ev-line"><i>Diagnosis:</i> {esc(cr.get("diagnosis"))}</p>')
+    if cr.get("recommended"):
+        rows.append(f'<p class="ev-line"><i>Recommended {esc(label)}:</i> “{esc(cr.get("recommended"))}”</p>')
+    elif cr.get("rejected"):
+        rows.append(f'<p class="ev-line"><i>Recommended {esc(label)}:</i> not given. The drafted copy repeated the current '
+                    f'text or only added generic words, so it was withheld; write it from the content listed below.</p>')
+    fc = [x for x in (cr.get("further_content_required") or []) if x]
+    if fc:
+        rows.append('<p class="ev-line"><i>Further content required:</i></p><ul class="tight">'
+                    + "".join(f"<li>{esc(x)}</li>" for x in fc) + "</ul>")
+    if cr.get("verification"):
+        rows.append(f'<p class="ev-line"><i>Verification:</i> {esc(cr.get("verification"))}</p>')
+    rows.append(f'<p class="ev-line muted">{esc(cr.get("note") or "Illustrative recommendation, not a claim that the suggested copy is automatically the best-performing version.")}</p>')
+    return '<div class="evidence"><p class="ev-head">Search-intent copy recommendation</p>' + "".join(rows) + "</div>"
 
 
 def findings_section(findings: List[BookFinding], *, for_pdf: bool, heading: str) -> str:
@@ -414,9 +461,226 @@ def causal_chains_section(d: BookData, pillar: Optional[str]) -> str:
     )
 
 
+_SEED_UI = re.compile(r"^(lets?|let's|get|contact|send|submit|request|learn|read|view|see|explore|discover|join|apply|"
+                      r"click|book|call|start|sign|log|menu|home|about|our|the|beyond|welcome|operational|sentient|hyper)\b", re.I)
+
+
+def clean_seed_keywords(seeds: List[Any], brand: str) -> List[str]:
+    """Keep topic-like seeds; drop single fragments, CTA/UI labels, slogans and the brand name."""
+    brand_l = _norm_words(brand)
+    out: List[str] = []
+    for k in seeds:
+        t = clean(k, 80)
+        words = t.split()
+        if len(words) < 2 and not re.search(r"[a-z]{4,}(ing|ity|ics|ment|tion|ware)$", t.lower()):
+            continue
+        if _SEED_UI.match(t) or (t.isupper() and len(words) <= 3):
+            continue
+        if brand_l and _norm_words(t) in (brand_l, brand_l.replace(" ", "")):
+            continue
+        if t.lower() not in [x.lower() for x in out]:
+            out.append(t)
+    return out
+
+
+def _norm_words(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]+", " ", str(s or "").lower())).strip()
+
+
+def _sat_status(v: str) -> str:
+    return {"satisfied": status("pass", "Satisfied"), "partly": status("risk", "Partly"),
+            "not_satisfied": status("broken", "Not satisfied")}.get(v or "", status("unchecked", "Unknown"))
+
+
+def seo_intelligence_section(d: BookData, label: str) -> str:
+    """Search intent, content depth, on-page copy, internal linking, structured data and competitor content."""
+    si = g(d.report, "seo_intelligence") or {}
+    head = f"<h3>{esc(label)} Search intent, content depth &amp; internal linking</h3>"
+    pages = [p for p in (g(si, "pages", []) or []) if isinstance(p, dict)]
+    if not si or not pages:
+        reason = g(si, "error") and "the analysis failed in this run" or "this run was produced before this analysis existed or it did not run"
+        return head + (f'<p class="note"><b>Not analysed.</b> Search intent, content depth, internal-link and structured-data '
+                       f'reasoning is not available because {esc(reason)}. Re-run the audit to produce it.</p>')
+    out = [head]
+    sm = g(si, "summary") or {}
+    out.append('<p class="small">Each indexable page was read in full and judged against the search intent of the people it '
+               'is meant for. Quotes are verbatim from the crawled page; quotes the page does not contain were discarded '
+               f'({int(sm.get("quotes_or_items_removed", 0) or 0)} removed). {esc(g(si, "disclaimer") or "")}</p>')
+    out.append(kpis([
+        ("Pages analysed", str(sm.get("pages_analysed", 0)), f"{sm.get('pages_skipped', 0)} skipped with reason"),
+        ("Intent satisfied", f"{sm.get('intent_satisfied', 0)}", f"{sm.get('intent_partly', 0)} partly · {sm.get('intent_not_satisfied', 0)} not"),
+        ("Unsupported claims", str(sm.get("unsupported_claims", 0)), "quoted from the pages"),
+        ("Link recommendations", str(sm.get("link_recommendations", 0)), f"{sm.get('weakly_connected_pages', 0)} weakly connected pages"),
+    ]))
+
+    analysed = [p for p in pages if p.get("status") == "analysed"]
+    rows = []
+    for p in analysed:
+        it = p.get("search_intent") or {}
+        pr = it.get("primary") or {}
+        mm = (it.get("mismatches") or [{}])[0].get("issue") if it.get("mismatches") else ""
+        rows.append(tr(f'<span class="mono">{esc(url_path(p.get("url")))}</span>',
+                       esc(f"{human(pr.get('intent_type') or '—')} · {pr.get('searcher') or ''}"),
+                       _sat_status(it.get("satisfaction")), f'<span class="small">{esc(mm or "—")}</span>',
+                       triage={"satisfied": "pass", "partly": "risk", "not_satisfied": "broken"}.get(it.get("satisfaction") or "", "")))
+    if rows:
+        out.append("<h4>Search intent by page</h4>")
+        out.append(table([("URL", "width:22%"), ("Primary intent · searcher", "width:30%"), ("Satisfied", "width:13%"), ("Main mismatch", "")], rows))
+
+    for p in analysed:
+        out.append(_seo_page_dossier(p))
+
+    out.append(_internal_linking_block(si, analysed))
+    out.append(_competitor_block(g(si, "competitor") or {}))
+    skipped = [p for p in pages if p.get("status") != "analysed"]
+    if skipped:
+        out.append("<h4>Pages not analysed</h4>" + bullets([f"{url_path(p.get('url'))}: {p.get('reason') or p.get('status')}" for p in skipped]))
+    return "".join(out)
+
+
+def _seo_page_dossier(p: Dict[str, Any]) -> str:
+    it = p.get("search_intent") or {}
+    pr = it.get("primary") or {}
+    ct = p.get("content") or {}
+    out = [f'<div class="finding"><h4 class="f-title"><span class="f-id">{esc(url_path(p.get("url")))}</span> '
+           f'{esc(p.get("page_role") or "")}</h4>']
+    intent_txt = (f"Primary: {human(pr.get('intent_type') or '')} — {pr.get('searcher') or ''} looking for "
+                  f"{pr.get('query_theme') or 'this topic'}; they need {pr.get('need') or '—'}.")
+    sec = "; ".join(f"{human(x.get('intent_type'))} ({x.get('searcher')}: {x.get('need')})" for x in it.get("secondary") or [])
+    out.append(f"<p><b>Search intent.</b> {esc(intent_txt)}" + (f" Secondary: {esc(sec)}." if sec else "")
+               + f" Verdict: {_sat_status(it.get('satisfaction'))} {esc(it.get('satisfaction_reasoning') or '')}</p>")
+    for m in it.get("mismatches") or []:
+        q = f" Evidence: “{m.get('evidence_quote')}”." if m.get("evidence_quote") else ""
+        out.append(f'<p class="ev-line"><i>Mismatch:</i> {esc(m.get("issue"))}{esc(q)} {esc(m.get("consequence") or "")}</p>')
+
+    depth = {"sufficient_for_intent": "sufficient for the intent", "insufficient_for_intent": "insufficient for the intent",
+             "unclear": "unclear"}.get(ct.get("depth_verdict") or "", "unclear")
+    exp = ct.get("expertise") or {}
+    out.append(f"<p><b>Content depth.</b> Coverage is {esc(depth)}. {esc(ct.get('depth_reasoning') or '')} "
+               f"Expertise: {esc(exp.get('verdict') or '—')}. {esc(exp.get('reasoning') or '')}</p>")
+    if ct.get("covered_subtopics"):
+        out.append(f'<p class="ev-line"><i>Covered:</i> {esc("; ".join(ct["covered_subtopics"]))}</p>')
+    if ct.get("missing_subtopics"):
+        out.append('<p class="ev-line"><i>Missing subtopics:</i></p><ul class="tight">' + "".join(
+            f"<li><b>{esc(x.get('topic'))}</b> — {esc(x.get('why_needed'))}</li>" for x in ct["missing_subtopics"]) + "</ul>")
+    if ct.get("missing_buyer_questions"):
+        out.append('<p class="ev-line"><i>Unanswered questions:</i></p><ul class="tight">' + "".join(
+            f"<li>{esc(x.get('question'))} <span class='muted'>— {esc(x.get('why'))}</span></li>" for x in ct["missing_buyer_questions"]) + "</ul>")
+    if ct.get("unsupported_claims"):
+        out.append('<p class="ev-line"><i>Unsupported claims:</i></p><ul class="tight">' + "".join(
+            f"<li>“{esc(x.get('quote'))}” — {esc(x.get('why_unsupported'))} <span class='muted'>Needs: {esc(x.get('support_needed'))}</span></li>"
+            for x in ct["unsupported_claims"]) + "</ul>")
+    if ct.get("vague_passages"):
+        out.append('<p class="ev-line"><i>Vague passages:</i></p><ul class="tight">' + "".join(
+            f"<li>“{esc(x.get('quote'))}” — {esc(x.get('problem'))}</li>" for x in ct["vague_passages"]) + "</ul>")
+
+    op_rows = []
+    for o in p.get("on_page") or []:
+        lab = _EL_LABEL.get(o.get("element"), o.get("element"))
+        if o.get("verdict") == "keep":
+            rec = '<span class="muted">Keep as is</span>'
+        elif o.get("recommended"):
+            rec = f"“{esc(o.get('recommended'))}”"
+        else:
+            rec = '<span class="muted">Copy to be written from the content listed (draft withheld: it repeated the current text or only added generic words)</span>'
+        more = "; ".join(o.get("further_content_required") or [])
+        op_rows.append(tr(f"<b>{esc(lab)}</b>", f'<span class="small">“{esc(o.get("observed") or "—")}”</span>',
+                          f'<span class="small">{esc(o.get("diagnosis") or "")}</span>',
+                          f'<span class="small">{rec}' + (f"<br><span class='muted'>Further content: {esc(more)}</span>" if more else "") + "</span>",
+                          triage="pass" if o.get("verdict") == "keep" else "risk"))
+    if op_rows:
+        out.append(table([("Element", "width:11%"), ("Observed", "width:22%"), ("Diagnosis", "width:31%"), ("Recommendation (illustrative)", "")], op_rows))
+        ver = [o.get("verification") for o in p.get("on_page") or [] if o.get("verification")]
+        if ver:
+            out.append(f'<p class="ev-line"><i>Verification:</i> {esc(ver[0])}</p>')
+
+    sd = p.get("structured_data") or {}
+    sd_lines = []
+    for c in sd.get("current") or []:
+        iss = "; ".join(c.get("issues") or []) or "no issues noted"
+        sd_lines.append(f"Present: {c.get('type')} (matches visible content: {c.get('matches_visible_content')}) — {iss}")
+    for e in sd.get("eligible") or []:
+        props = ", ".join(e.get("required_properties") or [])
+        sd_lines.append(f"{'Extend' if e.get('already_present') else 'Eligible'}: {e.get('type')} — visible basis “{e.get('visible_basis')}”"
+                        + (f"; properties: {props}" if props else "") + (f". Risk: {e.get('risk')}" if e.get("risk") else ""))
+    for e in sd.get("not_recommended") or []:
+        sd_lines.append(f"Do not add: {e.get('type')} — {e.get('reason')}")
+    if sd_lines:
+        out.append("<p><b>Structured data.</b></p>" + bullets(sd_lines))
+    tech = [f"{human(t.get('issue'))}: {t.get('observation')}" + (f" Dependency: {t.get('dependency')}" if t.get("dependency") else "")
+            + (f" Risk: {t.get('risk')}" if t.get("risk") else "") for t in p.get("technical") or []]
+    if tech:
+        out.append("<p><b>Technical dependencies.</b></p>" + bullets(tech))
+    if p.get("limitations"):
+        out.append(f'<p class="muted small"><b>Limitations.</b> {esc(p.get("limitations"))}</p>')
+    out.append("</div>")
+    return "".join(out)
+
+
+def _internal_linking_block(si: Any, analysed: List[Dict[str, Any]]) -> str:
+    lg = g(si, "link_graph") or {}
+    out = ["<h4>Internal linking intelligence</h4>"]
+    if not g(lg, "measured"):
+        out.append('<p class="note"><b>Link graph not measured.</b> The crawl did not record internal links between the '
+                   'sampled pages, so orphan and weak-connection analysis is not possible for this run.</p>')
+    else:
+        out.append(f'<p class="small">{esc(g(lg, "pages"))} crawled pages, {esc(g(lg, "edges"))} internal links between them. '
+                   f'{esc(g(lg, "method"))}</p>')
+        facts = []
+        if g(lg, "orphans"):
+            facts.append("No inbound links from any crawled page: " + ", ".join(url_path(u) for u in g(lg, "orphans")))
+        if g(lg, "weakly_connected"):
+            facts.append("Reached only through site-wide navigation/footer, with no in-content links: "
+                         + ", ".join(url_path(u) for u in g(lg, "weakly_connected")[:12]))
+        pairs = g(lg, "unlinked_related_pairs", []) or []
+        if pairs:
+            facts.append(f"{len(pairs)} pair(s) of related service pages do not link to each other in content, e.g. "
+                         + "; ".join(f"{url_path(a)} ↔ {url_path(b)}" for a, b in pairs[:4]))
+        out.append(bullets(facts) if facts else '<p class="small muted">No orphan or weakly connected pages in the sample.</p>')
+    recs = [lk for p in analysed for lk in (p.get("internal_links") or [])]
+    seen, rows = set(), []
+    for lk in recs:
+        key = (lk.get("source_url"), lk.get("destination_url"))
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(tr(f'<span class="mono">{esc(url_path(lk.get("source_url")))}</span>', f'<span class="mono">{esc(url_path(lk.get("destination_url")))}</span>',
+                       f"“{esc(lk.get('anchor_text'))}”", f'<span class="small">{esc(lk.get("placement"))}. {esc(lk.get("reason"))}</span>'))
+    if rows:
+        out.append(table([("Source page", "width:20%"), ("Destination", "width:20%"), ("Anchor text", "width:20%"), ("Placement · reason", "")], rows[:24]))
+    return "".join(out)
+
+
+def _competitor_block(c: Any) -> str:
+    out = ["<h4>Competitor content intelligence</h4>"]
+    st = g(c, "status")
+    if st != "compared":
+        out.append(f'<p class="note"><b>Competitor findings unavailable.</b> {esc(g(c, "note") or "Competitor data was not collected.")}</p>')
+        return "".join(out)
+    rows = [tr(esc(g(t, "topic")), esc(", ".join(url_path(u) for u in g(t, "competitor_urls", []) or [])),
+               esc(human(g(t, "our_coverage"))), f'<span class="mono">{esc(url_path(g(t, "our_url")) or "—")}</span>')
+            for t in g(c, "topics_competitors_cover", []) or []]
+    if rows:
+        out.append(table([("Topic competitors cover", "width:34%"), ("Competitor page", "width:26%"), ("Our coverage", "width:14%"), ("Our page", "")], rows))
+    pos = [f"{url_path(g(x, 'competitor_url'))}: they position as {g(x, 'their_positioning')}; we position as {g(x, 'our_positioning')}. Gap: {g(x, 'differentiation_gap')}"
+           for x in g(c, "positioning", []) or []]
+    if pos:
+        out.append("<p><b>Positioning and differentiation.</b></p>" + bullets(pos))
+    opp = [f"{g(x, 'opportunity')}" + (f" ({url_path(g(x, 'target_url'))})" if g(x, "target_url") else "") + (f" — {g(x, 'basis')}" if g(x, "basis") else "")
+           for x in g(c, "opportunities", []) or []]
+    if opp:
+        out.append("<p><b>Opportunities to be more useful.</b></p>" + bullets(opp))
+    if g(c, "limitations"):
+        out.append(f'<p class="muted small">{esc(g(c, "limitations"))}</p>')
+    return "".join(out)
+
+
 def derived_intelligence_section(d: BookData) -> str:
     """Render quantitative derived intelligence metrics with their formulas and evidence counts."""
-    items = g(d.report, "derived_intelligence", []) or []
+    # Topic/intent "coverage" formulas (token counts, CTA presence) are not intent or topical analysis;
+    # they are replaced by the search-intent & content intelligence section.
+    items = [m for m in (g(d.report, "derived_intelligence", []) or [])
+             if str(g(m, "name") or g(m, "metric_id") or "").lower().replace("dm_", "") not in ("topic_coverage", "intent_coverage")]
     if not items:
         return ""
     rows = []
@@ -430,6 +694,7 @@ def derived_intelligence_section(d: BookData) -> str:
         ))
     return (
         "<h3>Derived quantitative intelligence</h3>"
+        '<p class="small muted">Heuristic indicators computed from page features. They are not measures of content quality.</p>'
         + table([("Metric", "width:26%"), ("Score", "width:14%"), ("Formula", ""), ("Evidence", "width:10%")], rows)
     )
 
@@ -577,7 +842,7 @@ def business_context_section(d: BookData) -> str:
 
 
 def contradictions_section(d: BookData, label: str) -> str:
-    cs = g(d.report, "contradictions", []) or []
+    cs = valid_contradictions(d.report)
     cr = g(d.report, "consistency_report") or {}
     cl = g(d.report, "claim_ledger") or {}
     out = []
@@ -828,9 +1093,12 @@ def chapter_thesis(d: BookData, p: str, full: bool) -> str:
     lens = {"SEO": d.perspectives.get("search"), "GEO": d.perspectives.get("ai"), "CRO": d.perspectives.get("human")}.get(p)
     if p == "AEO":
         q50 = g(g(d.report, "geo_readiness"), "question_graph_50") or {}
-        if g(q50, "total_questions"):
-            lens = (f"Of {g(q50, 'total_questions')} buyer questions generated for this brand, {g(q50, 'supported_count', 0)} have a direct answer on the crawled pages "
-                    f"and {g(q50, 'unsupported_count', 0)} do not. Live answer engines were not measured, so this chapter reports on-site answer coverage only.")
+        aeo_i = (_gai(d).get("aeo") or {}) if _gai(d) else {}
+        if aeo_i.get("status") == "analysed":
+            lens = (f"Of {aeo_i.get('questions_total', 0)} buyer questions evaluated against the crawled pages, {aeo_i.get('answered', 0)} are answered "
+                    f"directly, completely and with support, {aeo_i.get('partial', 0)} only partly, and {aeo_i.get('unanswered', 0)} not at all.")
+        elif g(q50, "total_questions"):
+            lens = None
     return ("What we measured: " + lens) if lens else pillar_thesis(d, p)
 
 
@@ -860,7 +1128,10 @@ def pillar_thesis(d: BookData, p: str) -> str:
 
 def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     r = d.report
-    out = [chapter_open("ch-seo", f"Chapter {num} · Pillar I", "Discoverability & technical SEO", chapter_thesis(d, "SEO", full))]
+    out = [
+        chapter_open("ch-seo", f"Chapter {num} · Pillar I", "Discoverability & technical SEO", chapter_thesis(d, "SEO", full)),
+        capability_coverage_block("SEO", d.report),
+    ]
     cs = g(r, "crawl_summary") or {}
     http = g(r, "http_status_breakdown") or {}
     idx = g(r, "indexation_intelligence") or {}
@@ -996,17 +1267,24 @@ def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         if key == "1.5" and na:
             out.append(f'<p class="small muted">International (hreflang) and local SEO checks were not applicable to this site.</p>')
         out.append(sub_findings(fs.get(key, []), for_pdf))
+    nn = num.lstrip('0') or '0'
+    out.append(seo_intelligence_section(d, f"{nn}.6"))
     sd = g(r, "search_demand") or {}
-    seeds = g(sd, "seed_keywords", []) or []
+    seeds = clean_seed_keywords(g(sd, "seed_keywords", []) or [], d.brand)
     if seeds:
+        measured = [m for m in (g(sd, "keyword_metrics", []) or []) if str(g(m, "provenance", "")).upper() == "MEASURED"
+                    and clean(g(m, "keyword")) in seeds and g(m, "search_volume") is not None]
+        vol = (f"Search volume was measured for {len(measured)} of these through {', '.join(g(sd, 'sources', []) or ['a keyword provider'])}."
+               if measured else "No search volume was measured for these topics in this run.")
         out.append("<h3>Search demand &amp; keyword universe</h3>"
-                   f'<p class="small">Observed seed keywords ({len(seeds)}): {esc(", ".join(clean(k, 60) for k in seeds[:15]))}. '
-                   f'Live query volume status: {esc(human(g(sd, "status", "NOT_CONNECTED")))}.</p>')
+                   f'<p class="small">Candidate topics taken from the business profile and page headings ({len(seeds)}): '
+                   f'{esc(", ".join(clean(k, 60) for k in seeds[:15]))}. {esc(vol)} These are starting points for keyword '
+                   'research, not targets to repeat in copy.</p>')
     if full:
         out.append(derived_intelligence_section(d))
     seo_ex = (d.enterprise_extras or {}).get("seo") or {}
     if seo_ex:
-        out.append("<h3>1.6 JS rendering parity, crawl traps &amp; template CWV</h3>")
+        out.append(f"<h3>{nn}.7 JS rendering parity, crawl traps &amp; template CWV</h3>")
         out.append(table([("Enterprise SEO signal", "width:30%"), ("Observed", "width:22%"), ("Detail", "")], [
             tr("<b>JS rendering parity</b>", f"{seo_ex.get('js_disparity_count', 0)} / {seo_ex.get('pages_checked', 0)} disparity",
                "Raw HTML vs. rendered DOM parity check across crawled pages."),
@@ -1025,7 +1303,7 @@ def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         if cwv_rows:
             out.append("<h4>Template-level Core Web Vitals breakdown</h4>")
             out.append(table([("Template", "width:24%"), ("Avg LCP", "width:18%"), ("Avg INP", "width:18%"), ("Avg CLS", "width:18%"), ("Sample", "")], cwv_rows))
-    out.append(register_digest(d, "SEO", f"{num.lstrip('0') or '0'}.7", own_only=not full))
+    out.append(register_digest(d, "SEO", f"{num.lstrip('0') or '0'}.8", own_only=not full))
     out.append(check_ledger(d.pillar_checks("SEO"), "SEO"))
     out.append("</section>")
     return "".join(out)
@@ -1186,138 +1464,301 @@ def live_visibility_block(av: Any) -> str:
     return "".join(out)
 
 
+_LIVE_KIND = {"Cited": "pass", "Mentioned": "risk", "Not mentioned": "broken", "Failed to retrieve": "unchecked", "Not tested": "unchecked"}
+_YESNO = {True: "yes", False: "no"}
+
+
+def _gai(d: BookData) -> Dict[str, Any]:
+    gai = g(d.report, "geo_aeo_intelligence") or {}
+    return gai if isinstance(gai, dict) and gai.get("version") else {}
+
+
+def _live_data(d: BookData) -> Dict[str, Any]:
+    """Live tests from the run, or rebuilt from recorded engine responses for older runs."""
+    live = (_gai(d) or {}).get("live")
+    if live:
+        return live
+    bench = g(d.report, "geo_benchmark_report")
+    if not bench:
+        return {}
+    try:
+        from app.orchestration.geo_aeo_intelligence import build_live_tests
+        brand = g(g(d.report, "geo_readiness") or {}, "entity_name") or ""
+        return build_live_tests(bench, [], g(d.report, "website_url") or g(bench, "target_domain") or "", brand)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _q(text: Any, n: int = 220) -> str:
+    return f'<span class="small">“{esc(clean(text, n))}”</span>' if text else '<span class="muted">—</span>'
+
+
+def geo_entity_block(geo: Dict[str, Any]) -> str:
+    out = []
+    eu = geo.get("entity_understanding") or {}
+    names = geo.get("entity_names") or {}
+    if eu.get("facts") or eu.get("what_it_is"):
+        clar = eu.get("clarity", "unclear")
+        out.append(f'<p><b>What an AI system can state about the business:</b> {esc(eu.get("what_it_is") or "—")} '
+                   f'<span class="small muted">(category: {esc(eu.get("category") or "unclear")})</span> '
+                   + status({"clear": "pass", "partial": "risk"}.get(clar, "broken"), f"Entity clarity: {clar}") + "</p>")
+        if eu.get("reasoning"):
+            out.append(f'<p class="small">{esc(eu["reasoning"])}</p>')
+        frows = [tr(esc(f["fact"]), _q(f["quote"]), f'<span class="mono">{esc(url_path(f["url"]))}</span>') for f in eu.get("facts") or []]
+        out.append("<h4>Facts an AI system can extract (each quoted from the page)</h4>"
+                   + table([("Fact", "width:28%"), ("Source text", ""), ("URL", "width:18%")], frows))
+        arows = [tr(esc(a["issue"]), _q(a["quote"]), esc(a.get("effect") or ""), f'<span class="mono">{esc(url_path(a["url"]))}</span>', triage="risk")
+                 for a in eu.get("ambiguities") or []]
+        if arows:
+            out.append("<h4>What makes the entity ambiguous</h4>"
+                       + table([("Ambiguity", "width:22%"), ("Source text", ""), ("Effect", "width:26%"), ("URL", "width:14%")], arows))
+    if names.get("variants"):
+        v = names["verdict"]
+        out.append(f'<h4>Names used for the business</h4><p class="small">{status({"consistent": "pass", "inconsistent": "broken"}.get(v, "unchecked"), human(v))} {esc(names.get("note", ""))}</p>')
+        nrows = [tr(f"<b>{esc(x['name'])}</b>", esc(", ".join(x["surfaces"])),
+                    f'<span class="mono small">{esc(", ".join(url_path(u) for u in x["urls"][:4]))}{" …" if len(x["urls"]) > 4 else ""}</span>')
+                 for x in names["variants"]]
+        out.append(table([("Name", "width:26%"), ("Where it appears", "width:34%"), ("Pages", "")], nrows))
+        out.append(f'<p class="small muted">{esc(names.get("method", ""))}</p>')
+    return "".join(out)
+
+
+def geo_crawler_block(geo: Dict[str, Any], r: Any) -> str:
+    ca = geo.get("crawler_access") or {}
+    out = []
+    rb = ca.get("robots") or {}
+    rows = [tr("<b>robots.txt rules for AI crawlers</b>",
+               status({"not_blocked": "pass", "blocked": "broken"}.get(rb.get("state"), "unchecked"),
+                      {"not_blocked": "Not blocked", "blocked": "Blocked"}.get(rb.get("state"), "Not measured")),
+               esc(rb.get("summary", "")))]
+    hs = ca.get("http_statuses") or {}
+    if hs:
+        bad = sum(v for k, v in hs.items() if k.isdigit() and int(k) >= 400)
+        rows.append(tr("<b>Pages fetchable (HTTP)</b>", status("risk" if bad else "pass", f"{bad} error(s)" if bad else "All 2xx/3xx"),
+                       esc(", ".join(f"HTTP {k}: {v}" for k, v in hs.items()))))
+    er = ca.get("empty_renders") or []
+    rows.append(tr("<b>Content present in the fetched HTML</b>", status("risk" if er else "pass", f"{len(er)} empty" if er else "Present"),
+                   esc(("Empty: " + ", ".join(url_path(u) for u in er[:5])) if er else "Every crawled page returned text content.")))
+    out.append(table([("Check", "width:30%"), ("State", "width:16%"), ("Observed", "")], rows))
+    mx = ca.get("matrix") or []
+    if mx:
+        mrows = [tr(f"<b>{esc(human(x['signal']))}</b>", esc(human(x["status"])), f'<span class="small">{esc(clean(x["result"], 220))}</span>') for x in mx]
+        out.append("<h4>Crawler policy matrix</h4>" + table([("Signal", "width:22%"), ("State", "width:14%"), ("Measured", "")], mrows))
+    llms = ca.get("llms_txt") or []
+    if llms:
+        out.append('<p class="small"><b>/llms.txt (informational, not scored):</b> '
+                   + esc("; ".join(f"{x['file']}: {human(x['state']).lower()}" for x in llms)) + f'. {esc(ca.get("llms_note", ""))}</p>')
+    out.append(f'<p class="small muted">{esc(ca.get("scope_note", ""))}</p>')
+    return "".join(out)
+
+
+def geo_claims_block(geo: Dict[str, Any]) -> str:
+    claims = geo.get("claims") or []
+    if not claims:
+        return ""
+    lab = {"verified_on_site": ("pass", "Supported on site"), "unsupported": ("risk", "Unsupported"), "contradicted": ("broken", "Contradicted")}
+    rows = []
+    for c in claims:
+        k, l = lab.get(c["status"], ("unchecked", human(c["status"])))
+        proof = (f'{_q(c["support_quote"], 160)} <span class="mono small">{esc(url_path(c["support_url"]))}</span>' if c.get("support_quote")
+                 else f'<span class="small">{esc(c.get("what_would_verify") or "No proof found on the crawled pages.")}</span>')
+        rows.append(tr(_q(c["claim"], 180), f'<span class="mono small">{esc(url_path(c["url"]))}</span>', esc(human(c["type"])), status(k, l), proof, triage=k))
+    n_ok = sum(1 for c in claims if c["status"] == "verified_on_site")
+    return (f'<p class="small">{n_ok} of {len(claims)} buyer-relevant claims are backed by proof elsewhere on the site. '
+            'A claim counts as supported only when a different passage gives concrete proof; the claim repeated is not proof.</p>'
+            + table([("Claim as published", ""), ("URL", "width:13%"), ("Type", "width:10%"), ("Status", "width:12%"), ("Proof on site / what would verify it", "width:30%")], rows))
+
+
+def geo_passages_block(geo: Dict[str, Any]) -> str:
+    ps = geo.get("passages") or []
+    if not ps:
+        return ""
+    lab = {"citable": ("pass", "Citable"), "needs_work": ("risk", "Needs work"), "not_citable": ("broken", "Not citable")}
+    rows = []
+    for p in sorted(ps, key=lambda x: {"citable": 0, "needs_work": 1, "not_citable": 2}.get(x["verdict"], 3)):
+        k, l = lab.get(p["verdict"], ("unchecked", p["verdict"]))
+        checks = " · ".join(f"{n}: {_YESNO[bool(p.get(key))]}" for key, n in
+                            (("self_contained", "stands alone"), ("specific", "specific"), ("entity_named", "names entity"), ("supported", "supported")))
+        rows.append(tr(_q(p["quote"], 260), f'<span class="mono small">{esc(url_path(p["url"]))}</span>', status(k, l),
+                       f'<span class="small">{esc(checks)}</span><br><span class="small">{esc(p.get("reasoning") or "")}</span>'
+                       + (f'<br><span class="small"><b>Improve:</b> {esc(p["improvement"])}</span>' if p.get("improvement") else ""), triage=k))
+    n = sum(1 for p in ps if p["verdict"] == "citable")
+    return (f'<p class="small">{n} of {len(ps)} reviewed passages meet all four conditions for accurate citation. A factual sentence is not '
+            'enough: the passage must stand alone, be specific, name the business or service, and carry no unsupported claim.</p>'
+            + table([("Passage as published", ""), ("URL", "width:13%"), ("Verdict", "width:11%"), ("Why", "width:34%")], rows))
+
+
+def geo_authority_block(geo: Dict[str, Any]) -> str:
+    sa = geo.get("source_authority") or {}
+    dif = geo.get("differentiation") or {}
+    out = []
+    prof = sa.get("profiles_linked") or []
+    rows = [tr(f"<b>{esc(p['platform'])}</b>", f'<span class="mono small">{esc(clean(p["url"], 80))}</span>',
+               esc(", ".join(p.get("linked_from") or []))) for p in prof]
+    out.append(f'<p class="small"><b>Off-site profiles linked from the site:</b> {len(prof)}. '
+               f'<b>Organization sameAs links:</b> {len(sa.get("same_as") or [])}. {esc(sa.get("offsite_note", ""))} {esc(sa.get("schema_note", ""))}</p>')
+    if rows:
+        out.append(table([("Platform", "width:18%"), ("Profile", ""), ("Linked from", "width:30%")], rows))
+    if dif.get("verdict") and dif["verdict"] != "not_assessed":
+        out.append(f'<h4>Source differentiation</h4><p class="small">{status({"differentiated": "pass", "partly": "risk", "generic": "broken"}.get(dif["verdict"], "unchecked"), human(dif["verdict"]))} {esc(dif.get("reasoning") or "")}</p>')
+        drows = ([tr("Only here", _q(x["quote"]), esc(x["why"]), f'<span class="mono small">{esc(url_path(x["url"]))}</span>', triage="pass") for x in dif.get("unique") or []]
+                 + [tr("Generic", _q(x["quote"]), esc(x["why"]), f'<span class="mono small">{esc(url_path(x["url"]))}</span>', triage="risk") for x in dif.get("generic") or []])
+        out.append(table([("Kind", "width:10%"), ("Source text", ""), ("Why", "width:30%"), ("URL", "width:13%")], drows))
+    return "".join(out)
+
+
+def geo_live_block(live: Dict[str, Any]) -> str:
+    if not live:
+        return '<p class="note"><b>Not tested.</b> No live AI engine was queried. Live visibility is unknown, not zero.</p>'
+    out = [f'<p class="note"><b>{esc(human(live.get("state")))}.</b> {esc(live.get("headline", ""))}</p>']
+    erows = []
+    for e in live.get("engines") or []:
+        st = e["state"]
+        why = ("; ".join(f"{k} ({v})" for k, v in (e.get("failure_reasons") or {}).items())
+               if st != "Not tested" else e.get("not_tested_reason", ""))
+        erows.append(tr(f"<b>{esc(e['engine_name'])}</b>", f'<span class="mono small">{esc(e.get("model") or "—")}</span>',
+                        status({"Measured": "pass", "Failed to retrieve": "risk"}.get(st, "unchecked"), st),
+                        f'<span class="mono">{e["succeeded"]}/{e["attempted"]}</span>', f'<span class="small">{esc(why)}</span>'))
+    out.append("<h4>Engines</h4>" + table([("Engine", "width:18%"), ("Model", "width:20%"), ("State", "width:14%"), ("Answers", "width:9%"), ("Errors", "")], erows))
+    tests = live.get("tests") or []
+    measured = [t for t in tests if t["status"] in ("Cited", "Mentioned", "Not mentioned")]
+    if measured:
+        rows = []
+        for t in measured[:30]:
+            cell = (f'<span class="mono small">{esc(url_path(t["cited_page"]))}</span><br><span class="small">relevance: {esc(human(t["citation_relevance"]))} · '
+                    f'supports answer: {esc(human(t["cited_page_supports_answer"]))}</span>') if t.get("cited_page") else '<span class="muted">—</span>'
+            rows.append(tr(esc(clean(t["question"], 110)), esc(t["engine"]), status(_LIVE_KIND[t["status"]], t["status"]),
+                           f'<span class="mono small">{t.get("cited_runs", 0)}/{t.get("mentioned_runs", 0)}/{t["successful_runs"]}</span>', cell,
+                           f'<span class="small">{esc(", ".join(t.get("services_named") or []) or "none named")}</span>',
+                           f'<span class="small">{esc(", ".join((t.get("competitors_seen") or []) + (t.get("other_sources") or [])[:3]) or "—")}</span>',
+                           f'<span class="small">{esc(t.get("likely_gap") or "")}</span>', triage=_LIVE_KIND[t["status"]]))
+        out.append(f"<h4>Citation tests ({len(measured)} question-engine pairs with answers)</h4>")
+        out.append(table([("Question", ""), ("Engine", "width:9%"), ("Result", "width:9%"), ("Cited/ment./runs", "width:8%"),
+                          ("Cited page", "width:16%"), ("Services named", "width:11%"), ("Other brands / sources", "width:13%"),
+                          ("Likely gap", "width:17%")], rows))
+        ev = [t for t in measured if t.get("response")][:6]
+        for t in ev:
+            out.append(f'<p class="small"><b>{esc(t["engine"])} · {esc(str(t.get("timestamp", ""))[:16])} UTC · “{esc(clean(t["question"], 120))}”</b><br>'
+                       f'{esc(clean(t["response"], 600))}' + (f'<br><span class="mono small">Citations: {esc(", ".join(t.get("citations", [])[:5]))}</span>' if t.get("citations") else "") + "</p>")
+    failed = [t for t in tests if t["status"] == "Failed to retrieve"]
+    if failed:
+        out.append(f'<p class="small">{len(failed)} question-engine pair(s) failed to retrieve an answer. These are excluded from every rate; '
+                   'an API error is not a citation result.</p>')
+    out.append(f'<p class="small muted">{esc(live.get("method", ""))} Not queried: {esc(", ".join(live.get("surfaces_not_queried") or []))}. '
+               'Every response, timestamp, question and citation URL is kept in the data export.</p>')
+    return "".join(out)
+
+
 def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     r = d.report
-    geo = g(r, "geo_readiness") or {}
-    out = [chapter_open("ch-geo", f"Chapter {num} · Pillar II", "Generative engine optimization (GEO)", chapter_thesis(d, "GEO", full))]
+    geo_r = g(r, "geo_readiness") or {}
+    gai = _gai(d)
+    geo = (gai.get("geo") or {}) if gai else {}
+    live = _live_data(d)
+    out = [
+        chapter_open("ch-geo", f"Chapter {num} · Pillar II", "Generative engine optimization (GEO)", chapter_thesis(d, "GEO", full)),
+        capability_coverage_block("GEO", d.report),
+    ]
     S = Subchapters(num, route_findings([f for f in d.findings if f.pillar == "GEO" or (full and "GEO" in f.pillars)], [
         ("3", r"crawler|llms|robots|\bbot"),
-        ("5", r"passage|faq|question|definition|cannibal|duplicate|citable"),
-        ("4", r"entity|claim|date|temporal|h1|heading|brand|schema|product|meta"),
-    ], "4"), for_pdf)
-    out.append(S.h("1", "Dual GEO scorecard: readiness vs live visibility"))
+        ("6", r"third[- ]party|review|directory|profile|sameas|authority|testimonial|off-?site"),
+        ("4", r"claim|proof|evidence|verif"),
+        ("5", r"passage|faq|question|definition|citable|extract"),
+        ("2", r"entity|brand|name|schema|identity|h1|heading|meta"),
+    ], "2"), for_pdf)
+
+    # 1. Separate measurements: never merged into one readiness score.
+    out.append(S.h("1", "What AI systems can understand, trust, extract and cite"))
+    eu = geo.get("entity_understanding") or {}
+    names = geo.get("entity_names") or {}
+    claims = geo.get("claims") or []
+    ps = geo.get("passages") or []
+    rb = (geo.get("crawler_access") or {}).get("robots") or {}
     ar = g(r, "agent_readiness") or {}
-    av = g(r, "ai_visibility_scorecard") or {}
-    five = geo_five_scores(r)
-    out.append(kpis([(x["label"], x["value"], x["basis"]) for x in five]))
-    out.append(five_dim_ai_visibility_section(d))
-    out.append('<p class="small muted">Five separate scores. Readiness measures whether AI engines <i>can</i> extract and attribute '
-               'answers from this site; it is never shown as visibility. Entity consistency is not authority. '
-               'Live visibility is scored only from recorded engine answers.</p>')
+    if not rb:
+        sig = next((s for s in (g(ar, "signals", []) or []) if g(s, "key") == "ai_bot_robots"), None)
+        summ = str(g(sig, "summary", "") or "")
+        rb = {"state": "not_blocked" if (g(sig, "status") == "PRESENT" or "no robots.txt" in summ.lower()) else ("blocked" if sig else "not_measured")}
+    live_state = (live or {}).get("state", "not_tested")
+    lc = (live or {}).get("counts") or {}
+    out.append(kpis([
+        ("Entity understanding", esc(human(eu.get("clarity"))) if eu.get("facts") else "—", f"{len(eu.get('facts') or [])} quoted facts" if eu.get("facts") else "not analysed"),
+        ("Names used", str(len(names.get("variants") or [])) if names.get("variants") else "—", human(names.get("verdict")) if names else "not measured"),
+        ("Claims supported", f"{sum(1 for c in claims if c['status'] == 'verified_on_site')}/{len(claims)}" if claims else "—", "proof elsewhere on site"),
+        ("Citable passages", f"{sum(1 for p in ps if p['verdict'] == 'citable')}/{len(ps)}" if ps else "—", "all four conditions met"),
+        ("Crawler access", {"not_blocked": "Not blocked", "blocked": "Blocked"}.get(rb.get("state"), "—"), "robots rules only"),
+        ("Live AI retrieval", {"measured": f"{lc.get('Cited', 0)} cited", "failed": "Failed", "not_tested": "Not tested"}.get(live_state, "—"),
+         {"measured": f"{lc.get('Mentioned', 0)} mentioned · {lc.get('Not mentioned', 0)} not", "failed": "API errors, not results", "not_tested": "unknown, not zero"}.get(live_state, "")),
+    ]))
+    out.append('<p class="small muted">Six separate measurements. They are never combined into one AI-readiness score: crawler access, '
+               'passage quality and live visibility answer different questions.</p>')
+    if gai and geo.get("status") not in ("analysed",):
+        out.append(f'<p class="note">The AI analysis for GEO did not complete in this run ({esc(human(geo.get("status") or gai.get("status")))}). '
+                   'Measured layers below are still shown.</p>')
+    elif not gai:
+        out.append('<p class="note">This run predates the GEO entity, claim and passage analysis. Re-run the audit to get it. '
+                   'Measured layers and recorded engine responses are shown below.</p>')
 
-    dims = _dedupe_dimensions(geo)
-    if dims:
-        rows = []
-        for x in dims:
-            sc = x["score"]
-            rows.append(tr(f"<b>{esc(x['label'])}</b>", score_cell(sc, "○ Not measured"), f'<span class="small">{esc(x["summary"])}</span>',
-                           triage=band_for(sc) if sc is not None else "unchecked"))
-        out.append(S.h("2", "Extractability dimensions"))
-        out.append(table([("Dimension", "width:28%"), ("Score", "width:17%"), ("What was observed", "")], rows))
-
-    sig_rows = []
-    for s in g(ar, "signals", []) or []:
-        st = str(g(s, "status", ""))
-        sig_label = SIGNAL_LABELS.get(str(g(s, "key")), human(g(s, "key")))
-        sig_rows.append(tr(f'<span class="mono">{esc(sig_label)}</span>', status("pass" if st == "PRESENT" else "broken", "Present" if st == "PRESENT" else "Missing"),
-                           esc(clean(g(s, "summary"), 200)), triage="pass" if st == "PRESENT" else "broken"))
-    peg = g(r, "per_engine_geo") or {}
-    eng_rows = []
-    for k, v in peg.items():
-        if not isinstance(v, dict) or "engine_name" not in v:
-            continue
-        gaps = [clean(x) for x in (g(v, "critical_gaps", []) or []) if clean(x) and "No gaps" not in str(x)]
-        eng_rows.append(tr(f"<b>{esc(g(v, 'engine_name'))}</b>", score_cell(g(v, "score")), esc("; ".join(gaps[:2]) or "No gaps flagged by these rules."),
-                           triage=band_for(g(v, "score"))))
-    if sig_rows or eng_rows:
-        out.append(S.h("3", "AI crawler access, /llms.txt & per-engine readiness"))
-        out.append('<div class="two"><div>')
-        if sig_rows:
-            out.append("<h4>Crawler &amp; agent signals</h4>" + table([("Signal", "width:28%"), ("State", "width:22%"), ("Observed", "")], sig_rows))
-        out.append("</div><div>")
-        if eng_rows:
-            out.append("<h4>Per-engine readiness</h4>" + table([("Engine", "width:30%"), ("Readiness", "width:28%"), ("Main gap", "")], eng_rows)
-                       + '<p class="small muted">Rule-based on-page readiness. No engine was queried and no model produced these scores.</p>')
-        out.append("</div></div>")
-
-    matrix = g(geo, "crawler_policy_matrix") or {}
-    if g(matrix, "signals"):
-        if not (sig_rows or eng_rows):
-            out.append(S.h("3", "AI crawler access, /llms.txt & per-engine readiness"))
-        mrows = [tr(f"<b>{esc(human(g(x, 'signal')))}</b>",
-                    status({"PASS": "pass", "WARN": "risk", "FAIL": "broken"}.get(str(g(x, "status")), "unchecked"), human(g(x, "status"))),
-                    esc(clean(g(x, "result"), 220)), f'<span class="small muted">{esc(clean(g(x, "limitation"), 200))}</span>',
-                    triage={"PASS": "pass", "WARN": "risk", "FAIL": "broken"}.get(str(g(x, "status")), "unchecked"))
-                 for x in g(matrix, "signals")]
-        out.append("<h4>Crawler policy matrix</h4>" + table(
-            [("Signal", "width:16%"), ("State", "width:12%"), ("Measured", "width:38%"), ("Limitation", "")], mrows))
-
-    ca = g(geo, "claims_analysis") or {}
-    cp = g(geo, "citation_passages") or {}
-    ent = g(geo, "entity_consistency") or {}
-    if ca or cp:
-        rows = []
-        if g(ent, "overall_consistency_score") is not None:
-            rows.append(tr("<b>Entity consistency</b>", score_cell(g(ent, "overall_consistency_score")),
-                           esc(f"Brand “{g(ent, 'canonical_brand', '')}” in category “{g(ent, 'canonical_category', '')}” across {g(ent, 'surfaces_analyzed_count', 0)} surfaces; fragmentation risk {human(g(ent, 'fragmentation_risk')).lower()}.")))
-        if g(ca, "total_claims_extracted"):
-            rows.append(tr("<b>Claim verifiability</b>", score_cell(g(ca, "aggregate_verifiability_score")),
-                           esc(f"{g(ca, 'total_claims_extracted')} claims extracted; {g(ca, 'citable_claims_count', 0)} machine-citable, {g(ca, 'fluff_claims_count', 0)} marketing fluff. Specificity {fmt_score(g(ca, 'aggregate_specificity_score'))}/100.")))
-        if g(cp, "total_passages_scanned"):
-            rows.append(tr("<b>Citation-ready passages</b>", score_cell(g(cp, "citation_readiness_score")),
-                           esc(f"{g(cp, 'total_passages_scanned')} passages scanned: {g(cp, 'highly_citable_count', 0)} highly citable, {g(cp, 'partially_citable_count', 0)} partial, {g(cp, 'weak_count', 0)} weak.")))
-        sx = g(geo, "schema_crosscheck") or {}
-        if g(sx, "total_properties_checked"):
-            rows.append(tr("<b>Schema-to-text grounding</b>", score_cell(g(sx, "grounding_score")),
-                           esc(f"{g(sx, 'verified_count', 0)} of {g(sx, 'total_properties_checked')} structured-data properties match visible copy; {g(sx, 'unmatched_count', 0)} unmatched. Missing recommended types: {', '.join(g(sx, 'missing_recommended_schemas', []) or []) or 'none'}.")))
-        out.append(S.h("4", "Entity graph, claims & schema grounding"))
-        out.append(table([("Layer", "width:24%"), ("Score", "width:17%"), ("Observed", "")], rows))
-        out.append(entity_surfaces_block(geo))
-
-    if True:
-        passages = sorted((g(cp, "passages", []) or []), key=lambda p: (g(p, "total_score", 0) or 0))
-        sample = [p for p in passages if len(clean(g(p, "raw_text"))) > 40][:5]
-        if sample:
-            prow = [tr(f'<span class="mono">{esc(url_path(g(p, "source_url")))}</span>', f'<span class="small">“{esc(clean(g(p, "raw_text"), 220))}”</span>',
-                       f'<span class="mono">{fmt_score(g(p, "total_score"))}</span>', esc(human(g(p, "readiness_tier"))),
-                       f'<span class="small muted">{esc(failed_checks(p))}</span>') for p in sample]
-            out.append(S.h("5", "Citable passages & rewrites"))
-            out.append("<h4>Weakest passages for AI extraction</h4>")
-            out.append(table([("URL", "width:15%"), ("Passage as published", ""), ("Score", "width:8%"), ("Tier", "width:12%"), ("Checks failed", "width:22%")], prow))
-            out.append(f'<p class="small muted">{esc(clean(g(cp, "scoring_method"), 400))} '
-                       f'All {g(cp, "total_passages_scanned", 0)} scored passages, with every check, are in the data export.</p>')
-        if str(g(cp, "rewrite_status", "")).upper() == "FAILED":
-            out.append('<p class="note"><b>Rewrites not generated.</b> The AI passage-rewrite step returned no structured output in this run, so no rewritten passages are shown. Original passages are preserved above.</p>')
-        claims = [c for c in (g(ca, "claims", []) or []) if g(c, "is_fluff") or not g(c, "machine_citable")]
-        if claims:
-            crow = [tr(f'<span class="mono">{esc(url_path(g(c, "source_url")))}</span>', f"“{esc(clean(g(c, 'object') or g(c, 'evidence_passage'), 140))}”",
-                       f'<span class="mono">{fmt_score((g(c, "verifiability_score") or 0) * 100)}</span>',
-                       esc(", ".join(g(c, "fluff_terms", []) or []) or "no verifiable anchor")) for c in claims[:6]]
-            out.append("<h4>Claims an AI engine cannot verify</h4>")
-            out.append(table([("URL", "width:18%"), ("Claim", ""), ("Verifiable", "width:11%"), ("Why", "width:24%")], crow))
-
-    geo_ex = (d.enterprise_extras or {}).get("geo") or {}
-    if geo_ex:
-        probe = geo_ex.get("ai_ua_probe") or {}
-        probe_summary = ", ".join(f"{k}: HTTP {v}" for k, v in probe.items()) if probe else "Live WAF probe not executed in this run"
-        out.append(S.h("6", "WAF/CDN bot access, E-E-A-T proof & off-site corroboration"))
-        out.append(table([("Enterprise GEO signal", "width:30%"), ("State", "width:20%"), ("Observed", "")], [
-            tr("<b>WAF / CDN AI bot probe</b>", "Blocked" if geo_ex.get("waf_challenges") else ("Measured" if probe else "Not probed"), esc(probe_summary)),
-            tr("<b>Author / medical reviewer E-E-A-T</b>", "Detected" if geo_ex.get("has_medical_reviewer") else "Missing",
-               f"Clinical/DOI citations: {'yes' if geo_ex.get('has_clinical_citations') else 'no'} · Verifiable stats: {'yes' if geo_ex.get('has_verifiable_stats') else 'no'}"),
-            tr("<b>Off-site community &amp; PR corroboration</b>", f"{geo_ex.get('offsite_corroboration_count', 0)} sources" if geo_ex.get("offsite_corroboration_count") else "Connector required",
-               "Reddit, Quora, Trustpilot/Amazon reviews &amp; third-party listicles require external authority connector."),
-        ]))
-    live = live_visibility_block(av)
-    if live:
-        out.append(S.h("6", "Live AI retrieval & citation tracking") if not geo_ex else "<h3>Live AI retrieval &amp; citation tracking</h3>")
-        out.append(live)
-    out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]
-                             + [SIGNAL_LABELS.get(str(g(s, "key")), human(g(s, "key"))) for s in (g(ar, "signals", []) or []) if g(s, "status") == "PRESENT"]))
+    # 2. Entity understanding & consistency
+    out.append(S.h("2", "Entity understanding & consistency"))
+    if geo:
+        out.append(geo_entity_block(geo))
+    out.append(entity_surfaces_block(geo_r))
     cx = contradictions_section(d, "")
     if cx:
-        out.append(S.h("7", "Entity identity conflicts & report integrity"))
-        out.append(cx.replace("<h3> Entity identity conflicts</h3>", "", 1))
+        out.append("<h4>Entity identity conflicts</h4>" + cx.replace("<h3> Entity identity conflicts</h3>", "", 1))
+
+    # 3. Crawler accessibility
+    out.append(S.h("3", "AI crawler accessibility"))
+    if geo.get("crawler_access"):
+        out.append(geo_crawler_block(geo, r))
+    else:
+        sig_rows = []
+        for s in g(ar, "signals", []) or []:
+            key = str(g(s, "key"))
+            if key.startswith("llms"):
+                continue
+            st = str(g(s, "status", ""))
+            summ = str(g(s, "summary", "") or "")
+            ok = st == "PRESENT" or (key == "ai_bot_robots" and "no robots.txt" in summ.lower())
+            sig_rows.append(tr(f'<span class="mono">{esc(SIGNAL_LABELS.get(key, human(key)))}</span>', status("pass" if ok else "broken", "Present" if ok else "Missing"),
+                               esc(clean(summ, 200)), triage="pass" if ok else "broken"))
+        out.append(table([("Signal", "width:28%"), ("State", "width:16%"), ("Observed", "")], sig_rows))
+        out.append('<p class="small muted">/llms.txt is informational and not scored: there is no evidence it changes AI citations.</p>')
+
+    # 4. Claims
+    out.append(S.h("4", "Claim verification"))
+    if claims:
+        out.append(geo_claims_block(geo))
+    else:
+        ca = g(geo_r, "claims_analysis") or {}
+        legacy = [c for c in (g(ca, "claims", []) or []) if g(c, "is_fluff") or not g(c, "machine_citable")][:6]
+        if legacy:
+            crow = [tr(f'<span class="mono">{esc(url_path(g(c, "source_url")))}</span>', _q(g(c, "object") or g(c, "evidence_passage"), 140))
+                    for c in legacy]
+            out.append('<p class="small">Rule-based extraction (no AI verification in this run): claims without a figure, source or date.</p>'
+                       + table([("URL", "width:18%"), ("Claim", "")], crow))
+
+    # 5. Passages
+    out.append(S.h("5", "Passage quality & citation readiness"))
+    if ps:
+        out.append(geo_passages_block(geo))
+    else:
+        out.append('<p class="small muted">No AI passage review in this run. Rule-based passage counts are not shown: a factual '
+                   'sentence is not evidence that a passage would be cited.</p>')
+
+    # 6. Authority & differentiation
+    out.append(S.h("6", "Source authority & differentiation"))
+    if geo.get("source_authority"):
+        out.append(geo_authority_block(geo))
+    else:
+        out.append('<p class="small muted">Off-site authority was not measured (no review, PR or backlink connector). Schema is not authority.</p>')
+
+    # 7. Live retrieval
+    out.append(S.h("7", "Live AI retrieval & citation correctness"))
+    out.append(geo_live_block(live))
+
+    out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]))
     out.append(S.end())
     out.append(register_digest(d, "GEO", f"{S.n}.8", own_only=not full))
     out.append(check_ledger(d.pillar_checks("GEO"), "GEO"))
@@ -1404,26 +1845,159 @@ def aeo_question_block(qi: Any) -> str:
     return "".join(out)
 
 
+_DIM_KIND = {"direct": "pass", "complete": "pass", "specific": "pass", "supported": "pass", "high": "pass",
+             "indirect": "risk", "partial": "risk", "generic": "risk", "unsupported": "risk", "medium": "risk",
+             "none": "broken", "missing": "broken", "low": "broken"}
+_VERDICT = {"answered": ("pass", "Answered"), "partial": ("risk", "Partial"), "unanswered": ("broken", "Unanswered"),
+            "not_evaluated": ("unchecked", "Not evaluated")}
+
+
+def _dim(v: Any) -> str:
+    return status(_DIM_KIND.get(str(v), "unchecked"), human(v) if v else "—")
+
+
 def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
+    aeo = (_gai(d).get("aeo") or {}) if _gai(d) else {}
+    if not aeo or aeo.get("status") != "analysed":
+        return _ch_aeo_legacy(d, num, for_pdf, full, note=(
+            f"The AI buyer-question analysis did not complete in this run ({human(aeo.get('status'))})." if aeo else
+            "This run predates the AI buyer-question analysis. Re-run the audit to get per-question answer quality."))
+    out = [
+        chapter_open("ch-aeo", f"Chapter {num} · Pillar III", "Answer engine visibility (AEO)", chapter_thesis(d, "AEO", full)),
+        capability_coverage_block("AEO", d.report),
+    ]
+    S = Subchapters(num, route_findings([f for f in d.findings if f.pillar == "AEO" or (full and "AEO" in f.pillars)], [
+        ("5", r"faq|schema|markup|structured|heading"),
+        ("3", r"unanswered|missing answer|pricing|demo|question"),
+    ], "2"), for_pdf)
+    evals = aeo.get("evaluations") or []
+    tot = aeo.get("questions_total", 0)
+
+    out.append(S.h("1", "Buyer questions & coverage"))
+    out.append(kpis([
+        ("Answered", f"{aeo.get('answered', 0)}/{tot}", "direct, complete, supported"),
+        ("Partial", f"{aeo.get('partial', 0)}/{tot}", "not counted as answered"),
+        ("Unanswered", f"{aeo.get('unanswered', 0)}/{tot}", "no page answers it"),
+        ("Live AI answers", str(sum(1 for e in evals if any(x.get("status") in ("Cited", "Mentioned", "Not mentioned") for x in e.get("live") or []))),
+         "questions with recorded engine answers"),
+    ]))
+    out.append(f'<p class="note">{esc(aeo.get("denominator_note", ""))}</p>')
+    src = aeo.get("question_sources") or {}
+    out.append('<p class="small"><b>Question sources:</b> ' + esc(" · ".join(f"{k}: {v}" for k, v in src.items()))
+               + ". Search Console, support and sales questions were not connected; connect them to ground the set in real demand.</p>")
+    ic = aeo.get("independent_check") or {}
+    if ic:
+        out.append(f'<p class="small"><b>Independent check:</b> every answer first judged “answered” was re-checked by a second, '
+                   f'sceptical review against the page text. {ic.get("confirmed", 0)} confirmed; {ic.get("rejected", 0)} rejected and '
+                   f'counted as partial' + (f'; {ic["unavailable"]} could not be checked and are counted as partial' if ic.get("unavailable") else "")
+                   + ".</p>")
+    topics = aeo.get("by_topic") or []
+    if len(topics) > 1:
+        trows = [tr(f"<b>{esc(t['topic'])}</b>", f'<span class="mono">{t["answered"]}/{t["total"]}</span>',
+                    f'<span class="mono">{t["partial"]}</span>', f'<span class="mono">{t["unanswered"]}</span>',
+                    triage="pass" if t["answered"] == t["total"] else ("broken" if t["answered"] == 0 else "risk")) for t in topics]
+        out.append("<h4>Coverage by buyer topic (same question set)</h4>"
+                   + table([("Topic", ""), ("Answered", "width:12%"), ("Partial", "width:10%"), ("Unanswered", "width:12%")], trows))
+    if aeo.get("not_evaluated"):
+        out.append(f'<p class="small muted">{aeo["not_evaluated"]} question(s) were not evaluated by the model and are excluded from the counts.</p>')
+
+    out.append(S.h("2", "Answer quality per question"))
+    rows = []
+    _order = {"answered": 2, "partial": 1, "unanswered": 0, "not_evaluated": 3}
+    _iorder = {"transactional": 0, "commercial": 1, "comparison": 2, "trust": 3}
+    evals = sorted(evals, key=lambda e: (e.get("topic") != "Core buyer questions", _order.get(e.get("verdict"), 4),
+                                         _iorder.get(e.get("intent"), 5)))
+    for e in evals:
+        k, l = _VERDICT.get(e.get("verdict"), ("unchecked", "—"))
+        rows.append(tr(esc(clean(e["question"], 120)) + f'<br><span class="small muted">{esc(human(e.get("intent")))} · {esc(e.get("topic") or "")}</span>',
+                       status(k, l), _dim(e.get("directness")), _dim(e.get("completeness")), _dim(e.get("specificity")),
+                       _dim(e.get("evidence")), _dim(e.get("buyer_usefulness")),
+                       f'<span class="mono small">{esc(url_path(e["best_url"]) if e.get("best_url") else "—")}</span>', triage=k))
+    out.append(table([("Buyer question", ""), ("Verdict", "width:10%"), ("Directness", "width:9%"), ("Completeness", "width:10%"),
+                      ("Specificity", "width:9%"), ("Evidence", "width:9%"), ("Buyer usefulness", "width:9%"), ("Page", "width:13%")], rows))
+    quoted = [e for e in evals if e.get("answer_quote")][:40]
+    if quoted:
+        qrows = [tr(esc(clean(e["question"], 90)), _q(e["answer_quote"], 260),
+                    f'<span class="small">correctness: {esc(human(e.get("correctness")))} · extractable alone: {_YESNO[bool(e.get("extractable"))]} · '
+                    f'names the business: {_YESNO[bool(e.get("entity_clear"))]}'
+                    + (f' · independent check: {esc(e["independent_check"])}' if e.get("independent_check") else "")
+                    + (f'<br>{esc(e["gap"])}' if e.get("independent_check") == "rejected" else "") + '</span>') for e in quoted]
+        out.append("<h4>What the site says now (verbatim)</h4>" + table([("Question", "width:26%"), ("Current answer", ""), ("Checks", "width:28%")], qrows))
+
+    out.append(S.h("3", "Question-to-content mapping"))
+    mrows = [tr(esc(clean(m["question"], 110)), f'<span class="mono small">{esc(m["current_page"])}</span>',
+                f'<span class="small">{esc(m["gap"])}</span>', f'<span class="small">{esc(m["action"])}</span>',
+                triage=_VERDICT.get(m["verdict"], ("unchecked",))[0])
+             for m in sorted(aeo.get("mapping") or [], key=lambda m: _order.get(m.get("verdict"), 4))]
+    out.append(table([("Buyer question", "width:28%"), ("Current page", "width:14%"), ("Gap", "width:28%"), ("Recommended action", "")], mrows))
+
+    out.append(S.h("4", "Recommended answer structures"))
+    todo = [e for e in evals if e.get("verdict") in ("partial", "unanswered") and (e.get("recommended_structure") or e.get("facts_to_supply"))]
+    todo.sort(key=lambda e: (_iorder.get(e.get("intent"), 5), e.get("verdict") != "unanswered"))
+    if len(todo) > (15 if not full else 10):
+        out.append(f'<p class="small muted">Showing the {15 if not full else 10} highest-intent of {len(todo)} questions that need an answer; '
+                   'every structure is in the data export.</p>')
+    if not todo:
+        out.append('<p class="small muted">No partial or unanswered question needs a new answer structure.</p>')
+    for e in todo[: (10 if full else 15)]:
+        k, l = _VERDICT[e["verdict"]]
+        parts = [f'<div class="small" style="margin:8px 0"><b>{esc(e["question"])}</b> {status(k, l)}']
+        if e.get("recommended_structure"):
+            parts.append("<ol>" + "".join(f"<li>{esc(x)}</li>" for x in e["recommended_structure"]) + "</ol>")
+        if e.get("facts_available"):
+            parts.append("<b>Facts already on the site:</b><ul>" + "".join(
+                f'<li>{esc(f["fact"])}: “{esc(clean(f["quote"], 160))}” <span class="mono">{esc(url_path(f["url"]))}</span></li>' for f in e["facts_available"]) + "</ul>")
+        if e.get("facts_to_supply"):
+            parts.append("<b>Facts the business must supply (not on the site; not invented here):</b> " + esc("; ".join(e["facts_to_supply"])))
+        if e.get("verification"):
+            parts.append(f"<br><b>Verification:</b> {esc(e['verification'])}")
+        parts.append("</div>")
+        out.append("".join(parts))
+    out.append('<p class="small muted">Structures are illustrative. Any figure, price, timeline or certification not already on the site is '
+               'replaced with “[business to confirm]”.</p>')
+
+    out.append(S.h("5", "FAQ markup & extractable structure"))
+    ar = g(d.report, "agent_readiness") or {}
+    faq = next((x for x in (g(ar, "signals", []) or []) if g(x, "key") == "faq_schema"), None)
+    if faq:
+        ok = g(faq, "status") == "PRESENT"
+        out.append(f'<p class="small">{status("pass" if ok else "unchecked", "FAQPage / QAPage present" if ok else "No FAQPage / QAPage markup")} '
+                   f'{esc(clean(g(faq, "summary")))} Add FAQ markup only where the page visibly shows the questions and answers; '
+                   'markup does not guarantee enhanced results.</p>')
+
+    out.append(S.h("6", "Live answers to these questions"))
+    tested = [e for e in evals if any(x.get("status") in ("Cited", "Mentioned", "Not mentioned") for x in e.get("live") or [])]
+    if tested:
+        lrows = [tr(esc(clean(e["question"], 110)), esc("; ".join(f'{x["engine"]}: {x["status"]}' for x in e["live"])))
+                 for e in tested]
+        out.append(table([("Question", "width:45%"), ("Engine results", "")], lrows))
+    else:
+        live = _live_data(d)
+        out.append(f'<p class="note"><b>Not claimed.</b> None of these questions has a recorded live engine answer in this run. '
+                   f'{esc((live or {}).get("headline", ""))} Whether these answers appear in AI engines is unknown, not zero. '
+                   'See the GEO chapter for every engine request and its result.</p>')
+    out.append(S.end())
+    out.append(register_digest(d, "AEO", f"{S.n}.8", own_only=not full))
+    out.append(check_ledger(d.pillar_checks("AEO"), "AEO"))
+    out.append("</section>")
+    return "".join(out)
+
+
+def _ch_aeo_legacy(d: BookData, num: str, for_pdf: bool, full: bool, note: str = "") -> str:
     r = d.report
     geo = g(r, "geo_readiness") or {}
     aeo = g(r, "aeo_intelligence") or {}
     q50 = g(geo, "question_graph_50") or {}
     summ = g(aeo, "summary") or {}
-    out = [chapter_open("ch-aeo", f"Chapter {num} · Pillar III", "Answer engine visibility (AEO)", chapter_thesis(d, "AEO", full))]
+    out = [
+        chapter_open("ch-aeo", f"Chapter {num} · Pillar III", "Answer engine visibility (AEO)", chapter_thesis(d, "AEO", full)),
+        capability_coverage_block("AEO", d.report),
+    ]
     S = Subchapters(num, route_findings([f for f in d.findings if f.pillar == "AEO" or (full and "AEO" in f.pillars)], [
         ("5", r"faq|schema|question heading|markup|structured"),
         ("3", r"unanswered|missing answer|pricing|demo"),
     ], "2"), for_pdf)
     out.append(S.h("1", "Question universe & coverage"))
-    out.append(kpis([
-        ("Buyer questions answered", f"{g(q50, 'supported_count', 0)}/{g(q50, 'total_questions', 0)}" if g(q50, "total_questions") else "—", "50-question intent graph"),
-        ("Core questions", f"{g(geo, 'questions_supported', 0)}/{g(geo, 'questions_total', 0)}" if g(geo, "questions_total") else "—",
-         f"{g(geo, 'questions_partial', 0)} partial · {g(geo, 'questions_conflicting', 0)} conflicting"),
-        ("Answer completeness", f"{fmt_score(g(summ, 'avg_answer_completeness_pct'))}%" if g(summ, "avg_answer_completeness_pct") is not None else "—",
-         f"{g(summ, 'total_questions', 0)} product questions"),
-        ("Passage extractability", fmt_score(g(summ, "avg_passage_extractability_score")), "direct-answer readiness"),
-    ]))
     av = g(r, "ai_visibility_scorecard") or {}
     qi = g(aeo, "question_intelligence") or {}
     tested = [q for q in (g(qi, "questions", []) or []) if g(q, "live_status") == "TESTED"]
@@ -1431,41 +2005,21 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         out.append(f'<p class="note"><b>{len(tested)} buyer question(s) were asked of live answer engines verbatim.</b> '
                    'Live results below refer only to those questions.</p>')
     else:
-        out.append('<p class="note"><b>No buyer question was asked of a live answer engine.</b> ' + esc(clean(g(av, "not_measured_reason"), 200) or "")
+        out.append('<p class="note"><b>No live engine answer was recorded for these questions.</b> ' + esc((_live_data(d) or {}).get("headline", "") or clean(g(av, "not_measured_reason"), 200))
                    + " AI answer visibility, citation presence and correctness are therefore not claimed; on-site coverage below is measured.</p>")
+    if note:
+        out.append(f'<p class="note">{esc(note)}</p>')
     out.append(aeo_question_block(qi))
-    out.append(five_dim_ai_visibility_section(d))
 
-    cats = g(q50, "category_scores", {}) or {}
-    if cats:
-        rows = [tr(f"<b>{esc(k)}</b>", score_cell(g(v, "score_pct")), f'<span class="mono">{g(v, "supported", 0)}/{g(v, "total", 0)}</span>',
-                   f'<span class="mono">{g(v, "unsupported", 0)}</span>', triage=band_for(g(v, "score_pct"))) for k, v in cats.items()]
-        out.append("<h4>Coverage by buyer intent</h4>")
-        out.append(table([("Intent category", "width:40%"), ("Coverage", "width:22%"), ("Answered", "width:14%"), ("Unanswered", "")], rows))
+    unanswered = []
+    out.append('<p class="small muted">Older runs also carried a 50-question template graph and a 6-question core set. They used '
+               'different question sets and keyword matching, so they are not shown: this chapter uses one question set and one denominator.</p>')
 
-    core = g(geo, "questions", []) or []
-    if core:
-        rows = []
-        for q in core:
-            st = str(g(q, "status", "")).upper()
-            kind = {"SUPPORTED": "pass", "PARTIAL": "risk", "CONFLICTING": "broken", "UNSUPPORTED": "broken"}.get(st, "unchecked")
-            rows.append(tr(esc(clean(g(q, "question"), 120)), status(kind, {"pass": "Answered", "risk": "Partial", "broken": human(st)}.get(kind, human(st))),
-                           f'<span class="mono small">{esc(url_path(g(q, "evidence_url")) or "—")}</span>',
-                           f'<span class="small">{esc(clean(g(q, "answer") or g(q, "why"), 160))}</span>', triage=kind))
-        out.append(S.h("2", "Core buyer questions & direct answers"))
-        out.append(table([("Question", "width:34%"), ("Status", "width:14%"), ("Source", "width:16%"), ("What the site says", "")], rows))
-
-    unanswered = [q for q in (g(q50, "questions", []) or []) if str(g(q, "status", "")).upper() in ("UNSUPPORTED", "CONFLICTING")]
-    if unanswered:
-        lim = 12 if full else 6
-        rows = [tr(esc(clean(g(q, "question"), 120)), f'<span class="small muted">{esc(g(q, "category", ""))}</span>',
-                   f'<span class="small">{esc(clean(g(q, "recommended_answer"), 200))}</span>', triage="broken") for q in unanswered[:lim]]
-        out.append(S.h("3", f"Unanswered buyer questions ({len(unanswered)})"))
-        out.append(table([("Question", "width:36%"), ("Intent", "width:16%"), ("What to publish", "")], rows))
-        if len(unanswered) > lim:
-            out.append(f'<p class="small muted">{len(unanswered) - lim} more unanswered questions are listed in Appendix F and the AEO question export (CSV).</p>')
-
-    ac = g(aeo, "answer_completeness", []) or []
+    ac = [a for a in (g(aeo, "answer_completeness", []) or [])
+          if not re.search(r"/(privacy|terms|cookie|legal)", str(g(a, "target_url") or ""))
+          and not re.match(r"\s*\d+\.", str(g(a, "question_text") or ""))
+          and not any("ingredient" in str(g(e, "element_name") or "").lower() or "contraindication" in str(g(e, "element_name") or "").lower()
+                      for e in (g(a, "elements_evaluated", []) or []))]
     if ac:
         rows = []
         for a in ac:
@@ -1485,9 +2039,8 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         ok = g(faq, "status") == "PRESENT"
         rows.append(tr("<b>FAQPage / QAPage markup</b>", status("pass" if ok else "broken", "✓ Present" if ok else "● Missing"), esc(clean(g(faq, "summary"))), triage="pass" if ok else "broken"))
     if g(sx, "detected_schemas"):
-        miss = g(sx, "missing_recommended_schemas", []) or []
-        rows.append(tr("<b>Schema types on sample</b>", status("risk" if miss else "pass", f"{len(miss)} missing" if miss else "Complete"),
-                       esc(f"Detected: {', '.join(g(sx, 'detected_schemas', []))}. Recommended but missing: {', '.join(miss) or 'none'}."), triage="risk" if miss else "pass"))
+        rows.append(tr("<b>Schema types on sample</b>", status("unchecked", "Observed"),
+                       esc(f"Detected: {', '.join(g(sx, 'detected_schemas', []))}. A type is recommended only where the page visibly shows what it describes."), triage="unchecked"))
     pe = g(aeo, "passage_extractability", []) or []
     if pe:
         direct = sum(int(g(x, "direct_answer_passages_count", 0) or 0) for x in pe)
@@ -1563,8 +2116,17 @@ def conversion_lab_block(ci: Any, for_pdf: bool) -> str:
         return ""
     out = []
     live = g(ci, "pages_tested_live", []) or []
-    out.append(f'<p class="note"><b>Conversion lab.</b> {len(live)} page(s) tested in a live browser (desktop and mobile); '
-               f'{len(g(ci, "pages_static_only", []) or [])} inspected from HTML only. {esc(g(ci, "safety", ""))}</p>')
+    # A page counts as tested only when the browser completed at least one step there (timeouts are not tests).
+    trans = g(ci, "transcripts", {}) or {}
+    if trans:
+        done = [u for u, evs in trans.items() if any(str(g(e, "action")) != "error" for e in (evs or []))]
+        failed = [u for u in trans if u not in done]
+        lab_txt = (f"{len(done)} page(s) exercised in a live browser"
+                   + (f"; {len(failed)} page(s) attempted but the browser run failed (timeout or error), so they were not tested" if failed else "")
+                   + f"; {len(g(ci, 'pages_static_only', []) or [])} inspected from HTML only.")
+    else:
+        lab_txt = f"{len(live)} page(s) tested in a live browser; {len(g(ci, 'pages_static_only', []) or [])} inspected from HTML only."
+    out.append(f'<p class="note"><b>Conversion lab.</b> {esc(lab_txt)} {esc(g(ci, "safety", ""))}</p>')
 
     lv = g(ci, "issues_by_evidence_level", {}) or {}
     defs = g(ci, "evidence_levels", {}) or {}
@@ -1675,13 +2237,98 @@ def conversion_lab_block(ci: Any, for_pdf: bool) -> str:
     return "".join(out)
 
 
+_STAGE_LAB = {"works": ("pass", "Works"), "weak": ("risk", "Weak"), "broken": ("broken", "Broken"), "not_tested": ("unchecked", "Not tested")}
+
+
+def cro_intel_blocks(ci: Dict[str, Any], full: bool) -> str:
+    """Conversion-experience intelligence: journey, per-page conversion analysis, reliability, mobile, navigation."""
+    out = []
+    j = ci.get("journey") or {}
+    if j.get("stages"):
+        out.append("<h4>Enquiry journey: where it breaks</h4>")
+        out.append(f'<p class="note">{esc(j.get("summary", ""))}</p>')
+        rows = []
+        for i, st in enumerate(j["stages"], 1):
+            lab = _STAGE_LAB.get(st.get("state"), ("unchecked", st.get("state")))
+            rows.append(tr(f"<b>{i}. {esc(st.get('label'))}</b><br><span class='small muted'>{esc(st.get('question'))}</span>",
+                           status(*lab), esc(st.get("page") or "—"), esc(" ".join(st.get("evidence") or [])), triage=lab[0]))
+        out.append(table([("Stage", "width:26%"), ("State", "width:11%"), ("Page", "width:13%"), ("Evidence", "")], rows))
+    pages = ci.get("pages") or []
+    if pages:
+        out.append("<h4>Conversion analysis by key page</h4>")
+        rows = []
+        for p in pages:
+            vp, au, cta, trust, op = p["value_proposition"], p["audience"], p["cta"], p["trust"], p["offer_positioning"]
+            def cell(v, quote, why):
+                return f"<b>{esc(human(v))}</b>" + (f"<br>“{esc(quote)}”" if quote else "") + (f"<br><span class='small muted'>{esc(why)}</span>" if why else "")
+            cta_txt = cell(cta["verdict"], cta["primary_cta"], cta["reasoning"])
+            if cta.get("recommended_text"):
+                cta_txt += f"<br><span class='small'>Suggested: “{esc(cta['recommended_text'])}”, {esc(cta['why_for_this_buyer'])}</span>"
+            proof = "; ".join(f"{x['type'].replace('_', ' ')}: “{x['quote'][:90]}”" for x in trust["proof"][:3])
+            rows.append(tr(f'<span class="mono small">{esc(url_path(p["url"], ""))}</span><br><span class="small muted">{esc(p.get("page_role", ""))}</span>',
+                           cell(vp["verdict"], vp["quote"], vp["reasoning"]),
+                           cell(au["verdict"], au.get("who") or au["quote"], ""),
+                           cta_txt,
+                           f"<b>{esc(trust['verdict'])}</b>" + (f"<br><span class='small'>{esc(proof)}</span>" if proof else "<br><span class='small muted'>No proof quoted on this page.</span>"),
+                           cell(op["verdict"], op["quote"], "")))
+        out.append(table([("Page", "width:14%"), ("Value proposition", "width:20%"), ("Audience", "width:13%"),
+                          ("Call to action", "width:21%"), ("Trust proof", "width:18%"), ("Offer", "")], rows))
+        obj = [(url_path(p["url"], ""), o) for p in pages for o in p["objections"]]
+        if obj:
+            out.append("<h4>Objection handling</h4>")
+            out.append(table([("Page", "width:15%"), ("Concern", "width:13%"), ("Addressed", "width:10%"), ("Evidence / note", "")],
+                             [tr(f'<span class="mono small">{esc(u)}</span>', esc(o["concern"]), esc(o["addressed"]),
+                                 (f"“{esc(o['quote'])}” " if o["quote"] else "") + esc(o["note"]),
+                                 triage={"yes": "pass", "partly": "risk", "no": "broken"}.get(o["addressed"], "unchecked"))
+                              for u, o in obj[: (30 if full else 14)]]))
+    tru = ci.get("trust") or {}
+    if tru.get("detectors_disagree"):
+        out.append(f'<p class="small"><b>Trust detectors disagreed.</b> {esc("; ".join(tru["detectors_disagree"]))}. {esc(tru.get("note", ""))}</p>')
+    ir = ci.get("interaction_reliability") or {}
+    if ir:
+        out.append("<h4>Interaction reliability</h4>")
+        lab = _STAGE_LAB.get(ir.get("verdict"), ("unchecked", ir.get("verdict")))
+        bits = [f"Pages exercised in a browser: {', '.join(ir.get('pages_exercised') or []) or 'none'}."]
+        if ir.get("note"):
+            bits.append(ir["note"] + ".")
+        bits.append(f"Controls actually clicked: {ir.get('controls_clicked', 0)}; broken: {len(ir.get('controls_broken') or [])}; "
+                    f"links to error pages: {len(ir.get('links_to_error_pages') or [])}.")
+        if ir.get("console_errors"):
+            bits.append("Console errors: " + "; ".join(f"{url_path(c['page'], '')}: {c['error'][:90]}" for c in ir["console_errors"][:3]) + ".")
+        out.append(f'<p class="small">{status(*lab)} {esc(" ".join(bits))} <span class="muted">{esc(ir.get("scope_note", ""))}</span></p>')
+    fm = ci.get("forms") or {}
+    if fm.get("forms"):
+        out.append(f'<p class="small"><b>Forms.</b> {len(fm["forms"])} form(s) found; {fm.get("tested", 0)} actually filled and submitted. {esc(fm.get("note", ""))}</p>')
+    mob, nav = ci.get("mobile") or {}, ci.get("navigation") or {}
+    if mob or nav:
+        out.append("<h4>Mobile conversion &amp; navigation friction</h4>")
+        rows = []
+        if mob:
+            lab = _STAGE_LAB.get(mob.get("verdict"), ("unchecked", mob.get("verdict")))
+            rows.append(tr("<b>Mobile path</b>", status(*lab), esc(mob.get("note", "") + (" Defects: " + "; ".join(mob.get("mobile_defects") or []) if mob.get("mobile_defects") else "")), triage=lab[0]))
+        if nav:
+            lab = _STAGE_LAB.get(nav.get("verdict"), ("unchecked", nav.get("verdict")))
+            rows.append(tr("<b>Navigation</b>", status(*lab), esc(" ".join(nav.get("issues") or []) or f"Contact route on {nav.get('contact_route_pages')} page(s)."), triage=lab[0]))
+        out.append(table([("Area", "width:18%"), ("State", "width:12%"), ("Evidence", "")], rows))
+    vis = ci.get("visual") or {}
+    if vis:
+        out.append(f'<p class="small muted"><b>Visual review.</b> {esc(vis.get("screenshot_note", ""))} Above-the-fold CTA, sticky CTA and navigation per viewport come from {esc(vis.get("source", "layout data"))}.</p>')
+    integ = ci.get("integrity") or {}
+    out.append(f'<p class="small muted">{esc(ci.get("disclaimer", ""))} Quotes that could not be found on the page were discarded '
+               f'({integ.get("dropped_unverified_quotes", 0)}); unsupported conversion or revenue claims removed: {integ.get("removed_unsupported_claims", 0)}.</p>')
+    return "".join(out)
+
+
 def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     r = d.report
     cro = g(r, "cro_audit") or {}
     w = g(r, "wcag_audit") or {}
     hs = g(r, "honest_scores") or {}
     sp = g(cro, "social_proof") or {}
-    out = [chapter_open("ch-cro", f"Chapter {num} · Pillar IV", "Conversion & experience (CRO)", chapter_thesis(d, "CRO", full))]
+    out = [
+        chapter_open("ch-cro", f"Chapter {num} · Pillar IV", "Conversion & experience (CRO)", chapter_thesis(d, "CRO", full)),
+        capability_coverage_block("CRO", d.report),
+    ]
     S = Subchapters(num, route_findings([f for f in d.findings if f.pillar == "CRO" or (full and "CRO" in f.pillars)], [
         ("5", r"wcag|accessib|contrast|keyboard|focus|alt text"),
         ("4", r"form|field"),
@@ -1696,6 +2343,9 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         _wcag_kpi(g(r, "conversion_intelligence") or {}, w),
         ("Trust signals", str(g(sp, "total_testimonials", 0)), f"testimonials · {g(sp, 'client_logos_detected', 0)} logos · {len(g(sp, 'trust_badges_detected', []) or [])} badges"),
     ]))
+    cint = g(r, "cro_intelligence") or {}
+    if isinstance(cint, dict) and cint.get("status") == "analysed":
+        out.append(cro_intel_blocks(cint, full))
     out.append(conversion_lab_block(g(r, "conversion_intelligence") or {}, for_pdf))
 
     vux = g(r, "visual_ux") or {}
@@ -1794,7 +2444,16 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     out.append(S.h("7", "Visitor behaviour & heatmaps"))
     out.append(behavior_section(d))
     hyps = [h for h in (g(r, "hypotheses_matrix", []) or []) if str(g(h, "domain", "")).upper() in ("CONVERSION", "UX", "CRO", "TRUST")]
-    if hyps:
+    exps = (cint.get("experiments") or []) if isinstance(cint, dict) else []
+    if exps:
+        out.append(S.h("8", "Experiment backlog (hypotheses, not findings)"))
+        out.append('<p class="small muted">Each experiment comes from an issue quoted on the page. No result is predicted; '
+                   'each needs the stated traffic or analytics before it can run.</p>')
+        out.append(table([("Hypothesis &amp; observed issue", ""), ("Change", "width:24%"), ("Metric / guardrail", "width:20%"), ("Needs", "width:16%")],
+                         [tr(f"{esc(e['hypothesis'])}<br><span class='small muted'>{esc(e['page'])}: “{esc(e['evidence_quote'][:140])}”</span>",
+                             esc(e["change"]), esc(e["primary_metric"]) + "<br><span class='small muted'>" + esc(e["guardrail"]) + "</span>",
+                             esc(e["needs"]), triage="unchecked") for e in exps[:10]]))
+    elif hyps:
         out.append(S.h("8", "Experiment backlog (hypotheses, not findings)"))
         out.append('<p class="small muted">These are untested hypotheses. None is supported by evidence yet; each lists the data needed to test it.</p>')
         out.append(table([("Hypothesis", ""), ("Needs", "width:30%"), ("Test", "width:30%")],
@@ -2555,3 +3214,30 @@ def _set_metadata(pdf: bytes, d: BookData, book: str) -> bytes:
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
+
+
+def capability_coverage_block(pillar: str, report: Any) -> str:
+    """Render the unified 6-state Capability Coverage Matrix HTML block for a pillar."""
+    import html as _html
+    from app.domain.capability import build_capability_coverage_matrix
+
+    items = build_capability_coverage_matrix(pillar, report)
+    if not items:
+        return ""
+    rows = []
+    for item in items:
+        rows.append(
+            "<tr>"
+            f"<td>{_html.escape(item.topic)}</td>"
+            f"<td><code>{_html.escape(item.layer.value)}</code></td>"
+            f"<td><strong>{_html.escape(item.status.value)}</strong></td>"
+            f"<td>{_html.escape(item.reason)}</td>"
+            "</tr>"
+        )
+    return (
+        "<div class='capability-coverage-matrix'>"
+        f"<h4>{_html.escape(pillar.upper())} Capability Coverage Matrix</h4>"
+        "<table><thead><tr><th>Capability</th><th>Layer</th><th>Status</th><th>Basis / Requirement</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
+        "</div>"
+    )

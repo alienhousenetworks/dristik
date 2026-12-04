@@ -761,11 +761,19 @@ def _name_observations(pages: Sequence[PageEvidence], entities: Sequence[Tuple[s
         og_site = _meta(page, "og:site_name")
         if og_site:
             found.append(_NameObs(surface="og:site_name", value=og_site, url=page.url or ""))
+        # A page title names the page, not the business. Only a title that carries a brand
+        # segment ("Topic | Brand") on the home page states the entity name; "Cybersecurity"
+        # on /services/cybersecurity is a topic, never an identity conflict.
+        path = (urlparse(page.url or "").path or "/").rstrip("/")
+        if path:
+            continue
         for surface, raw in (
             ("og:title", _meta(page, "og:title")),
             ("twitter:title", _meta(page, "twitter:title")),
             ("title", page.title or ""),
         ):
+            if not any(sep in (raw or "") for sep in ("|", "–", "—", " - ", ":", "•")):
+                continue
             token = _brand_token(raw)
             if token and _title_comparable(token):
                 found.append(_NameObs(surface=surface, value=token, url=page.url or "", compare_titles=True))

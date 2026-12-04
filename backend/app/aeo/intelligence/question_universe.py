@@ -141,7 +141,11 @@ class QuestionUniverseGenerator:
         q_idx = 1
 
         # 1. Product / Service Catalog Questions
-        is_service_or_saas = any(s in cat.lower() for s in ["saas", "software", "agency", "service", "consulting", "b2b"])
+        # Ingredient questions only make sense for consumable products; every other business gets
+        # capability questions (an IT firm must never be asked about "active ingredients").
+        is_consumable = any(s in cat.lower() for s in ["supplement", "nutrition", "vitamin", "skincare", "skin care", "cosmetic",
+                                                        "beauty", "food", "beverage", "pharma", "wellness", "cbd", "nutraceutical"])
+        is_service_or_saas = not is_consumable
         for p in prods[:4]:
             if is_service_or_saas:
                 q_text = f"What are the core capabilities and implementation requirements of {b} {p}?"

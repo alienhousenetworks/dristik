@@ -63,6 +63,16 @@ _ENUM_PAREN = re.compile(r"\s*\((?:[A-Z]{2,}(?:_[A-Z0-9]+)+)\)")
 _ENUM_TOKEN = re.compile(r"\b[A-Z]{2,}(?:_[A-Z0-9]+)+\b")
 
 
+_COPY_INLINE = re.compile(r"https?://[^/\s]+(/[^\s]*)?\s+copy\s+[—–-]\s+(h1|meta|title|hero|cta|headline|[\w-]+):\s*", re.I)
+_AREA_NAMES = {"h1": "H1", "meta": "Meta description", "title": "Title", "hero": "Hero", "cta": "CTA", "headline": "Headline"}
+
+
+def _copy_inline_sub(m: "re.Match[str]") -> str:
+    path = (m.group(1) or "/").rstrip("/") or "/"
+    area = _AREA_NAMES.get(m.group(2).lower(), m.group(2).capitalize())
+    return f"{path} · {area}: "
+
+
 def clean(text: Any, limit: Optional[int] = None) -> str:
     """Collapse whitespace, strip boilerplate suffixes and doubled punctuation."""
     if text is None:
@@ -70,6 +80,8 @@ def clean(text: Any, limit: Optional[int] = None) -> str:
     if isinstance(text, (list, tuple)):
         text = "; ".join(clean(t) for t in text if clean(t))
     s = _WS.sub(" ", str(text)).strip()
+    if " copy " in s:
+        s = _COPY_INLINE.sub(_copy_inline_sub, s)
     s = _VERIFIED_SUFFIX.sub("", s)
     s = _ENUM_PAREN.sub("", s)
     s = _ENUM_TOKEN.sub(lambda m: _HUMAN.get(m.group(0), m.group(0).replace("_", " ").lower()), s)
@@ -375,6 +387,9 @@ class BookFinding:
     page: int = 0
     root_cause_id: str = ""
     limitations: str = ""
+    copy_rec: Optional[Dict[str, Any]] = None        # SEO observed -> diagnosis -> recommended copy (finding_analysis.v2)
+    review_note: str = ""                            # independent reviewer outcome when not plainly confirmed
+    quality: Optional[Dict[str, Any]] = None         # quality-control outcome (finding_quality.v1)
 
     def standard_12_parts(self) -> Dict[str, str]:
         """Enterprise 12-part finding standard (Part 8.2)."""
@@ -807,8 +822,9 @@ def _structured_pool(report: Any, domain: str) -> List[EvidenceItem]:
     if g(ma, "summary"):
         pool.append(EvidenceItem("", "site", "img", clean(g(ma, "summary"), 260), "Image audit", tags="image alt alternative text dimensions accessibility"))
     sx = g(g(report, "geo_readiness"), "schema_crosscheck") or {}
-    if g(sx, "missing_recommended_schemas"):
-        pool.append(EvidenceItem("", "site", "JSON-LD", f"Detected schema types: {', '.join(g(sx, 'detected_schemas', []) or [])}. Missing recommended: {', '.join(g(sx, 'missing_recommended_schemas', []) or [])}.",
+    if g(sx, "detected_schemas") or g(sx, "missing_recommended_schemas"):
+        # Absence alone is not evidence that a type is needed, so the 'missing' list is not printed.
+        pool.append(EvidenceItem("", "site", "JSON-LD", f"Detected schema types: {', '.join(g(sx, 'detected_schemas', []) or []) or 'none'}.",
                                  "Schema cross-check", tags="schema faq faqpage structured data json-ld question breadcrumb"))
     return pool
 
@@ -828,7 +844,76 @@ def _pool_item_fits(e: EvidenceItem, bf: BookFinding) -> bool:
         return bf.pillar == "CRO" or bool(_A11Y_TOPIC.search(bf.title))
     if e.source == "Form audit":
         return bf.pillar == "CRO" or "form" in bf.title.lower()
+    # Site-wide probes only belong to findings about that topic (a redirect probe is not
+    # evidence for a cannibalisation or sitemap finding).
+    if e.source == "Redirect probe":
+        return bool(_REDIRECT_TOPIC.search(bf.title))
+    if e.source == "Schema cross-check":
+        return bool(_SCHEMA_TOPIC.search(bf.title))
     return True
+
+
+_REDIRECT_TOPIC = re.compile(r"redirect|host|protocol|\bwww\b|http\b|https\b|consolidat|hop", re.I)
+_SCHEMA_TOPIC = re.compile(r"schema|structured data|json-?ld|rich (result|snippet)|knowledge graph|entity", re.I)
+_COPY_TITLE = re.compile(r"^(https?://\S+?)\s+copy\s+[—–-]\s+([\w /-]+?):\s*(.+)$", re.I)
+_SUGGESTED = re.compile(r"\s*Suggested (H1|Title|Meta Description|CTA):\s*(.+)$", re.I)
+_REPLACE_COPY = re.compile(r"^Replace (\w[\w /-]*) copy\.\s*", re.I)
+
+
+def clean_copy_title(title: str, domain: str = "") -> str:
+    """'https://site/path copy — h1: H1 reads X' -> '/path · H1: H1 reads X'."""
+    m = _COPY_TITLE.match(title or "")
+    if not m:
+        return title
+    area = m.group(2).strip()
+    area = {"h1": "H1", "meta": "Meta description", "title": "Title", "hero": "Hero", "cta": "CTA"}.get(area.lower(), area.capitalize())
+    issue = m.group(3).strip()
+    return f"{url_path(m.group(1), domain)} · {area}: {issue}"
+
+
+def format_connector_note(v: Any) -> str:
+    """Connector verdict dict -> one readable sentence (never a Python dict in the book)."""
+    if isinstance(v, str):
+        try:
+            import ast
+            v = ast.literal_eval(v) if v.strip().startswith("{") else v
+        except Exception:  # noqa: BLE001
+            return clean(v, 220)
+    if not isinstance(v, dict):
+        return clean(v, 220)
+    verdict = str(v.get("resolves_issue") or "").replace("_", " ").strip().upper()
+    conn = clean(v.get("needs_connector"))
+    why = clean(v.get("why"), 200)
+    label = {"YES": "The fix can be confirmed by re-crawl", "PARTIAL": "Re-crawl confirms the change only",
+             "CANNOT CONFIRM": "The outcome cannot be confirmed from crawl data"}.get(verdict, "")
+    parts = [x for x in (label, f"full outcome needs {conn}" if conn and conn.lower() != "none" else "") if x]
+    head = "; ".join(parts)
+    return (f"Verification scope: {head}. {why}" if head else why).strip()
+
+
+def _drop_echo_suggestion(action: str, current_values: List[str], brand_tokens: set) -> Tuple[str, str]:
+    """Remove 'Suggested H1: X' when X is the current copy or only adds generic/brand words.
+
+    Returns (action, withheld_suggestion)."""
+    m = _SUGGESTED.search(action or "")
+    if not m:
+        return action, ""
+    from app.orchestration.seo_intelligence import copy_rejection
+    sugg = m.group(2).strip()
+    if any(copy_rejection(sugg, cur, brand_tokens) for cur in current_values if cur):
+        return action[:m.start()].strip(), sugg
+    return action, ""
+
+
+_AREA_SELECTORS = {
+    "h1": ("h1",), "hero": ("h1",), "title": ("title",),
+    "meta description": ('meta[name="description"]', "meta"), "meta": ('meta[name="description"]', "meta"),
+}
+
+
+def _finding_area(title: str) -> str:
+    m = re.search(r"·\s*(H1|Title|Meta description|Hero|CTA):", title or "")
+    return m.group(1).lower() if m else ""
 
 
 def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
@@ -838,6 +923,7 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     title = clean(g(f, "title") or g(f, "finding_title") or g(f, "description"), 160)
     if not title:
         return None
+    title = clean_copy_title(title, domain)
     category = enum_val(g(f, "category", ""))
     primary, extra = classify_pillars(category, title)
     fid = str(g(f, "finding_id", "") or "")
@@ -860,19 +946,37 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     bf.owner = route_owner(plan.get("owner") or g(f, "responsible_role") or g(f, "owner", ""), primary, category, title)
 
     used: List[str] = [title]
-    # 1. Problem
-    bf.problem = pick_distinct(
-        [g(f, "description"), g(f, "concise_summary"), g(f, "detailed_diagnosis"), g(f, "diagnosis"), g(f, "observed_result")],
-        used, 420,
-    )
+    sa = g(f, "structured_analysis") or {}
+    if not isinstance(sa, dict) or not sa.get("version"):
+        sa = {}
+    # 1. Problem: what was observed. A text is kept unless it only restates the title.
+    bf.problem = ""
+    for c in [sa.get("observation"), sa.get("problem"), g(f, "description"), g(f, "concise_summary"),
+              g(f, "detailed_diagnosis"), g(f, "diagnosis"), g(f, "observed_result")]:
+        t = clean(c, 420)
+        if not t or len(t) < 8 or _COPY_TITLE.match(t):
+            continue
+        if any(similar(t, u) for u in used) and len(t) <= int(len(title) * 1.3):
+            continue
+        if any(_norm(t) == _norm(u) for u in used):
+            continue
+        used.append(t)
+        bf.problem = t
+        break
     scope = _scope_sentence(bf.affected_paths, bf.affected_count, bf.sample_size)
-    bf.problem = " ".join(x for x in (bf.problem, scope) if x) or title
 
-    # 2. Impact
+    # 2. Impact (v2 analysis keeps business context and potential impact apart)
+    sa_imp = sa.get("impact") or {}
+    sa_impact = " ".join(x for x in (
+        clean(sa.get("business_context"), 300),
+        f"Observed: {clean(sa_imp.get('observed'), 220)}" if sa_imp.get("observed") else "",
+        f"Measured: {clean(sa_imp.get('measured'), 220)}" if sa_imp.get("measured") else "",
+        f"Potential (not measured): {clean(sa_imp.get('potential'), 220)}" if sa_imp.get("potential") else "",
+    ) if x)
     bf.impact = pick_distinct(
-        [g(f, "why_it_matters"), g(f, "business_impact"), g(f, "user_experience_impact"),
+        [sa_impact, g(f, "why_it_matters"), g(f, "business_impact"), g(f, "user_experience_impact"),
          g(f, "business_context"), g(f, "plain_english_summary"), g(f, "risk_of_inaction")],
-        used, 420,
+        used, 640,
     )
     ci = g(f, "calibrated_impact")
     for o in g(ci, "affected_outcomes", []) or []:
@@ -904,6 +1008,14 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         bf.screenshot = screenshot_data_uri(shot_path)
         bf.screenshot_note = shot_note
 
+    if not bf.problem:
+        sel = _AREA_SELECTORS.get(_finding_area(title), ("h1", "title", 'meta[name="description"]', "meta", "h2"))
+        own = [e for e in bf.evidence if e.path in set(bf.affected_paths) and e.text and e.selector.lower() in sel]
+        if own:
+            e = own[0]
+            bf.problem = f"On {e.path}, the {e.selector} reads “{clean(e.text, 200)}”."
+    bf.problem = " ".join(x for x in (bf.problem, scope) if x) or title
+
     # 4. Intelligence
     rc_id = str(g(f, "root_cause_id", "") or "")
     rc_text = ""
@@ -911,16 +1023,18 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         rc_text = ctx["root_causes"][rc_id]
     rc_src = str(g(f, "root_cause", "") or "").strip()
     rc_raw = "" if re.fullmatch(r"RC_[A-Z0-9_]+", rc_src) else clean(rc_src)
+    sa_why = " ".join(x for x in (clean(sa.get("diagnosis"), 360),
+                                  f"Root cause: {clean(sa.get('root_cause'), 240)}" if sa.get("root_cause") else "") if x)
     bf.root_cause = pick_distinct(
-        [rc_text, rc_raw, g(f, "technical_explanation"), g(f, "reasoning"), g(f, "causal_mechanism")], used, 380
+        [sa_why, rc_text, rc_raw, g(f, "technical_explanation"), g(f, "reasoning"), g(f, "causal_mechanism")], used, 600
     )
     rel_seen: List[str] = []
     for lc in g(f, "linked_consequences", []) or []:
-        t = clean(g(lc, "title"), 110)
+        t = clean_copy_title(clean(g(lc, "title"), 160), domain)[:110]
         if t and not any(similar(t, x) for x in rel_seen + [title]):
             rel_seen.append(t)
     for so in g(f, "sub_observations", []) or []:
-        t = clean(so, 110)
+        t = clean_copy_title(clean(so, 160), domain)[:110]
         if t and not any(similar(t, x) for x in rel_seen + [title]):
             rel_seen.append(t)
     bf.related = rel_seen[:3]
@@ -935,10 +1049,43 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
     bf.confidence_basis = basis[:1].upper() + basis[1:] if basis else ""
 
     # 5. Action
-    bf.action = pick_distinct(
-        [g(f, "recommended_action"), g(f, "recommendation"), g(f, "recommended_solution"), g(f, "grounded_recommendation")],
-        used, 420,
-    )
+    withheld_note = ""
+    sel = _AREA_SELECTORS.get(_finding_area(title), ("h1", "title", 'meta[name="description"]', "meta"))
+    currents = [e.text for e in bf.evidence if e.selector.lower() in sel and e.path in set(bf.affected_paths)]
+
+    def _rec(v: Any) -> str:
+        # Detector shorthand ('Replace h1 copy. Suggested H1: X'): keep the suggestion only when it is new copy.
+        nonlocal withheld_note
+        t = clean(v)
+        if not _REPLACE_COPY.match(t):
+            return t
+        t, withheld = _drop_echo_suggestion(t, currents, ctx["brand_tokens"])
+        if withheld and not withheld_note:
+            area = _finding_area(title) or "copy"
+            withheld_note = (f"Rewrite the {area} so it states what this page offers and for whom. The automated suggestion "
+                             f"(“{clean(withheld, 120)}”) only repeated the current text with generic or brand words and was withheld.")
+        m = _SUGGESTED.search(t)
+        if not m:
+            return ""
+        return f"Replace the {m.group(1).lower()} with: “{m.group(2).strip()}”."
+
+    cands = [sa.get("recommendation")] + [_rec(g(f, k)) for k in ("recommendation", "recommended_solution", "recommended_action", "grounded_recommendation")]
+    bf.action = pick_distinct([c for c in cands if c] + [withheld_note], used, 520)
+    if bf.pillar == "CRO" or "CRO" in (bf.pillars or ()):
+        # Safety net for stored text: no unmeasured revenue/lift claims, accessibility is not conversion loss.
+        from app.orchestration.cro_intelligence import scrub_cro
+        from app.orchestration.finding_ai import has_measured_evidence
+        _measured = has_measured_evidence(f)
+        for _attr in ("impact", "action", "root_cause"):
+            _v = getattr(bf, _attr, "")
+            if isinstance(_v, str) and _v:
+                setattr(bf, _attr, scrub_cro(_v, analytics_measured=_measured, removed=[]))
+    qg = g(f, "quality_gate")
+    if isinstance(qg, dict) and qg.get("outcome"):
+        bf.quality = qg
+    cr = sa.get("copy_recommendation")
+    if isinstance(cr, dict) and (cr.get("recommended") or cr.get("further_content_required") or cr.get("diagnosis")):
+        bf.copy_rec = cr
     for step in g(f, "implementation_steps", []) or []:
         t = clean(step, 220)
         if t and not any(similar(t, u) for u in used + bf.steps):
@@ -959,7 +1106,16 @@ def _finding_from(f: Any, ctx: Dict[str, Any]) -> Optional[BookFinding]:
         ver_used.append(t)
         bf.verification.append(t)
     bf.verification = bf.verification[:2]
-    bf.connector_note = clean(g(f, "connector_effect"), 200)
+    bf.connector_note = format_connector_note(g(f, "connector_effect"))
+    bf.limitations = clean(sa.get("limitations") or g(f, "limitations"), 400)
+    crit = sa.get("critique") or {}
+    fixc = sa.get("fix_check") or g(f, "fix_verification") or {}
+    if crit.get("detection_verdict") and crit.get("detection_verdict") != "confirmed":
+        alts = "; ".join(crit.get("alternative_explanations") or [])
+        bf.review_note = (f"Independent review: detection {str(crit['detection_verdict']).replace('_', ' ')}. "
+                          f"{clean(crit.get('detection_reasoning'), 260)}" + (f" Alternatives: {alts}." if alts else ""))
+    elif isinstance(fixc, dict) and fixc.get("status") == "needs_manual_check" and fixc.get("notes"):
+        bf.review_note = f"Fix needs manual check: {clean(fixc.get('notes'), 260)}"
     bf.agent_id = str(g(f, "agent_id", "") or "")
     note = clean(g(f, "verification_notes"), 420)
     m = re.match(r"^\[AI Review:\s*(\w+)\]\s*(.*)$", note)
@@ -1277,17 +1433,42 @@ def _narratives(report: Any, data: Dict[str, Any]) -> Tuple[str, Dict[str, str],
         sig = {g(s, "key"): g(s, "status") for s in (g(ar, "signals", []) or [])}
         if sig.get("ai_bot_robots") == "PRESENT":
             bits.append("AI crawlers are allowed in robots.txt")
-        if sig.get("llms_txt") == "PRESENT":
-            bits.append("/llms.txt is published")
-        q50 = g(geo, "question_graph_50") or {}
-        if g(q50, "total_questions"):
-            bits.append(f"{g(q50, 'supported_count', 0)} of {g(q50, 'total_questions')} buyer questions have a direct on-site answer")
-        cp = g(geo, "citation_passages") or {}
-        if g(cp, "total_passages_scanned"):
-            bits.append(f"{g(cp, 'highly_citable_count', 0)} of {g(cp, 'total_passages_scanned')} passages are highly citable")
+        gai = g(r, "geo_aeo_intelligence") or {}
+        gx = (gai.get("geo") if isinstance(gai, dict) else None) or {}
+        claims = gx.get("claims") or []
+        passages = gx.get("passages") or []
+        names = gx.get("entity_names") or {}
+        if names.get("verdict") == "inconsistent":
+            bits.append(f"the business appears under {len(names.get('variants') or [])} different names")
+        if claims:
+            bits.append(f"{sum(1 for c in claims if c.get('status') == 'verified_on_site')} of {len(claims)} key claims are backed by proof on the site")
+        if passages:
+            bits.append(f"{sum(1 for p in passages if p.get('verdict') == 'citable')} of {len(passages)} reviewed passages are fit to cite accurately")
+        live = (gai.get("live") if isinstance(gai, dict) else None) or {}
+        if live.get("state") == "failed":
+            bits.append("live AI retrieval was attempted but every engine request failed, so live visibility is unknown")
+        elif live.get("state") == "measured":
+            c = live.get("counts") or {}
+            bits.append(f"live AI answers cited the site in {c.get('Cited', 0)} and mentioned it in {c.get('Mentioned', 0)} question-engine pairs")
         if bits:
             persp["ai"] = "; ".join(bits) + "."
     return summary, persp, is_ai, book_narratives, book_narrative_is_ai
+
+
+_TITLE_SURFACES = {"title", "og:title", "twitter:title"}
+
+
+def valid_contradictions(report: Any) -> List[Any]:
+    """Drop stored name conflicts that compared the brand with an inner page's topic title
+    (e.g. Organization.name 'ACME' vs title 'Cybersecurity'). A topic title is not an identity claim."""
+    out = []
+    for c in (g(report, "contradictions", []) or []):
+        if str(g(c, "contradiction_type")) == "schema_identity_conflict" and str(g(c, "detected_type")) in _TITLE_SURFACES:
+            ev = [e for e in (g(c, "evidence", []) or []) if str(g(e, "element")) in _TITLE_SURFACES]
+            if ev and all((urlparse(str(g(e, "url") or "")).path or "/").rstrip("/") for e in ev):
+                continue
+        out.append(c)
+    return out
 
 
 _HEAVY_FIELDS = {"crawl_manifest", "telemetry", "url_registry", "dynamic_sandbox_evaluations", "agent_execution_trace", "observatory_records"}
@@ -1385,6 +1566,16 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         findings, report, g, lambda u: url_path(u, domain)
     )
     recon_notes = early_notes + recon_notes
+    # Quality control: rejected findings leave the chapters but keep their IDs in the withheld register.
+    kept = []
+    for bf in findings:
+        if (bf.quality or {}).get("outcome") == "REJECTED":
+            withheld_findings.append(bf)
+            recon_notes.append(f"{bf.display_id or bf.source_id} “{bf.title}” was rejected by quality control: "
+                               f"{(bf.quality or {}).get('reason', '')}")
+        else:
+            kept.append(bf)
+    findings = kept
 
     plan = ctx["plan"]
     findings.sort(key=lambda b: (

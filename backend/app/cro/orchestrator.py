@@ -418,9 +418,15 @@ class CROAuditOrchestrator:
                     all_snaps.extend(snaps)
                 ctx.interaction_tests = all_tests
                 ctx.elements = all_elements
+                browser_status = "MEASURED" if (self.use_live_browser and len(all_tests) > 0) else "NOT_TESTED"
                 self.events.emit(
                     "cro.browser_test.completed",
-                    {"tests_count": len(all_tests), "elements_count": len(all_elements), "snapshots_count": len(all_snaps)},
+                    {
+                        "tests_count": len(all_tests),
+                        "elements_count": len(all_elements),
+                        "snapshots_count": len(all_snaps),
+                        "browser_testing_status": browser_status,
+                    },
                 )
                 self.events.emit("cro.evidence.persisted", {"snapshots": len(all_snaps), "interaction_tests": len(all_tests)})
 

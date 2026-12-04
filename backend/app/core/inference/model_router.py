@@ -114,7 +114,7 @@ class ModelRouter:
             pass
 
     _CRITICAL_CAPABILITIES = frozenset({
-        "finding_analysis", "finding_enrichment", "critic", "causal_reasoning",
+        "finding_analysis", "fix_verification", "business_context", "finding_enrichment", "critic", "causal_reasoning",
         "synthesizer", "executive_narrative", "evidence_verification",
         "content_intelligence", "geo_analysis",
         # Report narratives run last (Stage 7b); without this they always hit the
@@ -468,8 +468,11 @@ class ModelRouter:
         output_schema: Optional[Type[BaseModel]] = None,
         json_schema: Optional[Dict[str, Any]] = None,
         cache_evidence: bool = False,
+        grounding_text: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
+        grounding_text: extra source text (e.g. evidence embedded in task_contract) that numbers in
+        the output may be grounded against; it is not added to the prompt.
         output_schema / json_schema: optional strict output contract, enforced by the provider when
         LLM_STRICT_SCHEMA is on and the model supports it (ignored otherwise).
         cache_evidence: add a second prompt-cache point after the evidence, for callers that make
@@ -555,6 +558,8 @@ class ModelRouter:
         ev_text = " ".join([f"{ev.text or ''} {str(ev.value or '')}" for ev in evidence_list])
         if site_facts:
             ev_text += " " + str(site_facts)
+        if grounding_text:
+            ev_text += " " + str(grounding_text)
 
         for attempt in range(max_attempts):
             try:

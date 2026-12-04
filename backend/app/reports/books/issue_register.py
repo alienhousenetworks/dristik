@@ -858,6 +858,14 @@ class _Builder:
             for s in sigs:
                 rc.measured += 1
                 key = str(g(s, "key", ""))
+                summary = str(g(s, "summary", "") or "")
+                if key.startswith("llms"):
+                    # Informational only: no evidence /llms.txt changes AI citations.
+                    continue
+                if key == "ai_bot_robots" and "no robots.txt" in summary.lower():
+                    rc.passed += 1
+                    self.passed("GEO", "AI crawlers not blocked (no robots.txt published)", "Agent-readiness signal", clean(summary, 200))
+                    continue
                 pillar, tier, title, fix = spec.get(key, ("GEO", "LOW", f"{human(key)} missing", ""))
                 if str(g(s, "status", "")).upper() == "PRESENT":
                     rc.passed += 1
@@ -868,7 +876,8 @@ class _Builder:
                                      observed=clean(g(s, "summary"), 260), fix=fix, source="Agent-readiness signal", source_refs=[f"agent_readiness.{key}"])
                     self.add_instance(iss, "site")
                     iss.url_count = 1
-        contras = g(self.r, "contradictions", []) or []
+        from app.reports.books.data import valid_contradictions
+        contras = valid_contradictions(self.r)
         if contras:
             rc = self.recon("Entity-graph contradictions")
             for c in contras:
@@ -914,10 +923,18 @@ class _Builder:
                                      expected="Claims carry a number, source, date or named proof that an engine can cite.",
                                      fix="Attach a concrete anchor (figure, study, certification, date) to the claim or soften it.",
                                      source="Claim extraction", source_refs=["geo_readiness.claims_analysis"])
-                    why = ", ".join(g(c, "fluff_terms", []) or []) or "no verifiable anchor"
+                    reasons = []
+                    fluff = g(c, "fluff_terms", []) or []
+                    if g(c, "is_fluff"):
+                        reasons.append(f"marketing fluff ({', '.join(fluff[:3])})" if fluff else "promotional/vague wording")
+                    spec = g(c, "specificity_score")
+                    if spec is not None and float(spec) < 0.65:
+                        reasons.append(f"low specificity ({round(float(spec) * 100)}/100)")
                     vs = g(c, "verifiability_score")
-                    self.add_instance(iss, g(c, "source_url"), f"“{clean(g(c, 'object') or g(c, 'evidence_passage'), 110)}” · {why}"
-                                      + (f" · verifiable {round(float(vs) * 100)}%" if vs is not None else ""))
+                    if vs is not None and float(vs) < 0.70:
+                        reasons.append(f"low verifiability ({round(float(vs) * 100)}/100; no source/metric/date)")
+                    why = "; ".join(reasons) or "lacks verifiable anchor"
+                    self.add_instance(iss, g(c, "source_url"), f"“{clean(g(c, 'object') or g(c, 'evidence_passage'), 110)}” · {why}")
                 else:
                     rc.passed += 1
             if iss:
@@ -937,14 +954,22 @@ class _Builder:
                                      expected="Passages that name their subject and state a specific, self-contained fact.",
                                      fix="Rewrite the passage to name the subject in the first sentence and add a concrete fact.",
                                      source="Citation-passage scoring", source_refs=["geo_readiness.citation_passages"])
-                    self.add_instance(iss, g(p, "source_url"), f"score {g(p, 'total_score', '—')} · “{clean(g(p, 'raw_text'), 110)}”")
+                    failed = [
+                        str(k).replace("_", " ")
+                        for k, v in (g(p, "checks", {}) or {}).items()
+                        if v is False
+                    ]
+                    why_p = f" · failed: {', '.join(failed[:4])}" if failed else ""
+                    self.add_instance(iss, g(p, "source_url"), f"score {g(p, 'total_score', '—')}{why_p} · “{clean(g(p, 'raw_text'), 110)}”")
                 else:
                     rc.passed += 1
             if iss:
                 iss.url_count = len({i.path for i in iss.instances})
                 iss.observed = f"{len(iss.instances)} of {len(passages)} scanned passages are weak."
         sx = g(geo, "schema_crosscheck") or {}
-        miss = g(sx, "missing_recommended_schemas", []) or []
+        # Absence of a schema type is not an issue on its own: types are recommended only where the page
+        # visibly contains what they describe (handled per page by the SEO intelligence layer).
+        miss = []
         if miss:
             rc = self.recon("Schema cross-check")
             iss = self.issue("schema:recommended", pillar="GEO", pillars=("SEO", "AEO"), tier="LOW", title="Recommended schema type not present",
@@ -961,6 +986,38 @@ class _Builder:
         self._ai_search()
 
     def _questions(self, geo: Any) -> None:
+        gai = g(self.r, "geo_aeo_intelligence") or {}
+        aeo = (gai.get("aeo") if isinstance(gai, dict) else None) or {}
+        if aeo.get("status") == "analysed":
+            # One question set, one denominator: the AI-evaluated buyer questions.
+            rc = self.recon("Buyer questions (AI-evaluated)")
+            spec_v = {"unanswered": ("MEDIUM", "Buyer question has no answer on the site"),
+                      "partial": ("LOW", "Buyer question only partly answered")}
+            for e in aeo.get("evaluations") or []:
+                v = e.get("verdict")
+                text = clean(e.get("question"), 160)
+                rc.measured += 1
+                if v == "answered":
+                    rc.passed += 1
+                    continue
+                if v not in spec_v:
+                    rc.not_tested += 1
+                    self.untested("AEO", text, "Buyer questions", "Not evaluated")
+                    continue
+                rc.issues += 1
+                tier, title = spec_v[v]
+                iss = self.issue(f"q:{v}", pillar="AEO", pillars=("GEO",), tier=tier, title=title,
+                                 expected="A direct, complete and supported answer on a crawlable page.",
+                                 fix="Publish a direct answer using facts the business can verify; see the answer structure in the AEO chapter.",
+                                 source="AEO buyer-question evaluation", source_refs=["geo_aeo_intelligence.aeo"])
+                gap = clean(e.get("gap"), 160)
+                self.add_instance(iss, e.get("best_url") or "site", f"“{text}”" + (f" · {gap}" if gap else ""))
+            for v in spec_v:
+                iss = self._by_key.get(f"q:{v}")
+                if iss:
+                    iss.url_count = len({i.path for i in iss.instances})
+                    iss.observed = f"{len(iss.instances)} of {rc.measured} buyer questions."
+            return
         q50 = g(geo, "question_graph_50") or {}
         sets = [("50-question buyer graph", g(q50, "questions", []) or []), ("Core buyer questions", g(geo, "questions", []) or [])]
         spec = {
@@ -1005,7 +1062,13 @@ class _Builder:
                 iss.url_count = len({i.path for i in iss.instances})
                 iss.observed = f"{len(iss.instances)} question(s)."
         aeo = g(self.r, "aeo_intelligence") or {}
-        ac = g(aeo, "answer_completeness", []) or []
+        # Legal pages and consumable-product templates (ingredients, contraindications) never apply to
+        # buyer answers for a non-consumable business; such rows are template noise, not issues.
+        ac = [a for a in (g(aeo, "answer_completeness", []) or [])
+              if not re.search(r"/(privacy|terms|cookie|legal)", str(g(a, "target_url") or ""))
+              and not re.match(r"\s*\d+\.", str(g(a, "question_text") or ""))
+              and not any(re.search(r"ingredient|contraindication", str(g(e, "element_name") or ""), re.I)
+                          for e in (g(a, "elements_evaluated", []) or []))]
         if ac:
             rc = self.recon("Product answer completeness")
             for a in ac:
@@ -1016,7 +1079,7 @@ class _Builder:
                     continue
                 rc.issues += 1
                 iss = self.issue("aeo:completeness", pillar="AEO", tier="LOW", title="Product answer missing required elements",
-                                 expected="Product answers cover every mandatory element (identity, ingredients/specs, use, price, proof).",
+                                 expected="Product and service answers cover every mandatory element (identity, specifications, use, price, proof).",
                                  fix="Add the missing elements to the product page copy near the top.",
                                  source="Answer completeness", source_refs=["aeo_intelligence.answer_completeness"])
                 self.add_instance(iss, g(a, "target_url"), f"“{clean(g(a, 'question_text'), 100)}” · missing {', '.join(map(str, missing))} · {g(a, 'completeness_score_pct', '—')}% complete")
@@ -1173,7 +1236,8 @@ class _Builder:
             if t and not _GENERIC_STEP.match(t) and not any(similar(t, x) for x in validate):
                 validate.append(t)
         if g(f, "connector_effect"):
-            validate.append(clean(g(f, "connector_effect"), 200))
+            from app.reports.books.data import format_connector_note
+            validate.append(format_connector_note(g(f, "connector_effect")))
         note = clean(g(f, "verification_notes"), 360)
         note = re.sub(r"^\[AI Review:\s*(\w+)\]\s*", lambda m: f"AI review ({m.group(1).lower()}): ", note)
         label = re.sub(r"^\w+Confidence\.", "", clean(g(f, "confidence_display_label") or g(f, "confidence_label"))).replace("_", " ")

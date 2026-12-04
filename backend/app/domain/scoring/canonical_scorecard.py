@@ -183,8 +183,28 @@ def measure_internal_linking(report: Any) -> Tuple[Optional[float], int, str]:
         return None, total, "Click-depth analysis needs at least two linked URLs."
     deep = int(_get(cd, "depth_4_plus_count", 0) or 0)
     share = (total - deep) / total
+    lg = _get(_get(report, "seo_intelligence"), "link_graph")
+    if lg is not None and _get(lg, "measured"):
+        # Link graph among crawled pages: orphans and pages reached only through site-wide navigation.
+        n = max(1, int(_get(lg, "pages", 0) or total))
+        orphans = len(_get(lg, "orphans", []) or [])
+        weak = len(_get(lg, "weakly_connected", []) or [])
+        score = share * (1.0 - orphans / n) * (1.0 - 0.5 * weak / n) * 100.0
+        return _valid_score(score), total, (
+            f"{total - deep}/{total} URLs within 3 clicks; {orphans} orphan and {weak} navigation-only "
+            f"(no in-content links) of {n} crawled pages."
+        )
     orphan = _get(report, "orphan_pages")
-    orphan_pct = float(_get(orphan, "orphan_percentage", 0.0) or 0.0) if orphan is not None else 0.0
+    orphan_status = str(_get(orphan, "status", "") or "").upper()
+    orphan_measured = orphan is not None and orphan_status not in ("UNMEASURED", "NOT_MEASURED") and bool(
+        _get(orphan, "total_sitemap_urls", 0) or _get(orphan, "link_graph_edges", 0)
+    )
+    if not orphan_measured:
+        return _valid_score(share * 100.0), total, (
+            f"{total - deep}/{total} URLs within 3 clicks. Orphan and contextual-link analysis not measured "
+            "(no sitemap or link graph); score reflects click depth only."
+        )
+    orphan_pct = float(_get(orphan, "orphan_percentage", 0.0) or 0.0)
     score = share * (1.0 - max(0.0, min(100.0, orphan_pct)) / 100.0) * 100.0
     return _valid_score(score), total, f"{total - deep}/{total} URLs within 3 clicks; orphan share {orphan_pct:.1f}%."
 

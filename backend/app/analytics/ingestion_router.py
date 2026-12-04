@@ -70,3 +70,46 @@ async def collect_events(
 @router.get("/health")
 def analytics_health():
     return {"status": "HEALTHY", "sdk": "dristik-events.js v4.0"}
+
+
+@router.get("/sdk/dristik-events.js")
+def serve_telemetry_sdk():
+    """Serve Dristik's built-in first-party AI traffic & funnel telemetry SDK."""
+    from pathlib import Path
+    from fastapi import HTTPException
+    from fastapi.responses import Response
+
+    sdk_path = Path(__file__).resolve().parent / "sdk" / "dristik-events.js"
+    if not sdk_path.exists():
+        raise HTTPException(status_code=404, detail="Telemetry SDK bundle not found.")
+    return Response(
+        content=sdk_path.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@router.get("/sdk/snippet")
+def get_telemetry_snippet(site_key: str, base_url: str = ""):
+    """Return a ready-to-paste 1-line script tag for native AI traffic & funnel tracking."""
+    import html as _html
+
+    clean_key = _html.escape(site_key.strip(), quote=True)
+    origin = base_url.rstrip("/")
+    src = f"{origin}/api/v1/analytics/sdk/dristik-events.js"
+    endpoint = f"{origin}/api/v1/analytics/collect"
+    snippet = f'<script defer src="{_html.escape(src, quote=True)}" data-site-key="{clean_key}" data-endpoint="{_html.escape(endpoint, quote=True)}"></script>'
+    return {
+        "site_key": site_key.strip(),
+        "sdk_url": src,
+        "collect_endpoint": endpoint,
+        "snippet": snippet,
+    }
+
+
+@router.get("/platform-capabilities")
+def get_builtin_platform_capabilities():
+    """Return which built-in (zero-setup) platform capabilities are currently active."""
+    from app.domain.capability import get_platform_managed_capabilities
+
+    return get_platform_managed_capabilities()

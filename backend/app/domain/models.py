@@ -621,6 +621,28 @@ class Finding(BaseModel):
         default=None,
         description="Block 5: Paste-ready Claude Code / Cursor fix prompt (<= 60 words).",
     )
+    quality_gate: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Quality control outcome (finding_quality.v1): APPROVED | NEEDS_REVISION | INSUFFICIENT_EVIDENCE | "
+                    "REJECTED | MANUAL_REVIEW_REQUIRED, with the eight standard checks and the independent verification method.",
+    )
+    structured_analysis: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Standard finding analysis (finding_analysis.v2), same shape for all pillars: problem, observation, "
+            "evidence [{evidence_id, proves, does_not_prove}], diagnosis, root_cause, business_context, "
+            "impact {observed, measured, potential}, recommendation, implementation {steps, code_or_copy}, "
+            "expected_outcome, verification {retest, steps, cannot_verify_without}, limitations, "
+            "confidence {level, explanation}, critique, priority."
+        ),
+    )
+    fix_verification: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Fix check before display: {status: verified|revised|needs_manual_check|unchecked|ai_unavailable, "
+            "checks: [str], risks: [str], problems: [str], notes: str}."
+        ),
+    )
     connector_effect: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Connector verdict: {resolves_issue: YES|PARTIAL|CANNOT_CONFIRM, needs_connector: str|None, why: str}.",
@@ -3623,6 +3645,19 @@ class ExecutiveReport(BaseModel):
     evidence_gaps: List[Dict[str, Any]] = Field(default_factory=list)
     international_seo: Optional[InternationalSeoAuditReport] = None
     topical_authority: Optional[TopicalAuthorityAuditReport] = None
+    seo_intelligence: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="SEO search-intent, content-depth, internal-linking, structured-data and competitor intelligence (seo_intelligence.v1).",
+    )
+    cro_intelligence: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="CRO conversion-experience intelligence (cro_intelligence.v1): journey stages, value proposition, trust, CTA, objections, forms, interaction reliability, mobile, navigation, visual layout, experiments.",
+    )
+    finding_quality: Optional[Dict[str, Any]] = Field(default=None, description="Quality-control outcome counts across findings.")
+    geo_aeo_intelligence: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="GEO entity/claims/passages/live-citation tests and AEO buyer-question answer quality (geo_aeo_intelligence.v1).",
+    )
     ecommerce_seo: Optional[EcommerceSeoAuditReport] = None
     serp_appearance: Optional[SerpAppearanceReport] = None
     derived_intelligence: List[DerivedMetric] = Field(default_factory=list)

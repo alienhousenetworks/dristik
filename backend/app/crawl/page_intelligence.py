@@ -1112,12 +1112,20 @@ class PageIntelligenceAgent(BaseAgent):
                 area_l = (copy_issue.area or "").lower()
                 sugg = report.copywriting.suggested
                 extra_sugg = ""
+                page_obj = next((pg for pg in pages if (pg.url or "").rstrip("/").lower() == clean_rep_url), None)
+
+                def _usable(new: Optional[str], current: Any) -> bool:
+                    # Never suggest the current copy back, or the current copy plus generic words only.
+                    from app.orchestration.seo_intelligence import copy_rejection
+                    cur = " / ".join(current) if isinstance(current, (list, tuple)) else str(current or "")
+                    return bool(new) and not copy_rejection(str(new), cur, set())
+
                 if sugg:
-                    if ("h1" in area_l or "hero" in area_l or "headline" in area_l) and getattr(sugg, "h1", None):
+                    if ("h1" in area_l or "hero" in area_l or "headline" in area_l) and _usable(getattr(sugg, "h1", None), getattr(page_obj, "h1", None)):
                         extra_sugg = f" Suggested H1: {sugg.h1}"
-                    elif "title" in area_l and getattr(sugg, "title", None):
+                    elif "title" in area_l and _usable(getattr(sugg, "title", None), getattr(page_obj, "title", None)):
                         extra_sugg = f" Suggested Title: {sugg.title}"
-                    elif ("meta" in area_l or "description" in area_l) and getattr(sugg, "meta_description", None):
+                    elif ("meta" in area_l or "description" in area_l) and _usable(getattr(sugg, "meta_description", None), getattr(page_obj, "meta_description", None)):
                         extra_sugg = f" Suggested Meta Description: {sugg.meta_description}"
                     elif "cta" in area_l and getattr(sugg, "primary_cta", None):
                         extra_sugg = f" Suggested CTA: {sugg.primary_cta}"

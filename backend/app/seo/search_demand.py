@@ -85,7 +85,8 @@ def extract_crawl_topic_seeds(
         h2s = (getattr(p, "h2", None) if not isinstance(p, dict) else p.get("h2")) or []
 
         if title:
-            for seg in re.split(r"[|\-–—:]", str(title)):
+            # Split on separators only (" | ", " - ", " — ", ": "), not on hyphens inside words.
+            for seg in re.split(r"\s+[|\-–—]\s+|\s*\|\s*|:\s+", str(title)):
                 _add_seed(seg, "page_title", p_url)
         for h1 in h1s[:3]:
             _add_seed(str(h1), "page_h1", p_url)

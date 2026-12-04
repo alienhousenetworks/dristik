@@ -17,7 +17,7 @@ class GrokAdapter(BaseGeoEngineAdapter):
     engine_id = "grok"
     display_name = "Grok (xAI)"
     default_model = "grok-2-latest"
-    supported_models = ["grok-2-latest", "grok-3-mini", "grok-3"]
+    supported_models = ["grok-2-latest", "grok-3-mini", "grok-3", "grok-4.3"]
     default_testing_mode = GEOTestingMode.API_MODEL_ONLY
     supports_web_search = False
     supports_citation_metadata = False

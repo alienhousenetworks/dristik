@@ -30,7 +30,10 @@ def _robots_signal(manifest: Optional[CrawlManifest], page_path: str = "/") -> A
     if manifest is None or manifest.robots_txt_found is None:
         return _signal("ai_bot_robots", "NOT_MEASURED", "robots.txt was not fetched on this crawl.")
     if not manifest.robots_txt_found:
-        return _signal("ai_bot_robots", "MISSING", "No robots.txt was found. AI crawler policy is unpublished.")
+        # No robots.txt means no robots rule blocks any crawler. That is access, not a block;
+        # the only gap is that no explicit AI crawler policy is published.
+        return _signal("ai_bot_robots", "PRESENT", "No robots.txt was found, so no robots rule blocks AI crawlers. "
+                       "No explicit AI crawler policy is published.")
     text = manifest.robots_txt_content or ""
     if not text.strip():
         return _signal("ai_bot_robots", "NOT_MEASURED", "robots.txt was reported present but its body was not stored.")
@@ -212,7 +215,9 @@ async def _llms_full_txt_signal(website_url: str) -> AgentReadinessSignal:
 
 
 def _score(signals: List[AgentReadinessSignal]) -> Optional[float]:
-    measured = [s for s in signals if s.status in ("PRESENT", "MISSING")]
+    # /llms.txt and /llms-full.txt are informational: there is no evidence that publishing
+    # them changes AI citations, so they never raise or lower the readiness score.
+    measured = [s for s in signals if s.status in ("PRESENT", "MISSING") and not str(s.key).startswith("llms")]
     if not measured:
         return None
     present = sum(1 for s in measured if s.status == "PRESENT")

@@ -34,6 +34,17 @@ from app.geo.metrics import (
 _GROUNDED_MODES = (GEOTestingMode.API_WITH_SEARCH.value, GEOTestingMode.LIVE_PRODUCT_TEST.value)
 
 
+_KEY_LIMIT_MARKERS = ("key limit exceeded", "insufficient credits", "credit limit", "spending limit", "quota exceeded")
+
+
+def _is_key_spend_limit(resp: Any) -> bool:
+    """A 402/403 that says the API key itself is out of budget (not a per-model problem)."""
+    if getattr(resp, "status_code", None) not in (402, 403):
+        return False
+    text = f"{getattr(resp, 'error', '') or ''} {getattr(resp, 'raw_content', '') or ''}".lower()
+    return any(m in text for m in _KEY_LIMIT_MARKERS)
+
+
 def _mode_value(mode: Any) -> str:
     return str(getattr(mode, "value", mode) or "")
 
@@ -400,6 +411,26 @@ class GeoBenchmarkRunner:
                                 f"Short-circuiting remaining queries for this engine to avoid repeated errors."
                             )
                             disabled_engines[ad.engine_id] = resp
+                            if _is_key_spend_limit(resp):
+                                # Engines routed through one gateway share its key: a spend cap on the
+                                # key stops all of them, so skip their queries instead of collecting a 403 each.
+                                shared_key = str(getattr(ad, "api_key", "") or "").strip()
+                                limit_resp = resp.model_copy(update={
+                                    "error": "API key spending limit reached on the shared gateway key; top up or raise "
+                                             f"the key limit. ({str(resp.error or '')[:160]})",
+                                })
+                                for other in active_adapters:
+                                    if (
+                                        other.engine_id not in disabled_engines
+                                        and shared_key
+                                        and str(getattr(other, "api_key", "") or "").strip() == shared_key
+                                    ):
+                                        disabled_engines[other.engine_id] = limit_resp
+                                logger.error(
+                                    "[GEO Benchmark] Gateway key spending limit reached (via '%s'); "
+                                    "skipping every engine that uses the same key for this run.",
+                                    ad.engine_id,
+                                )
                         elif resp.status_code in (0, 408, 429, 500, 502, 503, 504, 529) or (resp.error and resp.status_code >= 500):
                             n = consecutive_failures.get(ad.engine_id, 0) + 1
                             consecutive_failures[ad.engine_id] = n
