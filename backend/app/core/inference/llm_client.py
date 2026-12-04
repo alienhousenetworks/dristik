@@ -291,12 +291,47 @@ class TokenBucketRateLimiter:
     - Tokens Per Minute (TPM)
     Prevents Groq/Together rate limit exhaustion during parallel specialist DAG executions.
     """
-    def __init__(self, rpm: int = 30, tpm: int = 25000):
+    def __init__(self, rpm: int = 30, tpm: int = 25000, min_rpm: int = 2, adaptive: bool = False):
         self.rpm = rpm
+        self.max_rpm = rpm
+        self.min_rpm = max(1, min(min_rpm, rpm))
         self.tpm = tpm
+        # Adaptive mode: a provider 429 halves the request budget and pauses every caller
+        # for a shared cool-down; successes earn the budget back one request at a time.
+        # Without this, each task retried on its own and kept the provider's quota drained
+        # (2026-12-04: ~90% of NVIDIA calls in one audit were 429s).
+        self.adaptive = adaptive
+        self.cooldown_until = 0.0
+        self._success_streak = 0
         self.request_timestamps: List[float] = []
         self.token_history: List[Tuple[float, int]] = []
         self._lock = asyncio.Lock()
+
+    def penalize(self, retry_after: float = 0.0) -> None:
+        """Called on a provider rate-limit response: shrink the budget and pause all callers."""
+        if not self.adaptive:
+            return
+        now = time.time()
+        # Concurrent requests often hit the same 429 burst: halve once per cool-down, not once per reply.
+        new_rpm = self.rpm if now < self.cooldown_until else max(self.min_rpm, self.rpm // 2)
+        pause = min(60.0, max(10.0, float(retry_after or 0.0)))
+        if new_rpm != self.rpm or now + pause > self.cooldown_until:
+            logger.warning(
+                "[RateLimiter] Provider rate limit: budget %d -> %d req/min, all callers paused %.0fs",
+                self.rpm, new_rpm, pause,
+            )
+        self.rpm = new_rpm
+        self.cooldown_until = max(self.cooldown_until, now + pause)
+        self._success_streak = 0
+
+    def reward(self) -> None:
+        """Called on a successful response: every 3 successes in a row add one request/min back."""
+        if not self.adaptive or self.rpm >= self.max_rpm:
+            return
+        self._success_streak += 1
+        if self._success_streak >= 3:
+            self._success_streak = 0
+            self.rpm = min(self.max_rpm, self.rpm + 1)
 
     async def acquire(self, estimated_tokens: int = 1200) -> None:
         """
@@ -306,6 +341,7 @@ class TokenBucketRateLimiter:
             async with self._lock:
                 now = time.time()
                 window = 60.0
+                cooldown_wait = max(0.0, self.cooldown_until - now)
 
                 # Prune records older than 60s
                 self.request_timestamps = [t for t in self.request_timestamps if now - t < window]
@@ -330,7 +366,7 @@ class TokenBucketRateLimiter:
                     if wait_tpm == 0.0:
                         wait_tpm = max(0.05, (self.token_history[0][0] + window) - now)
 
-                wait_sec = max(wait_rpm, wait_tpm)
+                wait_sec = max(wait_rpm, wait_tpm, cooldown_wait)
                 if wait_sec <= 0.01:
                     # Capacity available, reserve and break out
                     self.request_timestamps.append(now)
@@ -353,7 +389,7 @@ _GLOBAL_RATE_LIMITERS: Dict[str, TokenBucketRateLimiter] = {
     "groq": TokenBucketRateLimiter(rpm=30, tpm=7500),
     "together": TokenBucketRateLimiter(rpm=60, tpm=50000),
     # 60k TPM admitted only ~6 evidence-sized calls a minute, so agents timed out queueing here.
-    "nvidia": TokenBucketRateLimiter(rpm=getattr(settings, "NVIDIA_RPM", 60), tpm=getattr(settings, "NVIDIA_TPM", 250000)),
+    "nvidia": TokenBucketRateLimiter(rpm=getattr(settings, "NVIDIA_RPM", 30), tpm=getattr(settings, "NVIDIA_TPM", 250000), adaptive=True),
     "openrouter": TokenBucketRateLimiter(rpm=60, tpm=60000),
     "gemini": TokenBucketRateLimiter(rpm=60, tpm=100000),
     "anthropic": TokenBucketRateLimiter(rpm=getattr(settings, "ANTHROPIC_RPM", 15), tpm=getattr(settings, "ANTHROPIC_TPM", 40000)),
@@ -1077,9 +1113,13 @@ class LLMClient:
 
             # Max retries per provider with exponential backoff & randomized jitter (2s up to 30s)
             max_retries = max(settings.LLM_MAX_RETRIES, 3)
+            # Rate limits get more patience than real errors: with the adaptive limiter the waits
+            # are shared across callers, so extra attempts no longer flood the provider.
+            rate_limit_retries = max(max_retries, getattr(settings, "LLM_RATE_LIMIT_RETRIES", 6))
             sem = get_provider_semaphore(current_prov)
+            error_attempts = 0
 
-            for attempt in range(max_retries):
+            for attempt in range(rate_limit_retries):
                 try:
                     # 1. Enforce token-bucket TPM/RPM rate limits before dispatching
                     if limiter:
@@ -1136,21 +1176,25 @@ class LLMClient:
                         )
                         if cache_key and completion_res:
                             _put_cached_response(cache_key, completion_res)
+                        if limiter:
+                            limiter.reward()
                         return completion_res
 
                 except RateLimitException as rle:
                     last_error = rle
+                    if limiter:
+                        limiter.penalize(rle.retry_after_seconds)
                     base_delay = 2.0 * (2 ** attempt)
                     jitter = random.uniform(0.5, 2.0)
-                    delay = min(30.0, max(2.0, max(rle.retry_after_seconds, base_delay) + jitter))
+                    delay = min(60.0, max(2.0, max(rle.retry_after_seconds, base_delay) + jitter))
                     logger.warning(
                         "[LLMClient][%s] Rate limit (429/503/529) on attempt %d/%d. Backing off for %.2fs...",
-                        current_prov, attempt + 1, max_retries, delay
+                        current_prov, attempt + 1, rate_limit_retries, delay
                     )
-                    if attempt < max_retries - 1:
+                    if attempt < rate_limit_retries - 1:
                         await asyncio.sleep(delay)
                     else:
-                        logger.warning("[LLMClient][%s] Exhausted %d retries on rate limits. Cascading.", current_prov, max_retries)
+                        logger.warning("[LLMClient][%s] Exhausted %d retries on rate limits. Cascading.", current_prov, rate_limit_retries)
                 except NonRetryableLLMError as nre:
                     last_error = nre
                     if current_prov != primary_prov and nre.status_code in (401, 403):
@@ -1166,15 +1210,17 @@ class LLMClient:
                     if "404" in msg or "does not exist" in msg or "not found" in msg or "unauthorized" in msg or "invalid_api_key" in msg:
                         logger.error("[LLMClient][%s] Non-recoverable error detected: %s. Aborting provider.", current_prov, e)
                         break
-                    base_delay = 2.0 * (attempt + 1)
+                    error_attempts += 1
+                    base_delay = 2.0 * error_attempts
                     jitter = random.uniform(0.2, 1.0)
                     delay = min(30.0, base_delay + jitter)
                     logger.warning(
                         "[LLMClient][%s] Attempt %d/%d failed: %s (%s). Retrying in %.2fs...",
-                        current_prov, attempt + 1, max_retries, e, type(e).__name__, delay
+                        current_prov, error_attempts, max_retries, e, type(e).__name__, delay
                     )
-                    if attempt < max_retries - 1:
-                        await asyncio.sleep(delay)
+                    if error_attempts >= max_retries:
+                        break
+                    await asyncio.sleep(delay)
 
         # If cascade exhausted, preserve specific exceptions for callers
         if isinstance(last_error, RateLimitException):

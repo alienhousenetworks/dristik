@@ -174,11 +174,23 @@ def interaction_reliability(ci: Any) -> Dict[str, Any]:
                           "but was not clicked is not evidence that it works."}
 
 
+def _as_dict(item: Any) -> Dict[str, Any]:
+    """Form records arrive as dicts or as pydantic models (FormAuditItem); read both the same way."""
+    if isinstance(item, dict):
+        return item
+    if hasattr(item, "model_dump"):
+        return item.model_dump()
+    return dict(getattr(item, "__dict__", {}) or {})
+
+
 def form_analysis(ci: Any, cro: Any) -> Dict[str, Any]:
-    static = {(_path(f.get("page_url")), f.get("form_id")): f for f in (_get(_get(cro, "form_friction"), "forms") or [])}
+    static = {}
+    for f in (_get(_get(cro, "form_friction"), "forms") or []):
+        f = _as_dict(f)
+        static[(_path(f.get("page_url")), f.get("form_id"))] = f
     forms = []
     seen_ids = Counter()
-    for f in _get(ci, "forms") or []:
+    for f in (_as_dict(x) for x in (_get(ci, "forms") or [])):
         if f.get("purpose") in ("search", "login"):
             continue
         key = (_path(f.get("page_url")), f.get("form_id"))

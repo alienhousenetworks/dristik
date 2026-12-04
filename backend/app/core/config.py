@@ -165,7 +165,7 @@ class Settings(BaseSettings):
     NVIDIA_MODEL_REASONING: Optional[str] = None
     NVIDIA_ENABLE_THINKING: bool = Field(default=False, description="Opt-in thinking mode for NVIDIA Nemotron analytical/deep tiers")
     NVIDIA_STREAMING: bool = Field(default=False, description="Opt-in SSE streaming for NVIDIA NIM analytical/deep calls")
-    NVIDIA_RPM: int = Field(default=60, description="Client-side request budget per minute for NVIDIA NIM")
+    NVIDIA_RPM: int = Field(default=30, description="Client-side request ceiling per minute for NVIDIA NIM; the limiter lowers it on 429s and earns it back on successes")
     NVIDIA_TPM: int = Field(default=250000, description="Client-side token budget per minute for NVIDIA NIM (estimate includes half of max_tokens)")
     NVIDIA_MIN_CALL_TIMEOUT_SECONDS: int = Field(default=60, description="Floor for a single NVIDIA call; large evidence prompts often take 20-40s")
     NVIDIA_AGENT_TIMEOUT_SECONDS: int = Field(default=240, description="Wall-clock budget per specialist agent on NVIDIA, including queueing for a call slot")
@@ -243,6 +243,7 @@ class Settings(BaseSettings):
     LLM_MAX_TOKENS: int = 3000
     LLM_TIMEOUT_SECONDS: int = 60
     LLM_MAX_RETRIES: int = 3
+    LLM_RATE_LIMIT_RETRIES: int = Field(default=6, description="Attempts per provider when the only failure is a rate limit (429/503/529)")
     LLM_MAX_CONCURRENCY: int = Field(default=2, description="Max concurrent in-flight requests per LLM provider to eliminate 429 thundering herd")
     ANTHROPIC_RPM: int = Field(default=15, description="Requests per minute limit for Anthropic Messages API")
     ANTHROPIC_TPM: int = Field(default=40000, description="Tokens per minute limit for Anthropic Messages API")
