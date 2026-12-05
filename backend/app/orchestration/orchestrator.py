@@ -2217,7 +2217,8 @@ class AnalysisOrchestrator:
                             live_citation_score = float(monitored.citation_rate_pct)
                             visibility_detail = (
                                 f"Live AI citation visibility {live_citation_score:.0f}/100 "
-                                f"from {monitored.successful_runs} successful responses "
+                                f"from {monitored.discovery_runs} unbranded-question responses "
+                                f"({monitored.successful_runs} successful responses in total) "
                                 f"across {monitored.engines_measured} engine(s), "
                                 f"{monitored.queries} queries, {monitored.repeats} run(s). "
                                 "This is not the on-page GEO Readiness score."

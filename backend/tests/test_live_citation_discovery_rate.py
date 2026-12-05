@@ -122,3 +122,20 @@ def test_gate_rejects_live_score_that_diverges_from_live_scorecard():
     result = ValidationGate.validate_report(_live_report(100.0, 40.0))
     assert "composite_scores_derivable" in result.failed_checks
     assert "live scorecard" in result.failure_reasons["composite_scores_derivable"]
+
+
+@pytest.mark.parametrize("query,domain,brands,expected", [
+    # Brand written with a space still matches a joined domain name.
+    ("alien house reviews", "alienhouse.in", ["Alienhouse"], False),
+    ("is alien-house any good", "alienhouse.in", [], False),
+    # Whole-word matching: a short brand inside another word is not a brand mention.
+    ("best gold loan in india", "go.dev", ["Go"], True),
+    ("top ai tools for marketing", "x.ai", [], True),
+    # Domain root is the registrable name, not a subdomain.
+    ("best shop for shoes", "shop.acme.com", ["Acme"], True),
+    ("acme shoe prices", "shop.acme.com", [], False),
+    ("acme widgets review", "https://www.acme.co.uk/", [], False),
+    ("best web design agency in kolkata", "alienhouse.in", ["Alienhouse"], True),
+])
+def test_unbranded_detection_edge_cases(query, domain, brands, expected):
+    assert is_unbranded_discovery_query(query, domain, brands) is expected

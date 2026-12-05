@@ -11,6 +11,7 @@ results from string-matching heuristics.
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
+import re
 import inspect
 import time
 from typing import Dict, Any, List, Optional, Tuple
@@ -36,24 +37,47 @@ def is_unbranded_discovery_query(
     domain: str,
     brand_terms: Optional[List[str]] = None,
 ) -> bool:
-    """Return True only when the query contains no brand or domain tokens (safe to share across tenants)."""
+    """Return True only when the query contains no brand or domain tokens (safe to share across tenants).
+
+    Terms match as whole words ("go" does not match "gold"). Terms of 5+ characters also
+    match with spaces and hyphens removed, so "alien house" matches the domain "alienhouse".
+    The domain root is its registrable name: "shop.acme.com" gives "acme", not "shop".
+    """
     q = (query or "").strip().lower()
     if not q:
         return False
     clean_domain = (domain or "").replace("https://", "").replace("http://", "").split("/")[0].lower().strip()
+    clean_domain = clean_domain.split(":")[0]
     if clean_domain.startswith("www."):
         clean_domain = clean_domain[4:]
     forbidden: List[str] = []
     if clean_domain:
         forbidden.append(clean_domain)
-        root = clean_domain.split(".")[0]
-        if len(root) >= 2:
-            forbidden.append(root)
+        labels = [lab for lab in clean_domain.split(".") if lab]
+        # Drop public-suffix parts (com, co.uk, in, ...) and take the last remaining label.
+        while len(labels) > 1 and (labels[-1] in _SUFFIX_LABELS or len(labels[-1]) <= 2):
+            labels.pop()
+        if labels and len(labels[-1]) >= 2:
+            forbidden.append(labels[-1])
     for term in (brand_terms or []):
         t = (term or "").strip().lower()
         if len(t) >= 2:
             forbidden.append(t)
-    return not any(tok in q for tok in forbidden)
+
+    q_compact = re.sub(r"[\s\-_.]+", "", q)
+    for tok in forbidden:
+        if re.search(r"(?<![a-z0-9])" + re.escape(tok) + r"(?![a-z0-9])", q):
+            return False
+        compact = re.sub(r"[\s\-_.]+", "", tok)
+        if len(compact) >= 5 and compact in q_compact:
+            return False
+    return True
+
+
+_SUFFIX_LABELS = frozenset({
+    "com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "co", "ac", "io",
+    "ai", "app", "dev", "xyz", "online", "site", "tech", "store", "shop",
+})
 
 
 def shared_discovery_cache_key(
