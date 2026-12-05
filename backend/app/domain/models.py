@@ -1665,7 +1665,13 @@ class AiVisibilityScorecard(BaseModel):
     successful_runs: int = 0
     failed_runs: int = 0
     mention_rate_pct: Optional[float] = None
+    # Headline live citation rate: unbranded discovery questions only (the buyer did not name
+    # the brand). Branded questions are cited almost by default, so they are reported apart.
     citation_rate_pct: Optional[float] = None
+    discovery_citation_rate_pct: Optional[float] = None
+    discovery_runs: int = 0
+    branded_citation_rate_pct: Optional[float] = None
+    branded_runs: int = 0
     citation_accuracy_pct: Optional[float] = None
     entity_accuracy_pct: Optional[float] = None
     service_recognition_pct: Optional[float] = None

@@ -66,7 +66,7 @@ def _suite_with_aeo_questions(domain, brand_name, industry, services, competitor
     """
     if not aeo_questions:
         return None
-    from app.geo.benchmark_generator import BenchmarkQuery, benchmark_generator
+    from app.geo.benchmark_generator import BenchmarkQuery, balanced_queries, benchmark_generator
 
     clean = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
     suite = benchmark_generator.generate_suite(
@@ -83,7 +83,7 @@ def _suite_with_aeo_questions(domain, brand_name, industry, services, competitor
         )
         for q in aeo_questions[:share]
     ]
-    suite.queries = extra + suite.queries[: max(0, budget - len(extra))]
+    suite.queries = extra + balanced_queries(suite.queries, max(0, budget - len(extra)))
     suite.total_queries = len(suite.queries)
     return suite
 

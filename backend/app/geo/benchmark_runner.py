@@ -303,7 +303,8 @@ class GeoBenchmarkRunner:
         )
         repeat_count = max(1, min(int(repeats or 1), 10))
         if max_queries and max_queries > 0:
-            suite.queries = suite.queries[:max_queries]
+            from app.geo.benchmark_generator import balanced_queries
+            suite.queries = balanced_queries(suite.queries, max_queries)
             suite.total_queries = len(suite.queries)
 
         # 2. Resolve Engine Adapters
@@ -1003,6 +1004,23 @@ def build_visibility_scorecard(
     from app.geo.buyer_surfaces import surfaces_not_queried
 
     successes = [ev for ev in report.evaluations if ev.status == "SUCCESS" and ev.is_live]
+    # Headline citation rate = unbranded discovery questions only. A question that names the
+    # brand or domain gets the site cited almost by default, so it says nothing about discovery.
+    from app.geo.citations.live import is_unbranded_discovery_query
+    _brand_terms = [t for t in [report.brand_name] if t]
+    discovery_runs: List[Any] = []
+    branded_runs: List[Any] = []
+    for ev in successes:
+        if is_unbranded_discovery_query(ev.query_text, report.target_domain, _brand_terms):
+            discovery_runs.append(ev)
+        else:
+            branded_runs.append(ev)
+
+    def _cited_pct(rows):
+        return round(100.0 * sum(1 for ev in rows if ev.was_first_party_cited) / len(rows), 1) if rows else None
+
+    discovery_rate = _cited_pct(discovery_runs)
+    branded_rate = _cited_pct(branded_runs)
     failures = [ev for ev in report.evaluations if ev.status != "SUCCESS"]
     engine_names = _queried_engine_names(report, successes)
     missing_surfaces = surfaces_not_queried(engine_names)
@@ -1133,7 +1151,9 @@ def build_visibility_scorecard(
         measurement_note=(
             "Rates use successful API or SERP responses only. "
             "An API answer can differ from the consumer chat UI. "
-            "A timeout is an error, not a failure to mention the brand."
+            "A timeout is an error, not a failure to mention the brand. "
+            "The citation rate counts only questions that do not name the brand or domain; "
+            "branded questions are reported separately as the branded citation rate."
             + surface_note
         ),
         engines_measured=engines_live,
@@ -1145,7 +1165,11 @@ def build_visibility_scorecard(
         successful_runs=len(successes),
         failed_runs=len(failures),
         mention_rate_pct=report.overall_mention_rate_pct,
-        citation_rate_pct=report.overall_first_party_citation_rate_pct,
+        citation_rate_pct=discovery_rate,
+        discovery_citation_rate_pct=discovery_rate,
+        discovery_runs=len(discovery_runs),
+        branded_citation_rate_pct=branded_rate,
+        branded_runs=len(branded_runs),
         citation_accuracy_pct=live["citation_accuracy_pct"],
         entity_accuracy_pct=_pct(entity_hits, entity_slots),
         service_recognition_pct=_pct(service_hits, service_total),

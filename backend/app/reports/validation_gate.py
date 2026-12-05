@@ -145,7 +145,25 @@ class ValidationGate:
         # 1.5: Composite scores are derivable from components
         composite_ok = True
         composite_err = ""
-        if report.honest_scores and report.honest_scores.ai_citation_score is not None:
+        live_measured = bool(
+            report.honest_scores
+            and getattr(report.honest_scores, "live_ai_citation_score", None) is not None
+        )
+        if live_measured and report.honest_scores.ai_citation_score is not None:
+            # A measured live score is derived from the live engine runs, not from the readiness
+            # chart or the query matrix (both are predicted citability). Check it against its source.
+            sc = getattr(report, "ai_visibility_scorecard", None)
+            live_src = getattr(sc, "citation_rate_pct", None) if sc is not None else None
+            if live_src is None:
+                composite_ok = False
+                composite_err = "Live AI Citation Score is set but the live visibility scorecard has no citation rate."
+            elif abs(float(report.honest_scores.ai_citation_score) - float(live_src)) > 1.01:
+                composite_ok = False
+                composite_err = (
+                    f"Composite AI Citation Score ({report.honest_scores.ai_citation_score}) diverges from "
+                    f"the live scorecard citation rate ({float(live_src):.1f})."
+                )
+        elif report.honest_scores and report.honest_scores.ai_citation_score is not None:
             # Check visual intelligence GEO engine matrix alignment
             if report.visual_intelligence:
                 charts_list = getattr(report.visual_intelligence, "selected_visualizations", None) or getattr(report.visual_intelligence, "charts", None) or []

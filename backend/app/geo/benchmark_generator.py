@@ -524,5 +524,28 @@ class GeoBenchmarkGenerator:
         )
 
 
+def balanced_queries(queries: List["BenchmarkQuery"], limit: int) -> List["BenchmarkQuery"]:
+    """Pick up to `limit` queries round-robin across categories, keeping order within each.
+
+    The suite lists categories in blocks (entity, services, audience, then the unbranded
+    commercial/problem/geographic blocks). Taking the first N kept only branded entity and
+    services questions, so every engine cited the site and the live citation rate was 100%
+    by construction. Round-robin keeps each category, unbranded discovery included.
+    """
+    if limit is None or len(queries) <= limit:
+        return list(queries)
+    if limit <= 0:
+        return []
+    buckets: Dict[str, List["BenchmarkQuery"]] = {}
+    for q in queries:
+        buckets.setdefault(q.category, []).append(q)
+    picked: List["BenchmarkQuery"] = []
+    while len(picked) < limit and any(buckets.values()):
+        for cat in list(buckets):
+            if buckets[cat] and len(picked) < limit:
+                picked.append(buckets[cat].pop(0))
+    return picked
+
+
 benchmark_generator = GeoBenchmarkGenerator()
 
