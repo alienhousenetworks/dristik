@@ -390,7 +390,7 @@ _GLOBAL_RATE_LIMITERS: Dict[str, TokenBucketRateLimiter] = {
     "together": TokenBucketRateLimiter(rpm=60, tpm=50000),
     # 60k TPM admitted only ~6 evidence-sized calls a minute, so agents timed out queueing here.
     "nvidia": TokenBucketRateLimiter(rpm=getattr(settings, "NVIDIA_RPM", 30), tpm=getattr(settings, "NVIDIA_TPM", 250000), adaptive=True),
-    "openrouter": TokenBucketRateLimiter(rpm=60, tpm=60000),
+    "openrouter": TokenBucketRateLimiter(rpm=getattr(settings, "OPENROUTER_RPM", 300), tpm=getattr(settings, "OPENROUTER_TPM", 1000000)),
     "gemini": TokenBucketRateLimiter(rpm=60, tpm=100000),
     "anthropic": TokenBucketRateLimiter(rpm=getattr(settings, "ANTHROPIC_RPM", 15), tpm=getattr(settings, "ANTHROPIC_TPM", 40000)),
 }
