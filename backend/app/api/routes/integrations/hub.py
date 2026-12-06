@@ -36,7 +36,7 @@ from app.core.config import settings
 from app.domain.enums import ConnectorHealthStatus, IntegrationStatus
 from app.domain.models import Integration
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_org_context
+from app.identity.deps import get_current_user, require_org_context, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -582,7 +582,72 @@ def oauth_start(
 @router.get("/usage")
 def get_usage(days: int = Query(30, ge=1, le=365), user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     org_id = require_org_context(user)
-    return gateway.usage_summary(org_id, days=days)
+    return {**gateway.usage_summary(org_id, days=days), "budgets": gateway.budget_status(org_id)}
+
+
+class BudgetBody(BaseModel):
+    provider: str = Field("*", max_length=60)
+    period: str = Field("month")
+    limit_calls: Optional[int] = Field(None, ge=0)
+    limit_credits: Optional[int] = Field(None, ge=0)
+    limit_usd: Optional[float] = Field(None, ge=0)
+    enforcement: str = Field("block")
+    warn_at_pct: int = Field(80, ge=1, le=100)
+
+
+def _billing_admin(user: UserIdentity = Depends(require_permission("billing:manage"))) -> UserIdentity:
+    return user
+
+
+@router.get("/usage/budgets")
+def get_budgets(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+    org_id = require_org_context(user)
+    return {"budgets": gateway.budget_status(org_id)}
+
+
+@router.put("/usage/budgets")
+def put_budget(body: BudgetBody, user: UserIdentity = Depends(_billing_admin)) -> Dict[str, Any]:
+    org_id = require_org_context(user)
+    try:
+        gateway.set_budget(org_id, provider=body.provider, period=body.period, limit_calls=body.limit_calls,
+                           limit_credits=body.limit_credits, limit_usd=body.limit_usd, enforcement=body.enforcement,
+                           warn_at_pct=body.warn_at_pct, actor=user.user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"budgets": gateway.budget_status(org_id)}
+
+
+@router.delete("/usage/budgets/{budget_id}", status_code=204)
+def remove_budget(budget_id: str, user: UserIdentity = Depends(_billing_admin)) -> None:
+    org_id = require_org_context(user)
+    if not gateway.delete_budget(org_id, budget_id):
+        raise HTTPException(status_code=404, detail="Budget not found.")
+
+
+@router.get("/usage/ledger")
+def get_ledger(days: int = Query(30, ge=1, le=365), provider: Optional[str] = Query(None, max_length=60),
+               before: Optional[str] = Query(None, max_length=40), limit: int = Query(200, ge=1, le=1000),
+               format: str = Query("json", pattern="^(json|csv)$"),
+               user: UserIdentity = Depends(get_current_user)):
+    org_id = require_org_context(user)
+    rows = gateway.ledger(org_id, days=days, provider=provider, limit=limit, before=before)
+    if format == "csv":
+        import csv
+        import io
+
+        from fastapi.responses import Response as _Response
+
+        buf = io.StringIO()
+        cols = ["created_at", "provider", "endpoint", "mode", "units", "credits_charged", "cost_usd", "cost_source",
+                "status", "usage_id", "reservation_id"]
+        writer = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            # Neutralise spreadsheet formula injection in text cells.
+            writer.writerow({k: (f"'{v}" if isinstance(v, str) and v[:1] in "=+-@" else v) for k, v in r.items()})
+        return _Response(content=buf.getvalue(), media_type="text/csv",
+                         headers={"Content-Disposition": "attachment; filename=dristik-usage.csv"})
+    return {"rows": rows, "next_before": rows[-1]["created_at"] if len(rows) == limit else None}
 
 
 def _platform_probe_cache() -> Dict[str, Dict[str, Any]]:

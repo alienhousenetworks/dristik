@@ -109,6 +109,9 @@ def test_authorization_validation():
 def test_store_encrypts_credentials_and_scopes_by_org(tmp_path, monkeypatch):
     from app.core.config import settings
     monkeypatch.setattr(settings, "EXTERNAL_INTEGRATION_ENCRYPTION_KEY", "unit-test-key-material", raising=False)
+    # The SSRF guard fails closed on DNS errors; the reserved .test domain never resolves, so give it a public IP.
+    import app.core.security.ssrf as ssrf
+    monkeypatch.setattr(ssrf, "_resolve_hostname_ips", lambda host: ("93.184.216.34",))
     store = LabStore(str(tmp_path / "lab.db"))
     login = {"login_url": "https://acme.test/login", "username_selector": "#u", "password_selector": "#p",
              "submit_selector": "#go", "username": "qa@acme.test", "password": "s3cret!"}

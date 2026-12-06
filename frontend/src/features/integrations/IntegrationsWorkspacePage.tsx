@@ -10,6 +10,7 @@ import {
 } from '@/api/integrations';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { UsagePanel } from './UsagePanel';
 import { ConnectDialog } from './ConnectDialog';
 import { StatusBadge } from './StatusBadge';
 
@@ -115,47 +116,6 @@ function ReturnBanner() {
   );
 }
 
-function UsagePanel() {
-  const usageQuery = useQuery({ queryKey: ['integrations', 'usage'], queryFn: () => integrationsApi.usage(30), retry: false });
-  if (usageQuery.isLoading) return <LoadingSkeleton rows={3} />;
-  if (usageQuery.error) return <ErrorState error={usageQuery.error} onRetry={() => void usageQuery.refetch()} />;
-  const data = usageQuery.data!;
-  if (data.items.length === 0) {
-    return <EmptyState title="No provider usage yet" description="Calls made through connected providers in the last 30 days appear here." />;
-  }
-  return (
-    <div className="space-y-3">
-      <p className="text-[13px] text-ink-secondary">
-        Last {data.days} days · <span className="font-medium text-ink-primary">{data.total_credits}</span> credits spent on Dristik keys. Your own keys are never charged.
-      </p>
-      <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
-        <table className="w-full text-[12px]">
-          <thead className="bg-elevated text-left text-ink-muted">
-            <tr>
-              <th className="px-3 py-2 font-medium">Provider</th>
-              <th className="px-3 py-2 font-medium">Key</th>
-              <th className="px-3 py-2 font-medium">Result</th>
-              <th className="px-3 py-2 text-right font-medium">Calls</th>
-              <th className="px-3 py-2 text-right font-medium">Credits</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.items.map((row) => (
-              <tr key={`${row.provider}-${row.mode}-${row.status}`} className="border-t border-line-subtle">
-                <td className="px-3 py-2 text-ink-primary">{row.provider}</td>
-                <td className="px-3 py-2 text-ink-secondary">{row.mode === 'builtin' ? 'Dristik key' : row.mode === 'byok' ? 'Own key' : row.mode}</td>
-                <td className="px-3 py-2 text-ink-secondary">{row.status.replace(/_/g, ' ').toLowerCase()}</td>
-                <td className="px-3 py-2 text-right font-mono">{row.calls}</td>
-                <td className="px-3 py-2 text-right font-mono">{row.credits}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
 function McpPanel() {
   return (
     <div className="space-y-3 rounded-card border border-line-subtle bg-surface p-5">
@@ -205,6 +165,14 @@ export function IntegrationsWorkspacePage() {
   }, [catalogQuery.data, tab, category, search]);
 
   const openProvider = catalogQuery.data?.providers.find((p) => p.key === openKey) ?? null;
+
+  // Deep link from a "Connect" action elsewhere: /integrations?provider=google_search_console
+  const requestedProvider = new URLSearchParams(location.search).get('provider');
+  useEffect(() => {
+    if (!requestedProvider || !catalogQuery.data) return;
+    if (catalogQuery.data.providers.some((p) => p.key === requestedProvider)) setOpenKey(requestedProvider);
+  }, [requestedProvider, catalogQuery.data]);
+
   const grouped = useMemo(() => {
     const map = new Map<ProviderCategory, ProviderEntry[]>();
     for (const p of providers) map.set(p.category, [...(map.get(p.category) ?? []), p]);

@@ -16,6 +16,7 @@ from app.api.routes.audits.visuals import router as visuals_router
 from app.api.routes.audits.behavior import router as behavior_router
 from app.api.routes.identity.auth import router as auth_router
 from app.api.routes.identity.orgs import router as orgs_router
+from app.identity.api_keys import router as api_keys_router
 from app.api.routes.platform.commercial import router as commercial_router
 from app.api.routes.platform.contact import router as contact_router
 from app.api.routes.platform.meta import router as meta_router
@@ -59,10 +60,14 @@ from app.routers.seo_connectors_router import router as seo_connectors_router
 from app.routers.seo_unified_api_router import router as seo_unified_api_router
 from app.api.routes.intelligence.enterprise_platform import router as enterprise_platform_router
 from app.analytics.ingestion_router import router as analytics_ingestion_router
+from app.api.routes.workspace.projects import router as projects_router
+from app.api.routes.workspace.projects import search_router as workspace_search_router
+from app.identity.scim import admin_router as scim_admin_router, router as scim_router
 
 # Mounted at both /api/v1 and /api.
-# The in-memory SCIM and SAML configure routes stay unmounted until they
-# verify a real identity provider and a SCIM bearer token.
+# SCIM 2.0 (app.identity.scim) authenticates with per-org bearer tokens and provisions real members.
+# The legacy app.identity.sso routes (in-memory SCIM, SAML configure without assertion verification)
+# stay unmounted: SAML sign-in needs XML signature verification, which is not implemented.
 _PREFIXED_ROUTERS = (
     analyses_router,
     enterprise_contract_router,
@@ -76,6 +81,7 @@ _PREFIXED_ROUTERS = (
     payments_router,
     auth_router,
     orgs_router,
+    api_keys_router,
     contact_router,
     system_router,
     radar_router,
@@ -116,6 +122,10 @@ _PREFIXED_ROUTERS = (
     geo_enterprise_router,
     enterprise_platform_router,
     analytics_ingestion_router,
+    projects_router,
+    workspace_search_router,
+    scim_router,
+    scim_admin_router,
 )
 
 

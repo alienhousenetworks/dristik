@@ -183,7 +183,9 @@ class ExternalSeoConnector(BaseConnector, ExternalTelemetryConnector):
         try:
             profile = await asyncio.to_thread(provider.fetch_backlink_profile, domain)
         except Exception as exc:
-            from app.connectors.gateway import InsufficientCredits
+            from app.connectors.gateway import BudgetExceeded, InsufficientCredits
+            if isinstance(exc, BudgetExceeded):
+                return self._result(domain, "UNAVAILABLE", str(exc))
             if isinstance(exc, InsufficientCredits):
                 return self._result(domain, "UNAVAILABLE", str(exc))
             raise

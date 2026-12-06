@@ -101,7 +101,7 @@ class DeadLetterQueueManager:
         try:
             conn.execute(
                 """
-                INSERT INTO background_jobs (
+                INSERT INTO ops_dlq_jobs (
                     job_id, org_id, job_type, payload_json, status, attempts, max_attempts,
                     next_retry_at_utc, created_at_utc, updated_at_utc
                 ) VALUES (?, ?, ?, ?, 'QUEUED', 0, ?, ?, ?, ?)
@@ -125,7 +125,7 @@ class DeadLetterQueueManager:
         now = now_dt.isoformat()
         conn = connect_enterprise_db(db_path)
         try:
-            row = conn.execute("SELECT * FROM background_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            row = conn.execute("SELECT * FROM ops_dlq_jobs WHERE job_id = ?", (job_id,)).fetchone()
             if not row:
                 raise KeyError(f"Job '{job_id}' not found.")
             payload = json.loads(row["payload_json"])
@@ -134,7 +134,7 @@ class DeadLetterQueueManager:
             try:
                 result = handler(payload)
                 conn.execute(
-                    "UPDATE background_jobs SET status = 'COMPLETED', attempts = ?, updated_at_utc = ? WHERE job_id = ?",
+                    "UPDATE ops_dlq_jobs SET status = 'COMPLETED', attempts = ?, updated_at_utc = ? WHERE job_id = ?",
                     (attempts, now, job_id),
                 )
                 conn.commit()
@@ -144,7 +144,7 @@ class DeadLetterQueueManager:
                 if attempts >= max_attempts:
                     dlq_id = f"dlq_{uuid.uuid4().hex[:12]}"
                     conn.execute(
-                        "UPDATE background_jobs SET status = 'DEAD_LETTERED', attempts = ?, last_error = ?, updated_at_utc = ? WHERE job_id = ?",
+                        "UPDATE ops_dlq_jobs SET status = 'DEAD_LETTERED', attempts = ?, last_error = ?, updated_at_utc = ? WHERE job_id = ?",
                         (attempts, err_msg, now, job_id),
                     )
                     conn.execute(
@@ -161,7 +161,7 @@ class DeadLetterQueueManager:
                 backoff_sec = 2 ** attempts
                 next_retry = (now_dt + timedelta(seconds=backoff_sec)).isoformat()
                 conn.execute(
-                    "UPDATE background_jobs SET status = 'RETRY_SCHEDULED', attempts = ?, next_retry_at_utc = ?, last_error = ?, updated_at_utc = ? WHERE job_id = ?",
+                    "UPDATE ops_dlq_jobs SET status = 'RETRY_SCHEDULED', attempts = ?, next_retry_at_utc = ?, last_error = ?, updated_at_utc = ? WHERE job_id = ?",
                     (attempts, next_retry, err_msg, now, job_id),
                 )
                 conn.commit()
@@ -188,7 +188,7 @@ class DeadLetterQueueManager:
             new_job_id = f"job_{uuid.uuid4().hex[:12]}"
             conn.execute(
                 """
-                INSERT INTO background_jobs (
+                INSERT INTO ops_dlq_jobs (
                     job_id, org_id, job_type, payload_json, status, attempts, max_attempts,
                     next_retry_at_utc, created_at_utc, updated_at_utc
                 ) VALUES (?, ?, ?, ?, 'QUEUED', 0, 3, ?, ?, ?)

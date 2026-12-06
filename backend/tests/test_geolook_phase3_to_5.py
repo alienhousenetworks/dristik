@@ -38,6 +38,14 @@ from app.geo.sampling_manual import (
 from app.geo.verification_engine import run_declarative_check
 
 
+@pytest.fixture
+def public_dns(monkeypatch):
+    """The SSRF guard fails closed on DNS errors; example.com test hosts get a public IP instead."""
+    import app.core.security.ssrf as ssrf
+
+    monkeypatch.setattr(ssrf, "_resolve_hostname_ips", lambda host: ("93.184.216.34",))
+
+
 # ============================================================================
 # Phase 3: Consumer / Manual Sampling, Provenance & Persistent Overrides
 # ============================================================================
@@ -132,8 +140,14 @@ def test_phase4_declarative_checkers_and_auto_reopen():
 
 
 @pytest.mark.asyncio
-async def test_phase4_wordpress_live_draft_publish():
+async def test_phase4_wordpress_live_draft_publish(public_dns):
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            # Slug lookup for an existing page/post: none matches, so a draft post is created.
+            assert request.url.path in ("/wp-json/wp/v2/pages", "/wp-json/wp/v2/posts")
+            assert request.url.params.get("slug") == "geo"
+            return httpx.Response(200, json=[])
+        assert request.method == "POST"
         assert request.url.path == "/wp-json/wp/v2/posts"
         body = json.loads(request.content.decode())
         assert body["status"] == "draft"
@@ -206,7 +220,7 @@ async def test_phase4_github_live_pr_publish():
 
 
 @pytest.mark.asyncio
-async def test_phase4_signed_webhook_and_post_publish_verification():
+async def test_phase4_signed_webhook_and_post_publish_verification(public_dns):
     secret = "whsec_supersecret"
 
     def handler(request: httpx.Request) -> httpx.Response:

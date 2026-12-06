@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.identity.access import require_analysis
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, get_current_user_optional
+from app.identity.deps import get_current_user, get_current_user_optional, require_permission
 
 from app.intelligence.competitive.discovery import competitor_discovery_engine, CompetitorBenchmarkMatrix
 from app.intelligence.competitive.resolution.rejection_store import rejection_store
@@ -25,7 +25,6 @@ from app.intelligence.business.search_console import search_console_engine, Sear
 from app.intelligence.citations.tracker import ai_citation_tracker, AiCitationTrackingDashboard
 from app.geo.benchmark_runner import benchmark_runner, GeoBenchmarkReport
 from app.intelligence.business.lead_gen import lead_gen_engine, CommercialOpportunity
-from app.tenancy.agency import agency_manager, AgencyWorkspaceSummary, AgencyClientAccount
 router = APIRouter(prefix="/intelligence", tags=["Strategic Commercial Intelligence"])
 
 
@@ -38,8 +37,8 @@ def _owned_analysis(analysis_id: Optional[str], user: Optional[UserIdentity]):
     return require_analysis(analysis_id, user)
 
 class AddAgencyClientRequest(BaseModel):
-    client_name: str = Field(..., description="Legal or display name of the client")
-    domain: str = Field(..., description="Target domain to manage")
+    client_name: str = Field(..., min_length=1, max_length=120, description="Display name of the client")
+    domain: str = Field(..., min_length=3, max_length=253, description="Client's primary domain")
 
 class CompetitorRejectionRequest(BaseModel):
     target_domain: str = Field(..., description="Target website domain")
@@ -161,7 +160,7 @@ class CompetitiveBenchmarkRequest(BaseModel):
 @router.post("/competitors/benchmark", response_model=CompetitiveBenchmarkResult)
 async def run_live_competitor_benchmark(
     req: CompetitiveBenchmarkRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(get_current_user),
 ):
     """
     Live Scrapes 2 Competitor Homepages with the identical CrawlerService pipeline.
@@ -191,7 +190,7 @@ async def get_competitor_suggestions(
     domain: str = Query(..., description="Target domain"),
     niche: Optional[str] = Query(None, description="Industry niche"),
     analysis_id: Optional[str] = Query(None, description="Optional active audit run ID"),
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(get_current_user),
 ):
     """Suggests 2-3 direct competitor peers based on domain, business profile, and scale parity."""
     clean = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
@@ -230,15 +229,13 @@ async def get_competitor_suggestions(
                     "scale_score": a.scale_score,
                 })
 
-    if len(suggestions) < 2:
-        suggestions = [
-            {"domain": "thoughtbot.com", "brand": "Thoughtbot", "category": "Product & Engineering Studio", "scale_score": 0.25},
-            {"domain": "strv.com", "brand": "STRV", "category": "Digital Engineering Studio", "scale_score": 0.25}
-        ]
-
+    # Fewer than two real suggestions stays fewer than two: a fixed list of agencies is not
+    # evidence of who competes with this domain.
     return {
         "target": clean,
-        "suggestions": suggestions[:3]
+        "suggestions": suggestions[:3],
+        "status": "SUGGESTED" if suggestions else "NOT_MEASURED",
+        "reason": None if suggestions else "No peers could be identified for this domain. Add competitors manually.",
     }
 
 @router.get("/search-console", response_model=SearchConsoleAttributionReport)
@@ -375,28 +372,47 @@ async def get_commercial_opportunities(
         analysis_id=analysis_id
     )
 
-@router.get("/agency", response_model=AgencyWorkspaceSummary)
-async def get_agency_workspace(user: UserIdentity = Depends(get_current_user)):
-    """
-    Agency Mode Workspace: Manage Client A, B, C, D, E with white-label reports & client dashboards.
-    """
-    return agency_manager.get_workspace_summary(agency_id=user.org_id)
+def _portfolio_call(fn, *args, **kwargs):
+    from app.workspace.hostnames import InvalidHostname
+    from app.workspace.store import ProjectNotFound
 
-@router.post("/agency/clients", response_model=AgencyClientAccount)
-async def add_agency_client(
-    req: AddAgencyClientRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
-    """Add a new client domain to the Agency Workspace."""
-    return agency_manager.add_client(client_name=req.client_name, domain=req.domain, org_id=user.org_id)
+    try:
+        return fn(*args, **kwargs)
+    except ProjectNotFound:
+        raise HTTPException(status_code=404, detail="Client not found")
+    except (InvalidHostname, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/agency")
+async def get_agency_workspace(user: UserIdentity = Depends(require_permission("audit:read"))):
+    """Agency portfolio: one row per client project with its latest canonical score, AI visibility,
+    rank visibility and open alerts (stored data only)."""
+    from app.workspace import portfolio
+
+    return _portfolio_call(portfolio.summary, user.org_id, include_archived=True)
+
+
+@router.post("/agency/clients")
+async def add_agency_client(req: AddAgencyClientRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
+    """Add a client: creates a workspace project for the client's domain."""
+    from app.workspace import portfolio
+
+    return _portfolio_call(portfolio.add_client, user.org_id, name=req.client_name, domain=req.domain, actor=user.user_id)
+
 
 @router.delete("/agency/clients/{client_id}")
-async def delete_agency_client(
-    client_id: str,
-    user: UserIdentity = Depends(get_current_user),
-):
-    """Remove a managed client domain from the Agency Workspace."""
-    success = agency_manager.remove_client(client_id, org_id=user.org_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Client not found")
-    return {"deleted": True, "client_id": client_id}
+async def delete_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+    """Archive a client's project. Nothing is deleted; it can be restored."""
+    from app.workspace import portfolio
+
+    _portfolio_call(portfolio.archive_client, user.org_id, client_id, user.user_id)
+    return {"archived": True, "client_id": client_id}
+
+
+@router.post("/agency/clients/{client_id}/restore")
+async def restore_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+    from app.workspace import portfolio
+
+    _portfolio_call(portfolio.restore_client, user.org_id, client_id, user.user_id)
+    return {"restored": True, "client_id": client_id}

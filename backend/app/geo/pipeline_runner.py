@@ -252,6 +252,7 @@ class GeoPipelineRunner:
         industry: Optional[str] = None,
         custom_queries: Optional[List[Dict[str, str]]] = None,
         benchmark_tier: str = "canonical_6",
+        org_id: str = "",
     ) -> GeoSnapshotDetail:
         """
         Executes a real live LLM querying cycle across OpenAI, Anthropic, Perplexity, and Gemini.
@@ -415,7 +416,8 @@ class GeoPipelineRunner:
             engine_scores=engine_scores,
             critical_blindspots=blindspots,
             query_results=query_records,
-            engines_measured_count=len(engine_scores)
+            engines_measured_count=len(engine_scores),
+            org_id=org_id,
         )
 
         return snapshot_detail

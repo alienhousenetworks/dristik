@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileText, Rocket, Sparkles } from 'lucide-react';
 import { api } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { RepurposePanel } from './RepurposePanel';
 
 interface ContentItem {
   item_id: string;
@@ -200,6 +201,8 @@ export function ContentStudioPanel({
                     {active.schema_jsonld}
                   </pre>
                 ) : null}
+
+                {active.draft_markdown ? <RepurposePanel key={active.item_id} itemId={active.item_id} /> : null}
               </>
             ) : null}
           </div>

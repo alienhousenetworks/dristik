@@ -24,6 +24,32 @@ const RubricPage = lazy(() =>
 const ToolsPage = lazy(() =>
   import('@/features/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })),
 );
+const DomainOverviewPage = lazy(() => import('@/features/seo/DomainOverviewPage').then((m) => ({ default: m.DomainOverviewPage })));
+const GeoPromptLabPage = lazy(() => import('@/features/geo/GeoPromptLabPage').then((m) => ({ default: m.GeoPromptLabPage })));
+const ContentOptimizerPage = lazy(() => import('@/features/content/ContentOptimizerPage').then((m) => ({ default: m.ContentOptimizerPage })));
+const LocalWorkspacePage = lazy(() => import('@/features/local/LocalWorkspacePage').then((m) => ({ default: m.LocalWorkspacePage })));
+const ClientPortfolioPage = lazy(() => import('@/features/organisation/ClientPortfolioPage').then((m) => ({ default: m.ClientPortfolioPage })));
+const CustomReportsPage = lazy(() => import('@/features/reports/CustomReportsPage').then((m) => ({ default: m.CustomReportsPage })));
+const KeywordResearchPage = lazy(() => import('@/features/keyword-research/KeywordResearchPage').then((m) => ({ default: m.KeywordResearchPage })));
+const PositionTrackingPage = lazy(() => import('@/features/position-tracking/PositionTrackingPage').then((m) => ({ default: m.PositionTrackingPage })));
+const BacklinkResearchPage = lazy(() => import('@/features/backlink-research/BacklinkResearchPage').then((m) => ({ default: m.BacklinkResearchPage })));
+const AiSearchPage = lazy(() => import('@/features/ai-search/AiSearchPage').then((m) => ({ default: m.AiSearchPage })));
+const TopicFinderPage = lazy(() => import('@/features/topic-finder/TopicFinderPage').then((m) => ({ default: m.TopicFinderPage })));
+const YoutubePage = lazy(() => import('@/features/youtube/YoutubePage').then((m) => ({ default: m.YoutubePage })));
+const GbpChangesPage = lazy(() => import('@/features/local/GbpChangesPage').then((m) => ({ default: m.GbpChangesPage })));
+const MediaMonitoringPage = lazy(() => import('@/features/media/MediaMonitoringPage').then((m) => ({ default: m.MediaMonitoringPage })));
+const PrProspectsPage = lazy(() => import('@/features/pr-prospects/PrProspectsPage').then((m) => ({ default: m.PrProspectsPage })));
+const GeoPagesPage = lazy(() => import('@/features/geo-pages/GeoPagesPage').then((m) => ({ default: m.GeoPagesPage })));
+const AiTrafficPage = lazy(() => import('@/features/ai-traffic/AiTrafficPage').then((m) => ({ default: m.AiTrafficPage })));
+const SearchPerformancePage = lazy(() =>
+  import('@/features/search-performance/SearchPerformancePage').then((m) => ({ default: m.SearchPerformancePage })),
+);
+const ProjectsListPage = lazy(() =>
+  import('@/features/projects/ProjectsPage').then((m) => ({ default: m.ProjectsListPage })),
+);
+const ProjectSettingsPage = lazy(() =>
+  import('@/features/projects/ProjectsPage').then((m) => ({ default: m.ProjectSettingsPage })),
+);
 const CommandCenterPage = lazy(() =>
   import('@/features/dashboard/CommandCenterPage').then((m) => ({ default: m.CommandCenterPage })),
 );
@@ -47,7 +73,7 @@ const ScoreTrendsPage = lazy(() =>
   import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.ScoreTrendsPage })),
 );
 const AlertsCenterPage = lazy(() =>
-  import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.AlertsCenterPage })),
+  import('@/features/monitoring/ProjectAlertsPage').then((m) => ({ default: m.ProjectAlertsPage })),
 );
 const OutcomesPage = lazy(() =>
   import('@/features/dashboard/DashboardSubPages').then((m) => ({ default: m.OutcomesPage })),
@@ -274,6 +300,25 @@ function NotFoundPage() {
 
 const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/dashboard': withSuspense(<CommandCenterPage />),
+  '/projects': withSuspense(<ProjectsListPage />),
+  '/seo/performance': withSuspense(<SearchPerformancePage />),
+  '/seo/keyword-research': withSuspense(<KeywordResearchPage />),
+  '/seo/position-tracking': withSuspense(<PositionTrackingPage />),
+  '/seo/domain-overview': withSuspense(<DomainOverviewPage />),
+  '/seo/backlink-research': withSuspense(<BacklinkResearchPage />),
+  '/geo/prompt-lab': withSuspense(<GeoPromptLabPage />),
+  '/geo/ai-traffic': withSuspense(<AiTrafficPage />),
+  '/geo/pages': withSuspense(<GeoPagesPage />),
+  '/geo/ai-overviews': withSuspense(<AiSearchPage />),
+  '/geo/pr-prospects': withSuspense(<PrProspectsPage />),
+  '/geo/media-monitoring': withSuspense(<MediaMonitoringPage />),
+  '/content/studio': withSuspense(<ContentOptimizerPage />),
+  '/content/topics': withSuspense(<TopicFinderPage />),
+  '/content/youtube': withSuspense(<YoutubePage />),
+  '/local': withSuspense(<LocalWorkspacePage />),
+  '/local/profile-changes': withSuspense(<GbpChangesPage />),
+  '/reports/builder': withSuspense(<CustomReportsPage />),
+  '/projects/:id': withSuspense(<ProjectSettingsPage />),
   '/dashboard/portfolio': withSuspense(<PortfolioPage />),
   '/dashboard/health': withSuspense(<HealthLanesPage />),
   '/dashboard/activity': withSuspense(<WorkspaceActivityPage />),
@@ -341,6 +386,7 @@ export const router = createBrowserRouter([
   { path: '/forgot-password', element: withSuspense(<ForgotPasswordPage />) },
   { path: '/reset-password', element: withSuspense(<ResetPasswordPage />) },
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },
+  { path: '/grader/r/:gradeId', element: withSuspense(<PublicGraderPage />) },
   { path: '/portal/:token', element: withSuspense(<ClientApprovalPortalPage />) },
   { path: '/rubric', element: withSuspense(<RubricPage />) },
   {
@@ -360,6 +406,7 @@ export const router = createBrowserRouter([
       { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },
       { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
       { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
+      { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },
       { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
       { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },
       { path: '/billing/invoices', element: withSuspense(<BillingWorkspacePage initialTab="invoices" />) },

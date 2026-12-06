@@ -83,6 +83,41 @@ async def create_content_item(
     return {"item": item}
 
 
+class AeoQuestionHandoffRequest(BaseModel):
+    question: str = Field(..., min_length=4, max_length=300)
+    target_url: Optional[str] = None
+    content_type: str = "faq_hub"
+    auto_draft: bool = True
+
+
+@router.post("/{analysis_id}/from-aeo-question")
+async def handoff_aeo_question_to_studio(
+    analysis_id: str,
+    req: AeoQuestionHandoffRequest,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    """Turn an unanswered AEO buyer question into a Content Studio brief + optional draft."""
+    run = require_analysis(analysis_id, user)
+    q = req.question.strip()
+    title = q if q.endswith("?") else f"{q} — Definitive Guide"
+    item = content_studio.create_item(
+        analysis_id=run.analysis_id,
+        org_id=run.org_id,
+        title=title[:200],
+        target_query=q[:200],
+        target_url=req.target_url or run.website_url,
+        content_type=req.content_type,
+        pillar="AEO",
+        created_by=user.email or user.user_id,
+    )
+    if req.auto_draft:
+        item = content_studio.build_draft_and_schema(
+            item["item_id"],
+            faq_pairs=[{"question": q, "answer": f"Provide a direct, evidence-backed 40–60 word answer to '{q}' citing authoritative data on {run.website_url}."}],
+        )
+    return {"item": item, "source": "aeo_question_handoff"}
+
+
 @router.post("/items/{item_id}/draft")
 async def generate_draft(
     item_id: str,
@@ -105,6 +140,70 @@ async def approve_content_item(
 ):
     _owned_item(item_id, user)
     return {"item": content_studio.approve_item(item_id)}
+
+
+class AnalyzeDraftRequest(BaseModel):
+    markdown: str = Field(..., min_length=1, max_length=200_000)
+    target_query: str = Field("", max_length=256)
+
+
+class ScheduleUpdateRequest(BaseModel):
+    scheduled_for: Optional[str] = None
+    assignee: Optional[str] = None
+    status: Optional[str] = None
+
+
+class RepurposeRequest(BaseModel):
+    formats: Optional[List[str]] = None
+
+
+@router.post("/analyze")
+async def analyze_live_draft(
+    req: AnalyzeDraftRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Live deterministic SEO + AI citability + fabrication-risk optimizer."""
+    return content_studio.analyze_draft(req.markdown, req.target_query)
+
+
+@router.patch("/items/{item_id}/schedule")
+async def update_item_schedule(
+    item_id: str,
+    req: ScheduleUpdateRequest,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    _owned_item(item_id, user)
+    return {
+        "item": content_studio.update_schedule(
+            item_id,
+            scheduled_for=req.scheduled_for,
+            assignee=req.assignee,
+            status=req.status,
+        )
+    }
+
+
+@router.post("/items/{item_id}/repurpose")
+async def repurpose_content_item(
+    item_id: str,
+    req: RepurposeRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    _owned_item(item_id, user)
+    return content_studio.repurpose_item(item_id, formats=req.formats)
+
+
+@router.get("/project/{project_id}/decay")
+async def project_content_decay(
+    project_id: str,
+    period_days: int = 28,
+    user: UserIdentity = Depends(get_current_user),
+):
+    from app.workspace.content_decay import detect_content_decay
+    from app.workspace.store import get_registry
+
+    project = get_registry().get_project(user.org_id, project_id)
+    return detect_content_decay(project, period_days=period_days)
 
 
 @router.post("/items/{item_id}/publish")

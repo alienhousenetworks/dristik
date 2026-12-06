@@ -560,16 +560,19 @@ def _score_ai_engine_visibility(
         )
 
 
-# Dimension weights for composite score
+# Dimension weights for composite score. They are the canonical GEO pillar's weights for the
+# same seven on-site capabilities (canonical_scorecard GEO registry: entity 15, the rest 10),
+# so on-site readiness equals the GEO pillar whenever no live or authority data is connected.
+# Two different weightings of the same measurements produced two "GEO scores" (32.3 vs 36.0).
 # NOTE: AI_ENGINE_VISIBILITY and LIVE_AI_CITATIONS are excluded from composite when not measured
 _WEIGHTS: Dict[str, float] = {
-    GeoDimensionKey.ENTITY_CLARITY.value:          0.20,
-    GeoDimensionKey.ANSWERABILITY.value:           0.20,
-    GeoDimensionKey.CONTENT_EXTRACTABILITY.value:  0.15,
-    GeoDimensionKey.STRUCTURED_DATA_QUALITY.value: 0.10,
-    GeoDimensionKey.CITATION_READINESS.value:      0.10,
-    GeoDimensionKey.RETRIEVAL_ACCESSIBILITY.value: 0.10,
-    GeoDimensionKey.FACTUAL_GROUNDING.value:       0.15,
+    GeoDimensionKey.ENTITY_CLARITY.value:          0.15,  # entity_intelligence
+    GeoDimensionKey.ANSWERABILITY.value:           0.10,  # knowledge_coverage
+    GeoDimensionKey.CONTENT_EXTRACTABILITY.value:  0.10,  # content_extractability
+    GeoDimensionKey.STRUCTURED_DATA_QUALITY.value: 0.10,  # geo_structured_data
+    GeoDimensionKey.CITATION_READINESS.value:      0.10,  # citation_readiness
+    GeoDimensionKey.RETRIEVAL_ACCESSIBILITY.value: 0.10,  # ai_crawler_access
+    GeoDimensionKey.FACTUAL_GROUNDING.value:       0.10,  # claim_verifiability
     GeoDimensionKey.EXTERNAL_AUTHORITY.value:      0.00,  # 0 weight when not measured
     GeoDimensionKey.SOURCE_CORROBORATION.value:    0.00,  # 0 weight when not measured
     GeoDimensionKey.AI_ENGINE_VISIBILITY.value:    0.00,  # 0 weight: live AI citations are never conflated with extractability

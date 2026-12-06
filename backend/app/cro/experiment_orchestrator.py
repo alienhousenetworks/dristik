@@ -12,7 +12,7 @@ import json
 import math
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -25,6 +25,9 @@ from app.cro.experimentation_engine import (
 from app.domain.enums import Category, PatchApprovalStatus, PatchOperation, PatchRiskLevel
 from app.domain.models import RemediationPatch
 from app.remediation.store import remediation_store
+
+
+READOUT_MAX_AGE_DAYS = 7
 
 
 def _now() -> str:
@@ -89,11 +92,15 @@ class CROExperimentOrchestrator:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cro_exp_runs_org_analysis ON cro_experiment_runs(org_id, analysis_id)"
             )
+            cols = {r[1] for r in db.execute("PRAGMA table_info(cro_experiment_runs)").fetchall()}
+            if "authorization_json" not in cols:
+                db.execute("ALTER TABLE cro_experiment_runs ADD COLUMN authorization_json TEXT")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         item = dict(row)
         item["readout"] = json.loads(item.pop("readout_json") or "{}")
+        item["authorization"] = json.loads(item.pop("authorization_json", None) or "null")
         return item
 
     def create_experiment(
@@ -207,11 +214,21 @@ class CROExperimentOrchestrator:
         control_conversions: int,
         variant_visitors: int,
         variant_conversions: int,
+        source: str = "manual_entry",
+        evaluated_by: Optional[str] = None,
+        source_detail: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Evaluate statistical integrity: SRM gate -> minimum power gate -> two-proportion z-test."""
+        """Evaluate statistical integrity: SRM gate -> minimum power gate -> two-proportion z-test.
+
+        ``source`` is ``first_party_sdk`` when the counts were measured from Dristik events, otherwise
+        ``manual_entry`` (numbers typed in by a user, labelled as such in the readout)."""
         exp = self.get_experiment(exp_id)
         if not exp:
             return None
+        if exp["status"] in ("ROLLED_OUT",):
+            return exp
+        if control_conversions > control_visitors or variant_conversions > variant_visitors:
+            raise ValueError("Conversions cannot exceed visitors.")
 
         srm_p = compute_srm_chi_square_p(control_visitors, variant_visitors)
         c_cr = control_conversions / max(1, control_visitors)
@@ -250,6 +267,10 @@ class CROExperimentOrchestrator:
             "sufficient_sample": sufficient_sample,
             "verdict": verdict,
             "evaluated_at": _now(),
+            "source": source,
+            "evidence_class": "OBSERVED" if source == "first_party_sdk" else "USER_REPORTED",
+            "evaluated_by": evaluated_by,
+            "source_detail": source_detail or {},
         }
         with self._connect() as db:
             db.execute(
@@ -264,8 +285,15 @@ class CROExperimentOrchestrator:
         *,
         approver_email: str,
         patch_store: Any = None,
+        rollback_plan: Optional[str] = None,
+        guardrail_breached: bool = False,
+        acknowledge_manual_readout: bool = False,
     ) -> Dict[str, Any]:
-        """Human-approved promotion of a statistically validated winner into a deployable RemediationPatch."""
+        """Human-approved promotion of a statistically validated winner into a deployable RemediationPatch.
+
+        The authorization is refused unless the readout is a validated winner, at most
+        ``READOUT_MAX_AGE_DAYS`` old, no guardrail metric was breached, a rollback plan is given, and
+        (for typed-in numbers) the approver explicitly accepts that the readout is user-reported."""
         exp = self.get_experiment(exp_id)
         if not exp:
             return {"success": False, "code": "NOT_FOUND", "message": "Experiment not found."}
@@ -275,6 +303,29 @@ class CROExperimentOrchestrator:
                 "code": "NOT_VALIDATED_WINNER",
                 "message": "Only a statistically validated winner (WINNER_PENDING_APPROVAL) may be promoted to 100% rollout.",
             }
+        readout = exp.get("readout") or {}
+        evaluated = readout.get("evaluated_at")
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(str(evaluated))
+        except ValueError:
+            age = timedelta(days=9999)
+        if age > timedelta(days=READOUT_MAX_AGE_DAYS):
+            return {"success": False, "code": "STALE_READOUT",
+                    "message": f"The readout is older than {READOUT_MAX_AGE_DAYS} days. Re-evaluate before rollout."}
+        if guardrail_breached:
+            return {"success": False, "code": "GUARDRAIL_BREACHED",
+                    "message": "A guardrail metric was breached; rollout is blocked."}
+        if not rollback_plan or len(rollback_plan.strip()) < 10:
+            return {"success": False, "code": "ROLLBACK_PLAN_REQUIRED",
+                    "message": "Describe how to roll back (at least 10 characters) before authorizing rollout."}
+        if readout.get("evidence_class") != "OBSERVED" and not acknowledge_manual_readout:
+            return {"success": False, "code": "MANUAL_READOUT_NOT_ACKNOWLEDGED",
+                    "message": "This readout uses numbers typed in by a user. Confirm you verified them in the "
+                               "testing tool before rollout."}
+        authorization = {"approved_by": approver_email, "approved_at": _now(), "rollback_plan": rollback_plan.strip()[:2000],
+                         "readout_source": readout.get("source"), "readout_evaluated_at": evaluated,
+                         "p_value": readout.get("p_value"), "relative_lift_pct": readout.get("relative_lift_pct"),
+                         "manual_readout_acknowledged": bool(acknowledge_manual_readout)}
 
         store = patch_store or remediation_store
         patch = RemediationPatch(
@@ -300,9 +351,10 @@ class CROExperimentOrchestrator:
         with self._connect() as db:
             db.execute(
                 """UPDATE cro_experiment_runs
-                   SET status = 'ROLLED_OUT', promoted_patch_id = ?, approved_by = ?, updated_at = ?
+                   SET status = 'ROLLED_OUT', promoted_patch_id = ?, approved_by = ?, authorization_json = ?,
+                       updated_at = ?
                    WHERE exp_id = ?""",
-                (patch.patch_id, approver_email, _now(), exp_id),
+                (patch.patch_id, approver_email, json.dumps(authorization), _now(), exp_id),
             )
         return {"success": True, "experiment": self.get_experiment(exp_id), "patch": patch.model_dump(mode="json")}
 

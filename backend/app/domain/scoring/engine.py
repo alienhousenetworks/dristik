@@ -1231,19 +1231,13 @@ class ScoringEngine:
             f"{geo.score:.0f}/100 from the measured extractability composite. "
             "Checks with no page or finding count are not a perfect score."
         )
-        overall_score = scores.overall_score
-        if overall_score >= 93:
-            grade, health = "A+", "Exceptional"
-        elif overall_score >= 85:
-            grade, health = "A", "Excellent"
-        elif overall_score >= 75:
-            grade, health = "B", "Good"
-        elif overall_score >= 65:
-            grade, health = "C", "Moderate"
-        elif overall_score >= 50:
-            grade, health = "D", "Needs Attention"
-        else:
-            grade, health = "F", "Low readiness"
+        # The old range belonged to the rubric score this replaced; keep the same half-width
+        # around the new value so the range always contains the score.
+        old_iv = geo.score_interval
+        half = max(2.0, (float(old_iv[1]) - float(old_iv[0])) / 2.0) if old_iv and len(old_iv) == 2 else 5.0
+        geo.score_interval = (round(max(0.0, geo.score - half), 1), round(min(100.0, geo.score + half), 1))
+        from app.domain.scoring.grades import grade_and_label
+        grade, health = grade_and_label(scores.overall_score)
         scores.grade = grade
         scores.health_label = health
         for row in scores.mathematical_derivation or []:
@@ -1316,13 +1310,10 @@ class ScoringEngine:
 
         # AI Readiness View: GEO category score blended with question support when both exist.
         # Buyer-simulation before_score values are not a live engine run.
-        support_points = None
-        if geo_readiness is not None and getattr(geo_readiness, "questions_total", 0) > 0:
-            support_ratio = getattr(geo_readiness, "questions_supported", 0) / geo_readiness.questions_total
-            support_points = support_ratio * 100.0
-            ai_readiness_score = weighted_mean([(0.6, geo_score), (0.4, support_points)])
-        else:
-            ai_readiness_score = None if geo_score is None else round(geo_score, 1)
+        # It is the on-site GEO readiness itself. A separate 60/40 blend with question support
+        # made a third "GEO" number (26.0 beside 32.3 and 36.0); question coverage is already
+        # inside readiness as the answerability dimension.
+        ai_readiness_score = None if geo_score is None else round(geo_score, 1)
 
         # AI Visibility: Live empirical outcome only. Zero is measured. None is not.
         if live_citation_score is not None:
@@ -1495,6 +1486,7 @@ class ScoringEngine:
                 }
 
         reproduced_composite = round(max(0.0, min(100.0, total_weighted_points)), 1)
+        from app.geo.readiness import _WEIGHTS as _GEO_READINESS_WEIGHTS
 
         return {
             "formula_version": "dristik_central_scoring_v5.1",
@@ -1529,17 +1521,7 @@ class ScoringEngine:
             },
             "geo_extractability_formula": {
                 "extractability_score": getattr(geo_readiness, "extractability_score", None) if geo_readiness else None,
-                "weights": {
-                    "entity_clarity": 0.20,
-                    "answerability": 0.20,
-                    "content_extractability": 0.15,
-                    "structured_data_quality": 0.10,
-                    "citation_readiness": 0.10,
-                    "retrieval_accessibility": 0.10,
-                    "factual_grounding": 0.15,
-                    "source_corroboration": 0.00,
-                    "live_ai_citations": 0.00,
-                },
+                "weights": {k: v for k, v in _GEO_READINESS_WEIGHTS.items() if v > 0},
                 "dimensions": geo_dims,
                 "separation_rule": "live_ai_citations (AI engine visibility) has 0.0 weight in on-page extractability and remains None when no live AI query run occurred.",
             },

@@ -16,13 +16,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-VALID_CAMPAIGN_TYPES = {"ai_citation_gap", "unlinked_mention", "backlink_gap", "gbp_directory"}
+VALID_CAMPAIGN_TYPES = {"ai_citation_gap", "unlinked_mention", "backlink_gap", "gbp_directory", "entity_drift"}
 VALID_CAMPAIGN_STATUSES = {
     "PROSPECT",
     "PITCH_READY",
     "OUTREACH_SENT",
+    "FOLLOW_UP_DUE",
+    "RESPONSE_RECEIVED",
     "LINK_OR_CITATION_EARNED",
     "VERIFIED",
+    "REJECTED",
+    "BOUNCED",
+    "DO_NOT_CONTACT",
 }
 
 
@@ -185,6 +190,88 @@ class AuthorityCampaignEngine:
             if len(created) >= 10:
                 break
         return created
+
+    def seed_from_citation_gaps(
+        self,
+        *,
+        org_id: str,
+        project: Dict[str, Any],
+        analysis_id: str,
+        created_by: str,
+    ) -> List[Dict[str, Any]]:
+        """Seed authority prospects directly from real competitor-cited third-party AI domains."""
+        from app.workspace import competitive
+
+        comp_view = competitive.choice_share(org_id, project)
+        cited_elsewhere = comp_view.get("cited_elsewhere") or []
+        existing = {t["target_domain"].lower() for t in self.list_targets(analysis_id=analysis_id, org_id=org_id)}
+        created: List[Dict[str, Any]] = []
+        for entry in cited_elsewhere[:15]:
+            dom = str(entry.get("hostname") or entry.get("domain") or "").lower().strip()
+            if not dom or dom in existing:
+                continue
+            existing.add(dom)
+            created.append(
+                self.create_target(
+                    analysis_id=analysis_id,
+                    org_id=org_id,
+                    campaign_type="ai_citation_gap",
+                    target_domain=dom,
+                    target_url=(entry.get("sample_urls") or [f"https://{dom}"])[0],
+                    target_query=f"Cited in {entry.get('answers', 1)} AI answers where you were not",
+                    authority_score=None,
+                    created_by=created_by,
+                )
+            )
+        return created
+
+    def seed_from_entity_drift(
+        self,
+        *,
+        org_id: str,
+        analysis_id: str,
+        discrepancies: List[Dict[str, Any]],
+        created_by: str,
+    ) -> List[Dict[str, Any]]:
+        """Seed third-party entity consistency tasks from observed NAP/entity discrepancies."""
+        existing = {t["target_domain"].lower() for t in self.list_targets(analysis_id=analysis_id, org_id=org_id)}
+        created: List[Dict[str, Any]] = []
+        for disc in discrepancies[:15]:
+            dom = str(disc.get("domain") or disc.get("surface") or "").lower().strip()
+            if not dom or dom in existing:
+                continue
+            existing.add(dom)
+            created.append(
+                self.create_target(
+                    analysis_id=analysis_id,
+                    org_id=org_id,
+                    campaign_type="entity_drift",
+                    target_domain=dom,
+                    target_url=str(disc.get("url") or f"https://{dom}"),
+                    target_query=str(disc.get("issue") or "Resolve third-party entity discrepancy"),
+                    authority_score=None,
+                    created_by=created_by,
+                )
+            )
+        return created
+
+    def send_pitch_email(self, campaign_id: str, *, recipient_email: str) -> Dict[str, Any]:
+        """Approval-gated email dispatch reusing existing SMTP/Resend transport."""
+        from app.reports.custom_reports import _send_email_via_configured_transport
+
+        target = self.get_target(campaign_id)
+        if not target:
+            raise ValueError("Campaign target not found.")
+        if target["status"] in ("DO_NOT_CONTACT", "BOUNCED"):
+            raise ValueError(f"Cannot send outreach to target in status {target['status']}.")
+        if not target.get("pitch_subject") or not target.get("pitch_body"):
+            raise ValueError("Generate a pitch before sending outreach.")
+
+        html_body = "<p>" + str(target["pitch_body"]).replace("\n\n", "</p><p>").replace("\n", "<br/>") + "</p>"
+        ok, channel = _send_email_via_configured_transport([recipient_email.strip()], str(target["pitch_subject"]), html_body)
+        if ok:
+            self.advance_status(campaign_id, status="OUTREACH_SENT")
+        return {"campaign_id": campaign_id, "sent": ok, "channel": channel, "recipient": recipient_email.strip()}
 
     def generate_pitch(
         self,

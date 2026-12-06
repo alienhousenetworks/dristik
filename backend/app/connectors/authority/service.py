@@ -252,18 +252,22 @@ class ExternalAuthorityService:
         *,
         force: bool = False,
         mode: str = "default",
+        property_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """``property_id`` binds this collection to one Google property (a project's own choice)."""
         provider = get_provider(provider_id)
         domain = _domain(domain)
         if not provider.enabled():
             return {"provider": provider_id, "data_state": "NOT_CONNECTED", "note": "Provider disabled."}
-        ctx = self._context(project_id, provider, domain, period_days, mode)
+        ctx = self._context(project_id, provider, domain, period_days, mode, property_id=property_id)
         if not _has_credentials(ctx) and provider.provider_id != "google_business_profile":
             return {"provider": provider_id, "data_state": "NOT_CONNECTED", "note": f"{provider.display_name} is not connected."}
         if provider.provider_id == "google_business_profile" and ctx.applicability == "NON_LOCAL_BUSINESS":
             result = provider.collect(ctx)
             return self._persist(project_id, provider, domain, period_days, mode, result)
         key = f"{project_id}|{provider_id}|{domain}|{period_days}|{ctx.period_end}|{mode}"
+        if property_id:
+            key = f"{key}|{property_id}"
         if not force:
             fresh = self.store.fresh_snapshot(key, _refresh_hours(provider.collection_tier), isoformat(self.now()))
             if fresh:
@@ -271,7 +275,7 @@ class ExternalAuthorityService:
                 return {"provider": provider_id, "data_state": fresh["data_state"], "cached": True, "snapshot_id": fresh["snapshot_id"]}
         self.store.mark_connection(project_id, provider_id, last_attempt_at=isoformat(self.now()))
         result = provider.collect(ctx)
-        return self._persist(project_id, provider, domain, period_days, mode, result)
+        return self._persist(project_id, provider, domain, period_days, mode, result, key_suffix=property_id)
 
     def enqueue(self, project_id: str, domain: str, job_types: Optional[List[str]] = None, periods: Optional[List[int]] = None, *, force: bool = False, automatic: bool = False) -> List[Dict[str, Any]]:
         domain = _domain(domain)
@@ -386,9 +390,12 @@ class ExternalAuthorityService:
             competitor_records=competitor_records,
         )
 
-    def _persist(self, project_id, provider, domain, period_days, mode, result: CollectionResult) -> Dict[str, Any]:
+    def _persist(self, project_id, provider, domain, period_days, mode, result: CollectionResult,
+                 key_suffix: Optional[str] = None) -> Dict[str, Any]:
         ctx_end = period_window(period_days, self.now())[1]
         key = f"{project_id}|{provider.provider_id}|{domain}|{period_days}|{ctx_end}|{mode}"
+        if key_suffix:
+            key = f"{key}|{key_suffix}"
         totals = {}
         for row in result.records:
             if row.value is not None and (row.metadata or {}).get("comparison", "current") == "current":
@@ -444,10 +451,20 @@ class ExternalAuthorityService:
                        gateway.BUILTIN if source == "env" else gateway.BYOK)
         return {"login": login, "password": password}
 
-    def _context(self, project_id: str, provider, domain: str, period_days: int, mode: str):
+    def _context(self, project_id: str, provider, domain: str, period_days: int, mode: str,
+                 property_id: Optional[str] = None):
         from app.connectors.authority.providers.base import CollectContext
         from app.core.config import settings
         secret = self.store.load_secret(project_id, provider.provider_id) or {}
+        catalog_property = None
+        if not secret and provider.provider_id in GOOGLE_CATALOG_PROVIDERS:
+            # The organization signed in with Google on the Integrations page, not here.
+            from app.connectors.authority.catalog_google import catalog_google_credentials
+
+            borrowed = catalog_google_credentials(project_id, provider.provider_id) or {}
+            if borrowed.get("access_token"):
+                secret = {"access_token": borrowed["access_token"]}
+                catalog_property = borrowed.get("property_id")
         if secret and secret.get("expires_at") and settings.OAUTH_TOKEN_REFRESH_ENABLED and secret.get("refresh_token"):
             expires = datetime_from_iso(secret["expires_at"])
             if expires <= self.now() + timedelta(seconds=120):
@@ -470,7 +487,8 @@ class ExternalAuthorityService:
             provider_id=provider.provider_id,
             domain=domain,
             period_days=period_days,
-            property_id=connection.get("property_id"),
+            property_id=property_id or _org_property_for(connection, domain) or _org_property_for(
+                {"property_id": catalog_property}, domain, require_host=provider.provider_id == "google_search_console"),
             access_token=secret.get("access_token"),
             api_key=secret.get("api_key"),
             login=secret.get("login"),
@@ -486,6 +504,29 @@ class ExternalAuthorityService:
             external_account_id=connection.get("external_account_id"),
             applicability=local_profile.get("applicability") or "UNKNOWN",
         )
+
+
+GOOGLE_CATALOG_PROVIDERS = {"google_search_console", "google_analytics_4"}
+
+
+def _org_property_for(connection: Dict[str, Any], domain: str, *, require_host: bool = False) -> Optional[str]:
+    """An organization-level property applies to ``domain`` only when it names that host.
+
+    One organization can track several sites. A Search Console property chosen for one of them
+    must not be collected under another domain, so a property whose host differs is ignored and
+    the provider matches a property by domain instead. A GA4 property carries no host; it applies
+    only when the connection was made for this domain (or for no particular domain).
+    """
+    prop = str((connection or {}).get("property_id") or "").strip()
+    if not prop:
+        return None
+    host = _domain(prop.replace("sc-domain:", ""))
+    if "." in host and not prop.startswith("properties/") and not prop.isdigit():
+        return prop if host == domain or host.endswith("." + domain) else None
+    if require_host:
+        return None
+    conn_domain = _domain(str(connection.get("domain") or ""))
+    return prop if not conn_domain or conn_domain == domain else None
 
 
 def _has_credentials(ctx) -> bool:

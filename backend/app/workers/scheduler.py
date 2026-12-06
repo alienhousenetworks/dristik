@@ -109,6 +109,41 @@ class DristikScheduler:
         except Exception as exc:
             logger.warning("Failed processing due outcome attribution jobs: %s", exc)
 
+        # 1b2. Release provider reservations left HELD by a crashed request
+        try:
+            from app.connectors.gateway import expire_stale
+
+            released = await asyncio.to_thread(expire_stale)
+            if released:
+                executed.append(f"expired_reservations_{released}")
+        except Exception as exc:
+            logger.warning("Reservation expiry failed: %s", exc)
+
+        # 1b3. Position tracking: due SERP checks (budget-bounded; stops per project when blocked)
+        if getattr(self, "_last_rank_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            try:
+                from app.research.rank_tracking import run_all_due as run_rank_checks
+
+                ranked = await asyncio.to_thread(run_rank_checks)
+                self._last_rank_hour = now.strftime("%Y-%m-%dT%H")
+                if ranked:
+                    executed.append(f"rank_checks_{ranked}")
+            except Exception as exc:
+                logger.warning("Rank tracking run failed: %s", exc)
+
+        # 1c. Project monitoring alerts (hourly; local observations only, no provider calls)
+        hour_str = now.strftime("%Y-%m-%dT%H")
+        if getattr(self, "_last_monitor_hour", None) != hour_str:
+            try:
+                from app.workspace.monitoring import run_all_due
+
+                evaluated = await asyncio.to_thread(run_all_due)
+                self._last_monitor_hour = hour_str
+                if evaluated:
+                    executed.append(f"project_monitoring_{evaluated}")
+            except Exception as exc:
+                logger.warning("Project monitoring failed: %s", exc)
+
         # 2. Daily SERP Sync (runs once per UTC day)
         if self._last_serp_day != today_str:
             try:

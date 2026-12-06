@@ -413,6 +413,9 @@ class Settings(BaseSettings):
     )
     SESSION_DAYS: int = 14
     FRONTEND_URL: str = "http://localhost:5173"
+    # Public base of this API as browsers reach it (e.g. https://api.dristik.ai/api/v1). Used in the
+    # site tracking snippet; when unset the snippet uses the URL the request arrived on.
+    PUBLIC_API_URL: Optional[str] = None
     SYSTEM_ADMIN_EMAIL: str = "admin@dristik.ai"
     SYSTEM_ADMIN_PASSWORD: str = "DristikAdmin1!"
     SYSTEM_ADMIN_NAME: str = "Dristik Admin"
@@ -476,6 +479,18 @@ class Settings(BaseSettings):
     ANTHROPIC_WEB_SEARCH_ENABLED: bool = True
     ANTHROPIC_WEB_SEARCH_MAX_USES: int = Field(default=1, ge=1, le=5)
     OPENAI_SEARCH_MODEL: Optional[str] = None
+    # Public grader (unauthenticated). The live AI check spends platform money, so it has a
+    # global daily budget and per-visitor limits; the visitor key is an HMAC of the address.
+    PUBLIC_GRADER_DB_PATH: Optional[str] = None
+    PUBLIC_GRADER_AI_ENABLED: bool = True
+    PUBLIC_GRADER_AI_DAILY_BUDGET_USD: float = Field(default=2.00, ge=0.0)
+    PUBLIC_GRADER_AI_DAILY_PROBES: int = Field(default=120, ge=0, le=10000)
+    PUBLIC_GRADER_AI_PROMPTS: int = Field(default=3, ge=1, le=5)
+    PUBLIC_GRADER_AI_MAX_ENGINES: int = Field(default=2, ge=1, le=4)
+    PUBLIC_GRADER_AI_PER_GRADE_BUDGET_USD: float = Field(default=0.25, ge=0.0)
+    PUBLIC_GRADER_AI_PER_CLIENT_DAILY: int = Field(default=3, ge=0, le=100)
+    PUBLIC_GRADER_PER_CLIENT_DAILY: int = Field(default=30, ge=1, le=1000)
+    PUBLIC_GRADER_RESULT_TTL_DAYS: int = Field(default=30, ge=1, le=365)
     GEO_AUDIT_DEFAULT_BUDGET_USD: float = Field(default=1.00, ge=0.0)
     GEO_AUDIT_MAX_LIVE_CALLS: int = Field(default=40, ge=1, le=1000)
     GEO_MAX_PROMPTS_QUICK: int = Field(default=5, ge=1, le=100)

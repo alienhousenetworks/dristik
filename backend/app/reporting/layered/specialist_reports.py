@@ -186,6 +186,32 @@ class SpecialistReportBuilder:
             actual_benchmarks, actual_diagnostics, actions, now,
         )
 
+    # The diagnostics each discipline reports. Keys the caller did not measure are listed as
+    # NOT_MEASURED with no value, so a reader sees the gap instead of an invented figure.
+    _DIAGNOSTIC_KEYS: dict = {
+        "SEO": ("canonical_status_distribution", "indexability_breakdown", "http_status_distribution"),
+        "GEO": ("ai_crawler_access", "entity_grounding", "citation_passage_coverage"),
+        "AEO": ("mean_answer_passage_word_count", "question_coverage", "answer_verification_rate"),
+        "CRO": ("accessible_labels_present", "form_operability", "cta_visibility"),
+        "COMPETITIVE": ("benchmark_competitors_approved", "share_of_voice", "citation_gap_count"),
+        "TECH_INFRASTRUCTURE": ("http_version", "core_web_vitals_field", "render_blocking_resources"),
+        "REMEDIATION_VERIFICATION": ("open_remediation_tasks", "verified_fixes", "regressions_detected"),
+    }
+
+    def _with_declared_diagnostics(self, discipline: "SpecialistDiscipline", diag: dict, findings: list) -> dict:
+        """Declared diagnostics a report with audit evidence did not receive are listed as NOT_MEASURED.
+
+        A report with no evidence at all (no findings, no diagnostics) stays empty: listing a
+        scaffold of unmeasured keys there would add nothing but noise.
+        """
+        out = dict(diag)
+        if not out and not findings:
+            return out
+        for key in self._DIAGNOSTIC_KEYS.get(discipline.value, ()):
+            out.setdefault(key, {"status": "NOT_MEASURED", "value": None,
+                                 "reason": "Not supplied for this audit."})
+        return out
+
     def _package(
         self,
         discipline: SpecialistDiscipline,
@@ -215,7 +241,7 @@ class SpecialistReportBuilder:
             executive_diagnostic_summary=summary,
             deep_dive_findings=filtered_findings,
             benchmark_comparative_tables=b_tables,
-            technical_diagnostics=diag,
+            technical_diagnostics=self._with_declared_diagnostics(discipline, diag, findings),
             action_matrix=actions,
             generated_at=now,
         )

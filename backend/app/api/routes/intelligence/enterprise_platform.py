@@ -15,6 +15,8 @@ Exposes tenant-isolated endpoints for:
 """
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -82,17 +84,35 @@ async def serve_event_sdk() -> Response:
 
 
 @router.post("/ingest/events")
-async def ingest_behavioral_event(request: Request, payload: Dict[str, Any]) -> Dict[str, Any]:
+async def ingest_behavioral_event(request: Request) -> Dict[str, Any]:
+    """Browser SDK events. Authorised by the project's public site key (payload ``site_key`` or the
+    ``X-Dristik-Site-Key`` header); an ``org_id`` in the payload is ignored. The body is JSON sent as
+    ``text/plain`` so browsers deliver it cross-origin without a preflight."""
+    from app.workspace.ingest import IngestRejected, ingest, resolve
+
     raw_bytes = await request.body()
-    org_id = str(payload.get("org_id") or "").strip()
-    domain = str(payload.get("domain") or "").strip()
-    if not org_id or not domain:
-        raise HTTPException(status_code=400, detail="org_id and domain are required.")
+    if len(raw_bytes) > 32_768:
+        raise HTTPException(status_code=413, detail="Event payload too large.")
+    try:
+        payload = json.loads(raw_bytes or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+    site_key = str(payload.get("site_key") or request.headers.get("x-dristik-site-key") or "").strip()
     client_ip = request.client.host if request.client else "unknown"
-    allowed, reason = _rate_limiter.allow(f"{org_id}:{client_ip}", payload_bytes=len(raw_bytes))
+    allowed, reason = _rate_limiter.allow(f"{site_key[-12:] or 'nokey'}:{client_ip}", payload_bytes=len(raw_bytes))
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
-    return ConversionAttributionEngine.ingest_event(org_id=org_id, domain=domain, payload=payload)
+    if not site_key:
+        raise HTTPException(status_code=401, detail="A site key is required. Copy the snippet from the project's "
+                                                    "AI traffic page.")
+    try:
+        project = resolve(site_key)
+        result = ingest(project, payload)
+    except IngestRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+    return {k: v for k, v in result.items() if k in ("event_id", "accepted", "deduplicated", "is_out_of_order", "reason")}
 
 
 @router.get("/ai-referrals/{domain}")

@@ -2981,7 +2981,8 @@ def build_seo_book_context(report: Any, page_numbers: Optional[Dict[str, int]] =
         p_findings = [nf for nf in normalized_findings if u in (nf.get("affected_urls") or [])]
         issues_cnt = len(p_findings)
         h_score = max(40.0, 100.0 - issues_cnt * 10.0)
-        p_grade = "A" if h_score >= 90 else ("B" if h_score >= 80 else ("C" if h_score >= 70 else "D"))
+        from app.domain.scoring.grades import letter_grade
+        p_grade = letter_grade(h_score)
 
         t_str = str(_get_val(p, "title") or "—")
         m_str = str(_get_val(p, "meta_description") or "—")

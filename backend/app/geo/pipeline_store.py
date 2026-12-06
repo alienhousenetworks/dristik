@@ -73,6 +73,7 @@ class GeoPipelineStore:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS geo_snapshots (
                     id TEXT PRIMARY KEY,
+                    org_id TEXT NOT NULL DEFAULT '',
                     domain TEXT NOT NULL,
                     brand_name TEXT NOT NULL,
                     industry TEXT NOT NULL,
@@ -85,8 +86,11 @@ class GeoPipelineStore:
                     critical_blindspots_json TEXT NOT NULL
                 )
             """)
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(geo_snapshots)").fetchall()}
+            if "org_id" not in cols:
+                conn.execute("ALTER TABLE geo_snapshots ADD COLUMN org_id TEXT NOT NULL DEFAULT ''")
             conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_geo_snapshots_domain ON geo_snapshots(domain, timestamp DESC)
+                CREATE INDEX IF NOT EXISTS idx_geo_snapshots_domain ON geo_snapshots(org_id, domain, timestamp DESC)
             """)
 
             conn.execute("""
@@ -114,14 +118,20 @@ class GeoPipelineStore:
             """)
             conn.commit()
 
-    def get_latest_snapshot(self, domain: str) -> Optional[GeoSnapshotSummary]:
-        """Returns the most recent snapshot for a domain."""
+    def get_latest_snapshot(self, domain: str, org_id: Optional[str] = None) -> Optional[GeoSnapshotSummary]:
+        """Returns the most recent snapshot for a domain (scoped to org_id when provided)."""
         clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
         with self._get_conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM geo_snapshots WHERE domain = ? ORDER BY timestamp DESC LIMIT 1",
-                (clean_domain,)
-            ).fetchone()
+            if org_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM geo_snapshots WHERE org_id = ? AND domain = ? ORDER BY timestamp DESC LIMIT 1",
+                    (org_id, clean_domain)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM geo_snapshots WHERE domain = ? ORDER BY timestamp DESC LIMIT 1",
+                    (clean_domain,)
+                ).fetchone()
             if not row:
                 return None
             return GeoSnapshotSummary(
@@ -149,7 +159,8 @@ class GeoPipelineStore:
         critical_blindspots: List[str],
         query_results: List[GeoQueryRecord],
         engines_measured_count: int,
-        timestamp: Optional[str] = None
+        timestamp: Optional[str] = None,
+        org_id: str = "",
     ) -> GeoSnapshotDetail:
         """
         Saves a full live snapshot, calculating delta against the most recent prior snapshot.
@@ -158,12 +169,12 @@ class GeoPipelineStore:
         ts = timestamp or datetime.now(timezone.utc).isoformat()
 
         # Compute delta vs prior snapshot
-        prev = self.get_latest_snapshot(clean_domain)
+        prev = self.get_latest_snapshot(clean_domain, org_id=org_id or None)
         delta_score = (overall_score - prev.overall_score) if prev else None
 
         # Calculate per-query deltas if previous snapshot exists
         if prev:
-            prev_detail = self.get_snapshot_detail(prev.snapshot_id)
+            prev_detail = self.get_snapshot_detail(prev.snapshot_id, org_id=org_id or None)
             prev_map = {}
             if prev_detail:
                 for r in prev_detail.query_results:
@@ -192,13 +203,14 @@ class GeoPipelineStore:
             conn.execute(
                 """
                 INSERT INTO geo_snapshots (
-                    id, domain, brand_name, industry, timestamp,
+                    id, org_id, domain, brand_name, industry, timestamp,
                     overall_score, delta_score, total_queries,
                     engines_measured_count, engine_scores_json, critical_blindspots_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot_id,
+                    org_id,
                     clean_domain,
                     brand_name,
                     industry,
@@ -257,19 +269,30 @@ class GeoPipelineStore:
             query_results=query_results
         )
 
-    def get_domain_history(self, domain: str, limit: int = 30) -> List[GeoSnapshotSummary]:
+    def get_domain_history(self, domain: str, limit: int = 30, org_id: Optional[str] = None) -> List[GeoSnapshotSummary]:
         """Returns chronological time-series list of snapshots for trend charting."""
         clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
         with self._get_conn() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM geo_snapshots
-                WHERE domain = ?
-                ORDER BY timestamp DESC
-                LIMIT ?
-                """,
-                (clean_domain, limit)
-            ).fetchall()
+            if org_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM geo_snapshots
+                    WHERE org_id = ? AND domain = ?
+                    ORDER BY timestamp DESC
+                    LIMIT ?
+                    """,
+                    (org_id, clean_domain, limit)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM geo_snapshots
+                    WHERE domain = ?
+                    ORDER BY timestamp DESC
+                    LIMIT ?
+                    """,
+                    (clean_domain, limit)
+                ).fetchall()
             rows = list(reversed(rows))
 
             return [
@@ -289,12 +312,17 @@ class GeoPipelineStore:
                 for r in rows
             ]
 
-    def get_snapshot_detail(self, snapshot_id: str) -> Optional[GeoSnapshotDetail]:
+    def get_snapshot_detail(self, snapshot_id: str, org_id: Optional[str] = None) -> Optional[GeoSnapshotDetail]:
         """Returns full snapshot details including all raw model outputs."""
         with self._get_conn() as conn:
-            row = conn.execute(
-                "SELECT * FROM geo_snapshots WHERE id = ?", (snapshot_id,)
-            ).fetchone()
+            if org_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM geo_snapshots WHERE id = ? AND org_id = ?", (snapshot_id, org_id)
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM geo_snapshots WHERE id = ?", (snapshot_id,)
+                ).fetchone()
             if not row:
                 return None
 
@@ -337,22 +365,38 @@ class GeoPipelineStore:
                 query_results=results
             )
 
-    def list_tracked_domains(self) -> List[Dict[str, Any]]:
+    def list_tracked_domains(self, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Lists all distinct tracked domains with snapshot count and latest score."""
         with self._get_conn() as conn:
-            rows = conn.execute("""
-                SELECT
-                    domain,
-                    brand_name,
-                    industry,
-                    COUNT(id) as snapshot_count,
-                    MAX(timestamp) as last_run,
-                    (SELECT overall_score FROM geo_snapshots s2 WHERE s2.domain = s1.domain ORDER BY s2.timestamp DESC LIMIT 1) as latest_score,
-                    (SELECT delta_score FROM geo_snapshots s3 WHERE s3.domain = s1.domain ORDER BY s3.timestamp DESC LIMIT 1) as latest_delta
-                FROM geo_snapshots s1
-                GROUP BY domain
-                ORDER BY last_run DESC
-            """).fetchall()
+            if org_id is not None:
+                rows = conn.execute("""
+                    SELECT
+                        domain,
+                        brand_name,
+                        industry,
+                        COUNT(id) as snapshot_count,
+                        MAX(timestamp) as last_run,
+                        (SELECT overall_score FROM geo_snapshots s2 WHERE s2.org_id = s1.org_id AND s2.domain = s1.domain ORDER BY s2.timestamp DESC LIMIT 1) as latest_score,
+                        (SELECT delta_score FROM geo_snapshots s3 WHERE s3.org_id = s1.org_id AND s3.domain = s1.domain ORDER BY s3.timestamp DESC LIMIT 1) as latest_delta
+                    FROM geo_snapshots s1
+                    WHERE s1.org_id = ?
+                    GROUP BY domain
+                    ORDER BY last_run DESC
+                """, (org_id,)).fetchall()
+            else:
+                rows = conn.execute("""
+                    SELECT
+                        domain,
+                        brand_name,
+                        industry,
+                        COUNT(id) as snapshot_count,
+                        MAX(timestamp) as last_run,
+                        (SELECT overall_score FROM geo_snapshots s2 WHERE s2.domain = s1.domain ORDER BY s2.timestamp DESC LIMIT 1) as latest_score,
+                        (SELECT delta_score FROM geo_snapshots s3 WHERE s3.domain = s1.domain ORDER BY s3.timestamp DESC LIMIT 1) as latest_delta
+                    FROM geo_snapshots s1
+                    GROUP BY domain
+                    ORDER BY last_run DESC
+                """).fetchall()
 
             return [
                 {

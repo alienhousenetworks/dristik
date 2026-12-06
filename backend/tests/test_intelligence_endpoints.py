@@ -202,7 +202,7 @@ def test_agency_workspace_endpoint():
     data = response.json()
     assert "clients" in data
     assert isinstance(data["clients"], list)
-    assert data["branding"]["hide_dristik_branding"] is True
+    assert "brand_name" in data["branding"] and data["totals"]["clients"] == len(data["clients"])
     
     # Add new real client
     add_resp = client.post(
@@ -211,7 +211,7 @@ def test_agency_workspace_endpoint():
     )
     assert add_resp.status_code == 200
     new_client = add_resp.json()
-    assert new_client["client_name"] == "Zenith Cloud"
+    assert new_client["name"] == "Zenith Cloud" and new_client["status"] == "NO_AUDIT"
     assert new_client["domain"] == "zenithcloud.io"
 
     # Verify client now exists in workspace
@@ -221,6 +221,6 @@ def test_agency_workspace_endpoint():
     assert any(c["domain"] == "zenithcloud.io" for c in clients_list)
 
     # Delete client and verify removal
-    del_resp = client.delete(f"/api/v1/intelligence/agency/clients/{new_client['client_id']}")
+    del_resp = client.delete(f"/api/v1/intelligence/agency/clients/{new_client['project_id']}")
     assert del_resp.status_code == 200
-    assert del_resp.json()["deleted"] is True
+    assert del_resp.json()["archived"] is True

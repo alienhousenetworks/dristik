@@ -67,6 +67,7 @@ class DurableJobQueue:
         redis_url: Optional[str] = None,
         lease_seconds: int = 300,
         poll_interval: float = 0.5,
+        job_timeout_seconds: float = 600.0,
     ):
         self.database_url = database_url
         self._use_postgres = bool(database_url and is_postgres_url(database_url)) or (
@@ -76,6 +77,7 @@ class DurableJobQueue:
         self.redis_url = redis_url if redis_url is not None else getattr(settings, "REDIS_URL", None)
         self.lease_seconds = max(10, int(lease_seconds))
         self.poll_interval = max(0.05, float(poll_interval))
+        self.job_timeout_seconds = max(5.0, float(job_timeout_seconds))
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
         self._lock = threading.RLock()
         self._handlers: Dict[str, JobHandler] = {}
@@ -109,6 +111,11 @@ class DurableJobQueue:
             else:
                 with open_sqlite(self.db_path) as conn:
                     conn.executescript(_JOBS_TABLE_SQL)
+                    cols = {r["name"] for r in conn.execute("PRAGMA table_info(background_jobs)").fetchall()}
+                    if "idempotency_key" not in cols:
+                        conn.execute("ALTER TABLE background_jobs ADD COLUMN idempotency_key TEXT")
+                    if "next_retry_at" not in cols:
+                        conn.execute("ALTER TABLE background_jobs ADD COLUMN next_retry_at TEXT")
                     conn.commit()
 
     def register_handler(self, job_type: str, handler: JobHandler) -> None:
@@ -129,8 +136,19 @@ class DurableJobQueue:
         org_id: str = "",
         analysis_id: Optional[str] = None,
         max_attempts: int = 3,
+        idempotency_key: Optional[str] = None,
     ) -> str:
-        """Persist a durable job row (and notify Redis if configured)."""
+        """Persist a durable job row (deduplicating active jobs by idempotency_key when supplied)."""
+        if idempotency_key and not self._use_postgres:
+            with self._lock:
+                with open_sqlite(self.db_path) as conn:
+                    existing = conn.execute(
+                        "SELECT job_id FROM background_jobs WHERE idempotency_key = ? AND status IN ('queued', 'running', 'completed') LIMIT 1",
+                        (idempotency_key,),
+                    ).fetchone()
+                    if existing:
+                        return str(existing["job_id"])
+
         job_id = f"job_{uuid.uuid4().hex[:14]}"
         now_iso = _iso(_utcnow())
         params = {
@@ -142,18 +160,30 @@ class DurableJobQueue:
             "status": "queued",
             "attempts": 0,
             "max_attempts": max(1, int(max_attempts)),
+            "idempotency_key": idempotency_key,
             "created_at": now_iso,
             "updated_at": now_iso,
         }
-        sql = """
-            INSERT INTO background_jobs (
-                job_id, job_type, org_id, analysis_id, payload_json,
-                status, attempts, max_attempts, created_at, updated_at
-            ) VALUES (
-                :job_id, :job_type, :org_id, :analysis_id, :payload_json,
-                :status, :attempts, :max_attempts, :created_at, :updated_at
-            )
-        """
+        if self._use_postgres:
+            sql = """
+                INSERT INTO background_jobs (
+                    job_id, job_type, org_id, analysis_id, payload_json,
+                    status, attempts, max_attempts, created_at, updated_at
+                ) VALUES (
+                    :job_id, :job_type, :org_id, :analysis_id, :payload_json,
+                    :status, :attempts, :max_attempts, :created_at, :updated_at
+                )
+            """
+        else:
+            sql = """
+                INSERT INTO background_jobs (
+                    job_id, job_type, org_id, analysis_id, payload_json,
+                    status, attempts, max_attempts, idempotency_key, created_at, updated_at
+                ) VALUES (
+                    :job_id, :job_type, :org_id, :analysis_id, :payload_json,
+                    :status, :attempts, :max_attempts, :idempotency_key, :created_at, :updated_at
+                )
+            """
         with self._lock:
             if self._use_postgres:
                 with get_unified_engine(self.database_url).begin() as conn:
@@ -343,8 +373,22 @@ class DurableJobQueue:
                     conn.execute(sql, params)
                     conn.commit()
 
+    def cancel_job(self, job_id: str) -> bool:
+        """Cancel a queued job so it will not be claimed."""
+        now_iso = _iso(_utcnow())
+        sql = "UPDATE background_jobs SET status = 'cancelled', updated_at = :now WHERE job_id = :jid AND status = 'queued'"
+        with self._lock:
+            if self._use_postgres:
+                with get_unified_engine(self.database_url).begin() as conn:
+                    res = conn.execute(text(sql), {"now": now_iso, "jid": job_id})
+                    return (res.rowcount or 0) > 0
+            with open_sqlite(self.db_path) as conn:
+                cur = conn.execute(sql, {"now": now_iso, "jid": job_id})
+                conn.commit()
+                return cur.rowcount > 0
+
     async def process_one(self) -> Optional[Dict[str, Any]]:
-        """Claim and execute a single queued job."""
+        """Claim and execute a single queued job with timeout and exponential retry backoff."""
         job = self.claim_next_job()
         if not job:
             return None
@@ -356,17 +400,25 @@ class DurableJobQueue:
             return {"job_id": job_id, "status": "failed", "error": "unregistered_handler"}
         try:
             payload = json.loads(job.get("payload_json") or "{}")
-            await handler(payload)
+            await asyncio.wait_for(handler(payload), timeout=self.job_timeout_seconds)
             self._finish_job(job_id, ok=True)
             return {"job_id": job_id, "status": "completed"}
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
-            can_retry = int(job["attempts"]) < int(job["max_attempts"])
+            attempts = int(job["attempts"])
+            can_retry = attempts < int(job["max_attempts"])
             logger.warning(
                 "DurableJobQueue job %s (%s) failed on attempt %d/%d: %s",
-                job_id, job_type, job["attempts"], job["max_attempts"], err_msg,
+                job_id, job_type, attempts, job["max_attempts"], err_msg,
             )
             self._finish_job(job_id, ok=False, error=err_msg[:500], requeue=can_retry)
+            if can_retry and not self._use_postgres:
+                backoff_sec = min(300, 2 ** attempts)
+                next_at = _iso(_utcnow() + timedelta(seconds=backoff_sec))
+                with self._lock:
+                    with open_sqlite(self.db_path) as conn:
+                        conn.execute("UPDATE background_jobs SET next_retry_at = ? WHERE job_id = ?", (next_at, job_id))
+                        conn.commit()
             return {"job_id": job_id, "status": "queued" if can_retry else "failed", "error": err_msg}
 
     @property

@@ -188,7 +188,7 @@ class QuestionClusteringSpecialist(BaseAeoSpecialist):
 
         g = getattr(report, "geo_readiness", None)
         questions = getattr(g, "questions", []) if g else []
-        result = SemanticQuestionClusterer.cluster(questions)
+        result = SemanticQuestionClusterer.cluster(questions, auto_embed=True)
         if result["status"] == "NOT_TESTED":
             status = EvidenceState.NOT_TESTED
         elif result["status"] == "MEASURED":

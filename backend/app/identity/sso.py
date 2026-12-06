@@ -38,7 +38,76 @@ def _get_sso_conn() -> sqlite3.Connection:
     init_enterprise_schema(_SSO_DB_PATH)
     conn = sqlite3.connect(_SSO_DB_PATH)
     conn.row_factory = sqlite3.Row
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS org_scim_tokens (
+            token_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            token_hash TEXT UNIQUE NOT NULL,
+            created_by TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            revoked_at TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS saml_assertion_replays (
+            assertion_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            consumed_at TEXT NOT NULL
+        )
+    """)
     return conn
+
+
+def create_scim_bearer_token(org_id: str, created_by: str) -> Dict[str, Any]:
+    import hashlib
+    import secrets
+
+    tid = f"scim_{uuid.uuid4().hex[:12]}"
+    raw = f"drk_scim_{secrets.token_urlsafe(32)}"
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc).isoformat()
+    conn = _get_sso_conn()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO org_scim_tokens (token_id, org_id, token_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+                (tid, org_id, h, created_by, now),
+            )
+    finally:
+        conn.close()
+    return {"token_id": tid, "org_id": org_id, "bearer_token": raw, "created_at": now}
+
+
+def verify_scim_bearer_token(bearer_token: str) -> Optional[str]:
+    """Return org_id if a valid, unrevoked SCIM bearer token is presented."""
+    import hashlib
+
+    if not bearer_token or not bearer_token.startswith("drk_scim_"):
+        return None
+    h = hashlib.sha256(bearer_token.encode("utf-8")).hexdigest()
+    conn = _get_sso_conn()
+    try:
+        row = conn.execute("SELECT org_id FROM org_scim_tokens WHERE token_hash = ? AND revoked_at IS NULL", (h,)).fetchone()
+        return str(row["org_id"]) if row else None
+    finally:
+        conn.close()
+
+
+def consume_saml_assertion_id(org_id: str, assertion_id: str) -> bool:
+    """Replay protection: returns True on first sight of assertion_id, False if replayed."""
+    aid = (assertion_id or "").strip()
+    if not aid:
+        return False
+    conn = _get_sso_conn()
+    try:
+        with conn:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO saml_assertion_replays (assertion_id, org_id, consumed_at) VALUES (?, ?, ?)",
+                (aid, org_id, datetime.now(timezone.utc).isoformat()),
+            )
+            return cur.rowcount == 1
+    finally:
+        conn.close()
 
 
 def _persist_saml_config(org_id: str, config_payload: Dict[str, Any]) -> None:

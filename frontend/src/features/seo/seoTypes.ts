@@ -448,6 +448,8 @@ export interface SeoReportPayload {
     orphan_count?: number;
     orphan_percentage?: number;
     summary?: string;
+    link_graph_edges?: number;
+    status?: string;
   } | null;
   anchor_text_audit?: {
     total_links_analyzed?: number;

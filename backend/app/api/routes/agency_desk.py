@@ -72,10 +72,17 @@ class AgencyDeskStore:
                     client_decision_by TEXT,
                     client_notes TEXT,
                     decided_at TEXT,
+                    expires_at TEXT,
+                    revoked_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )"""
             )
+            cols = {r["name"] for r in db.execute("PRAGMA table_info(agency_approval_packets)").fetchall()}
+            if "expires_at" not in cols:
+                db.execute("ALTER TABLE agency_approval_packets ADD COLUMN expires_at TEXT")
+            if "revoked_at" not in cols:
+                db.execute("ALTER TABLE agency_approval_packets ADD COLUMN revoked_at TEXT")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_agency_packets_org ON agency_approval_packets(org_id, created_at)"
             )
@@ -100,13 +107,14 @@ class AgencyDeskStore:
         token = f"drk_{secrets.token_urlsafe(24)}"
         now = _now()
         sla_due = _iso(now + timedelta(days=max(1, sla_days)))
+        expires_at = _iso(now + timedelta(days=14))
         now_s = _iso(now)
         with self._connect() as db:
             db.execute(
                 """INSERT INTO agency_approval_packets
                    (packet_id, share_token, analysis_id, org_id, title, status, sla_due_at,
-                    qa_reviewer, snapshot_json, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, 'AWAITING_CLIENT', ?, ?, ?, ?, ?)""",
+                    qa_reviewer, snapshot_json, expires_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'AWAITING_CLIENT', ?, ?, ?, ?, ?, ?)""",
                 (
                     packet_id,
                     token,
@@ -116,6 +124,7 @@ class AgencyDeskStore:
                     sla_due,
                     qa_reviewer,
                     json.dumps(snapshot, default=str),
+                    expires_at,
                     now_s,
                     now_s,
                 ),
@@ -129,6 +138,16 @@ class AgencyDeskStore:
                 "SELECT * FROM agency_approval_packets WHERE share_token = ?", (share_token,)
             ).fetchone()
         return self._row_to_dict(row) if row else None
+
+    def revoke_packet(self, packet_id: str, org_id: str) -> bool:
+        now_s = _iso(_now())
+        with self._connect() as db:
+            cur = db.execute(
+                "UPDATE agency_approval_packets SET revoked_at = ?, updated_at = ? "
+                "WHERE packet_id = ? AND org_id = ? AND revoked_at IS NULL",
+                (now_s, now_s, packet_id, org_id),
+            )
+            return cur.rowcount > 0
 
     def list_packets(self, *, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._connect() as db:
@@ -164,6 +183,16 @@ class AgencyDeskStore:
                 "SELECT * FROM agency_approval_packets WHERE share_token = ?", (share_token,)
             ).fetchone()
         return self._row_to_dict(row) if row else None
+
+    def revoke_packet(self, packet_id: str, org_id: str) -> bool:
+        now_s = _iso(_now())
+        with self._connect() as db:
+            cur = db.execute(
+                "UPDATE agency_approval_packets SET revoked_at = ?, updated_at = ? "
+                "WHERE packet_id = ? AND org_id = ? AND revoked_at IS NULL",
+                (now_s, now_s, packet_id, org_id),
+            )
+            return cur.rowcount > 0
 
 
 agency_desk_store = AgencyDeskStore()
@@ -233,21 +262,40 @@ async def create_client_approval_packet(
     return {"packet": packet}
 
 
-@router.get("/portal/{share_token}")
-async def view_client_approval_portal(share_token: str):
-    """Read-only token-scoped Client Approval Portal showing only the approved deliverable packet summary."""
-    packet = agency_desk_store.get_by_token(share_token)
+def _assert_portal_token_valid(packet: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not packet:
         raise HTTPException(status_code=404, detail="Approval packet not found")
-    return {"packet": packet}
+    if packet.get("revoked_at"):
+        raise HTTPException(status_code=410, detail="This approval link has been revoked.")
+    if packet.get("expires_at") and str(packet["expires_at"]) < _iso(_now()):
+        raise HTTPException(status_code=410, detail="This approval link has expired.")
+    return packet
+
+
+@router.post("/packets/{packet_id}/revoke")
+async def revoke_client_approval_packet(
+    packet_id: str,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    if not agency_desk_store.revoke_packet(packet_id, user.org_id):
+        raise HTTPException(status_code=404, detail="Approval packet not found or already revoked.")
+    return {"revoked": True, "packet_id": packet_id}
+
+
+@router.get("/portal/{share_token}")
+async def view_client_approval_portal(share_token: str):
+    """Read-only token-scoped Client Approval Portal with white-label branding & expiry enforcement."""
+    from app.identity.tenancy.white_label import get_persisted_white_label
+
+    packet = _assert_portal_token_valid(agency_desk_store.get_by_token(share_token))
+    wl = get_persisted_white_label(packet["org_id"])
+    return {"packet": packet, "branding": wl}
 
 
 @router.post("/portal/{share_token}/decide")
 async def decide_client_approval_packet(share_token: str, req: ClientDecisionRequest):
     """Record client sign-off (APPROVE or REQUEST_REVISION) and cascade approval to included pending patches/content."""
-    packet = agency_desk_store.get_by_token(share_token)
-    if not packet:
-        raise HTTPException(status_code=404, detail="Approval packet not found")
+    packet = _assert_portal_token_valid(agency_desk_store.get_by_token(share_token))
     decision = req.decision.strip().upper()
     if decision not in {"APPROVE", "REQUEST_REVISION"}:
         raise HTTPException(status_code=400, detail="decision must be APPROVE or REQUEST_REVISION")

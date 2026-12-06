@@ -10,8 +10,8 @@
   "use strict";
   var t0 = w.performance && w.performance.now ? w.performance.now() : Date.now();
   var cfg = w.DRISTIK_CONFIG || {};
-  var endpoint = cfg.endpoint || "/api/v1/ingest/events";
-  var orgId = cfg.orgId || "";
+  var endpoint = cfg.endpoint || "/api/v1/enterprise/ingest/events";
+  var siteKey = cfg.siteKey || "";
   var domain = cfg.domain || (w.location ? w.location.hostname : "");
   var consent = w.__dristikConsent || { analytics: false, replay: false, experimentation: false };
   var visitorId = (w.localStorage && w.localStorage.getItem("dristik_vid")) || ("v_" + Math.random().toString(36).slice(2, 14));
@@ -68,7 +68,7 @@
     var nowMs = w.performance && w.performance.now ? w.performance.now() : Date.now();
     var payload = sanitizeObject(Object.assign({
       event_id: (extra && extra.event_id) || stableEventId(eventName),
-      org_id: orgId,
+      site_key: siteKey,
       domain: domain,
       visitor_id: visitorId,
       session_id: sessionId,
@@ -86,12 +86,13 @@
     var body = JSON.stringify(payload);
     if (w.navigator && typeof w.navigator.sendBeacon === "function") {
       try {
-        w.navigator.sendBeacon(endpoint, new Blob([body], { type: "application/json" }));
+        // text/plain keeps this a CORS "simple" request from the customer's origin (no preflight).
+        w.navigator.sendBeacon(endpoint, new Blob([body], { type: "text/plain;charset=UTF-8" }));
         return payload;
       } catch (_) {}
     }
     if (typeof w.fetch === "function") {
-      w.fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: body, keepalive: true }).catch(function () {});
+      w.fetch(endpoint, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: body, keepalive: true }).catch(function () {});
     }
     return payload;
   }
@@ -140,14 +141,29 @@
     }, { passive: true });
   }
 
+  // One page view per page load, sent as soon as analytics consent exists.
+  var pageViewSent = false;
+  function sendPageView() {
+    if (pageViewSent || !consent.analytics) return;
+    if (send("page_view", {})) pageViewSent = true;
+  }
+
   w.DristikSDK = {
     track: send,
+    pageView: sendPageView,
     trackBackendFormResult: function (formId, httpStatus) {
       return send("form_submit_result", { form_id: formId, backend_submit_status: httpStatus });
     },
     setConsent: function (next) {
       consent = Object.assign({}, consent, next || {});
       w.__dristikConsent = consent;
+      try {
+        if (consent.analytics) {
+          w.localStorage.setItem("dristik_vid", visitorId);
+          w.sessionStorage.setItem("dristik_sid", sessionId);
+        }
+      } catch (_) {}
+      sendPageView();
     },
     withdrawConsent: function () {
       consent = { analytics: false, replay: false, experimentation: false };
@@ -156,4 +172,5 @@
     },
     sanitizeObject: sanitizeObject
   };
+  sendPageView();
 })(typeof window !== "undefined" ? window : globalThis, typeof document !== "undefined" ? document : {});

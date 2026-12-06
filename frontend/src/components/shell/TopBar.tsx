@@ -1,8 +1,9 @@
-import { Command, Contrast, LogOut, Moon, Rows3, Search, Sun } from 'lucide-react';
+import { Command, Contrast, LogOut, Moon, Rows3, Sun } from 'lucide-react';
 import type { ThemeMode, UserIdentity } from '@/api/types';
 import { Link } from 'react-router-dom';
 import { useUiStore } from '@/stores/uiStore';
 import { AuditSelector } from './AuditSelector';
+import { MarketSelector, ProjectSwitcher, UniversalSearch } from './ProjectBar';
 
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = {
   light: 'dark',
@@ -25,23 +26,23 @@ export function TopBar({
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-surface px-4 lg:px-6">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <ProjectSwitcher />
+        <MarketSelector />
+        <UniversalSearch />
+        <div className="hidden min-w-0 items-center gap-2 xl:flex">
           <span className="shrink-0 text-[11px] font-medium text-ink-muted">Audit</span>
           <AuditSelector />
         </div>
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="hidden w-full max-w-xs items-center lg:flex justify-between gap-2 rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-[13px] text-ink-muted transition-colors duration-micro hover:border-line-strong hover:text-ink-secondary"
+          title="Jump to a page (⌘K)"
+          aria-label="Open command palette"
+          className="hidden items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2 py-1.5 text-ink-muted transition-colors duration-micro hover:border-line-strong hover:text-ink-secondary lg:flex"
         >
-          <span className="flex items-center gap-2 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Jump to route or loaded data…</span>
-          </span>
-          <kbd className="inline-flex items-center gap-0.5 rounded border border-line-subtle bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
-            <Command className="h-2.5 w-2.5" />K
-          </kbd>
+          <Command className="h-3 w-3" />
+          <span className="font-mono text-[10px]">K</span>
         </button>
       </div>
 

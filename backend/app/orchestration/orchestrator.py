@@ -4024,6 +4024,13 @@ class AnalysisOrchestrator:
                 CanonicalScorecardEngine.evaluate_from_report(report, force_recompute=True)
             except Exception as _cs_err:
                 logger.warning("Canonical scorecard seal skipped for %s: %s", analysis_id, _cs_err)
+            # The gate and post-gate passes ran after the first reconciliation; apply the sealed
+            # scorecard once more so every duplicate field (appendix, regression delta, CRO grade) matches it.
+            try:
+                from app.domain.scoring.canonical_view import reconcile_report_scores
+                reconcile_report_scores(report)
+            except Exception as _rs_err:
+                logger.warning("Final score reconciliation failed for %s: %s", analysis_id, _rs_err)
 
             # Persist a validated report in a non-terminal state first. Only mark the
             # audit completed after the manifest is sealed and the terminal state is durable.

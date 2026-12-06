@@ -437,7 +437,7 @@ CREATE TABLE IF NOT EXISTS dsar_requests (
 -- ═══════════════════════════════════════════════════════════════════════════
 -- 6. Enterprise Operations: Retries & Dead-Letter Queue (2 Tables)
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS background_jobs (
+CREATE TABLE IF NOT EXISTS ops_dlq_jobs (
     job_id TEXT PRIMARY KEY,
     org_id TEXT NOT NULL,
     job_type TEXT NOT NULL,

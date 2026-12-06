@@ -16,6 +16,7 @@ import {
   ScoreTrendChart,
   SEVERITY_COLORS,
 } from '@/components/charts/Charts';
+import { ProjectCommandCenter } from '@/features/command-center/ProjectCommandCenter';
 import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
@@ -112,6 +113,8 @@ export function CommandCenterPage() {
           </>
         }
       />
+
+      <ProjectCommandCenter />
 
       {runningAudits.length > 0 ? (
         <section aria-label="Running audits" className="rounded-card border border-accent/30 bg-surface p-4">

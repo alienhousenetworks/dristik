@@ -13,6 +13,14 @@ from app.domain.enums import MetricProvenanceState
 logger = logging.getLogger(__name__)
 
 
+
+def _reported_cost(body: Any) -> Dict[str, Any]:
+    """DataForSEO returns the USD cost of each request; record it when present."""
+    cost = body.get("cost") if isinstance(body, dict) else None
+    if isinstance(cost, (int, float)) and cost >= 0:
+        return {"cost_usd": float(cost), "cost_source": "provider_reported"}
+    return {}
+
 class KeywordMetric(BaseModel):
     keyword: str
     search_volume: Optional[int] = None
@@ -165,8 +173,8 @@ class KeywordAndBacklinkProvider:
         from app.connectors import gateway
 
         mode = gateway.BUILTIN if self.credential_source == "env" else gateway.BYOK
-        # Built-in calls are charged before the request; refused when credits run out.
-        charged = gateway.charge(self._org_id, "dataforseo", path, mode)
+        # Budget and (built-in) credits are reserved before the request; refused when exhausted.
+        reservation = gateway.reserve(self._org_id, "dataforseo", path, mode)
         try:
             response = httpx.post(
                 f"https://api.dataforseo.com{path}",
@@ -175,12 +183,13 @@ class KeywordAndBacklinkProvider:
                 timeout=20.0,
             )
         except Exception:
-            gateway.refund(self._org_id or "", "dataforseo", charged, "request failed")
+            gateway.release(reservation, "request failed")
             raise
         if response.status_code != 200:
-            gateway.refund(self._org_id or "", "dataforseo", charged, f"HTTP {response.status_code}")
+            gateway.release(reservation, f"HTTP {response.status_code}")
             raise RuntimeError(f"DataForSEO HTTP {response.status_code}")
         body = response.json()
+        gateway.settle(reservation, **_reported_cost(body))
         tasks = body.get("tasks") or []
         if not tasks:
             raise RuntimeError("DataForSEO returned no tasks.")
@@ -311,12 +320,18 @@ def dataforseo_post(org_id: Optional[str], path: str, payload: List[Dict[str, An
     if not (login and password):
         return None
     mode = gateway.BUILTIN if source == "env" else gateway.BYOK
-    charged = gateway.charge(clean_org, "dataforseo", path, mode)
+    reservation = gateway.reserve(clean_org, "dataforseo", path, mode)
     try:
         response = httpx.post(f"https://api.dataforseo.com{path}", json=payload, auth=(login, password), timeout=timeout)
     except Exception:
-        gateway.refund(clean_org, "dataforseo", charged, "request failed")
+        gateway.release(reservation, "request failed")
         raise
     if response.status_code != 200:
-        gateway.refund(clean_org, "dataforseo", charged, f"HTTP {response.status_code}")
+        gateway.release(reservation, f"HTTP {response.status_code}")
+        return response
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    gateway.settle(reservation, **_reported_cost(body))
     return response

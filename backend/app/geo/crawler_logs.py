@@ -9,16 +9,9 @@ import re
 from typing import Dict, List, Any, Optional
 from pydantic import BaseModel, Field
 
-KNOWN_AI_BOTS: Dict[str, re.Pattern] = {
-    "GPTBot": re.compile(r"GPTBot/([0-9\.]+)", re.I),
-    "ChatGPT-User": re.compile(r"ChatGPT-User/([0-9\.]+)", re.I),
-    "PerplexityBot": re.compile(r"PerplexityBot/([0-9\.]+)", re.I),
-    "ClaudeBot": re.compile(r"ClaudeBot/([0-9\.]+)|Claude-Web/([0-9\.]+)", re.I),
-    "Google-Extended": re.compile(r"Google-Extended", re.I),
-    "Amazonbot": re.compile(r"Amazonbot/([0-9\.]+)", re.I),
-    "Bytespider": re.compile(r"Bytespider", re.I),
-    "Applebot-Extended": re.compile(r"Applebot-Extended", re.I),
-}
+from app.workspace.ai_crawlers import AI_BOTS as _CANONICAL_AI_BOTS
+
+KNOWN_AI_BOTS: Dict[str, re.Pattern] = {bot: pattern for bot, _op, _purpose, pattern in _CANONICAL_AI_BOTS}
 
 # Standard Combined Log Format regex: IP - - [date] "METHOD PATH HTTP/X" STATUS BYTES "REFERER" "USER_AGENT"
 CLF_REGEX = re.compile(

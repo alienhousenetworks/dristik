@@ -9,7 +9,7 @@ import asyncio
 import time
 from collections import defaultdict
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.orchestration.public_grader import PublicGradeResult, normalize_public_domain, run_public_grade
@@ -113,3 +113,48 @@ async def get_grade_public_website(request: Request, domain: str = Query(..., de
 async def get_cached_grade_by_slug(domain_slug: str, request: Request):
     enforce_grade_quota(_client_key(request))
     return await _grade(domain_slug)
+
+
+# --------------------------------------------------------------------------- persistent grader (v4)
+class GraderRunRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=300, description="Public domain or homepage URL")
+    topic: str | None = Field(default=None, max_length=80,
+                              description="Optional category in plain words, without the brand name")
+    refresh: bool = False
+
+
+@router.post("/grader/runs", status_code=status.HTTP_201_CREATED)
+async def create_grader_run(req: GraderRunRequest, request: Request, background: BackgroundTasks):
+    """Homepage checks now; the live AI check (unbranded prompts) runs in the background.
+
+    Results are stored and shareable for 30 days. Limits: a short burst limit per address, a daily
+    limit per address, a daily limit on live AI checks per address, and a platform-wide daily AI budget.
+    """
+    from app.grader.service import GraderQuotaExceeded, InvalidTopic, run_ai, start_grade
+
+    key = _client_key(request)
+    enforce_grade_quota(key)
+    try:
+        view, needs_run = await start_grade(req.domain, key, topic=req.topic, refresh=req.refresh)
+    except InvalidTopic as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except GraderQuotaExceeded as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if needs_run:
+        background.add_task(run_ai, view["grade_id"])
+    return view
+
+
+@router.get("/grader/runs/{grade_id}")
+def get_grader_run(grade_id: str):
+    """A stored grade (shareable). Expired or unknown ids return 404."""
+    from app.grader.service import get_grade
+
+    if not grade_id.startswith("gr_") or len(grade_id) > 40:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grade not found.")
+    view = get_grade(grade_id)
+    if view is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grade not found or expired.")
+    return view

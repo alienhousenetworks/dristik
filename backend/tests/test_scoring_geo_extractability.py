@@ -49,7 +49,7 @@ def test_extractability_replaces_perfect_geo_and_recomputes_overall():
     assert scores.category_scores["GEO"].weighted_score == 10.54
     assert scores.category_scores["GEO"].provenance == "GEO_EXTRACTABILITY"
     assert scores.overall_score == 73.2
-    assert scores.grade == "C"
+    assert scores.grade == "B"  # shared scale: B >= 70
     assert scores.mathematical_derivation[0]["raw_score"] == 52.7
     engine.apply_measured_geo_score(scores, 52.7)
     assert scores.overall_score == 73.2
@@ -71,7 +71,7 @@ def test_honest_readiness_uses_extractability_not_the_rubric_pass():
         business_profile=_profile(),
         geo_readiness=geo,
     )
-    assert honest.ai_readiness_score == 51.6
+    assert honest.ai_readiness_score == 52.7  # on-site readiness itself, no second blend
 
 
 def test_displayed_composite_matches_the_dossier_cover():

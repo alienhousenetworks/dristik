@@ -99,8 +99,7 @@ def is_safe_url(target_url: str, egress_allowlist: Optional[list[str]] = None) -
                     if ip_obj in net:
                         return False, f"Resolved IP '{ip_str}' is within restricted private range ({net})."
         except socket.gaierror:
-            # Domain cannot be resolved; will fail on connection
-            pass
+            return False, f"DNS resolution failed for hostname '{hostname_clean}' (fail-closed SSRF policy)."
 
         return True, "URL is safe"
     except Exception as e:

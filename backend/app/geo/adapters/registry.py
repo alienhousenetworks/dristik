@@ -17,6 +17,7 @@ from app.geo.adapters.copilot import CopilotAdapter
 from app.geo.adapters.dataforseo import DataForSeoAiAdapter, ENGINE_MAPPINGS as DATAFORSEO_AI_ENGINES
 from app.geo.adapters.deepseek import DeepSeekAdapter
 from app.geo.adapters.gemini import GeminiAdapter
+from app.geo.adapters.google_ai_overview import GoogleAiOverviewAdapter
 from app.geo.adapters.grok import GrokAdapter
 from app.geo.adapters.groq import GroqAdapter
 from app.geo.adapters.openai_search import OpenAISearchAdapter
@@ -114,6 +115,8 @@ def build_adapter_with_secret(
         return CopilotAdapter(api_key=api_key, model=model or "copilot-enterprise", endpoint_url=endpoint_url)
     if eid in ("groq", "llama"):
         return GroqAdapter(api_key=api_key, model=model or _groq_model())
+    if eid in ("google_ai_overview", "ai_overview", "aio"):
+        return GoogleAiOverviewAdapter(login=api_key, password=endpoint_url)
     if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
         target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", model or "chatgpt")
         return DataForSeoAiAdapter(login=api_key, password=endpoint_url, model=target, engine_id=eid)
@@ -265,6 +268,8 @@ def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
         key = os.environ.get("BRIGHT_DATA_KEY") or getattr(settings, "BRIGHT_DATA_KEY", "") or ""
         return BrightDataConsumerAdapter(provider_id=eid, api_key=key)
 
+    if eid in ("google_ai_overview", "ai_overview", "aio"):
+        return GoogleAiOverviewAdapter(login=api_key, password=endpoint_url)
     if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
         target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", "chatgpt")
         login = os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or ""

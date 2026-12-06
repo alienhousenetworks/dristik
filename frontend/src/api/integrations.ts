@@ -92,11 +92,46 @@ export interface Verification {
   details: Record<string, unknown>;
 }
 
+export interface BudgetMetric {
+  metric: 'calls' | 'credits' | 'usd';
+  spent: number;
+  limit: number;
+  used_pct: number | null;
+  state: 'OK' | 'WARNING' | 'EXCEEDED';
+}
+
+export interface UsageBudget {
+  budget_id: string;
+  provider: string;
+  period: 'day' | 'month';
+  limit_calls: number | null;
+  limit_credits: number | null;
+  limit_usd: number | null;
+  enforcement: 'block' | 'warn';
+  warn_at_pct: number;
+  period_start: string;
+  metrics: BudgetMetric[];
+  in_flight_calls: number;
+}
+
+export interface BudgetInput {
+  provider: string;
+  period: 'day' | 'month';
+  limit_calls?: number | null;
+  limit_credits?: number | null;
+  limit_usd?: number | null;
+  enforcement: 'block' | 'warn';
+  warn_at_pct?: number;
+}
+
 export interface UsageSummary {
   org_id: string;
   days: number;
   total_credits: number;
-  items: { provider: string; mode: string; status: string; calls: number; units: number; credits: number }[];
+  total_cost_usd?: number | null;
+  cost_note?: string;
+  budgets?: UsageBudget[];
+  items: { provider: string; mode: string; status: string; calls: number; units: number; credits: number; cost_usd?: number | null; priced_calls?: number }[];
 }
 
 export interface OAuthStart {
@@ -122,6 +157,8 @@ export const integrationsApi = {
   oauthStart: (provider: string, params: { domain?: string; shop?: string } = {}) =>
     api.get<OAuthStart>(`/integrations/oauth/${encodeURIComponent(provider)}/start`, params),
   usage: (days = 30) => api.get<UsageSummary>('/integrations/usage', { days }),
+  saveBudget: (body: BudgetInput) => api.put<{ budgets: UsageBudget[] }>('/integrations/usage/budgets', body),
+  deleteBudget: (id: string) => api.delete<void>(`/integrations/usage/budgets/${encodeURIComponent(id)}`),
   pullData: (id: string, days = 30) =>
     api.get<{ connection: Connection; data: DataPull }>(`/integrations/connections/${encodeURIComponent(id)}/data`, { days }),
   githubAppStart: () => api.get<OAuthStart>('/integrations/github-app/start'),

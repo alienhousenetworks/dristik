@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
-import { NotMeasured } from '@/components/trust/NotMeasured';
+import { ScimPanel } from './ScimPanel';
+import { WhiteLabelForm } from './WhiteLabelForm';
 
 type OrgTab = 'overview' | 'white-label' | 'sso';
 
@@ -16,27 +17,11 @@ interface OrgPayload {
 
 export function OrganisationWorkspacePage({ initialTab = 'overview' }: { initialTab?: OrgTab }) {
   const [tab, setTab] = useState<OrgTab>(initialTab);
-  const [brandName, setBrandName] = useState('');
-  const [accentHex, setAccentHex] = useState('#0A66C2');
-
   const orgQuery = useQuery({
     queryKey: ['orgs', 'me'],
     queryFn: () => api.get<OrgPayload>('/orgs/me'),
     retry: false,
   });
-
-  const whiteLabelMutation = useMutation({
-    mutationFn: () =>
-      api.put('/tenancy/white-label', {
-        brand_name: brandName.trim() || orgQuery.data?.name || 'Dristik',
-        primary_color: accentHex,
-      }),
-  });
-
-  const handleSaveBrand = (e: FormEvent) => {
-    e.preventDefault();
-    whiteLabelMutation.mutate();
-  };
 
   return (
     <div className="space-y-5">
@@ -50,7 +35,7 @@ export function OrganisationWorkspacePage({ initialTab = 'overview' }: { initial
           [
             ['overview', 'Overview & Members'],
             ['white-label', 'White-Label Branding'],
-            ['sso', 'SSO / SCIM Status'],
+            ['sso', 'SSO / SCIM'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -71,59 +56,9 @@ export function OrganisationWorkspacePage({ initialTab = 'overview' }: { initial
       </div>
 
       {tab === 'sso' ? (
-        <NotMeasured
-          status="NOT_CONFIGURED"
-          reason="Not enabled on this deployment — SAML SSO and SCIM routes are intentionally unmounted on the backend."
-        />
+        <ScimPanel />
       ) : tab === 'white-label' ? (
-        <form
-          onSubmit={handleSaveBrand}
-          className="max-w-lg space-y-4 rounded-card border border-line-subtle bg-surface p-6"
-        >
-          <p className="text-[12px] text-ink-secondary">
-            White-label customises brand name, logo, and primary accent only. Semantic severity and provenance colours can never be overridden.
-          </p>
-          <div>
-            <label htmlFor="wl-name" className="block text-[12px] font-medium text-ink-secondary">
-              Brand Name
-            </label>
-            <input
-              id="wl-name"
-              value={brandName}
-              onChange={(e) => setBrandName(e.target.value)}
-              placeholder="Your Agency or Enterprise Name"
-              className="mt-1 w-full rounded-control border border-line-subtle bg-surface px-3 py-2 text-[14px]"
-            />
-          </div>
-          <div>
-            <label htmlFor="wl-accent" className="block text-[12px] font-medium text-ink-secondary">
-              Primary Accent Colour
-            </label>
-            <div className="mt-1 flex items-center gap-2">
-              <input
-                id="wl-accent"
-                type="color"
-                value={accentHex}
-                onChange={(e) => setAccentHex(e.target.value)}
-                className="h-9 w-12 cursor-pointer rounded border border-line-subtle"
-              />
-              <span className="font-mono text-[12px] text-ink-primary">{accentHex}</span>
-            </div>
-          </div>
-          {whiteLabelMutation.error ? <ErrorState error={whiteLabelMutation.error} /> : null}
-          {whiteLabelMutation.isSuccess ? (
-            <div className="text-[12px] font-medium text-[var(--status-ok)]">
-              White-label configuration saved.
-            </div>
-          ) : null}
-          <button
-            type="submit"
-            disabled={whiteLabelMutation.isPending}
-            className="rounded-control bg-accent px-4 py-2 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-          >
-            {whiteLabelMutation.isPending ? 'Saving…' : 'Save Branding'}
-          </button>
-        </form>
+        <WhiteLabelForm />
       ) : orgQuery.isLoading ? (
         <LoadingSkeleton rows={4} />
       ) : orgQuery.error ? (

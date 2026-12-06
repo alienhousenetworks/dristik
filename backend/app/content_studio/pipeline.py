@@ -59,6 +59,7 @@ class ContentStudioPipeline:
                     item_id TEXT PRIMARY KEY,
                     analysis_id TEXT NOT NULL,
                     org_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL DEFAULT '',
                     title TEXT NOT NULL,
                     target_query TEXT NOT NULL,
                     target_url TEXT,
@@ -68,6 +69,9 @@ class ContentStudioPipeline:
                     brief_json TEXT NOT NULL DEFAULT '{}',
                     draft_markdown TEXT,
                     schema_jsonld TEXT,
+                    lint_json TEXT NOT NULL DEFAULT '{}',
+                    scheduled_for TEXT,
+                    assignee TEXT,
                     published_url TEXT,
                     published_via TEXT,
                     indexnow_status TEXT,
@@ -77,15 +81,80 @@ class ContentStudioPipeline:
                     updated_at TEXT NOT NULL
                 )"""
             )
+            cols = {r["name"] for r in db.execute("PRAGMA table_info(content_studio_items)").fetchall()}
+            for col_name, col_ddl in (
+                ("project_id", "TEXT NOT NULL DEFAULT ''"),
+                ("lint_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("scheduled_for", "TEXT"),
+                ("assignee", "TEXT"),
+            ):
+                if col_name not in cols:
+                    db.execute(f"ALTER TABLE content_studio_items ADD COLUMN {col_name} {col_ddl}")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_content_studio_org_analysis ON content_studio_items(org_id, analysis_id)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_content_studio_org_project ON content_studio_items(org_id, project_id)"
             )
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         item = dict(row)
         item["brief"] = json.loads(item.pop("brief_json") or "{}")
+        item["lint"] = json.loads(item.pop("lint_json", "{}") or "{}")
         return item
+
+    @staticmethod
+    def analyze_draft(markdown: str, target_query: str = "") -> Dict[str, Any]:
+        """Deterministic SEO + AI Citability + Fabrication-Risk scoring (reuses geo.draft_linter)."""
+        import re
+        from app.geo.draft_linter import lint_draft
+
+        text = (markdown or "").strip()
+        words = re.findall(r"\b\w+\b", text)
+        word_count = len(words)
+        sentences = [s.strip() for s in re.split(r"[.!?]+", text) if s.strip()]
+        avg_sentence_words = round(word_count / max(len(sentences), 1), 1)
+        h1s = re.findall(r"^#\s+(.+)$", text, re.M)
+        h2s = re.findall(r"^##\s+(.+)$", text, re.M)
+        kw = (target_query or "").strip().lower()
+        kw_hits = len(re.findall(re.escape(kw), text.lower())) if kw else 0
+        first_100 = " ".join(words[:100]).lower()
+        kw_in_intro = bool(kw and kw in first_100)
+        has_faq = bool(re.search(r"frequently asked questions|##\s*faq", text, re.I))
+        has_bullets = bool(re.search(r"^\s*[-*]\s+", text, re.M))
+
+        lint_report = lint_draft(text)
+        lint_issues = lint_report.get("issues", []) if isinstance(lint_report, dict) else getattr(lint_report, "issues", [])
+        serialized_issues = [
+            i if isinstance(i, dict) else {"rule": getattr(i, "rule", "lint"), "severity": getattr(i, "severity", "MEDIUM"), "message": getattr(i, "message", str(i))}
+            for i in (lint_issues or [])
+        ]
+
+        checks = [
+            ("word_count", word_count >= 300, "Body length ≥ 300 words"),
+            ("h1_present", len(h1s) == 1, "Single H1 heading"),
+            ("h2_structure", len(h2s) >= 2, "At least 2 H2 sections"),
+            ("keyword_intro", kw_in_intro or not kw, "Target query in opening 100 words"),
+            ("scannable_lists", has_bullets, "Structured bullet points for passage extraction"),
+            ("faq_section", has_faq, "FAQ section for AEO/GEO citability"),
+            ("readability", avg_sentence_words <= 24.0, "Average sentence length ≤ 24 words"),
+            ("zero_fabrication", len(serialized_issues) == 0, "Zero draft-linter fabrication/placeholder risks"),
+        ]
+        score = round(sum(1 for _, ok, _ in checks if ok) / len(checks) * 100)
+        return {
+            "score": score,
+            "word_count": word_count,
+            "sentence_count": len(sentences),
+            "avg_sentence_words": avg_sentence_words,
+            "h1_count": len(h1s),
+            "h2_count": len(h2s),
+            "keyword_occurrences": kw_hits,
+            "keyword_in_intro": kw_in_intro,
+            "checks": [{"id": cid, "passed": ok, "label": lbl} for cid, ok, lbl in checks],
+            "lint_issues": serialized_issues,
+            "method": "Deterministic SEO + geo.draft_linter (no LLM opinion presented as ranking prediction)",
+        }
 
     def create_item(
         self,
@@ -248,15 +317,97 @@ class ContentStudioPipeline:
             ],
         }
         schema_str = json.dumps(schema_bundle, indent=2)
+        lint_str = json.dumps(self.analyze_draft(draft_md, query))
 
         with self._connect() as db:
             db.execute(
                 """UPDATE content_studio_items
-                   SET draft_markdown = ?, schema_jsonld = ?, status = 'DRAFT_READY', updated_at = ?
+                   SET draft_markdown = ?, schema_jsonld = ?, lint_json = ?, status = 'DRAFT_READY', updated_at = ?
                    WHERE item_id = ?""",
-                (draft_md, schema_str, _now(), item_id),
+                (draft_md, schema_str, lint_str, _now(), item_id),
             )
         return self.get_item(item_id)
+
+    def update_schedule(
+        self,
+        item_id: str,
+        *,
+        scheduled_for: Optional[str] = None,
+        assignee: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        allowed_statuses = {"IDEA", "BRIEF", "DRAFT_READY", "REVIEW", "APPROVED", "SCHEDULED", "PUBLISHED", "REFRESH_REQUIRED"}
+        item = self.get_item(item_id)
+        if not item:
+            return None
+        next_status = status if status in allowed_statuses else item["status"]
+        with self._connect() as db:
+            db.execute(
+                "UPDATE content_studio_items SET scheduled_for = COALESCE(?, scheduled_for), "
+                "assignee = COALESCE(?, assignee), status = ?, updated_at = ? WHERE item_id = ?",
+                (scheduled_for, assignee, next_status, _now(), item_id),
+            )
+        return self.get_item(item_id)
+
+    def repurpose_item(self, item_id: str, formats: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+        """Deterministically transform a Content Studio article into multi-channel drafts with source provenance."""
+        item = self.get_item(item_id)
+        if not item:
+            return None
+        wanted = set(formats or ["linkedin", "newsletter", "gbp_post", "youtube_script", "faq_jsonld"])
+        title = item["title"]
+        query = item["target_query"]
+        url = item.get("target_url") or ""
+        md = item.get("draft_markdown") or ""
+        paragraphs = [p.strip() for p in md.split("\n\n") if p.strip() and not p.strip().startswith("#")]
+        summary = paragraphs[0][:320] if paragraphs else f"Evidence-backed guide covering {query}."
+        bullets = [ln.strip() for ln in md.splitlines() if ln.strip().startswith(("-", "*"))][:5]
+
+        assets: Dict[str, Any] = {}
+        if "linkedin" in wanted:
+            assets["linkedin"] = {
+                "format": "linkedin_post",
+                "content": "\n\n".join([
+                    f"{title}",
+                    summary,
+                    "\n".join(bullets) if bullets else f"Key focus: {query}",
+                    f"Full breakdown: {url}" if url else "",
+                ]).strip(),
+            }
+        if "newsletter" in wanted:
+            assets["newsletter"] = {
+                "format": "newsletter_section",
+                "subject": f"Playbook: {title}",
+                "body": f"{summary}\n\nKey takeaways:\n" + ("\n".join(bullets) if bullets else f"- {query}"),
+            }
+        if "gbp_post" in wanted:
+            assets["gbp_post"] = {
+                "format": "google_business_profile_post",
+                "content": f"{title}: {summary}"[:1450],
+                "cta_url": url,
+            }
+        if "youtube_script" in wanted:
+            assets["youtube_script"] = {
+                "format": "youtube_outline",
+                "title": title[:100],
+                "chapters": [
+                    {"timestamp": "00:00", "topic": f"Hook: Why {query} matters"},
+                    {"timestamp": "00:30", "topic": "Direct answer & evidence"},
+                    {"timestamp": "02:00", "topic": "Step-by-step checklist"},
+                    {"timestamp": "04:00", "topic": "FAQ & next steps"},
+                ],
+            }
+        if "faq_jsonld" in wanted:
+            assets["faq_jsonld"] = {
+                "format": "faq_jsonld",
+                "schema": item.get("schema_jsonld") or "{}",
+            }
+        return {
+            "source_item_id": item_id,
+            "source_title": title,
+            "source_url": url,
+            "assets": assets,
+        }
 
     def approve_item(self, item_id: str) -> Optional[Dict[str, Any]]:
         item = self.get_item(item_id)

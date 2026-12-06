@@ -18,7 +18,54 @@ interface CROExperiment {
     p_value?: number;
     srm_p_value?: number;
     verdict?: string;
+    source?: string;
+    evidence_class?: string;
+    evaluated_at?: string;
+    control_visitors?: number;
+    variant_visitors?: number;
   };
+  authorization?: { approved_by: string; approved_at: string; rollback_plan: string } | null;
+}
+
+function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: boolean; onSubmit: (body: { rollback_plan: string; acknowledge_manual_readout: boolean; guardrail_breached: boolean }) => void }) {
+  const [plan, setPlan] = useState('');
+  const [ack, setAck] = useState(false);
+  const [guardrail, setGuardrail] = useState(false);
+  const manual = exp.readout?.evidence_class !== 'OBSERVED';
+  return (
+    <form
+      className="mt-2 space-y-1.5 rounded-control border border-line-subtle p-2.5 text-[12px]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit({ rollback_plan: plan, acknowledge_manual_readout: ack, guardrail_breached: guardrail });
+      }}
+    >
+      <p className="font-medium text-ink-primary">Authorize 100% rollout</p>
+      <textarea
+        rows={2}
+        value={plan}
+        onChange={(e) => setPlan(e.target.value)}
+        placeholder="Rollback plan, e.g. turn off flag dristik_cro_… in GrowthBook and revert patch."
+        aria-label="Rollback plan"
+        className="w-full rounded-control border border-line-subtle bg-canvas px-2 py-1"
+      />
+      <label className="flex items-center gap-1.5">
+        <input type="checkbox" checked={guardrail} onChange={(e) => setGuardrail(e.target.checked)} /> A guardrail metric (revenue, errors, bounce) got worse
+      </label>
+      {manual ? (
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> The readout uses numbers typed in by a user; I verified them in the testing tool
+        </label>
+      ) : null}
+      <button
+        type="submit"
+        disabled={pending || plan.trim().length < 10 || guardrail || (manual && !ack)}
+        className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+      >
+        <ShieldCheck className="h-3.5 w-3.5" /> Approve rollout
+      </button>
+    </form>
+  );
 }
 
 export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
@@ -51,8 +98,17 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
     },
   });
 
+  const measureMutation = useMutation({
+    mutationFn: (expId: string) => api.post<{ status: string; reason?: string }>(`/cro-experiments/${expId}/measure`),
+    onSuccess: (res) => {
+      setBanner(res.status === 'MEASURED' ? 'Readout measured from your site events.' : res.reason ?? 'No exposures recorded yet.');
+      invalidate();
+    },
+  });
+
   const promoteMutation = useMutation({
-    mutationFn: (expId: string) => api.post(`/cro-experiments/${expId}/promote`),
+    mutationFn: ({ expId, body }: { expId: string; body: { rollback_plan: string; acknowledge_manual_readout: boolean; guardrail_breached: boolean } }) =>
+      api.post(`/cro-experiments/${expId}/promote`, body),
     onSuccess: () => {
       setBanner('Validated winner promoted into a permanent deployable Remediation Patch.');
       invalidate();
@@ -116,7 +172,7 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
       </div>
 
       {banner ? (
-        <div className="rounded-control border border-[var(--status-ok)]/30 bg-[var(--status-ok)]/10 px-3 py-2 text-[12px] text-ink-primary">
+        <div className="rounded-control border border-line-subtle bg-elevated px-3 py-2 text-[12px] text-ink-primary">
           {banner}
         </div>
       ) : null}
@@ -143,21 +199,32 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
                     {exp.exp_id} · Target: {exp.target_url} · Required N/variant: {exp.required_sample_per_variant.toLocaleString()} · Status: {exp.status}
                   </p>
                 </div>
-                {exp.status === 'WINNER_PENDING_APPROVAL' ? (
+                {exp.status !== 'ROLLED_OUT' ? (
                   <button
                     type="button"
-                    disabled={promoteMutation.isPending}
-                    onClick={() => promoteMutation.mutate(exp.exp_id)}
-                    className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                    disabled={measureMutation.isPending}
+                    onClick={() => measureMutation.mutate(exp.exp_id)}
+                    className="rounded-control border border-line-subtle px-3 py-1.5 text-[12px] hover:bg-elevated disabled:opacity-50"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5" />
-                    Approve & Promote Winner to Patch
+                    Measure from site events
                   </button>
                 ) : null}
               </div>
               {exp.readout?.verdict ? (
                 <p className="mt-2 rounded bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink-secondary">
                   {exp.readout.verdict}
+                  <span className="ml-2 text-ink-muted">
+                    [{exp.readout.evidence_class === 'OBSERVED' ? 'measured from site events' : 'user-reported numbers'}
+                    {exp.readout.evaluated_at ? `, ${new Date(exp.readout.evaluated_at).toLocaleString()}` : ''}]
+                  </span>
+                </p>
+              ) : null}
+              {exp.status === 'WINNER_PENDING_APPROVAL' ? (
+                <RolloutForm exp={exp} pending={promoteMutation.isPending} onSubmit={(body) => promoteMutation.mutate({ expId: exp.exp_id, body })} />
+              ) : null}
+              {exp.authorization ? (
+                <p className="mt-2 text-[11px] text-ink-muted">
+                  Rollout approved by {exp.authorization.approved_by} on {new Date(exp.authorization.approved_at).toLocaleString()}. Rollback: {exp.authorization.rollback_plan}
                 </p>
               ) : null}
             </div>

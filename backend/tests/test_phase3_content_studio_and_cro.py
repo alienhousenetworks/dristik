@@ -166,10 +166,22 @@ def test_cro_experiment_orchestrator_srm_power_winner_and_promotion(tmp_path):
     assert winner["readout"]["p_value"] < 0.05
 
     # Human promotion turns winner into permanent approved RemediationPatch
+    # Rollout authorization: refused without a rollback plan, and typed-in numbers need acknowledgement.
+    refused = orch.promote_winner_to_patch(exp["exp_id"], approver_email="head@example.com", patch_store=rem_store)
+    assert refused["code"] == "ROLLBACK_PLAN_REQUIRED"
+    refused = orch.promote_winner_to_patch(exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
+                                           rollback_plan="Disable the flag in GrowthBook.")
+    assert refused["code"] == "MANUAL_READOUT_NOT_ACKNOWLEDGED"
+    blocked = orch.promote_winner_to_patch(exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
+                                           rollback_plan="Disable the flag in GrowthBook.", guardrail_breached=True)
+    assert blocked["code"] == "GUARDRAIL_BREACHED"
     promoted = orch.promote_winner_to_patch(
-        exp["exp_id"], approver_email="head@example.com", patch_store=rem_store
+        exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
+        rollback_plan="Disable the flag in GrowthBook.", acknowledge_manual_readout=True,
     )
     assert promoted["success"] is True
+    assert promoted["experiment"]["authorization"]["rollback_plan"] == "Disable the flag in GrowthBook."
+    assert promoted["experiment"]["readout"]["evidence_class"] == "USER_REPORTED"
     assert promoted["experiment"]["status"] == "ROLLED_OUT"
     saved_patch = rem_store.get_patch(promoted["experiment"]["promoted_patch_id"])
     assert saved_patch is not None

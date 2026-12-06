@@ -55,8 +55,59 @@ def _valid_url(url: Any) -> bool:
         return False
 
 
+def compute_question_embeddings(texts: List[str], timeout: float = 15.0) -> Tuple[Optional[List[List[float]]], Optional[str]]:
+    """Compute real dense embeddings using configured OpenAI or Gemini API keys.
+
+    Returns ``(vectors, provider_label)`` on success, or ``(None, None)`` when no
+    embedding provider is configured or the request fails. Never fabricates vectors.
+    """
+    import os
+    import httpx
+
+    clean = [t.strip()[:512] for t in texts if t and t.strip()]
+    if not clean:
+        return None, None
+
+    openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if openai_key:
+        try:
+            with httpx.Client(timeout=timeout) as http:
+                resp = http.post(
+                    "https://api.openai.com/v1/embeddings",
+                    headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
+                    json={"model": "text-embedding-3-small", "input": clean[:100]},
+                )
+            if resp.status_code == 200:
+                data = resp.json().get("data") or []
+                data.sort(key=lambda x: x.get("index", 0))
+                vecs = [d.get("embedding") for d in data if isinstance(d.get("embedding"), list)]
+                if len(vecs) == len(clean[:100]):
+                    return vecs, "OPENAI_TEXT_EMBEDDING_3_SMALL"
+        except Exception:
+            pass
+
+    gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    if gemini_key:
+        try:
+            reqs = [{"model": "models/text-embedding-004", "content": {"parts": [{"text": t}]}} for t in clean[:100]]
+            with httpx.Client(timeout=timeout) as http:
+                resp = http.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:batchEmbedContents?key={gemini_key}",
+                    json={"requests": reqs},
+                )
+            if resp.status_code == 200:
+                embs = resp.json().get("embeddings") or []
+                vecs = [e.get("values") for e in embs if isinstance(e.get("values"), list)]
+                if len(vecs) == len(clean[:100]):
+                    return vecs, "GEMINI_TEXT_EMBEDDING_004"
+        except Exception:
+            pass
+
+    return None, None
+
+
 class SemanticQuestionClusterer:
-    """Greedy, deterministic cosine clustering over real supplied question embeddings.
+    """Greedy, deterministic cosine clustering over real supplied or provider embeddings.
 
     If embeddings are absent, an explicitly non-semantic token-Jaccard fallback is
     available so callers can still inspect likely duplicates without overstating it.
@@ -67,6 +118,7 @@ class SemanticQuestionClusterer:
         questions: Optional[Iterable[Any]],
         similarity_threshold: float = 0.78,
         allow_lexical_fallback: bool = True,
+        auto_embed: bool = False,
     ) -> Dict[str, Any]:
         records = list(questions or [])
         normalized = []
@@ -100,10 +152,18 @@ class SemanticQuestionClusterer:
             }
 
         all_embedded = all(q["embedding"] is not None for q in normalized)
+        embed_provider: Optional[str] = None
+        if not all_embedded and auto_embed:
+            vecs, embed_provider = compute_question_embeddings([q["question"] for q in normalized])
+            if vecs and len(vecs) == len(normalized):
+                for q, v in zip(normalized, vecs):
+                    q["embedding"] = [float(x) for x in v]
+                all_embedded = True
+
         dims = {len(q["embedding"]) for q in normalized if q["embedding"] is not None}
         semantic_ready = all_embedded and len(dims) == 1
         if semantic_ready:
-            method = "SUPPLIED_EMBEDDINGS_COSINE"
+            method = f"PROVIDER_EMBEDDINGS_COSINE:{embed_provider}" if embed_provider else "SUPPLIED_EMBEDDINGS_COSINE"
         elif allow_lexical_fallback:
             method = "TOKEN_JACCARD_FALLBACK"
         else:

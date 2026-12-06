@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.analytics.ai_referral_engine import AiReferralEngine
 from app.analytics.conversion_attribution import ConversionAttributionEngine
 
 logger = logging.getLogger("dristik.analytics.ingestion")
@@ -49,14 +50,32 @@ async def collect_events(
         raise HTTPException(status_code=400, detail="Missing required domain")
 
     accepted_count = 0
-    for ev in batch.events:
+    for idx, ev in enumerate(batch.events):
         payload = ev.model_dump()
-        # Process asynchronously in background
+        props = payload.get("properties") or {}
+        # Process asynchronously in background: both conversion attribution AND AI referral session tracking
         background_tasks.add_task(
             ConversionAttributionEngine.ingest_event,
             org_id=batch.org_id,
             domain=batch.domain,
             payload=payload,
+        )
+        sid = payload.get("session_id") or payload.get("event_id") or f"sess_{batch.domain}_{idx}"
+        vid = str(props.get("visitor_id") or sid)
+        background_tasks.add_task(
+            AiReferralEngine.record_session,
+            org_id=batch.org_id,
+            domain=batch.domain,
+            session_id=sid,
+            visitor_id=vid,
+            landing_page=payload.get("url") or "/",
+            http_referrer=payload.get("referrer"),
+            utm_source=props.get("utm_source"),
+            utm_medium=props.get("utm_medium"),
+            utm_campaign=props.get("utm_campaign"),
+            device_category=payload.get("device_category") or "desktop",
+            consent_analytics=bool(payload.get("consent_granted", True)),
+            started_at_utc=payload.get("event_ts_utc"),
         )
         accepted_count += 1
 

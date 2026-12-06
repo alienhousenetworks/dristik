@@ -103,6 +103,43 @@ class AiReferralDashboardSummary(BaseModel):
     )
 
 
+def classify_channel(
+    *,
+    http_referrer: Optional[str] = None,
+    utm_source: Optional[str] = None,
+    utm_medium: Optional[str] = None,
+    ai_platform: Optional[str] = None,
+) -> str:
+    """Standardized 10-channel taxonomy (reporting layer; raw source/medium remain stored)."""
+    if ai_platform:
+        return "AI Search"
+    med = (utm_medium or "").strip().lower()
+    src = (utm_source or "").strip().lower()
+    ref = (http_referrer or "").strip().lower()
+
+    if med in ("cpc", "ppc", "paidsearch", "paid_search", "sem"):
+        return "Paid Search"
+    if med in ("paidsocial", "paid_social", "social_paid"):
+        return "Paid Social"
+    if med in ("display", "banner", "cpm", "programmatic", "retargeting"):
+        return "Display"
+    if med in ("email", "newsletter") or "mail." in ref:
+        return "Email"
+    if med in ("social", "organic_social") or any(
+        d in ref or d in src for d in ("linkedin.", "twitter.", "x.com", "facebook.", "instagram.", "reddit.", "youtube.", "tiktok.")
+    ):
+        return "Paid Social" if med in ("cpc", "paid") else "Organic Social"
+    if med in ("organic", "seo") or any(
+        d in ref or d in src for d in ("google.", "bing.", "duckduckgo.", "yahoo.", "baidu.", "yandex.", "ecosia.")
+    ):
+        return "Organic Search"
+    if ref or med == "referral":
+        return "Referral"
+    if not ref and not src and not med:
+        return "Direct"
+    return "Unclassified"
+
+
 class AiReferralEngine:
     """Ingests sessions & conversions, computes First/Last/Assisted attribution, and reconciles revenue."""
 
@@ -158,7 +195,12 @@ class AiReferralEngine:
                     (org_id, visitor_id),
                 ).fetchone()
                 order_num = int(cnt_row["c"]) + 1
-                channel = f"AI:{ai_platform}" if ai_platform else (utm_medium or "direct_or_other")
+                channel = classify_channel(
+                    http_referrer=http_referrer,
+                    utm_source=utm_source,
+                    utm_medium=utm_medium,
+                    ai_platform=ai_platform,
+                )
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO attribution_touchpoints (

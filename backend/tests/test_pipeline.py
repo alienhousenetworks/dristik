@@ -346,7 +346,8 @@ async def test_end_to_end_orchestration(monkeypatch):
 
     monkeypatch.setattr(ModelRouter, "generate_structured", AsyncMock(side_effect=fake_structured))
 
-    run = orchestrator.create_run("https://dristik-demo.ai", org_id="test_org_01")
+    # Per-page reports are a Growth-tier feature (basic has copywriting_page_cap=0).
+    run = orchestrator.create_run("https://dristik-demo.ai", org_id="test_org_01", audit_tier="growth")
     assert run.status.value == "queued"
     
     # Execute analysis pipeline

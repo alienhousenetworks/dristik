@@ -379,16 +379,8 @@ class CroScoringEngine:
         from app.domain.scoring.chapter_verification import build_score_provenance
 
         overall: Optional[float] = round((weighted_sum / (measured_weight / 100.0)), 1) if measured_weight > 0 else None
-        if overall is None:
-            grade = "NOT_MEASURED"
-        elif overall >= 85:
-            grade = "A"
-        elif overall >= 75:
-            grade = "B"
-        elif overall >= 60:
-            grade = "C"
-        else:
-            grade = "D"
+        from app.domain.scoring.grades import letter_grade
+        grade = letter_grade(overall, unmeasured="NOT_MEASURED")
 
         prov = build_score_provenance(
             score_name="cro_overall_score",

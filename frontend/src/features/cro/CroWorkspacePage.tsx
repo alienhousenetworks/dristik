@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '@/api/client';
+import { CROExperimentsPanel } from '@/features/remediation/CROExperimentsPanel';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
@@ -52,6 +55,20 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
     auditId: selectedAuditId,
     domain: selectedDomain,
     section: activeSectionId,
+  });
+
+  const behavioralAgentsQ = useQuery({
+    queryKey: ['cro-behavioral-agents', selectedDomain],
+    enabled: Boolean(selectedDomain && activeSectionId === 'behavioural'),
+    queryFn: () => api.get<Record<string, unknown>>(`/enterprise/cro/behavioral-agents/${encodeURIComponent(selectedDomain!)}`),
+    retry: false,
+  });
+
+  const heatmapsQ = useQuery({
+    queryKey: ['cro-heatmaps', selectedDomain],
+    enabled: Boolean(selectedDomain && activeSectionId === 'behavioural'),
+    queryFn: () => api.get<Record<string, unknown>>(`/enterprise/cro/heatmaps/${encodeURIComponent(selectedDomain!)}`),
+    retry: false,
   });
 
   const croFindings = useMemo(() => {
@@ -196,6 +213,37 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
           onNavigate={navigatePreservingAudit}
           onSelectAudit={selectAuditId}
         />
+      )}
+
+      {activeSectionId === 'experiments' && selectedAuditId && (
+        <div className="rounded-xl border border-line-subtle bg-surface p-4">
+          <CROExperimentsPanel auditId={selectedAuditId} />
+        </div>
+      )}
+
+      {activeSectionId === 'behavioural' && selectedDomain && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
+            <h3 className="text-sm font-semibold text-ink-primary">Enterprise Behavioral Agent Telemetry</h3>
+            {behavioralAgentsQ.isLoading && <div className="text-xs text-ink-secondary">Loading behavioral telemetry…</div>}
+            {behavioralAgentsQ.isError && <div className="text-xs text-ink-secondary">No behavioral agent runs recorded for {selectedDomain} yet.</div>}
+            {behavioralAgentsQ.data && (
+              <pre className="text-[11px] text-ink-secondary bg-elevated rounded-lg p-3 overflow-x-auto max-h-60">
+                {JSON.stringify(behavioralAgentsQ.data, null, 2)}
+              </pre>
+            )}
+          </div>
+          <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
+            <h3 className="text-sm font-semibold text-ink-primary">First-Party Click &amp; Scroll Heatmaps</h3>
+            {heatmapsQ.isLoading && <div className="text-xs text-ink-secondary">Loading heatmap summaries…</div>}
+            {heatmapsQ.isError && <div className="text-xs text-ink-secondary">No heatmap data collected for {selectedDomain} yet.</div>}
+            {heatmapsQ.data && (
+              <pre className="text-[11px] text-ink-secondary bg-elevated rounded-lg p-3 overflow-x-auto max-h-60">
+                {JSON.stringify(heatmapsQ.data, null, 2)}
+              </pre>
+            )}
+          </div>
+        </div>
       )}
 
       <CategoryRegisterPanel auditId={selectedAuditId} pillar="CRO" sectionId={activeSectionId} />

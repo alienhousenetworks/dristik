@@ -662,6 +662,54 @@ class AuditRepository:
                     )
                 return [dict(r) for r in cur.fetchall()]
 
+    _SUMMARY_COLUMNS = (
+        "analysis_id, org_id, website_url, domain, status, progress, page_count, score_overall, "
+        "score_human, score_google, score_ai_readiness, score_ai_visibility, score_band, "
+        "started_at, completed_at, created_at"
+    )
+
+    def list_run_summaries(
+        self,
+        org_id: str,
+        domains: Optional[List[str]] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Light audit rows (no report JSON) for one organization, optionally for given domains.
+
+        ``domains`` match the stored ``domain`` column with and without ``www.``.
+        """
+        if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
+            raise ValueError("Tenant org_id is required for list_run_summaries.")
+        clean_org_id = org_id.strip()
+        wanted: List[str] = []
+        for d in domains or []:
+            d = (d or "").strip().lower()
+            if d:
+                bare = d[4:] if d.startswith("www.") else d
+                wanted.extend([bare, f"www.{bare}"])
+        limit = max(1, min(int(limit), 500))
+        with self._lock:
+            if self._use_postgres:
+                from sqlalchemy import bindparam, text
+                sql = f"SELECT {self._SUMMARY_COLUMNS} FROM audits WHERE org_id = :org"
+                params: Dict[str, Any] = {"org": clean_org_id, "lim": limit}
+                stmt_text = sql + (" AND lower(domain) IN :doms" if wanted else "") + " ORDER BY created_at DESC LIMIT :lim"
+                stmt = text(stmt_text)
+                if wanted:
+                    stmt = stmt.bindparams(bindparam("doms", expanding=True))
+                    params["doms"] = wanted
+                with get_unified_engine(self.database_url).connect() as pg_conn:
+                    return [dict(r) for r in pg_conn.execute(stmt, params).mappings().all()]
+            with self._get_conn() as conn:
+                sql = f"SELECT {self._SUMMARY_COLUMNS} FROM audits WHERE org_id = ?"
+                args: List[Any] = [clean_org_id]
+                if wanted:
+                    sql += f" AND lower(domain) IN ({','.join('?' for _ in wanted)})"
+                    args.extend(wanted)
+                sql += " ORDER BY created_at DESC LIMIT ?"
+                args.append(limit)
+                return [dict(r) for r in conn.execute(sql, args).fetchall()]
+
     def delete_run(self, analysis_id: str, org_id: str) -> bool:
         """Deletes one audit and its checkpoints, pages, evidence, claims, and findings."""
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):

@@ -102,16 +102,8 @@ class SecurityAnalyzer:
 
         score = max(10.0, min(100.0, score))
 
-        if score >= 90:
-            grade = "A"
-        elif score >= 80:
-            grade = "B"
-        elif score >= 70:
-            grade = "C"
-        elif score >= 50:
-            grade = "D"
-        else:
-            grade = "F"
+        from app.domain.scoring.grades import letter_grade
+        grade = letter_grade(score)
 
         recommended_headers = {
             "Strict-Transport-Security": "max-age=31536000",  # includeSubDomains/preload only after subdomain HTTPS check (SEO-02)

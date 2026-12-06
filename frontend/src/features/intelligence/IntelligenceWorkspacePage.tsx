@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Trash2 } from 'lucide-react';
+import { Play, Radio, Trash2 } from 'lucide-react';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ConfirmDialog } from '@/components/states/ConfirmDialog';
-import { NotMeasured } from '@/components/trust/NotMeasured';
+import { useActiveAudit } from '@/lib/useActiveAudit';
+import { AuthorityCampaignsPanel } from '@/features/remediation/AuthorityCampaignsPanel';
 
 type IntelTab = 'overview' | 'schedules' | 'radar' | 'authority' | 'deep-crawls';
 
@@ -26,10 +27,32 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
   const [cadence, setCadence] = useState('weekly');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { auditId: activeAuditId } = useActiveAudit(null, 20);
 
   const schedulesQuery = useQuery({
     queryKey: ['intelligence', 'recurring-audits'],
     queryFn: () => api.get<RecurringAudit[] | { schedules?: RecurringAudit[] }>('/recurring-audits'),
+    retry: false,
+  });
+
+  const radarQuery = useQuery({
+    queryKey: ['intelligence', 'radar-subscriptions'],
+    enabled: tab === 'overview' || tab === 'radar',
+    queryFn: () => api.get<any>('/radar/subscriptions'),
+    retry: false,
+  });
+
+  const profilesQuery = useQuery({
+    queryKey: ['intelligence', 'continuous-profiles'],
+    enabled: tab === 'overview' || tab === 'deep-crawls',
+    queryFn: () => api.get<any>('/continuous-intelligence/profiles'),
+    retry: false,
+  });
+
+  const runsQuery = useQuery({
+    queryKey: ['intelligence', 'continuous-runs'],
+    enabled: tab === 'overview' || tab === 'deep-crawls',
+    queryFn: () => api.get<any>('/continuous-intelligence/runs'),
     retry: false,
   });
 
@@ -55,9 +78,26 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
     },
   });
 
-  const schedules = Array.isArray(schedulesQuery.data)
-    ? schedulesQuery.data
-    : schedulesQuery.data?.schedules ?? [];
+  const pulseRadar = useMutation({
+    mutationFn: (subscriptionId: string) => api.post<any>(`/radar/subscriptions/${subscriptionId}/pulse`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['intelligence', 'radar-subscriptions'] }),
+  });
+
+  const runProfile = useMutation({
+    mutationFn: (profileId: string) => api.post<any>(`/continuous-intelligence/profiles/${profileId}/run`),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['intelligence', 'continuous-runs'] }),
+  });
+
+  const schedulesRaw = schedulesQuery.data as any;
+  const schedules: RecurringAudit[] = Array.isArray(schedulesRaw?.data)
+    ? schedulesRaw.data
+    : Array.isArray(schedulesRaw)
+    ? schedulesRaw
+    : schedulesRaw?.data?.schedules ?? schedulesRaw?.schedules ?? [];
+
+  const radarSubs: any[] = Array.isArray(radarQuery.data) ? radarQuery.data : radarQuery.data?.subscriptions ?? [];
+  const profiles: any[] = Array.isArray(profilesQuery.data) ? profilesQuery.data : profilesQuery.data?.profiles ?? [];
+  const runs: any[] = Array.isArray(runsQuery.data) ? runsQuery.data : runsQuery.data?.runs ?? [];
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -68,7 +108,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
     <div className="space-y-5">
       <PageHeader
         title="Continuous Intelligence & Monitoring"
-        description="Recurring audits, radar diffs, external authority, and deep crawls with explicit provider coverage disclosure."
+        description="Recurring audits, radar diffs, external authority campaigns, and deep crawl profiles backed by live endpoints."
       />
 
       <div className="flex flex-wrap gap-1 border-b border-line-subtle pb-2" role="tablist">
@@ -98,7 +138,53 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
         ))}
       </div>
 
-      {tab === 'schedules' ? (
+      {tab === 'overview' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="text-xs text-ink-secondary">Recurring Audit Schedules</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{schedules.length}</div>
+            </div>
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="text-xs text-ink-secondary">Active Radar Subscriptions</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{radarSubs.length}</div>
+            </div>
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="text-xs text-ink-secondary">Continuous Crawl Profiles</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{profiles.length}</div>
+            </div>
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <div className="text-xs text-ink-secondary">Continuous Runs Recorded</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{runs.length}</div>
+            </div>
+          </div>
+
+          {runs.length === 0 && schedules.length === 0 && radarSubs.length === 0 ? (
+            <EmptyState
+              title="No continuous intelligence runs recorded yet"
+              description="Create a recurring audit schedule, radar subscription, or continuous crawl profile in the tabs above to start longitudinal monitoring."
+            />
+          ) : (
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <h3 className="text-sm font-medium text-ink-primary mb-2">Recent Continuous Runs</h3>
+              {runs.length === 0 ? (
+                <div className="text-xs text-ink-secondary">No continuous runs executed yet.</div>
+              ) : (
+                <div className="divide-y divide-line-subtle text-xs">
+                  {runs.slice(0, 10).map((r: any, idx: number) => (
+                    <div key={r.run_id || r.id || idx} className="py-2 flex items-center justify-between">
+                      <span className="font-medium text-ink-primary">{r.domain || r.website_url || r.profile_id || r.run_id}</span>
+                      <span className="font-mono text-ink-secondary">{r.status || 'RECORDED'} · {r.created_at || r.started_at || '—'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'schedules' && (
         <div className="space-y-4">
           <form
             onSubmit={handleCreate}
@@ -199,11 +285,101 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
             </div>
           )}
         </div>
-      ) : (
-        <NotMeasured
-          status="NOT_CONFIGURED"
-          reason="Provider-dependent continuous intelligence (Radar, External Authority, Deep Crawls) activates once a workspace profile or external authority connector is configured."
-        />
+      )}
+
+      {tab === 'radar' && (
+        <div className="space-y-4">
+          {radarQuery.isLoading ? (
+            <LoadingSkeleton rows={4} />
+          ) : radarQuery.error ? (
+            <ErrorState error={radarQuery.error} onRetry={() => void radarQuery.refetch()} />
+          ) : radarSubs.length === 0 ? (
+            <EmptyState
+              title="No Signal Radar subscriptions"
+              description="Radar monitors score, citation, and competitor diffs between audit snapshots."
+            />
+          ) : (
+            <div className="rounded-card border border-line-subtle bg-surface divide-y divide-line-subtle">
+              {radarSubs.map((sub: any) => {
+                const sid = sub.subscription_id || sub.id;
+                return (
+                  <div key={sid} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium text-ink-primary flex items-center gap-2">
+                        <Radio className="h-4 w-4 text-accent" /> {sub.domain || sub.website_url || sid}
+                      </div>
+                      <div className="text-xs text-ink-secondary mt-0.5">
+                        Cadence: {sub.cadence || sub.frequency || 'monthly'} · Status: {sub.status || 'ACTIVE'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={pulseRadar.isPending}
+                      onClick={() => pulseRadar.mutate(sid)}
+                      className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent-soft hover:text-accent flex items-center gap-1.5"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Run Pulse
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'authority' && (
+        <div className="space-y-4">
+          {activeAuditId ? (
+            <div className="rounded-card border border-line-subtle bg-surface p-4">
+              <AuthorityCampaignsPanel auditId={activeAuditId} />
+            </div>
+          ) : (
+            <EmptyState
+              title="No completed audit selected"
+              description="Run or select a completed audit to manage AI-cited authority campaigns and outreach targets."
+            />
+          )}
+        </div>
+      )}
+
+      {tab === 'deep-crawls' && (
+        <div className="space-y-4">
+          {profilesQuery.isLoading ? (
+            <LoadingSkeleton rows={4} />
+          ) : profilesQuery.error ? (
+            <ErrorState error={profilesQuery.error} onRetry={() => void profilesQuery.refetch()} />
+          ) : profiles.length === 0 ? (
+            <EmptyState
+              title="No Continuous Deep Crawl profiles"
+              description="Configure a continuous intelligence profile via /continuous-intelligence/profiles to run scheduled deep crawls."
+            />
+          ) : (
+            <div className="rounded-card border border-line-subtle bg-surface divide-y divide-line-subtle">
+              {profiles.map((p: any) => {
+                const pid = p.profile_id || p.id;
+                return (
+                  <div key={pid} className="p-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium text-ink-primary">{p.website_url || p.domain || pid}</div>
+                      <div className="text-xs text-ink-secondary mt-0.5">
+                        Cadence: {p.cadence || p.schedule || 'weekly'} · Status: {p.status || 'ACTIVE'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={runProfile.isPending}
+                      onClick={() => runProfile.mutate(pid)}
+                      className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent-soft hover:text-accent flex items-center gap-1.5"
+                    >
+                      <Play className="h-3.5 w-3.5" /> Trigger Crawl
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       )}
 
       <ConfirmDialog

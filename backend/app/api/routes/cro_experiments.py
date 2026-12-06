@@ -99,29 +99,71 @@ async def launch_cro_experiment(
 async def evaluate_cro_experiment(
     exp_id: str,
     req: EvaluateReadoutRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
+    """Readout from numbers typed in by a user. Stored with evidence class USER_REPORTED."""
     _owned_exp(exp_id, user)
+    try:
+        updated = cro_experiment_orchestrator.evaluate_readout(
+            exp_id,
+            control_visitors=req.control_visitors,
+            control_conversions=req.control_conversions,
+            variant_visitors=req.variant_visitors,
+            variant_conversions=req.variant_conversions,
+            source="manual_entry",
+            evaluated_by=user.email or user.user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"experiment": updated}
+
+
+@router.post("/{exp_id}/measure")
+async def measure_cro_experiment(
+    exp_id: str,
+    user: UserIdentity = Depends(require_permission("patches:approve")),
+):
+    """Readout measured from first-party ``experiment_exposure`` and conversion events."""
+    from app.cro.first_party_readout import measure
+
+    exp = _owned_exp(exp_id, user)
+    counts = measure(exp["org_id"], exp_id)
+    if not counts["has_data"]:
+        return {"status": "NOT_MEASURED", "counts": counts,
+                "reason": "No exposures recorded for both arms yet. Send DristikSDK.track('experiment_exposure', "
+                          f"{{metadata: {{experiment_id: '{exp_id}', variant: 'control' | 'variant'}}}}) when a "
+                          "visitor sees the test.", "experiment": exp}
     updated = cro_experiment_orchestrator.evaluate_readout(
         exp_id,
-        control_visitors=req.control_visitors,
-        control_conversions=req.control_conversions,
-        variant_visitors=req.variant_visitors,
-        variant_conversions=req.variant_conversions,
+        control_visitors=counts["control"]["visitors"], control_conversions=counts["control"]["conversions"],
+        variant_visitors=counts["variant"]["visitors"], variant_conversions=counts["variant"]["conversions"],
+        source="first_party_sdk", evaluated_by=user.email or user.user_id,
+        source_detail={"excluded_both_arms": counts["excluded_both_arms"], "last_exposure_at": counts["last_exposure_at"]},
     )
-    return {"experiment": updated}
+    return {"status": "MEASURED", "counts": counts, "experiment": updated}
+
+
+class PromoteRequest(BaseModel):
+    rollback_plan: str = Field("", max_length=2000)
+    guardrail_breached: bool = False
+    acknowledge_manual_readout: bool = False
 
 
 @router.post("/{exp_id}/promote")
 async def promote_cro_winner(
     exp_id: str,
+    req: Optional[PromoteRequest] = None,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
     _owned_exp(exp_id, user)
+    req = req or PromoteRequest()
     res = cro_experiment_orchestrator.promote_winner_to_patch(
         exp_id,
         approver_email=user.email or user.user_id,
+        rollback_plan=req.rollback_plan,
+        guardrail_breached=req.guardrail_breached,
+        acknowledge_manual_readout=req.acknowledge_manual_readout,
     )
     if not res.get("success"):
-        raise HTTPException(status_code=409, detail=res.get("message") or "Cannot promote experiment")
+        raise HTTPException(status_code=409, detail={"code": res.get("code"), "message": res.get("message")})
     return res

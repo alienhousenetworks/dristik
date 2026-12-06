@@ -260,7 +260,10 @@ class CrossChapterConsistencyEngine:
             cat_scores = list(report.scores.category_scores.values())
             weighted_sum = sum(c.weighted_score for c in cat_scores if getattr(c, "weighted_score", None) is not None)
             overall = report.scores.overall_score
-            if overall is not None and abs(overall - weighted_sum) > 0.5:
+            # Once the canonical scorecard exists, the headline overall is its composite, not
+            # this category rollup; rewriting it here made the headline flip between the two.
+            canonical_set = bool(getattr(report, "canonical_scorecard", None))
+            if not canonical_set and overall is not None and abs(overall - weighted_sum) > 0.5:
                 contradictions.append({
                     "dimension": "scoring_consistency",
                     "conflict": f"Overall score ({overall:.1f}) diverges from category weighted sum ({weighted_sum:.1f}).",

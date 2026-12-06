@@ -253,6 +253,22 @@ class EngineCitationResult:
     execution_mode: Optional[str] = None
     estimated_cost_usd: float = 0.0
     cache_hit: bool = False
+    cited_domains: List[str] = field(default_factory=list)
+
+
+def _citation_hosts(citations: List[Any]) -> List[str]:
+    """Distinct cited hosts in answer order (``www.`` removed)."""
+    from urllib.parse import urlsplit
+
+    seen: List[str] = []
+    for item in citations:
+        raw = str(item.get("url") if isinstance(item, dict) else item or "").strip()
+        if not raw:
+            continue
+        host = (urlsplit(raw if "://" in raw else f"https://{raw}").hostname or "").lower().removeprefix("www.")
+        if host and host not in seen:
+            seen.append(host)
+    return seen
 
 
 class QueryBankRequest(BaseModel):
@@ -438,6 +454,7 @@ class LiveAICitationEngine:
             execution_mode=exec_mode_str,
             estimated_cost_usd=est_cost,
             cache_hit=cache_hit,
+            cited_domains=_citation_hosts(citations),
         )
 
     def evaluate_query_bank(

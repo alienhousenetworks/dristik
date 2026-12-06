@@ -20,6 +20,13 @@ import app.identity.oauth_service as oauth_service
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _sso_signing_secret():
+    """SSO state signing fails closed without a 32+ character AUTH_SECRET; give tests a real one."""
+    with patch.object(settings, "AUTH_SECRET", "test-sso-signing-secret-0123456789abcdef"):
+        yield
+
+
 def test_auth_providers_discovery():
     """Verify /api/v1/auth/providers returns Google and GitHub discovery status."""
     res = client.get("/api/v1/auth/providers")

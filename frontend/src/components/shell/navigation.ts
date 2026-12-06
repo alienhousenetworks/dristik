@@ -45,6 +45,8 @@ export const NAV_GROUPS: NavGroup[] = [
     entry: '/dashboard',
     items: [
       { label: 'Overview', to: '/dashboard' },
+      { label: 'Projects', to: '/projects' },
+      { label: 'Alerts & Monitoring', to: '/dashboard/alerts' },
       { label: 'Portfolio', to: '/dashboard/portfolio' },
       { label: 'Health Lanes', to: '/dashboard/health' },
       { label: 'Priorities', to: '/dashboard/priorities' },
@@ -72,14 +74,14 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'SEO Intelligence',
     icon: Search,
     entry: '/seo',
-    items: sectionItems(SEO_SECTIONS),
+    items: [{ label: 'Domain Overview', to: '/seo/domain-overview' }, { label: 'Local & Geo-Grid', to: '/local' }, { label: 'Business Profile changes', to: '/local/profile-changes' }, { label: 'Search Performance', to: '/seo/performance' }, { label: 'Keyword Research', to: '/seo/keyword-research' }, { label: 'Position Tracking', to: '/seo/position-tracking' }, { label: 'Backlinks', to: '/seo/backlink-research' }, ...sectionItems(SEO_SECTIONS)],
   },
   {
     id: 'geo',
     label: 'GEO AI Visibility',
     icon: Globe,
     entry: '/geo',
-    items: sectionItems(GEO_SECTIONS),
+    items: [...sectionItems(GEO_SECTIONS), { label: 'Prompt Lab & Shopping', to: '/geo/prompt-lab' }, { label: 'AI Traffic & Revenue', to: '/geo/ai-traffic' }, { label: 'Pages & Crawlers', to: '/geo/pages' }, { label: 'AI Overviews & AI Mode', to: '/geo/ai-overviews' }, { label: 'AI PR prospects', to: '/geo/pr-prospects' }, { label: 'Media monitoring', to: '/geo/media-monitoring' }],
   },
   {
     id: 'aeo',
@@ -100,7 +102,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Copywriting',
     icon: PenLine,
     entry: '/copywriting',
-    items: sectionItems(COPY_SECTIONS),
+    items: [{ label: 'Content Optimizer & Decay', to: '/content/studio' }, { label: 'Topic Finder', to: '/content/topics' }, { label: 'YouTube SEO', to: '/content/youtube' }, ...sectionItems(COPY_SECTIONS)],
   },
   {
     id: 'findings',
@@ -164,6 +166,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Organisation', to: '/organisation' },
       { label: 'White-Label', to: '/organisation/white-label' },
+      { label: 'Client portfolio', to: '/organisation/clients' },
       { label: 'Billing & Credits', to: '/billing' },
       { label: 'Sign-in Methods', to: '/account/security' },
       { label: 'System Admin', to: '/admin' },

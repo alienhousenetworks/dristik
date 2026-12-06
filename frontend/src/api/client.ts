@@ -54,15 +54,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const { body, query, headers, ...rest } = options;
   const url = buildUrl(path, query);
 
+  // Files and blobs are sent as raw bytes; everything else as JSON.
+  const isBlob = typeof Blob !== 'undefined' && body instanceof Blob;
   const response = await fetch(url, {
     ...rest,
     credentials: 'include',
     headers: {
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(body !== undefined ? { 'Content-Type': isBlob ? 'application/octet-stream' : 'application/json' } : {}),
       Accept: 'application/json',
       ...headers,
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body === undefined ? undefined : isBlob ? (body as Blob) : JSON.stringify(body),
   });
 
   const requestId =
@@ -112,6 +114,8 @@ export const api = {
     apiRequest<T>(path, { method: 'PUT', body }),
   patch: <T>(path: string, body?: unknown) =>
     apiRequest<T>(path, { method: 'PATCH', body }),
+  upload: <T>(path: string, file: Blob, headers?: Record<string, string>) =>
+    apiRequest<T>(path, { method: 'POST', body: file, headers }),
   delete: <T>(path: string) =>
     apiRequest<T>(path, { method: 'DELETE' }),
 };

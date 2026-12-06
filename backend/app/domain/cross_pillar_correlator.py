@@ -33,29 +33,45 @@ class CrossPillarCorrelator:
 
     @classmethod
     def correlate(cls, findings: Sequence[Dict[str, Any]]) -> List[CoordinatedOptimizationPlan]:
+        """One plan per URL path that carries findings from two or more pillars.
+
+        URLs are compared by normalised path (case, trailing slash and host ignored) so
+        ``/products/x`` and ``/products/x/`` are the same page. Single-pillar URLs produce no plan.
+        """
         from app.domain.canonical.root_cause_graph import build_root_cause_graph
 
-        graph = build_root_cause_graph(findings)
-        by_id = {str(f.get("finding_id") or f.get("id") or ""): f for f in findings if isinstance(f, dict)}
+        by_path: Dict[str, List[Dict[str, Any]]] = {}
+        for f in findings:
+            if not isinstance(f, dict):
+                continue
+            urls = f.get("affected_urls") or ([f["url"]] if f.get("url") else [])
+            for path in {_norm_path(str(u)) for u in urls if u}:
+                by_path.setdefault(path, []).append(f)
+
         plans: List[CoordinatedOptimizationPlan] = []
-        for idx, node in enumerate(graph.nodes, start=1):
-            if len(node.affected_pillars) < 2:
+        for path in sorted(by_path):
+            group = by_path[path]
+            pillars = sorted({str(f.get("pillar") or f.get("owner") or "").upper() for f in group} - {""})
+            if len(pillars) < 2:
                 continue
             criteria: Dict[str, List[str]] = {}
-            for fid in node.related_findings:
-                raw = by_id.get(fid, {})
-                p = str(raw.get("pillar") or raw.get("owner") or node.affected_pillars[0]).upper()
-                ac = str(raw.get("acceptance_criteria") or raw.get("recommendation") or node.verification_procedure)
-                criteria.setdefault(p, []).append(ac)
-            shared_url = node.affected_urls[0] if node.affected_urls else "/"
+            for f in group:
+                pillar = str(f.get("pillar") or f.get("owner") or "").upper()
+                ac = str(f.get("acceptance_criteria") or f.get("recommendation") or "").strip()
+                if pillar and ac:
+                    criteria.setdefault(pillar, []).append(ac)
+            ids = [str(f.get("finding_id") or f.get("id") or "") for f in group]
+            graph = build_root_cause_graph(group)
+            actions = [n.recommended_remediation for n in graph.nodes if n.recommended_remediation]
+            titles = "; ".join(str(f.get("title") or "") for f in group if f.get("title"))
             plans.append(
                 CoordinatedOptimizationPlan(
-                    plan_id=node.root_cause_id,
-                    shared_url=shared_url,
-                    pillars_involved=list(node.affected_pillars),
-                    linked_finding_ids=list(node.related_findings),
-                    root_cause_summary=f"{node.title} ({', '.join(node.affected_pillars)})",
-                    coordinated_action=node.recommended_remediation,
+                    plan_id=f"XP-{len(plans) + 1:03d}",
+                    shared_url=path,
+                    pillars_involved=pillars,
+                    linked_finding_ids=[i for i in ids if i],
+                    root_cause_summary=f"{titles} ({', '.join(pillars)})",
+                    coordinated_action=" ".join(actions) or f"Fix the {', '.join(pillars)} findings on {path} in one change and retest each pillar.",
                     acceptance_criteria_by_pillar=criteria,
                 )
             )

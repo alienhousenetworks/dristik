@@ -80,6 +80,32 @@ def canonical_scores(report: Any) -> Dict[str, Any]:
     }
 
 
+
+
+def _realign_regression_delta(reg: Any, composite: float) -> None:
+    """Recompute the overall delta once the current run carries the canonical composite.
+
+    The regression report is built before scores are unified, so its delta compared the
+    legacy rollup with a canonical baseline (e.g. baseline 54.6, current 54.6, delta -13.0).
+    """
+    baseline = getattr(reg, "baseline_run", None)
+    base_score = _score(getattr(baseline, "score", None)) if baseline is not None else None
+    if base_score is None:
+        return
+    delta = round(composite - base_score, 1)
+    reg.score_delta = delta
+    current = getattr(reg, "current_run", None)
+    if current is not None and hasattr(current, "status"):
+        current.status = "REGRESSION" if delta < 0 else ("IMPROVED" if delta > 0 else "HEALTHY")
+    drops = int(getattr(reg, "regression_count", 0) or 0)
+    reg.has_regression = delta < 0 or drops > 0
+    label = getattr(baseline, "run_label", None) or "the previous run"
+    if reg.has_regression:
+        reg.summary = f"{drops} measured drop(s) since {label}. Overall score {delta:+.1f} pts."
+    else:
+        reg.summary = f"No measured drop since {label}. Overall score {delta:+.1f} pts."
+
+
 _WHATSAPP_SCORE = re.compile(r"(\*Score:\*\s*)[0-9]+(?:\.[0-9]+)?\s*/\s*100(?:\s*\([^)]*\))?")
 
 
@@ -124,6 +150,20 @@ def reconcile_report_scores(report: Any) -> Dict[str, Any]:
         for entry in getattr(reg, "historical_timeline", None) or []:
             if snap_id and getattr(entry, "snapshot_id", None) == snap_id and hasattr(entry, "score"):
                 entry.score = composite
+        _realign_regression_delta(reg, composite)
+
+    appendix = getattr(report, "scoring_methodology_appendix", None)
+    if isinstance(appendix, dict) and isinstance(appendix.get("composite_derivation"), dict):
+        deriv = appendix["composite_derivation"]
+        if deriv.get("overall_score") != composite and "category_rollup_score" not in deriv:
+            deriv["category_rollup_score"] = deriv.get("overall_score")
+        deriv["overall_score"] = composite
+        deriv["grade"] = grade
+        deriv["honest_overall_score"] = composite
+        deriv["headline_source"] = (
+            "canonical_scorecard.composite_health_score. The category rollup and the weighted "
+            "contributions above are inputs, not the headline score."
+        )
 
     story = getattr(report, "story_summary", None)
     if story:

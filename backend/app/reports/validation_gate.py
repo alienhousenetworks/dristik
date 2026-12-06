@@ -51,6 +51,16 @@ ASSURANCE_TERMS = [
 ]
 
 
+def _canonical_composite(report: Any) -> Optional[float]:
+    """The sealed canonical composite on the report, when one exists."""
+    card = getattr(report, "canonical_scorecard", None)
+    if isinstance(card, dict) and card.get("pillars"):
+        val = card.get("composite_health_score")
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+    return None
+
+
 @dataclass
 class ValidationResult:
     is_valid: bool
@@ -94,12 +104,18 @@ class ValidationGate:
         if cat_scores:
             calc_sum = sum(c.weighted_score for c in cat_scores if c.weighted_score is not None)
             overall_val = report.scores.overall_score if report.scores.overall_score is not None else 0.0
-            is_close = abs(overall_val - calc_sum) <= 0.5
-            record(
-                "overall_score_equals_weighted_sum",
-                is_close,
-                f"Overall score ({report.scores.overall_score}) does not match sum of weighted contributions ({calc_sum:.2f})."
-            )
+            canonical_overall = _canonical_composite(report)
+            if canonical_overall is not None:
+                # The headline is the canonical scorecard composite, not the category rollup.
+                is_close = abs(overall_val - canonical_overall) <= 0.15
+                reason = (
+                    f"Overall score ({report.scores.overall_score}) does not match the canonical "
+                    f"scorecard composite ({canonical_overall:.1f})."
+                )
+            else:
+                is_close = abs(overall_val - calc_sum) <= 0.5
+                reason = f"Overall score ({report.scores.overall_score}) does not match sum of weighted contributions ({calc_sum:.2f})."
+            record("overall_score_equals_weighted_sum", is_close, reason)
 
             # 1.3: Base weights MUST sum to exactly 100% (or 1.0)
             weight_sum = sum(c.weight for c in cat_scores if c.weight is not None)
@@ -1011,7 +1027,11 @@ class ValidationGate:
         if cat_scores:
             calc_sum = sum(c.weighted_score for c in cat_scores if c.weighted_score is not None)
             overall_val = report.scores.overall_score if report.scores.overall_score is not None else 0.0
-            score_math_ok = abs(overall_val - calc_sum) <= 0.5
+            canonical_overall = _canonical_composite(report)
+            if canonical_overall is not None:
+                score_math_ok = abs(overall_val - canonical_overall) <= 0.15
+            else:
+                score_math_ok = abs(overall_val - calc_sum) <= 0.5
             weight_sum = sum(c.weight for c in cat_scores if c.weight is not None)
             weight_ok = abs(weight_sum - 100.0) <= 0.5 or abs(weight_sum - 1.0) <= 0.01
             scoring_ok = score_math_ok and weight_ok
@@ -1385,7 +1405,8 @@ class ValidationGate:
                 score_val = float(cat_obj.score)
                 cat_obj.weighted_score = round((score_val * (cat_obj.weight or 0.0)) / w_scale, 2)
                 total_weighted += cat_obj.weighted_score
-            if measured_cats:
+            # The canonical composite is the headline once it exists; keep the rollup out of it.
+            if measured_cats and not getattr(report, "canonical_scorecard", None):
                 new_overall = round(total_weighted, 1)
                 curr_overall = report.scores.overall_score if report.scores.overall_score is not None else 0.0
                 if abs(curr_overall - new_overall) > 0.1:

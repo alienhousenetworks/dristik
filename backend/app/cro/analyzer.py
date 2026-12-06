@@ -562,7 +562,8 @@ class CroAnalyzer:
         )
         overall_score = max(0.0, min(100.0, overall_score))
 
-        cro_grade = "A" if overall_score >= 85 else ("B" if overall_score >= 70 else ("C" if overall_score >= 55 else "D"))
+        from app.domain.scoring.grades import letter_grade
+        cro_grade = letter_grade(overall_score)
 
         # 7. Actionable Remedies
         remedies = []
