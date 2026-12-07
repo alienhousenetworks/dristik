@@ -561,6 +561,9 @@ class ModelRouter:
         if grounding_text:
             ev_text += " " + str(grounding_text)
 
+        from app.core.inference.llm_client import resolve_thinking_effort
+        effort = resolve_thinking_effort(capability)
+
         for attempt in range(max_attempts):
             try:
                 if current_model in tried_missing:
@@ -580,8 +583,6 @@ class ModelRouter:
                         call_kwargs["user_cache_points"] = [prompts["user_shared_prefix"], prompts["user_evidence_prefix"]]
                 if strict_schema is not None:
                     call_kwargs["json_schema"] = strict_schema
-                from app.core.inference.llm_client import resolve_thinking_effort
-                effort = resolve_thinking_effort(capability)
                 if effort:
                     call_kwargs["thinking_effort"] = effort
                 if provider_override and _ACTIVE_PROVIDER_OVERRIDE.get() is None:
@@ -620,14 +621,14 @@ class ModelRouter:
                     )
                     logger.warning("[ModelRouter][%s][%s] %s Preview: %s", capability, agent_role, last_error, raw[:300].replace("\n", " "))
                     self.telemetry.record_json_reask(capability=capability)
-                    # A thinking trace is not a truncated JSON document. Growing
-                    # max_tokens only gives the trace more room and blows the timeout.
-                    if (
-                        stop_reason in ("max_tokens", "length")
-                        and max_tokens < 8192
-                        and _looks_like_json_document(raw)
-                    ):
-                        max_tokens = min(max_tokens * 2, 8192)
+                    if stop_reason in ("max_tokens", "length") and (_looks_like_json_document(raw) or not raw.strip()):
+                        # Empty body on length means reasoning ate the whole output budget;
+                        # lower thinking effort and raise max_tokens so the retry emits JSON.
+                        if not raw.strip():
+                            effort = "low"
+                            max_tokens = min(max(max_tokens * 2, 6000), 8192)
+                        elif max_tokens < 8192:
+                            max_tokens = min(max_tokens * 2, 8192)
                         user_prompt = (
                             f"{prompts['user']}\n\n"
                             "CRITICAL: PREVIOUS OUTPUT WAS CUT OFF BY TOKEN LIMIT. "

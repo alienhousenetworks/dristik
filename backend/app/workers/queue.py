@@ -68,6 +68,9 @@ class DurableJobQueue:
         lease_seconds: int = 300,
         poll_interval: float = 0.5,
         job_timeout_seconds: float = 600.0,
+        # A full audit (crawl, specialists, scoring, report) runs about an hour.
+        # The 10-minute default cancels it and the retry starts again from the crawl checkpoint.
+        audit_job_timeout_seconds: float = 10800.0,
     ):
         self.database_url = database_url
         self._use_postgres = bool(database_url and is_postgres_url(database_url)) or (
@@ -78,6 +81,7 @@ class DurableJobQueue:
         self.lease_seconds = max(10, int(lease_seconds))
         self.poll_interval = max(0.05, float(poll_interval))
         self.job_timeout_seconds = max(5.0, float(job_timeout_seconds))
+        self.audit_job_timeout_seconds = max(self.job_timeout_seconds, float(audit_job_timeout_seconds))
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
         self._lock = threading.RLock()
         self._handlers: Dict[str, JobHandler] = {}
@@ -400,7 +404,8 @@ class DurableJobQueue:
             return {"job_id": job_id, "status": "failed", "error": "unregistered_handler"}
         try:
             payload = json.loads(job.get("payload_json") or "{}")
-            await asyncio.wait_for(handler(payload), timeout=self.job_timeout_seconds)
+            timeout = self.audit_job_timeout_seconds if job_type == "audit.execute" else self.job_timeout_seconds
+            await asyncio.wait_for(handler(payload), timeout=timeout)
             self._finish_job(job_id, ok=True)
             return {"job_id": job_id, "status": "completed"}
         except Exception as exc:

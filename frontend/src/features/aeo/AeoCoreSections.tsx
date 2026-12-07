@@ -165,6 +165,40 @@ export function AeoCoreSections(props: AeoSectionsProps) {
             </ul>
           )}
         </section>
+        {(() => {
+          const ragAeo = (report as unknown as {
+            geo_aeo_intelligence?: {
+              aeo?: {
+                evaluations?: Array<{
+                  question?: string;
+                  intent?: string;
+                  source?: string;
+                  basis?: string;
+                  verdict?: string;
+                  best_url?: string;
+                }>;
+              };
+            };
+          })?.geo_aeo_intelligence?.aeo;
+          const ragEvals = ragAeo?.evaluations ?? [];
+          if (!ragEvals.length) return null;
+          return (
+            <DataTableCard
+              title="AI-RAG Grounded Buyer Questions (Page-Evidence Backed)"
+              count={ragEvals.length}
+              columns={['Question', 'Intent', 'Source', 'RAG Grounding (Crawled Page Basis)', 'Verdict']}
+              rows={ragEvals.slice(0, 25).map((ev, idx) => [
+                <span key={`q-${idx}`} className="font-medium text-ink-primary">{ev.question ?? '—'}</span>,
+                <span key={`i-${idx}`} className="font-mono text-[11px] uppercase text-ink-muted">{ev.intent ?? '—'}</span>,
+                <span key={`s-${idx}`} className="text-[12px] text-ink-secondary">{ev.source ?? '—'}</span>,
+                <span key={`b-${idx}`} className="text-[12px] text-ink-secondary">{ev.basis ?? '—'}</span>,
+                <span key={`v-${idx}`} className="font-mono text-[11px] uppercase">{ev.verdict ?? '—'}</span>,
+              ])}
+              emptyTitle="No AI-RAG evaluations"
+              emptyDescription="Run an audit with GEO/AEO intelligence enabled."
+            />
+          );
+        })()}
       </AeoSectionFrame>
     );
   }

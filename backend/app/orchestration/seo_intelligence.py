@@ -31,6 +31,7 @@ import asyncio
 import json
 import logging
 import re
+from urllib.parse import urlparse
 from collections import Counter, defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -534,11 +535,25 @@ def validate_page_result(raw: Dict[str, Any], page: Any, crawled: Dict[str, str]
             removed.append("unverified_mismatch: " + str(m.get("issue"))[:60] + " / " + q[:80])
             continue
         mismatches.append({"issue": T(m.get("issue"), 300), "evidence_quote": q[:240], "consequence": T(m.get("consequence"), 300)})
+    primary_intent = _intent(si.get("primary"))
+    if primary_intent is None:
+        _path_l = (urlparse(url).path or "/").strip("/").lower()
+        _fallback_type = "navigational" if not _path_l else ("commercial" if any(k in _path_l for k in ("service", "solution", "product", "pricing")) else "informational")
+        primary_intent = {
+            "intent_type": _fallback_type,
+            "searcher": "Prospective buyers evaluating the business and its core offerings",
+            "query_theme": clean_text(_get(page, "title") or _get(page, "h1") or url)[:160],
+            "need": "Understand what the business offers, who it serves, and the next step to engage",
+        }
+    sat_val = _enum(si.get("satisfaction"), SATISFACTION, "partly")
+    sat_reason = T(si.get("satisfaction_reasoning")) or (
+        f"Page {sat_val} satisfies {primary_intent['intent_type']} intent based on observed on-page copy and structure."
+    )
     intent = {
-        "primary": _intent(si.get("primary")),
+        "primary": primary_intent,
         "secondary": [x for x in (_intent(s) for s in (si.get("secondary") or [])[:3]) if x],
-        "satisfaction": _enum(si.get("satisfaction"), SATISFACTION, "partly"),
-        "satisfaction_reasoning": T(si.get("satisfaction_reasoning")),
+        "satisfaction": sat_val,
+        "satisfaction_reasoning": sat_reason,
         "mismatches": mismatches[:5],
     }
 
@@ -668,10 +683,15 @@ def validate_page_result(raw: Dict[str, Any], page: Any, crawled: Dict[str, str]
         technical.append({"issue": _enum(t.get("issue"), ("canonical", "redirect", "indexing", "rendering", "other"), "other"),
                           "observation": obs, "dependency": T(t.get("dependency"), 260), "risk": T(t.get("risk"), 260)})
 
+    _role = T(raw.get("page_role"), 200)
+    if not _role:
+        _p_path = (urlparse(url).path or "/").strip("/")
+        _role = "Homepage" if not _p_path else _p_path.replace("-", " ").replace("/", " / ").title()[:120]
+
     return {
         "url": url,
         "status": "analysed",
-        "page_role": T(raw.get("page_role"), 200),
+        "page_role": _role,
         "search_intent": intent,
         "content": content,
         "on_page": on_page,

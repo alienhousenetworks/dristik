@@ -691,6 +691,18 @@ class CanonicalScorecardEngine:
         seo_onpage = _cat_val("ON_PAGE_SEO")
         seo_content = _cat_val("CONTENT")
         seo_schema = _cat_val("SCHEMA", "STRUCTURED_DATA")
+        if seo_schema is None or seo_schema == 0.0:
+            # Derive deterministic schema score from schema_validation when category_scores reports 0/None despite valid entities
+            _sv = _get(report, "schema_validation")
+            _sv_total = int(_get(_sv, "total_entities_detected", 0) or 0) if _sv else 0
+            _sv_valid = int(_get(_sv, "valid_entities_count", 0) or 0) if _sv else 0
+            if _sv_total > 0 and _sv_valid > 0:
+                _sv_pages = int(_get(_sv, "total_pages_with_schema", 0) or 0)
+                _sv_warns = int(_get(_sv, "entities_with_warnings_count", 0) or 0)
+                _sv_types = len(_get(_sv, "detected_types", []) or [])
+                _cov = min(1.0, _sv_pages / max(1, crawled))
+                _val = min(1.0, _sv_valid / _sv_total)
+                seo_schema = round(max(0.0, min(100.0, _cov * 50.0 + _val * 40.0 + min(10.0, _sv_types * 5.0) - min(15.0, _sv_warns * 3.0))), 1)
         seo_perf = _cat_val("PERFORMANCE")
 
         ext_auth = _get(report, "external_authority")

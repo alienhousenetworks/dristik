@@ -218,6 +218,31 @@ def test_json_repair():
     assert repaired_wrapped is not None
     assert repaired_wrapped["business_name"] == "Acme"
 
+    # Two sequential JSON objects (tool_calls followed by final answer)
+    raw_multi = (
+        '{"tool_calls":[{"tool":"search_evidence","args":{"query":"schema"}}]}\n'
+        '{"status":"completed","mode":"OBSERVED","claims":[]}'
+    )
+    repaired_multi = repair_and_parse_json(raw_multi)
+    assert repaired_multi is not None
+    assert repaired_multi["status"] == "completed"
+    assert repaired_multi["mode"] == "OBSERVED"
+
+    # Single tool_calls object must still be preserved for tool loops
+    raw_tool_only = '{"tool_calls":[{"tool":"search_evidence","args":{"query":"schema"}}]}'
+    repaired_tool_only = repair_and_parse_json(raw_tool_only)
+    assert repaired_tool_only is not None
+    assert "tool_calls" in repaired_tool_only
+
+    # tool_calls object followed by a truncated second JSON object
+    raw_tool_then_trunc = (
+        '{"tool_calls":[{"tool":"search_evidence","args":{"query":"schema"}}]}\n'
+        '{"status":"completed","mode":"OBSERVED","claims":["a"'
+    )
+    repaired_tool_then_trunc = repair_and_parse_json(raw_tool_then_trunc)
+    assert repaired_tool_then_trunc is not None
+    assert repaired_tool_then_trunc["status"] == "completed"
+
 def test_deterministic_scoring_math():
     scoring = ScoringEngine()
     profile = BusinessProfile(

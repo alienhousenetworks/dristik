@@ -2764,6 +2764,7 @@ class AnalysisOrchestrator:
                             run_geo=_run_geo,
                             run_aeo=_run_aeo,
                             sandbox_questions=list(getattr(blackboard, "dynamic_sandbox_evaluations", None) or []),
+                            **_search_demand_inputs(getattr(run, "org_id", None), website_url),
                         )
                     except Exception as exc:  # noqa: BLE001 - the audit must continue without it
                         logger.warning("GEO/AEO intelligence failed: %s", exc, exc_info=True)
@@ -5393,3 +5394,19 @@ class AnalysisOrchestrator:
 
 
 orchestrator = AnalysisOrchestrator()
+
+
+
+def _search_demand_inputs(org_id, website_url):
+    """Search Console questions and stored AI-surface checks for this domain (stored data only)."""
+    from urllib.parse import urlparse
+
+    from app.orchestration.search_demand import ai_search_surfaces, search_console_questions
+
+    host = (urlparse(website_url).hostname or "").lower().removeprefix("www.")
+    try:
+        return {"search_console": search_console_questions(org_id, host),
+                "ai_search_surfaces": ai_search_surfaces(org_id, host)}
+    except Exception as exc:  # noqa: BLE001 - optional inputs never fail the audit
+        logger.info("search demand inputs unavailable: %s", type(exc).__name__)
+        return {}

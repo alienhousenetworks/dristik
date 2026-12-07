@@ -471,7 +471,7 @@ async def run_lab(
     artifact_dir: Optional[str] = None,
     url_guard: Optional[Callable[[str], bool]] = None,
     max_actions: int = 15,
-    timeout_ms: int = 15000,
+    timeout_ms: int = 30000,
     storage_state: Optional[Dict[str, Any]] = None,
     record_video: bool = False,
 ) -> PageLabResult:
@@ -557,7 +557,14 @@ async def run_lab(
             if in_sandbox(resp.url) and resp.request.method.upper() in ("POST", "PUT", "PATCH") else None)
         await page.route("**/*", route)
         try:
-            resp = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            try:
+                resp = await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            except Exception as nav_exc:
+                if "timeout" not in type(nav_exc).__name__.lower() and "timeout" not in str(nav_exc).lower():
+                    raise
+                # Fallback when slow third-party scripts stall domcontentloaded
+                resp = await page.goto(url, wait_until="commit", timeout=timeout_ms)
+                await page.wait_for_timeout(1500)
             await page.wait_for_timeout(600)
             rec.step("goto", url, f"HTTP {resp.status if resp else '?'}")
             html = await page.content()

@@ -1649,6 +1649,36 @@ def geo_live_block(live: Dict[str, Any]) -> str:
     return "".join(out)
 
 
+_SURFACE_STATUS = {"MEASURED": ("pass", "Measured"), "NOT_CONNECTED": ("unchecked", "Not connected"),
+                   "NOT_AVAILABLE": ("unchecked", "Not available"), "NOT_CONFIGURED": ("unchecked", "Not set up")}
+
+
+def ai_surfaces_block(gai: Dict[str, Any]) -> str:
+    """Google AI Overviews, AI Mode and Bing Copilot: measured from project tracking, or plainly not connected."""
+    data = (gai or {}).get("ai_search_surfaces") or {}
+    surfaces = data.get("surfaces") or {}
+    if not surfaces:
+        return ""
+    rows = []
+    for name, info in surfaces.items():
+        kind, label = _SURFACE_STATUS.get(str(info.get("status")), ("unchecked", human(info.get("status") or "")))
+        if info.get("status") == "MEASURED":
+            parts = [f"{info.get('checked')} keyword(s) checked"]
+            if info.get("shown") is not None:
+                parts.append(f"shown on {info.get('shown')} ({info.get('presence_rate_pct')}%)")
+            parts.append(f"you cited in {info.get('cited')} ({info.get('citation_rate_pct')}%)")
+            top = ", ".join(str(t.get("domain")) for t in (info.get("top_cited_domains") or [])[:5])
+            detail = "; ".join(parts) + (f". Most cited: {top}" if top else "")
+        else:
+            detail = info.get("reason") or ""
+        rows.append(tr(f"<b>{esc(name)}</b>", status(kind, label), f'<span class="small">{esc(detail)}</span>',
+                       triage="pass" if kind == "pass" else "unchecked"))
+    src = data.get("source")
+    return ("<h4>Google AI search surfaces</h4>"
+            + table([("Surface", "width:22%"), ("Status", "width:14%"), ("Result / how to enable", "")], rows)
+            + (f'<p class="small muted">Source: {esc(src)}. These are live Google results, separate from the model-API tests above.</p>' if src else ""))
+
+
 def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     r = d.report
     geo_r = g(r, "geo_readiness") or {}
@@ -1756,7 +1786,83 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
 
     # 7. Live retrieval
     out.append(S.h("7", "Live AI retrieval & citation correctness"))
-    out.append(geo_live_block(live))
+    acd = g(r, "ai_citation_dashboard") or {}
+    gb = g(r, "geo_benchmark_report") or {}
+    tqs = g(acd, "tracked_queries", []) or []
+    has_live_fallback = bool(tqs or (isinstance(gb, dict) and (g(gb, "total_queries") or g(gb, "engine_aggregates"))))
+    surf = ((gai or {}).get("ai_search_surfaces") or {}).get("surfaces") or {}
+    if live and surf:
+        live = {**live, "surfaces_not_queried": [n for n in (live.get("surfaces_not_queried") or [])
+                                                 if (surf.get(n) or {}).get("status") != "MEASURED"]}
+    if live or not has_live_fallback:
+        out.append(geo_live_block(live))
+    out.append(ai_surfaces_block(gai))
+    if tqs:
+        tq_rows = []
+        for q in tqs[:20]:
+            q_txt = clean(g(q, "buyer_query") or g(q, "query"), 110)
+            q_type = human(g(q, "query_type") or "")
+            for eng in (g(q, "engines", []) or []):
+                src = clean(g(eng, "source_used") or "")
+                cited_u = clean(g(eng, "cited_url") or "")
+                ment = bool(g(eng, "was_mentioned"))
+                cited = bool(g(eng, "was_cited"))
+                if not (ment or cited or (src and src not in ("—", "-"))):
+                    continue
+                res_k = "pass" if cited else ("risk" if ment else "broken")
+                res_l = "Cited" if cited else ("Mentioned" if ment else "Not mentioned")
+                target_cell = f'<span class="mono small">{esc(cited_u or src or "—")}</span>'
+                tq_rows.append(tr(
+                    esc(q_txt), esc(q_type), esc(g(eng, "engine") or ""),
+                    status(res_k, res_l), target_cell, triage=res_k,
+                ))
+        if tq_rows:
+            out.append(f"<h4>Prompt-level live AI citation log ({len(tqs)} tracked prompts)</h4>")
+            out.append(table(
+                [("Prompt", ""), ("Type", "width:14%"), ("Engine", "width:16%"), ("Result", "width:12%"), ("Cited URL / source", "width:22%")],
+                tq_rows,
+            ))
+
+    if isinstance(gb, dict) and (g(gb, "total_queries") or g(gb, "engine_aggregates")):
+        sa = g(gb, "sentiment_audit") or {}
+        off = g(gb, "offpage_citation_summary") or {}
+        obs_cnt = len(g(r, "observatory_records") or g(acd, "observatory_snapshots") or []) or int(g(sa, "total_evaluated") or 0)
+        out.append("<h4>Citation intelligence &amp; repeat-run benchmark</h4>")
+        out.append(kpis([
+            ("Evaluated runs", str(g(sa, "total_evaluated") or obs_cnt or g(gb, "total_queries", 0)),
+             f"{g(gb, 'total_queries', 0)} prompts × {g(gb, 'repeats', 1)} repeats · {esc(g(gb, 'locale') or 'en-US')}"),
+            ("Mention rate", f"{fmt_score(g(gb, 'overall_mention_rate_pct'))}%", "across queried API surfaces"),
+            ("1st-party citations", f"{fmt_score(g(gb, 'overall_first_party_citation_rate_pct'))}%",
+             f"{g(off, 'total_external_citations', 0)} external citations ({g(off, 'unique_authority_domains', 0)} domains)"),
+            ("Accuracy &amp; sentiment", f"{fmt_score(g(sa, 'hallucination_rate_pct', 0))}% hall.",
+             f"{g(sa, 'clean_responses', 0)}/{g(sa, 'total_evaluated', 0)} clean · hash {esc(str(g(gb, 'reproducibility_hash') or '')[:12])}"),
+        ]))
+        eaggs = g(gb, "engine_aggregates") or {}
+        if isinstance(eaggs, dict) and eaggs:
+            erows = []
+            for ek, ev in eaggs.items():
+                if not isinstance(ev, dict):
+                    continue
+                erows.append(tr(
+                    f"<b>{esc(g(ev, 'engine_name') or ek)}</b>",
+                    f'<span class="mono small">{esc(g(ev, "model_version") or "—")}</span>',
+                    f'<span class="mono">{g(ev, "queries_succeeded", 0)}/{g(ev, "queries_tested", 0)}</span>',
+                    f'<span class="mono">{g(ev, "mention_count", 0)} ({fmt_score(g(ev, "mention_rate_pct"))}%)</span>',
+                    esc("Live API surface (not consumer search UI)"),
+                ))
+            if erows:
+                out.append(table(
+                    [("Engine", "width:18%"), ("Model", "width:22%"), ("Succeeded", "width:12%"), ("Mentions", "width:16%"), ("Surface", "")],
+                    erows,
+                ))
+        hubs = g(off, "top_authority_hubs", []) or []
+        if hubs:
+            h_txt = ", ".join(f"{clean(g(h, 'domain') or h)} ({g(h, 'citations', g(h, 'count', ''))})" if isinstance(h, dict) else str(h) for h in hubs[:8])
+            out.append(f'<p class="small"><b>Top third-party citation domains:</b> {esc(h_txt)}.</p>')
+        delta = g(acd, "score_delta_vs_previous")
+        trend_note = (f"Score delta vs previous run: {delta:+.1f}." if isinstance(delta, (int, float))
+                      else "Baseline run (no prior snapshot for trend delta; schedule repeat runs for historical tracking and connect GA4 for AI referral traffic).")
+        out.append(f'<p class="small muted">{esc(trend_note)} Stored raw observatory snapshots: {obs_cnt}.</p>')
 
     out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]))
     out.append(S.end())
@@ -1883,8 +1989,14 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     ]))
     out.append(f'<p class="note">{esc(aeo.get("denominator_note", ""))}</p>')
     src = aeo.get("question_sources") or {}
+    gsc = aeo.get("search_console") or {}
+    if gsc.get("status") == "MEASURED":
+        gsc_note = (f" {gsc.get('questions_used', 0)} question(s) are real searches from Search Console "
+                    f"({gsc.get('queries_available') or 0} queries available).")
+    else:
+        gsc_note = f" Search Console: not connected. {gsc.get('reason') or 'Connect it so questions come from real searches.'}"
     out.append('<p class="small"><b>Question sources:</b> ' + esc(" · ".join(f"{k}: {v}" for k, v in src.items()))
-               + ". Search Console, support and sales questions were not connected; connect them to ground the set in real demand.</p>")
+               + "." + esc(gsc_note) + " Support and sales questions: not connected.</p>")
     ic = aeo.get("independent_check") or {}
     if ic:
         out.append(f'<p class="small"><b>Independent check:</b> every answer first judged “answered” was re-checked by a second, '
@@ -1909,7 +2021,11 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
                                          _iorder.get(e.get("intent"), 5)))
     for e in evals:
         k, l = _VERDICT.get(e.get("verdict"), ("unchecked", "—"))
-        rows.append(tr(esc(clean(e["question"], 120)) + f'<br><span class="small muted">{esc(human(e.get("intent")))} · {esc(e.get("topic") or "")}</span>',
+        basis_txt = clean(e.get("basis") or "", 110)
+        src_txt = clean(e.get("source") or "", 40)
+        rag_line = (f'<br><span class="small muted">RAG grounding ({esc(src_txt)}): {esc(basis_txt)}</span>'
+                    if basis_txt else (f'<br><span class="small muted">Source: {esc(src_txt)}</span>' if src_txt else ""))
+        rows.append(tr(esc(clean(e["question"], 120)) + f'<br><span class="small muted">{esc(human(e.get("intent")))} · {esc(e.get("topic") or "")}</span>' + rag_line,
                        status(k, l), _dim(e.get("directness")), _dim(e.get("completeness")), _dim(e.get("specificity")),
                        _dim(e.get("evidence")), _dim(e.get("buyer_usefulness")),
                        f'<span class="mono small">{esc(url_path(e["best_url"]) if e.get("best_url") else "—")}</span>', triage=k))
@@ -1967,11 +2083,32 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
 
     out.append(S.h("6", "Live answers to these questions"))
     tested = [e for e in evals if any(x.get("status") in ("Cited", "Mentioned", "Not mentioned") for x in e.get("live") or [])]
+    lae = g(g(d.report, "aeo_intelligence") or {}, "live_answer_evaluation") or {}
+    lae_total = int(g(lae, "total_questions_tested", 0) or 0)
     if tested:
         lrows = [tr(esc(clean(e["question"], 110)), esc("; ".join(f'{x["engine"]}: {x["status"]}' for x in e["live"])))
                  for e in tested]
         out.append(table([("Question", "width:45%"), ("Engine results", "")], lrows))
-    else:
+    if lae_total > 0:
+        out.append(kpis([
+            ("Live queries tested", str(lae_total), clean(g(lae, "connection_status") or "CONNECTED")),
+            ("Direct answer rate", f"{fmt_score(g(lae, 'direct_answer_rate_pct'))}%", "answered directly"),
+            ("Avg completeness", f"{fmt_score(g(lae, 'average_completeness_pct'))}%", "answer depth"),
+            ("Citation correctness", f"{fmt_score(g(lae, 'citation_correctness_rate_pct'))}%", f"hallucination {fmt_score(g(lae, 'hallucination_rate_pct'))}%"),
+        ]))
+        lae_res = g(lae, "results", []) or []
+        if lae_res:
+            rrows = []
+            for item in lae_res[:15]:
+                q_s = clean(g(item, "question_text") or g(item, "question"), 105)
+                surf = clean(g(item, "surface") or g(item, "engine") or "Live engine")
+                cit = clean(g(item, "cited_url") or g(item, "source_url") or "—")
+                ok = bool(g(item, "is_direct_answer", g(item, "answered", True)))
+                rrows.append(tr(esc(q_s), esc(surf), status("pass" if ok else "risk", "Answered" if ok else "Partial"),
+                                f'<span class="mono small">{esc(cit)}</span>', triage="pass" if ok else "risk"))
+            out.append(f"<h4>Sample live engine evaluations (showing {len(rrows)} of {lae_total})</h4>")
+            out.append(table([("Question", ""), ("Surface", "width:16%"), ("Status", "width:12%"), ("Cited URL", "width:24%")], rrows))
+    elif not tested:
         live = _live_data(d)
         out.append(f'<p class="note"><b>Not claimed.</b> None of these questions has a recorded live engine answer in this run. '
                    f'{esc((live or {}).get("headline", ""))} Whether these answers appear in AI engines is unknown, not zero. '

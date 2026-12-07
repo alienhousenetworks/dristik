@@ -165,3 +165,36 @@ async def test_rejected_reasoning_effort_retries_with_thinking_disabled(monkeypa
     assert "reasoning_effort" not in second
     assert second["chat_template_kwargs"] == {"enable_thinking": False}
     assert result["content"] == '{"pillar": "aeo"}'
+
+
+@pytest.mark.asyncio
+async def test_empty_length_reply_retries_with_higher_max_tokens_and_low_effort(monkeypatch):
+    from app.core.inference.model_router import ModelRouter
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "NVIDIA_API_KEY", "test-key", raising=False)
+    router = ModelRouter()
+    calls = []
+
+    async def fake_chat(**kwargs):
+        calls.append(dict(kwargs))
+        if len(calls) == 1:
+            return {"content": "", "stop_reason": "length", "usage": {"prompt_tokens": 100, "completion_tokens": 3000}}
+        return {"content": '{"status": "completed", "claims": []}', "stop_reason": "stop", "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+
+    monkeypatch.setattr(router, "_generate_chat_completion", fake_chat)
+
+    res = await router.generate_structured(
+        capability="semantic_html_audit",
+        agent_role="Technical HTML Agent",
+        task_contract="Audit HTML",
+        evidence_list=[],
+        rubric="Be accurate",
+        output_schema_desc='{"status": "completed", "claims": []}',
+        max_tokens=3000,
+    )
+    assert res["status"] == "completed"
+    assert len(calls) == 2
+    assert calls[0]["max_tokens"] == 3000
+    assert calls[1]["max_tokens"] >= 6000
+    assert calls[1]["thinking_effort"] == "low"

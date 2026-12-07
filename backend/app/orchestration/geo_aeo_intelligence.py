@@ -897,6 +897,8 @@ async def build_geo_aeo_intelligence(
     run_aeo: bool = True,
     sandbox_questions: Optional[Sequence[Any]] = None,
     model_tier: str = "reasoning_model",
+    search_console: Optional[Dict[str, Any]] = None,
+    ai_search_surfaces: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     site_facts = site_facts or {}
     bb = blackboard_state or {}
@@ -957,13 +959,16 @@ async def build_geo_aeo_intelligence(
     # ---------------- AEO ----------------
     if run_aeo:
         heads = site_question_headings(pages)
+        gsc = search_console or {"status": "NOT_CONNECTED", "reason": "Search Console was not checked.", "questions": []}
+        gsc_qs = [q for q in gsc.get("questions") or [] if q.get("question")][:MAX_QUESTIONS // 2]
         page_list = [{"url": _get(p, "url"), "title": (_get(p, "title") or "")[:80],
                       "h1": (list(_get(p, "h1") or [""]) or [""])[0][:80]} for p in pages if not _is_legal(_get(p, "url"))][:30]
         q_contract = (
             f"WEBSITE: {website_url}\nBUSINESS BRIEF: {json.dumps(brief_small, ensure_ascii=False)}\n"
             f"CRAWLED PAGES: {json.dumps(page_list, ensure_ascii=False)}\n"
-            f"QUESTIONS THE SITE ALREADY ASKS (headings): {json.dumps([h['question'] for h in heads], ensure_ascii=False)}\n\n"
-            f"List the {MAX_QUESTIONS - len(heads)} most important questions a real buyer of THIS business asks before "
+            f"QUESTIONS THE SITE ALREADY ASKS (headings): {json.dumps([h['question'] for h in heads], ensure_ascii=False)}\n"
+            f"REAL SEARCHES ALREADY INCLUDED (Search Console): {json.dumps([q['question'] for q in gsc_qs], ensure_ascii=False)}\n\n"
+            f"List the {max(4, MAX_QUESTIONS - len(heads) - len(gsc_qs))} most important questions a real buyer of THIS business asks before "
             "buying: what it does, who it is for, each main offering, price or pricing model, process and timeline, "
             "proof and trust, comparison with alternatives, and how to start. Tie each to an offering or page. "
             "Do not ask about privacy, cookies or legal terms. Do not invent offerings.\nOutput one JSON object only."
@@ -978,6 +983,16 @@ async def build_geo_aeo_intelligence(
             questions.append({"question": h["question"], "intent": "informational", "source": "site heading",
                               "topic": "Core buyer questions", "basis": f"heading on {_path(h['url'])}",
                               "hint_url": h["url"]})
+        for q in gsc_qs:
+            k = _norm_text(q["question"])
+            if not k or k in seen or _LEGAL_Q_RE.search(q["question"]):
+                continue
+            seen.add(k)
+            questions.append({"question": q["question"][:200],
+                              "intent": "informational" if q.get("question_form") else "commercial",
+                              "source": "search console", "topic": "Real searches (Search Console)",
+                              "basis": f"{q.get('impressions') or 0} impressions, {q.get('clicks') or 0} clicks in 28 days"})
+        n_gsc = sum(1 for q in questions if q["source"] == "search console")
         for q in (qraw.get("questions") or []):
             if not isinstance(q, dict) or len(questions) >= MAX_QUESTIONS:
                 continue
@@ -1112,13 +1127,16 @@ async def build_geo_aeo_intelligence(
             "not_evaluated": sum(1 for e in evals if e.get("verdict") == "not_evaluated"),
             "evaluations": evals,
             "mapping": build_mapping(judged),
-            "question_sources": {"site headings": len(heads),
-                                 "buyer model (from the business brief)": n_core - len(heads),
+            "question_sources": {"site headings phrased as questions": len(heads),
+                                 "Search Console (real searches)": n_gsc if gsc.get("status") == "MEASURED" else "not connected",
+                                 "buyer model (from the business brief and crawled pages)": n_core - len(heads) - n_gsc,
                                  "100-question sandbox (after removing legal questions and duplicates)": len(questions) - n_core},
             "by_topic": [{"topic": t, "total": len(es), "answered": sum(1 for e in es if e["verdict"] == "answered"),
                           "partial": sum(1 for e in es if e["verdict"] == "partial"),
                           "unanswered": sum(1 for e in es if e["verdict"] == "unanswered")}
                          for t, es in _group(judged, "topic")],
+            "search_console": {"status": gsc.get("status"), "reason": gsc.get("reason"), "questions_used": n_gsc,
+                               "queries_available": gsc.get("queries_available")},
             "independent_check": dict(Counter(e.get("independent_check") for e in evals if e.get("independent_check"))),
             "denominator_note": (f"All AEO counts in this section use one set of {len(judged)} buyer questions. "
                                  "Answered = a quote verified on the page that answers directly, completely and with support, "
@@ -1127,6 +1145,8 @@ async def build_geo_aeo_intelligence(
                                  "privacy pages are excluded."),
         }
 
+    if ai_search_surfaces is not None:
+        out["ai_search_surfaces"] = ai_search_surfaces
     out["integrity"] = {"removed_unsupported_items": len(removed), "examples": removed[:12]}
     logger.info("[GeoAeoIntel] live=%s geo=%s aeo=%s removed=%d", live["state"],
                 (out.get("geo") or {}).get("status"), (out.get("aeo") or {}).get("status"), len(removed))
