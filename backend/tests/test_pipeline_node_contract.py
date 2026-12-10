@@ -132,8 +132,8 @@ def test_promoted_specialist_teams_are_in_the_runtime_workforce():
     # Index-based lower tiers keep their original scope; full tiers get the new agents.
     from app.domain.commercial.tiers import specialist_allowed_for_tier
     order = list(SPECIALIST_AGENTS_V3)
-    new_ids = [aid for aid in order[68:]]
-    assert set(new_ids) == (set(COPYWRITING_AGENTS_V3) | set(AEO_SPECIALISTS_V3) | set(GEO_SPECIALISTS_V3)) - set(order[:68])
+    new_ids = [aid for aid in order[70:]]
+    assert set(new_ids) == (set(COPYWRITING_AGENTS_V3) | set(AEO_SPECIALISTS_V3) | set(GEO_SPECIALISTS_V3)) - set(order[:70])
     assert all(specialist_allowed_for_tier("enterprise", aid, order.index(aid)) for aid in new_ids)
 
 

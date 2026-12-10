@@ -6,13 +6,12 @@ Never mislabels an ungrounded chat completion as consumer Google AI Overviews.
 """
 from __future__ import annotations
 
-import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 import httpx
 
-from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse
+from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse, history_messages
 from app.geo.models import GEOTestingMode
 
 GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
@@ -149,8 +148,10 @@ class GeminiAdapter(BaseGeoEngineAdapter):
         *,
         enable_search: bool = False,
         max_tokens: int = 350,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> EngineRawResponse:
         start_time = time.perf_counter()
+        prior = history_messages(history)
         testing_mode = GEOTestingMode.API_WITH_SEARCH if enable_search else GEOTestingMode.API_MODEL_ONLY
 
         if not self.is_configured():
@@ -171,7 +172,8 @@ class GeminiAdapter(BaseGeoEngineAdapter):
                 if enable_search:
                     url = f"{GEMINI_NATIVE_BASE}/{self.model}:generateContent"
                     payload = {
-                        "contents": [{"parts": [{"text": prompt}]}],
+                        "contents": [*({"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                                       for m in prior), {"role": "user", "parts": [{"text": prompt}]}],
                         "tools": [{"google_search": {}}],
                         "generationConfig": {"maxOutputTokens": max_tokens},
                     }
@@ -191,8 +193,12 @@ class GeminiAdapter(BaseGeoEngineAdapter):
                         gm = cand.get("groundingMetadata") or {}
                         parsed_gm = parse_grounding_supports(gm)
                         grounding_urls = [c["uri"] for c in parsed_gm["chunks"] if c["uri"]]
-                        inline = re.findall(r"https?://[^\s\)\],>'\"]+", content)
-                        citations = list(dict.fromkeys(grounding_urls + inline))
+                        # Chunks that a grounding support points at are visibly cited; the others were
+                        # retrieved for grounding only. URLs typed into the answer are not citations.
+                        supported = {i for sup in parsed_gm["supports"] for i in sup["chunk_indices"]}
+                        citations = list(dict.fromkeys(
+                            c["uri"] for i, c in enumerate(parsed_gm["chunks"])
+                            if c["uri"] and (i in supported or not parsed_gm["supports"])))
                         usage = data.get("usageMetadata") or {}
                         p_tok = int(usage.get("promptTokenCount") or 0)
                         c_tok = int(usage.get("candidatesTokenCount") or 0)
@@ -205,7 +211,9 @@ class GeminiAdapter(BaseGeoEngineAdapter):
                             requested_model=self.model,
                             raw_content=content,
                             citations=citations if search_used else [],
-                            sources=[{"url": u, "origin": "google_search_grounding"} for u in grounding_urls],
+                            sources=[{"url": c["uri"], "title": c["title"], "chunk_index": i,
+                                      "origin": "google_search_grounding"}
+                                     for i, c in enumerate(parsed_gm["chunks"]) if c["uri"]],
                             status_code=200,
                             is_live=True,
                             latency_ms=latency,
@@ -246,6 +254,7 @@ class GeminiAdapter(BaseGeoEngineAdapter):
                             "role": "system",
                             "content": "You are a commercial knowledge engine. Answer accurately with facts, companies, and authoritative sources.",
                         },
+                        *prior,
                         {"role": "user", "content": prompt},
                     ],
                     "max_tokens": max_tokens,

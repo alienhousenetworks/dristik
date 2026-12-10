@@ -75,6 +75,28 @@ def discover(org_id: str, project: Dict[str, Any], *, include_backlink_gap: bool
             detail=f"Cited in {item.get('answers')} live AI answers ({item.get('kind')})")
     sources["ai_answers"] = {"status": share.get("status"), "reason": share.get("reason"), "answers": share.get("answers")}
 
+    # 2b. AI visibility monitoring: third-party sources cited where the brand is absent (last 30 days)
+    classes: Dict[str, Dict[str, Any]] = {}
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        from app.ai_visibility import source_metrics
+        from app.ai_visibility import store as aiv_store
+        from app.source_intel import store as source_store
+
+        since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        rows = aiv_store.query_citations(org_id, project["project_id"], since=since)
+        classes = source_store.classes(org_id, project["project_id"])
+        found = source_metrics.editorial_opportunities(rows, classes, limit=200)
+        for item in found:
+            add(item["domain"], "ai_visibility", weight_ai=item["answers_without_brand"],
+                detail=f"Cited in {item['answers_without_brand']} monitored AI answers without you "
+                       f"({', '.join(item['engines'])})", url=(item.get("top_urls") or [None])[0])
+        sources["ai_visibility"] = {"status": "OBSERVED" if rows else "NOT_MEASURED",
+                                    "answers_without_you": sum(i["answers_without_brand"] for i in found)}
+    except Exception as exc:  # monitoring data is optional for discovery
+        sources["ai_visibility"] = {"status": "FAILED", "reason": type(exc).__name__}
+
     # 3. Backlink gap (optional; spends provider credits unless cached)
     if include_backlink_gap and rivals:
         from app.research import backlinks
@@ -102,10 +124,16 @@ def discover(org_id: str, project: Dict[str, Any], *, include_backlink_gap: bool
             on_board = {t["target_domain"].lower() for t in authority_campaign_engine.list_targets(analysis_id=latest, org_id=org_id)}
     except Exception:
         latest = None
+    from app.source_intel.domains import known_category
+
     out = []
     for p in prospects.values():
         score = 3 * p["ai_citations"] + 2 * p["competitor_links"] + (1 if len(p["sources"]) > 1 else 0)
-        out.append({**p, "sources": sorted(p["sources"]), "score": score, "on_campaign_board": p["domain"] in on_board})
+        cls = classes.get(p["domain"])
+        known = known_category(p["domain"])
+        category = (cls or {}).get("category") or (known[0] if known else "UNKNOWN")
+        out.append({**p, "sources": sorted(p["sources"]), "score": score, "on_campaign_board": p["domain"] in on_board,
+                    "source_category": category})
     out.sort(key=lambda p: (p["channel"], -p["score"], p["domain"]))
     any_data = any(v.get("status") in ("OBSERVED", "DERIVED", "ESTIMATED", "MEASURED") for v in sources.values())
     return {
@@ -113,8 +141,23 @@ def discover(org_id: str, project: Dict[str, Any], *, include_backlink_gap: bool
         "reason": None if out else "No third-party domains found yet. Track keywords and run Position Tracking, run "
                                    "an audit with AI visibility, or include the backlink gap.",
         "prospects": out[:300], "sources": sources, "campaign_analysis_id": latest,
-        "score_method": SCORE_METHOD,
+        "score_method": SCORE_METHOD, "pitch_material": _pitch_material(org_id, project),
     }
+
+
+def _pitch_material(org_id: str, project: Dict[str, Any]) -> Dict[str, Any]:
+    """Approved brand knowledge for outreach: positioning, differentiators and approved proof points only."""
+    from app.brand_vault import knowledge
+
+    k = knowledge.knowledge(org_id, project["project_id"], consumer="pr_outreach", actor="pr_prospects",
+                            categories=["award", "customer_statistics", "performance", "certification", "partnership"],
+                            reference_limit=0, claim_limit=20)
+    p = k["profile"] or {}
+    return {"profile_status": k["profile_status"], "profile_version": k["profile_version"],
+            "positioning": p.get("brand_positioning"), "differentiators": p.get("differentiators") or [],
+            "proof_points": [{"claim_id": c["claim_id"], "statement": c["statement"], "category": c["category"]}
+                             for c in k["claims"]],
+            "rules": "Pitch only approved proof points; anything else needs confirmation in the Brand Vault."}
 
 
 def _latest_analysis(org_id: str, project: Dict[str, Any]) -> Optional[str]:

@@ -112,7 +112,7 @@ describe('GeoWorkspacePage honesty rules', () => {
 
   it('shows readiness and observed visibility separately, never 0 for unmeasured observed score', async () => {
     renderAt('/geo');
-    await waitFor(() => expect(screen.getByText(/System A · On-Page GEO Readiness/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/System A · Site AI Readiness \(audit/)).toBeInTheDocument());
     expect(screen.getByText(/System B · Observed AI Visibility/)).toBeInTheDocument();
     expect(screen.getAllByText('72').length).toBeGreaterThan(0);
     expect(screen.getByText(/No AI provider configured/)).toBeInTheDocument();

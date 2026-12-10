@@ -148,7 +148,7 @@ export function AuditReportWorkspacePage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <ScoreRing label="Human Experience" value={scores.human} />
             <ScoreRing label="Google Search" value={scores.google} />
-            <ScoreRing label="AI Readiness" value={scores.aiReadiness} />
+            <ScoreRing label="Site AI Readiness (audit)" value={scores.aiReadiness} />
             <ScoreRing label="AI Visibility (Live)" value={scores.aiVisibility} />
           </div>
 

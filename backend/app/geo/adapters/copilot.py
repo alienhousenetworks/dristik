@@ -6,7 +6,6 @@ as Microsoft Copilot consumer visibility.
 """
 from __future__ import annotations
 
-import re
 import time
 from typing import Optional
 import httpx
@@ -71,7 +70,7 @@ class CopilotAdapter(BaseGeoEngineAdapter):
                     data = res.json()
                     choices = data.get("choices", [])
                     content = choices[0].get("message", {}).get("content", "") if choices else ""
-                    citations = [str(u) for u in (data.get("citations") or []) if u] or re.findall(r"https?://[^\s\)\],>'\"]+", content)
+                    citations = [str(u) for u in (data.get("citations") or []) if u]  # text URLs are not citations
                     return EngineRawResponse(
                         engine_id=self.engine_id,
                         engine_name=self.display_name,

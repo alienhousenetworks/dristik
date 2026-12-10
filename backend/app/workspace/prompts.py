@@ -217,8 +217,11 @@ async def run_prompt_test(
     ]
 
     async def _exec(adapter):
+        from app.data_platform.ai_ledger import ai_context
+
         try:
-            return await asyncio.wait_for(adapter.execute_query(text), timeout=35.0)
+            with ai_context(org_id, feature="ai_visibility", project_id=project.get("project_id")):
+                return await asyncio.wait_for(adapter.execute_query(text), timeout=35.0)
         except Exception as exc:
             return {
                 "engine_id": adapter.engine_id,

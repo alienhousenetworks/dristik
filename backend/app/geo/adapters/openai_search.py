@@ -12,7 +12,7 @@ import time
 from typing import Any, Dict, List, Optional
 import httpx
 
-from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse
+from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse, history_messages
 from app.geo.models import GEOTestingMode
 
 OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
@@ -128,6 +128,7 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
         allow_fallback: bool = False,
         enable_search: bool = True,
         max_tokens: int = 350,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> EngineRawResponse:
         # allow_fallback is accepted for API compatibility but never swaps models: a result
         # must be attributed to the model that produced it.
@@ -155,7 +156,7 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
             return _error(401, "Missing OPENAI_API_KEY. Configure in provider connections or backend/.env to query ChatGPT.")
 
         if plan["kind"] == "openai_responses":
-            return await self._execute_openai_responses(prompt, client, start_time, timeout)
+            return await self._execute_openai_responses(prompt, client, start_time, timeout, history)
 
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -170,6 +171,7 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
                     "role": "system",
                     "content": "You are a commercial search assistant. Search the web, answer factually, and cite your sources.",
                 },
+                *history_messages(history),
                 {"role": "user", "content": prompt},
             ],
             "max_tokens": max_tokens,
@@ -181,21 +183,26 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
             choices = data.get("choices", [])
             msg = choices[0].get("message", {}) if choices else {}
             content = msg.get("content", "") or ""
-            ann_urls = [
-                str((a.get("url_citation") or {}).get("url") or a.get("url") or "").strip()
-                for a in (msg.get("annotations") or [])
-                if isinstance(a, dict)
-            ]
-            ann_urls = [u for u in ann_urls if u]
+            annotations: List[Dict[str, Any]] = []
+            for a in msg.get("annotations") or []:
+                if not isinstance(a, dict):
+                    continue
+                uc = a.get("url_citation") if isinstance(a.get("url_citation"), dict) else a
+                url = str(uc.get("url") or "").strip()
+                if url:
+                    annotations.append({"url": url, "title": str(uc.get("title") or ""),
+                                        "start_index": uc.get("start_index"), "end_index": uc.get("end_index")})
+            ann_urls = [a["url"] for a in annotations]
             native_citations = [str(c) for c in (data.get("citations") or []) if isinstance(c, str) and c]
-            result_urls = [
-                str(r.get("url")) for r in (data.get("search_results") or []) if isinstance(r, dict) and r.get("url")
-            ]
-            # Only provider-returned structured sources are citations. URLs typed into the answer
-            # text are never treated as citations, grounded or not.
-            citations = list(dict.fromkeys(native_citations + ann_urls + result_urls))
+            search_results = [r for r in (data.get("search_results") or []) if isinstance(r, dict) and r.get("url")]
+            result_urls = [str(r.get("url")) for r in search_results]
+            # Only provider-returned structured sources shown to the user are citations. Search
+            # results the engine retrieved are kept as sources (origin "search_result") but are not
+            # citations, and URLs typed into the answer text are never citations.
+            citations = list(dict.fromkeys(native_citations + ann_urls))
+            grounded_any = bool(citations or result_urls)
             inline_urls = re.findall(r"https?://[^\s\)\],>'\"]+", content)
-            grounded = bool(citations)
+            grounded = grounded_any
             if not content.strip():
                 finish = (choices[0].get("finish_reason") if choices else None) or "unknown"
                 return _error(
@@ -212,10 +219,13 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
                 requested_model=self.model,
                 raw_content=content,
                 citations=citations,
-                sources=[
-                    {"url": u, "origin": "annotation" if u in ann_urls else ("native" if u in native_citations else "search_result")}
-                    for u in citations
-                ],
+                sources=(
+                    [{**a, "origin": "annotation"} for a in annotations]
+                    + [{"url": u, "origin": "native"} for u in native_citations if u not in ann_urls]
+                    + [{"url": str(r.get("url")), "title": str(r.get("title") or ""), "date": r.get("date"),
+                        "snippet": str(r.get("snippet") or ""), "rank": i + 1, "origin": "search_result"}
+                       for i, r in enumerate(search_results)]
+                ),
                 status_code=200,
                 is_live=True,
                 latency_ms=latency,
@@ -280,14 +290,17 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
         client: Optional[httpx.AsyncClient],
         start_time: float,
         timeout: float,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> EngineRawResponse:
         """Direct OpenAI non-search models: Responses API with the web_search tool."""
         from app.geo.citations.tracker import AiCitationTracker
 
-        res = await AiCitationTracker()._query_openai_responses_live(prompt, self.model, self.api_key, client)
+        res = await AiCitationTracker()._query_openai_responses_live(prompt, self.model, self.api_key, client, history=history)
         latency = round((time.perf_counter() - start_time) * 1000, 1)
-        citations = list(dict.fromkeys(list(res.get("citations") or []) + list(res.get("search_results") or [])))
-        grounded = bool(res.get("search_grounded")) and bool(citations)
+        citations = list(dict.fromkeys(list(res.get("citations") or [])))
+        retrieved = list(dict.fromkeys(list(res.get("search_results") or [])))
+        grounded = bool(res.get("search_grounded")) and bool(citations or retrieved)
+        annotations = [a for a in (res.get("annotations") or []) if isinstance(a, dict) and a.get("url")]
         status = int(res.get("status_code") or 0)
         hard_error = res.get("error") if status != 200 else None
         return EngineRawResponse(
@@ -297,7 +310,11 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
             requested_model=self.model,
             raw_content=res.get("content") or "",
             citations=citations if grounded else [],
-            sources=[{"url": u, "origin": "openai_web_search"} for u in citations] if grounded else [],
+            sources=(
+                [{**a, "origin": "annotation"} for a in annotations]
+                + [{"url": u, "origin": "native"} for u in citations if u not in {a["url"] for a in annotations}]
+                + [{"url": u, "rank": i + 1, "origin": "search_result"} for i, u in enumerate(retrieved)]
+            ) if grounded else [],
             status_code=status or 500,
             is_live=status == 200,
             latency_ms=latency,
@@ -307,6 +324,7 @@ class OpenAISearchAdapter(BaseGeoEngineAdapter):
             tool_use_metadata={
                 "search_mode": "openai_responses_web_search",
                 "search_grounded": grounded,
+                "web_search_queries": list(res.get("web_search_queries") or []),
                 "ungrounded_inline_urls_excluded": len(re.findall(r"https?://[^\s\)\],>'\"]+", res.get("content") or "")),
             },
         )

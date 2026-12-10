@@ -49,7 +49,7 @@ export function HealthLanesPage() {
       link: '/seo',
     },
     {
-      label: 'GEO (AI Readiness)',
+      label: 'GEO (Site AI Readiness, audit)',
       score: hs?.ai_readiness_score ?? null,
       status: toMeasurementStatus(hs?.ai_readiness_status, hs?.ai_readiness_score),
       reason: hs?.ai_readiness_reason ?? null,

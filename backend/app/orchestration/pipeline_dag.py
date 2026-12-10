@@ -572,7 +572,9 @@ PIPELINE_ONLY_NODES: Set[str] = {
 NODE_AGENT_MAP: Dict[str, List[str]] = {
     # 2. Business identity
     "node_icp_offer_profile": [
+        "business.master_router.v3",
         "business.discovery.v3",
+        "business.offering.v3",
         "business.icp.v3",
         "business.intent.v3",
         "business.commercial.v3",

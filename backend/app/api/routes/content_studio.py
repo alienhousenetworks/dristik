@@ -133,12 +133,47 @@ async def generate_draft(
     return {"item": updated}
 
 
+class ApproveRequest(BaseModel):
+    acknowledge_fact_conflicts: bool = False
+    note: str = Field("", max_length=500)
+
+
+def _item_project(item: Dict, user: UserIdentity) -> Optional[Dict]:
+    pid = item.get("project_id") or (item.get("brief") or {}).get("project_id")
+    if not pid:
+        return None
+    from app.workspace.store import ProjectNotFound, get_registry
+
+    try:
+        return get_registry().get_project(user.org_id, pid)
+    except ProjectNotFound:
+        return None
+
+
 @router.post("/items/{item_id}/approve")
 async def approve_content_item(
     item_id: str,
+    req: Optional[ApproveRequest] = None,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
-    _owned_item(item_id, user)
+    """Approval is refused while the draft contradicts approved brand facts, unless a person explicitly
+    acknowledges the conflicts (recorded on the item). Drafts can never silently override verified facts."""
+    item = _owned_item(item_id, user)
+    req = req or ApproveRequest()
+    project = _item_project(item, user)
+    if project and item.get("draft_markdown"):
+        from app.brand_vault import factcheck
+
+        conflicts = [r for r in factcheck.check_text(user.org_id, project, item["draft_markdown"])
+                     if r["status"] in ("CONTRADICTED", "OUTDATED")]
+        if conflicts and not req.acknowledge_fact_conflicts:
+            raise HTTPException(status_code=409, detail={
+                "message": "The draft conflicts with approved brand facts. Fix the draft, or approve with "
+                           "acknowledge_fact_conflicts=true and a note.", "conflicts": conflicts})
+        if conflicts:
+            if len(req.note.strip()) < 10:
+                raise HTTPException(status_code=400, detail="Explain why the conflicts are acceptable (note, 10+ characters).")
+            content_studio.record_fact_override(item_id, conflicts, user.user_id, req.note)
     return {"item": content_studio.approve_item(item_id)}
 
 

@@ -52,7 +52,7 @@ def test_content_optimizer_repurpose_and_schedule():
 def test_content_decay_reuses_search_performance(monkeypatch):
     monkeypatch.setattr(
         "app.workspace.search_performance.build",
-        lambda project, period_days=28: {
+        lambda org_id, project, period_days=28: {
             "pages": {
                 "rows": [
                     {"url": "https://acme.com/old-post", "clicks": 40, "previous_clicks": 100, "clicks_change_pct": -60.0},
@@ -61,7 +61,7 @@ def test_content_decay_reuses_search_performance(monkeypatch):
             }
         },
     )
-    out = content_decay.detect_content_decay({"project_id": "p1", "primary_domain": "acme.com"})
+    out = content_decay.detect_content_decay({"org_id": "o1", "project_id": "p1", "primary_domain": "acme.com"})
     assert out["status"] == "MEASURED"
     assert out["decaying_count"] == 1
     assert out["decaying_pages"][0]["url"] == "https://acme.com/old-post"

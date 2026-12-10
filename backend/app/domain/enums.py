@@ -580,6 +580,7 @@ class ConnectorType(str, Enum):
     GOOGLE_ANALYTICS_4 = "google_analytics_4"
     GOOGLE_ANALYTICS = "google_analytics"
     GOOGLE_BUSINESS_PROFILE = "google_business_profile"
+    GOOGLE_MERCHANT_CENTER = "google_merchant_center"
     AHREFS = "ahrefs"
     SEMRUSH = "semrush"
     MAJESTIC = "majestic"

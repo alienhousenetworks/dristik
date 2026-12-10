@@ -49,6 +49,7 @@ from app.reports.books.issue_register import (
     template_kind,
     tier_triage,
 )
+from app.reports.books import workspace_sections
 from app.reports.books.theme import stylesheet
 
 logger = logging.getLogger("dristik.reports.books")
@@ -1318,6 +1319,11 @@ class Subchapters:
         self.for_pdf = for_pdf
         self.cur: Optional[str] = None
         self.done: set = set()
+        self.used: set = set()
+
+    def next_key(self) -> str:
+        """The next free subsection number (sections added after the chapter's own keep numbering in order)."""
+        return str(max([0, *(int(k) for k in self.used if str(k).isdigit())]) + 1)
 
     def _flush(self) -> str:
         if self.cur is None or self.cur in self.done:
@@ -1328,6 +1334,7 @@ class Subchapters:
     def h(self, key: str, title: str) -> str:
         html_ = self._flush()
         self.cur = key
+        self.used.add(key)
         return html_ + f"<h3>{self.n}.{key} {esc(title)}</h3>"
 
     def end(self) -> str:
@@ -1865,8 +1872,9 @@ def ch_geo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         out.append(f'<p class="small muted">{esc(trend_note)} Stored raw observatory snapshots: {obs_cnt}.</p>')
 
     out.append(passing_strip("GEO CHECKS", [c.name for c in d.pillar_checks("GEO") if c.status == "pass"]))
+    out.append(workspace_sections.chapter_sections(d, S, workspace_sections.GEO_SECTIONS))
     out.append(S.end())
-    out.append(register_digest(d, "GEO", f"{S.n}.8", own_only=not full))
+    out.append(register_digest(d, "GEO", f"{S.n}.{S.next_key()}", own_only=not full))
     out.append(check_ledger(d.pillar_checks("GEO"), "GEO"))
     out.append("</section>")
     return "".join(out)
@@ -2113,8 +2121,9 @@ def ch_aeo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         out.append(f'<p class="note"><b>Not claimed.</b> None of these questions has a recorded live engine answer in this run. '
                    f'{esc((live or {}).get("headline", ""))} Whether these answers appear in AI engines is unknown, not zero. '
                    'See the GEO chapter for every engine request and its result.</p>')
+    out.append(workspace_sections.chapter_sections(d, S, workspace_sections.AEO_SECTIONS))
     out.append(S.end())
-    out.append(register_digest(d, "AEO", f"{S.n}.8", own_only=not full))
+    out.append(register_digest(d, "AEO", f"{S.n}.{S.next_key()}", own_only=not full))
     out.append(check_ledger(d.pillar_checks("AEO"), "AEO"))
     out.append("</section>")
     return "".join(out)
@@ -2206,8 +2215,9 @@ def _ch_aeo_legacy(d: BookData, num: str, for_pdf: bool, full: bool, note: str =
         out.append(aq.replace("<h3> Buyer-query answer quality</h3>", "", 1))
     if full and unanswered and len(unanswered) > 12:
         out.append(f'<p class="small muted">All {len(unanswered)} unanswered questions are listed in Appendix F.</p>')
+    out.append(workspace_sections.chapter_sections(d, S, workspace_sections.AEO_SECTIONS))
     out.append(S.end())
-    out.append(register_digest(d, "AEO", f"{S.n}.8", own_only=not full))
+    out.append(register_digest(d, "AEO", f"{S.n}.{S.next_key()}", own_only=not full))
     out.append(check_ledger(d.pillar_checks("AEO"), "AEO"))
     out.append("</section>")
     return "".join(out)
@@ -2766,6 +2776,7 @@ def ch_entity(d: BookData, num: str) -> str:
                       esc(human(g(c, "data_status")))) for c in cov]
         out.append("<h3>External authority &amp; corroboration coverage</h3>"
                    + table([("Provider", "width:34%"), ("Connection", "width:24%"), ("Data state", "")], ea_rows))
+    out.append(workspace_sections.entity_section(d))
     out.append("</section>")
     return "".join(out)
 
@@ -3198,8 +3209,8 @@ def build_html(d: BookData, book: str, *, for_pdf: bool, page_map: Optional[Dict
     builders = {"SEO": ch_seo, "GEO": ch_geo, "AEO": ch_aeo, "CRO": ch_cro}
     subs = {
         "SEO": "Technical telemetry · findings · check ledger",
-        "GEO": "Extractability · crawler access · claims & passages · findings",
-        "AEO": "Question coverage · unanswered questions · findings",
+        "GEO": "Extractability · crawler access · claims & passages · findings" + (" · AI visibility · perception · sources · Agent Pages" if workspace_sections.snap(d) else ""),
+        "AEO": "Question coverage · unanswered questions · findings" + (" · conversations · AI shopping" if workspace_sections.snap(d) else ""),
         "CRO": "Viewports · value proposition · WCAG · findings",
     }
     n = 1
@@ -3209,7 +3220,7 @@ def build_html(d: BookData, book: str, *, for_pdf: bool, page_map: Optional[Dict
         title = {"SEO": "Discoverability & technical SEO", "GEO": "Generative engine optimization", "AEO": "Answer engine visibility", "CRO": "Conversion & experience"}[p]
         chapters.append((f"ch-{p.lower()}", f"{num} · {title}", subs[p], builders[p](d, num, for_pdf, full=bool(pillar))))
         n += 1
-    chapters.append(("ch-entity", f"{n:02d} · Entity & competitive context", "Resolved entity · observations · benchmark", ch_entity(d, f"{n:02d}")))
+    chapters.append(("ch-entity", f"{n:02d} · Entity & competitive context", "Resolved entity · observations · benchmark" + (" · approved brand facts" if workspace_sections.snap(d) else ""), ch_entity(d, f"{n:02d}")))
     n += 1
     chapters.append(("ch-pages", f"{n:02d} · Page-by-page review", f"{len(d.pages)} URL dossiers", ch_pages(d, f"{n:02d}", pillar)))
     n += 1
@@ -3262,17 +3273,22 @@ def resolve_page_map(pdf_bytes: bytes) -> Dict[str, int]:
     return found
 
 
-def render_book_html(report: Any, book: str = "COMPLETE") -> str:
+def render_book_html(report: Any, book: str = "COMPLETE", workspace: Optional[Dict[str, Any]] = None) -> str:
     d = build_book_data(report)
+    if workspace is not None:
+        d.raw["workspace"] = workspace
     return build_html(d, book.upper(), for_pdf=False)
 
 
-async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Optional[Callable[..., Any]] = None) -> Optional[bytes]:
+async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Optional[Callable[..., Any]] = None,
+                          workspace: Optional[Dict[str, Any]] = None) -> Optional[bytes]:
     """Two-pass render: pass 1 measures where each chapter/finding lands, pass 2 prints page numbers."""
     from app.crawl.browser import BrowserRenderService
 
     book = book.upper()
     d = build_book_data(report)
+    if workspace is not None:
+        d.raw["workspace"] = workspace
     header, footer = _footer_templates(d, book)
 
     async def _render(markup: str) -> Optional[bytes]:

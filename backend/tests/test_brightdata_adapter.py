@@ -33,4 +33,4 @@ async def test_brightdata_adapter_fails_closed_without_key():
     assert res.is_live is False
     assert res.status_code == 401
     assert res.testing_mode == GEOTestingMode.LIVE_PRODUCT_TEST
-    assert res.tool_use_metadata["country"] == "GB"
+    assert res.tool_use_metadata["requested_country"] == "GB"  # requested, not proof of location

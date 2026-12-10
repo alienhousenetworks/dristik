@@ -135,6 +135,13 @@ def classify_authority_domain(
     if dom.endswith(".gov") or dom.endswith(".edu"):
         return AuthorityCategory.OFFICIAL_STANDARD
 
+    # Shared source lists (AI-visibility source intelligence) for domains not listed above.
+    from app.source_intel.domains import known_category
+
+    known = known_category(dom)
+    if known and known[1] == "known_domain_list":
+        return {"EDITORIAL": AuthorityCategory.TECH_MEDIA, "UGC": AuthorityCategory.COMMUNITY_DISCUSSION,
+                "REFERENCE": AuthorityCategory.OFFICIAL_STANDARD}.get(known[0], AuthorityCategory.GENERAL_WEB)
     return AuthorityCategory.GENERAL_WEB
 
 

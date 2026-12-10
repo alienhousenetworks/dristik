@@ -19,7 +19,7 @@ def detect_content_decay(
     """Identify pages losing organic clicks/impressions from existing GSC+GA4 snapshots."""
     from app.workspace import search_performance
 
-    perf = search_performance.build(project, period_days=period_days)
+    perf = search_performance.build(project["org_id"], project, period_days=period_days)
     pages_block = perf.get("pages") or {}
     rows = pages_block.get("rows") or []
 

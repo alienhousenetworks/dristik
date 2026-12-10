@@ -499,6 +499,24 @@ def _is_absolute_url(url: str) -> bool:
     return url.startswith(("https://", "http://"))
 
 
+def _www_authenticate(request: Request | None, error: str | None = None, description: str | None = None) -> str:
+    """RFC 9728 pointer so MCP clients (Claude, ChatGPT, Cursor) can discover the OAuth authorization server."""
+    base = _resolve_mcp_endpoint(request)
+    origin = base.split("/api/", 1)[0] if _is_absolute_url(base) else ""
+    parts = [f'resource_metadata="{origin}/.well-known/oauth-protected-resource"']
+    if error:
+        parts.append(f'error="{error}"')
+    if description:
+        parts.append('error_description="' + description.replace('"', "'")[:200] + '"')
+    return "Bearer " + ", ".join(parts)
+
+
+def _ig_principal(request: Request, user: UserIdentity):
+    from app.enterprise_integrations import mcp as ig_mcp
+
+    return ig_mcp.principal_for(user, getattr(getattr(request, "state", None), "ig_principal", None))
+
+
 async def get_mcp_user(
     request: Request = None,
     authorization: str | None = Header(default=None),
@@ -510,9 +528,24 @@ async def get_mcp_user(
     token = auth_header.split(" ", 1)[1].strip() if auth_header.lower().startswith("bearer ") else ""
     # Keys are accepted only in the Authorization header. Query-string keys end
     # up in proxy and access logs.
+    if token.startswith(("dak_", "dat_")):
+        # Integrations Center API keys and OAuth 2.0 access tokens: the organisation, role ceiling and project
+        # allow-list come from the token row, never from the request.
+        from app.enterprise_integrations import auth as ig_auth
+
+        try:
+            principal = ig_auth.resolve(token, "mcp:read", ip=request.client.host if request is not None and request.client else None)
+        except ig_auth.AuthError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.description,
+                                headers={"WWW-Authenticate": _www_authenticate(request, exc.error, exc.description)} if exc.status in (401, 403) else
+                                {"Retry-After": "60"})
+        if request is not None:
+            request.state.ig_principal = principal
+        return principal.user()
     if not token.startswith("drk_live_"):
         if session_user is None:
-            raise HTTPException(status_code=401, detail="Provide a Dristik connection API key or sign in.")
+            raise HTTPException(status_code=401, detail="Provide a Dristik connection API key or OAuth access token, or sign in.",
+                                headers={"WWW-Authenticate": _www_authenticate(request)})
         return session_user
     email_param = connection_email if isinstance(connection_email, str) else (request.query_params.get("connection_email") if request is not None else None)
     key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -907,6 +940,7 @@ async def mcp_server_info(request: Request, user: UserIdentity = Depends(get_mcp
         },
         "capabilities": {
             "tools": {"listChanged": False},
+            "resources": {"listChanged": False, "subscribe": False},
         },
     }
 
@@ -971,8 +1005,40 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
                 method=method,
                 summary=f"Inbound {method} request from AI client",
             )
+    from app.enterprise_integrations import auth as ig_auth
+    from app.enterprise_integrations import mcp as ig_mcp
+
+    scoped_token = getattr(getattr(request, "state", None), "ig_principal", None) is not None
+    client_ip = request.client.host if getattr(request, "client", None) else None
+    if method in ("tools/call", "resources/read", "resources/list"):
+        try:
+            principal = _ig_principal(request, user)
+        except ig_auth.AuthError as exc:
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32000, "message": exc.description, "data": {"error": exc.error}}}
+    if method == "tools/call" and (body.get("params") or {}).get("name") in ig_mcp.TOOLS:
+        params = body.get("params") or {}
+        if not scoped_token and not _mcp_authorized(user, "report.read", "audit:read"):
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32003, "message": "This connection may not read reports."}}
+        env = ig_mcp.call_tool(principal, params["name"], params.get("arguments") or {}, ip=client_ip)
+        return {"jsonrpc": "2.0", "id": request_id, "result": ig_mcp.as_mcp_result(env)}
+    if method == "tools/call" and scoped_token:
+        return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "Unknown tool. This credential exposes read-only tools only."}}
+    if method in ("resources/list", "resources/templates/list", "resources/read"):
+        if not scoped_token and not _mcp_authorized(user, "report.read", "audit:read"):
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32003, "message": "This connection may not read reports."}}
+        if method == "resources/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"resources": ig_mcp.resource_list(principal)}}
+        if method == "resources/templates/list":
+            return {"jsonrpc": "2.0", "id": request_id, "result": {"resourceTemplates": ig_mcp.resource_templates()}}
+        uri = str((body.get("params") or {}).get("uri") or "")
+        try:
+            return {"jsonrpc": "2.0", "id": request_id, "result": ig_mcp.read_resource(principal, uri, ip=client_ip)}
+        except ig_mcp.ToolError as exc:
+            return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": exc.message, "data": {"uri": uri}}}
+    if method == "tools/list" and scoped_token:
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": ig_mcp.tool_list()}}
     if method == "initialize":
-        result = {"protocolVersion": MCP_VERSION, "capabilities": {"tools": {"listChanged": False}},
+        result = {"protocolVersion": MCP_VERSION, "capabilities": {"tools": {"listChanged": False}, "resources": {"listChanged": False, "subscribe": False}},
                   "serverInfo": {"name": "dristik-connect", "version": "1.0.0"}}
     elif method == "notifications/initialized":
         return Response(status_code=202)
@@ -1053,6 +1119,8 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
              "inputSchema": {"type": "object", "required": ["topic", "brand_name", "domain"], "properties": {"topic": {"type": "string"}, "brand_name": {"type": "string"}, "domain": {"type": "string"}, "key_points": {"type": "array", "items": {"type": "string"}}, "evidence_tokens": {"type": "array", "items": {"type": "object"}}}}},
             {"name": "dristik_ai_visibility_gap", "description": "Analyze AI search visibility and break down which third-party domains (Reddit, G2, competitor sites) AI engines cited instead of your brand.",
              "inputSchema": {"type": "object", "required": ["domain", "brand_name", "query_evaluations"], "properties": {"domain": {"type": "string"}, "brand_name": {"type": "string"}, "query_evaluations": {"type": "array", "items": {"type": "object"}}}}},
+            {"name": "dristik_brand_knowledge", "description": "Read a project's approved brand knowledge: the approved brand profile version, current approved claims with evidence, and (labelled as unapproved reference) relevant document passages. Drafts and proposed claims are never returned.",
+             "inputSchema": {"type": "object", "required": ["project_id"], "properties": {"project_id": {"type": "string"}, "query": {"type": "string"}, "categories": {"type": "array", "items": {"type": "string"}}}}},
         ]}
         scope_for_tool = {
             "dristik_capabilities_list": "capabilities.list",
@@ -1098,9 +1166,12 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
             "dristik_llmstxt_tool": "capabilities.list",
             "dristik_grounded_content_draft": "report.read",
             "dristik_ai_visibility_gap": "citations.track",
+            "dristik_brand_knowledge": "evidence.read",
         }
         result["tools"] = [tool for tool in result["tools"]
                            if _mcp_authorized(user, scope_for_tool[tool["name"]])]
+        if _mcp_authorized(user, "report.read", "audit:read"):
+            result["tools"] += ig_mcp.tool_list()
     elif method == "tools/call":
         params = body.get("params") or {}
         name, args = params.get("name"), params.get("arguments") or {}
@@ -1122,6 +1193,21 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
                 raise HTTPException(status_code=403, detail="Connection grant does not permit reading tasks.")
             task = await get_task(args["task_id"], user)
             result = {"content": [{"type": "text", "text": _json(task)}], "structuredContent": task}
+        elif name == "dristik_brand_knowledge":
+            if not _mcp_authorized(user, "evidence.read", "audit:read"):
+                raise HTTPException(status_code=403, detail="Connection grant does not permit reading brand knowledge.")
+            if not args.get("project_id"):
+                raise HTTPException(status_code=400, detail="project_id is required.")
+            from app.brand_vault import knowledge as brand_knowledge
+            from app.workspace.store import ProjectNotFound
+
+            try:
+                kb = brand_knowledge.knowledge(user.org_id, str(args["project_id"]), consumer="mcp", actor=user.user_id,
+                                               query=str(args.get("query") or "")[:500],
+                                               categories=[str(c) for c in args.get("categories") or []] or None)
+            except ProjectNotFound:
+                raise HTTPException(status_code=404, detail="Project not found.")
+            result = {"content": [{"type": "text", "text": _json(kb)}], "structuredContent": kb}
         elif name == "dristik_templates_list":
             if not _mcp_authorized(user, "templates.list", "mission:read"):
                 raise HTTPException(status_code=403, detail="Connection grant does not permit template discovery.")

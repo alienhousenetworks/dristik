@@ -246,6 +246,11 @@ origins = [
 if settings.FRONTEND_URL:
     origins.append(settings.FRONTEND_URL.rstrip("/"))
 
+# Pitch workspaces: read-only, feature-restricted project routes (added before CORS so CORS stays outermost)
+from app.agency_pitch.guard import PitchGuard  # noqa: E402
+
+app.add_middleware(PitchGuard)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(dict.fromkeys(origins)),

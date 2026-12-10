@@ -22,6 +22,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from app.research import warehouse
 from app.workspace.measurement import MeasurementStatus
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,11 @@ def call(org_id: str, path: str, payload: List[Dict[str, Any]], *, ttl: timedelt
             return ResearchResult(status=MeasurementStatus.ESTIMATED.value, reason=None,
                                   result=json.loads(row["result_json"]), cached=True,
                                   fetched_at=row["fetched_at"], cost_usd=row["cost_usd"])
+        shared = warehouse.shared_get(path, payload) if warehouse.share_builtin_enabled() and connected(org_id) else None
+        if shared is not None:
+            # Built-in-key data another request already paid for (only when sharing is enabled): no new provider call.
+            return ResearchResult(status=MeasurementStatus.ESTIMATED.value, reason=None, result=shared["result"],
+                                  cached=True, shared=True, fetched_at=shared["fetched_at"], cost_usd=0.0)
     if cache_only:
         return ResearchResult(status=MeasurementStatus.NOT_MEASURED.value,
                               reason="Not fetched recently. Open the feature to fetch fresh data; reports only use stored results.",
@@ -123,8 +129,25 @@ def call(org_id: str, path: str, payload: List[Dict[str, Any]], *, ttl: timedelt
             conn.commit()
         finally:
             conn.close()
+    _feed_warehouse(org_id, path, payload, result, fetched, ttl)
     return ResearchResult(status=MeasurementStatus.ESTIMATED.value, reason=None, result=result, cached=False,
                           fetched_at=fetched, cost_usd=cost)
+
+
+def _feed_warehouse(org_id: str, path: str, payload: List[Dict[str, Any]], result: Any, fetched: str,
+                    ttl: timedelta) -> None:
+    """Keep what was paid for, next to the provider: mine the response into the owned warehouse under the
+    paying organization (or ``platform`` when built-in-key sharing is enabled). BYOK data is never shared."""
+    mode = "byok"
+    try:
+        from app.connectors.dataforseo.dataforseo_provider import resolve_dataforseo_credentials
+
+        mode = resolve_dataforseo_credentials(org_id=org_id)[2]
+    except Exception as exc:
+        logger.warning("Credential mode lookup failed; treating data as tenant-private: %s", type(exc).__name__)
+    warehouse.capture(path, payload, result, org_id=org_id, credential_mode=mode, observed_at=fetched)
+    if mode == "env":
+        warehouse.shared_put(path, payload, result, fetched, ttl)
 
 
 def first_items(res: ResearchResult) -> List[Dict[str, Any]]:
@@ -158,4 +181,4 @@ def envelope_meta(res: ResearchResult, method: str) -> Dict[str, Any]:
     return {"status": res["status"], "reason": res.get("reason"), "action": res.get("action"),
             "evidence_class": "ESTIMATED_THIRD_PARTY" if res["status"] == "ESTIMATED" else "NONE",
             "provider": PROVIDER, "method": method, "fetched_at": res.get("fetched_at"),
-            "cached": res.get("cached", False), "cost_usd": res.get("cost_usd")}
+            "cached": res.get("cached", False), "shared_cache": bool(res.get("shared")), "cost_usd": res.get("cost_usd")}

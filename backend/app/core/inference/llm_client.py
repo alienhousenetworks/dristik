@@ -954,7 +954,24 @@ class LLMClient:
             "provider_cost_usd": extract_provider_cost(provider, data),
         }
 
-    async def generate_chat_completion(
+    async def generate_chat_completion(self, *args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Every platform model call passes here: the organisation's AI budget is checked first and the call is recorded
+        in the AI ledger (app.data_platform.ai_ledger) with tokens, cost and the feature/execution it served."""
+        from app.data_platform import ai_ledger
+
+        ai_ledger.check_budget()
+        model = kwargs.get("model") or (args[0] if args else None)
+        provider = kwargs.get("provider_override") or self.provider
+        try:
+            resp = await self._generate_chat_completion_impl(*args, **kwargs)
+        except Exception as exc:
+            ai_ledger.record_router_response({}, error=exc, model=model, provider=provider)
+            raise
+        if isinstance(resp, dict):
+            ai_ledger.record_router_response(resp, model=model, provider=provider)
+        return resp
+
+    async def _generate_chat_completion_impl(
         self,
         model: str,
         system_prompt: str,

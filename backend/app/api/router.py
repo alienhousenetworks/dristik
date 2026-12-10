@@ -62,6 +62,29 @@ from app.api.routes.intelligence.enterprise_platform import router as enterprise
 from app.analytics.ingestion_router import router as analytics_ingestion_router
 from app.api.routes.workspace.projects import router as projects_router
 from app.api.routes.workspace.projects import search_router as workspace_search_router
+from app.api.routes.workspace.ai_visibility import router as ai_visibility_router
+from app.api.routes.workspace.source_intelligence import router as source_intelligence_router
+from app.api.routes.workspace.geo_intelligence import router as geo_intelligence_router
+from app.api.routes.workspace.perception import router as perception_router
+from app.api.routes.workspace.brand_vault import router as brand_vault_router
+from app.api.routes.workspace.journeys import router as journeys_router
+from app.api.routes.workspace.shopping import router as shopping_router
+from app.api.routes.workspace.agent_pages import edge_router as agent_pages_edge_router
+from app.api.routes.workspace.agent_pages import router as agent_pages_router
+from app.api.routes.workspace.ai_files import router as ai_files_router
+from app.api.routes.workspace.ai_files import serve_router as ai_files_serve_router
+from app.api.routes.workspace.readiness import router as readiness_router
+from app.api.routes.workspace.workflows import router as workflows_router
+from app.api.routes.workspace.geo_studio import router as geo_studio_router
+from app.api.routes.agency_pitch import router as agency_pitch_router
+from app.api.routes.bi import router as bi_router
+from app.api.routes.enterprise_integrations import root_router as ig_root_router
+from app.api.routes.enterprise_integrations import router as ig_router
+from app.api.routes.data_platform import router as data_platform_router
+from app.api.routes.workspace.module_reports import router as module_reports_router
+from app.api.routes.workspace.crawler_telemetry import ingest_router as crawler_ingest_router
+from app.api.routes.workspace.crawler_telemetry import root_router as crawler_root_router
+from app.api.routes.workspace.crawler_telemetry import router as crawler_telemetry_router
 from app.identity.scim import admin_router as scim_admin_router, router as scim_router
 
 # Mounted at both /api/v1 and /api.
@@ -69,6 +92,8 @@ from app.identity.scim import admin_router as scim_admin_router, router as scim_
 # The legacy app.identity.sso routes (in-memory SCIM, SAML configure without assertion verification)
 # stay unmounted: SAML sign-in needs XML signature verification, which is not implemented.
 _PREFIXED_ROUTERS = (
+    ig_router,
+    data_platform_router,
     analyses_router,
     enterprise_contract_router,
     deep_crawls_router,
@@ -123,6 +148,25 @@ _PREFIXED_ROUTERS = (
     enterprise_platform_router,
     analytics_ingestion_router,
     projects_router,
+    ai_visibility_router,
+    source_intelligence_router,
+    geo_intelligence_router,
+    perception_router,
+    brand_vault_router,
+    journeys_router,
+    shopping_router,
+    agent_pages_router,
+    agent_pages_edge_router,
+    ai_files_router,
+    ai_files_serve_router,
+    readiness_router,
+    workflows_router,
+    geo_studio_router,
+    agency_pitch_router,
+    bi_router,
+    module_reports_router,
+    crawler_telemetry_router,
+    crawler_ingest_router,
     workspace_search_router,
     scim_router,
     scim_admin_router,
@@ -135,4 +179,6 @@ def mount_http(app: FastAPI) -> None:
             app.include_router(router, prefix=prefix)
     # Also mount universal_connect_router at root so /mcp and /connect are directly accessible
     app.include_router(universal_connect_router)
+    app.include_router(ig_root_router)  # RFC 8414 / RFC 9728 metadata must live at the origin root
     app.include_router(seo_orchestrator_router)
+    app.include_router(crawler_root_router)  # Fastly endpoint-ownership challenge lives at the domain root

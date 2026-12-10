@@ -128,7 +128,17 @@ def market_catalogue(user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
 @router.get("")
 def list_projects(include_archived: bool = Query(False), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
     projects = _call(get_registry().list_projects, user.org_id, include_archived=include_archived)
-    return {"projects": projects, "count": len(projects)}
+    return {"projects": [_with_mode(user.org_id, p) for p in projects], "count": len(projects)}
+
+
+def _with_mode(org: str, project: Dict[str, Any]) -> Dict[str, Any]:
+    """STANDARD or PITCH (a temporary agency prospect workspace, restricted by the pitch guard)."""
+    from app.agency_pitch.service import workspace_type
+
+    try:
+        return {**project, "workspace_mode": workspace_type(org, project["project_id"])}
+    except Exception:  # noqa: BLE001
+        return {**project, "workspace_mode": "STANDARD"}
 
 
 @router.post("", status_code=201)
@@ -148,7 +158,7 @@ def create_project(body: ProjectCreate, user: UserIdentity = Depends(_write)) ->
 
 @router.get("/{project_id}")
 def get_project(project_id: str, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
-    return _call(get_registry().get_project, user.org_id, project_id)
+    return _with_mode(user.org_id, _call(get_registry().get_project, user.org_id, project_id))
 
 
 @router.patch("/{project_id}")
@@ -754,6 +764,128 @@ def rank_check_now(project_id: str, background: BackgroundTasks, user: UserIdent
         raise HTTPException(status_code=400, detail="No tracked keywords. Track keywords from Keyword Research first.")
     background.add_task(rank_tracking.run_project, user.org_id, project_id, force=True)
     return {"queued": min(due, rank_tracking.MAX_CHECKS_PER_RUN)}
+
+
+# ------------------------------------------------------------------ owned research warehouse
+# Reads Dristik's own data (collected from every provider response). No provider call, no cost.
+class WarehouseLookupBody(BaseModel):
+    keywords: List[str] = Field(..., min_length=1, max_length=500)
+    country: Optional[str] = Field(None, max_length=2)
+    language: Optional[str] = Field(None, max_length=5)
+
+
+def _wh_market(project: Dict[str, Any], country: Optional[str], language: Optional[str]) -> Dict[str, Any]:
+    from app.research import client
+
+    return _call(client.market_params, project, country, language)
+
+
+@router.get("/{project_id}/warehouse/stats")
+def warehouse_stats(project_id: str, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    _call(get_registry().get_project, user.org_id, project_id)
+    return warehouse.stats(user.org_id)
+
+
+@router.get("/{project_id}/warehouse/keywords")
+def warehouse_keywords(project_id: str, contains: Optional[str] = Query(None, max_length=80),
+                       min_volume: int = Query(0, ge=0), country: Optional[str] = Query(None, max_length=2),
+                       language: Optional[str] = Query(None, max_length=5), limit: int = Query(100, ge=1, le=1000),
+                       offset: int = Query(0, ge=0, le=100000), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    market = _wh_market(project, country, language)
+    return {"market": market, **warehouse.keyword_search(user.org_id, market["location_code"], market["language_code"], contains=contains,
+                                                         min_volume=min_volume, limit=limit, offset=offset)}
+
+
+@router.post("/{project_id}/warehouse/keywords/lookup")
+def warehouse_keyword_lookup(project_id: str, body: WarehouseLookupBody, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    market = _wh_market(project, body.country, body.language)
+    return {"market": market, **warehouse.keyword_lookup(user.org_id, body.keywords, market["location_code"], market["language_code"])}
+
+
+@router.get("/{project_id}/warehouse/rankings")
+def warehouse_rankings(project_id: str, domain: Optional[str] = Query(None, max_length=253),
+                       keyword: Optional[str] = Query(None, max_length=80), days: int = Query(365, ge=1, le=3650),
+                       user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    return warehouse.ranking_history(user.org_id, domain or project["primary_domain"], keyword=keyword, days=days)
+
+
+@router.get("/{project_id}/warehouse/links")
+def warehouse_links(project_id: str, domain: Optional[str] = Query(None, max_length=253),
+                    limit: int = Query(200, ge=1, le=5000), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    return warehouse.link_profile(user.org_id, domain or project["primary_domain"], limit=limit)
+
+
+@router.get("/{project_id}/warehouse/link-intersect")
+def warehouse_link_intersect(project_id: str, competitors: Optional[str] = Query(None, max_length=1500),
+                             limit: int = Query(200, ge=1, le=2000), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    """Domains linking to your competitors but not to you, from links Dristik has already collected."""
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    rivals = [c.strip() for c in (competitors or "").split(",") if c.strip()] or \
+        [c["hostname"] for c in project.get("competitors") or []]
+    if not rivals:
+        raise HTTPException(status_code=400, detail="Add competitors to the project or pass ?competitors=a.com,b.com.")
+    return warehouse.link_intersect(user.org_id, rivals, exclude_domain=project["primary_domain"], limit=limit)
+
+
+@router.get("/{project_id}/warehouse/ads")
+def warehouse_ads(project_id: str, keyword: Optional[str] = Query(None, max_length=80),
+                  advertiser: Optional[str] = Query(None, max_length=253), days: int = Query(180, ge=1, le=3650),
+                  user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.research import warehouse
+
+    _call(get_registry().get_project, user.org_id, project_id)
+    return _call(warehouse.ads_history, user.org_id, keyword=keyword, advertiser=advertiser, days=days)
+
+
+@router.get("/{project_id}/backlinks/history")
+def backlink_history(project_id: str, domain: Optional[str] = Query(None, max_length=253),
+                     days: int = Query(30, ge=1, le=3650), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    """Owned backlink history: provider summary over time plus new/lost/broken/changed links."""
+    from app.research import warehouse
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    target = domain or project["primary_domain"]
+    profile = warehouse.link_profile(user.org_id, target)
+    return {**profile, "changes": warehouse.link_changes(user.org_id, target, days=days)}
+
+
+class BacklinkVerifyBody(BaseModel):
+    limit: int = Field(50, ge=1, le=500)
+    include_competitors: bool = False
+
+
+@router.post("/{project_id}/backlinks/verify", status_code=202)
+def backlink_verify(project_id: str, body: BacklinkVerifyBody, background: BackgroundTasks,
+                    user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    """Visit known linking pages with Dristik's own verifier (no provider spend)."""
+    from app.research import link_verifier
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    domains = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
+    if body.include_competitors:
+        domains += [c["hostname"] for c in project.get("competitors") or []]
+    queued = len(link_verifier.candidate_edges(user.org_id, domains, limit=body.limit))
+    if not queued:
+        raise HTTPException(status_code=400, detail="No known links to verify yet. Open Backlinks to collect links first.")
+    background.add_task(link_verifier.verify_project, user.org_id, project, limit=body.limit,
+                        include_competitors=body.include_competitors)
+    return {"queued": queued}
 
 
 # ------------------------------------------------------------------ backlinks

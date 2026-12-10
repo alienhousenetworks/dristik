@@ -22,7 +22,7 @@ _RUNS_ROOT = Path(__file__).resolve().parents[2] / "data" / "runs"
 
 
 # Bump when the book template changes so stale cached PDFs are not served.
-BOOK_TEMPLATE_VERSION = "v8"  # v8: complete issue register (App. F–J), unverified hypotheses chapter, business-context split
+BOOK_TEMPLATE_VERSION = "v9"  # v9: workspace modules (AI visibility, perception, sources, brand vault, conversations, shopping, Agent Pages)
 _BOOK_FORMATS = ("html", "print", "print_html", "book", "pdf")
 
 
@@ -34,13 +34,14 @@ async def _render_dristik_book(
 
     from app.reports.books.publication_gate import evaluate_report_book, override_for
 
+    workspace = await asyncio.to_thread(_workspace_snapshot, analysis_id, report)
     domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
     # Phase 2 publication gate: runs before the cache so a stale PDF can never bypass it.
     gate = await asyncio.to_thread(evaluate_report_book, report, family)
     overridden = gate.blocked and override_for(report, gate) is not None
     gate_state = "BLOCKED" if gate.blocked and not overridden else ("OVERRIDDEN" if overridden else "READY")
     if fmt.lower() != "pdf":
-        html_out = await asyncio.to_thread(render_book_html, report, family)
+        html_out = await asyncio.to_thread(render_book_html, report, family, workspace)
         if gate_state == "BLOCKED":
             import html as _h
             banner = (
@@ -60,11 +61,16 @@ async def _render_dristik_book(
                 "fingerprint": gate.fingerprint,
             },
         )
-    pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, book_key)
+    from app.reports.books.workspace_intel import fingerprint
+
+    # The workspace modules change after the audit, so their fingerprint is part of the cache key:
+    # new monitoring data, a new Agent Page version or an approved claim gives a freshly rendered PDF.
+    cache_key = f"{book_key}-{fingerprint(workspace)}"
+    pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, cache_key)
     if not pdf_bytes:
-        pdf_bytes = await render_book_pdf(report, family)
+        pdf_bytes = await render_book_pdf(report, family, workspace=workspace)
         if pdf_bytes:
-            _write_cached_book_pdf(analysis_id, book_key, pdf_bytes)
+            _write_cached_book_pdf(analysis_id, cache_key, pdf_bytes)
     if not pdf_bytes:
         raise HTTPException(
             status_code=503,
@@ -81,6 +87,21 @@ async def _render_dristik_book(
             "X-Dristik-Publication": gate_state,
         },
     )
+
+
+def _workspace_snapshot(analysis_id: str, report: Any) -> Optional[Dict[str, Any]]:
+    """Workspace modules for the project that owns the audited site (None when there is no such project)."""
+    try:
+        from app.orchestration.orchestrator import orchestrator
+        from app.reports.books.workspace_intel import collect
+
+        run = orchestrator.get_run(analysis_id)
+        org_id = getattr(run, "org_id", None) or getattr(report, "org_id", None)
+        url = getattr(run, "website_url", None) or getattr(report, "website_url", None) or getattr(report, "domain", None) or ""
+        return collect(org_id, url) if org_id else None
+    except Exception as exc:  # noqa: BLE001 - the audit book renders without the workspace modules
+        logger.warning("Workspace modules not added to the book for %s: %s", analysis_id, exc)
+        return None
 
 
 def _book_cache_path(analysis_id: str, book_key: str) -> Path:

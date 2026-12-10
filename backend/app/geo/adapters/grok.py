@@ -1,9 +1,8 @@
 """xAI Grok Engine Adapter."""
 from __future__ import annotations
 
-import re
 import time
-from typing import Optional
+from typing import List, Optional
 import httpx
 
 from app.geo.adapters.base import BaseGeoEngineAdapter, EngineRawResponse
@@ -67,7 +66,8 @@ class GrokAdapter(BaseGeoEngineAdapter):
                     data = res.json()
                     choices = data.get("choices", [])
                     content = choices[0].get("message", {}).get("content", "") if choices else ""
-                    citations = re.findall(r"https?://[^\s\)\],>'\"]+", content)
+                    # No structured sources from this API: URLs typed in the answer are not citations.
+                    citations: List[str] = []
                     usage = data.get("usage") or {}
                     p_tok, c_tok = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
                     return EngineRawResponse(

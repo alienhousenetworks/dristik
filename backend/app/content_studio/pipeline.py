@@ -409,6 +409,19 @@ class ContentStudioPipeline:
             "assets": assets,
         }
 
+    def record_fact_override(self, item_id: str, conflicts: List[Dict[str, Any]], actor: str, note: str) -> None:
+        """Keep an explicit, attributed record when a draft is approved despite brand-fact conflicts."""
+        item = self.get_item(item_id)
+        if not item:
+            return
+        brief = dict(item.get("brief") or {})
+        brief.setdefault("fact_overrides", []).append({
+            "at": _now(), "by": actor, "note": note[:500],
+            "conflicts": [{k: c.get(k) for k in ("statement", "status", "explanation", "claim_ids")} for c in conflicts][:20]})
+        with self._connect() as db:
+            db.execute("UPDATE content_studio_items SET brief_json = ?, updated_at = ? WHERE item_id = ?",
+                       (json.dumps(brief, default=str), _now(), item_id))
+
     def approve_item(self, item_id: str) -> Optional[Dict[str, Any]]:
         item = self.get_item(item_id)
         if not item:

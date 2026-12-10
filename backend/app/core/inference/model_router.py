@@ -142,11 +142,27 @@ class ModelRouter:
         return None
 
     async def _generate_chat_completion(self, **kwargs: Any) -> Dict[str, Any]:
-        """Use the explicitly selected tenant provider for this run, otherwise the platform client."""
+        """Use the explicitly selected tenant provider for this run, otherwise the platform client.
+
+        The platform client records every call in the AI ledger itself; a tenant-selected provider is called outside it,
+        so that path checks the budget and records the call here.
+        """
         override = _ACTIVE_PROVIDER_OVERRIDE.get()
         if override is None:
             return await self.client.generate_chat_completion(**kwargs)
+        from app.data_platform import ai_ledger
 
+        ai_ledger.check_budget()
+        try:
+            resp = await self._generate_with_tenant_provider(override, **kwargs)
+        except Exception as exc:
+            ai_ledger.record_router_response({}, error=exc, model=kwargs.get("model"), provider=override[0])
+            raise
+        if isinstance(resp, dict):
+            ai_ledger.record_router_response(resp, model=kwargs.get("model"), provider=override[0])
+        return resp
+
+    async def _generate_with_tenant_provider(self, override: Any, **kwargs: Any) -> Dict[str, Any]:
         provider_id, org_id = override
         from app.api.routes.integrations import provider_adapters
         from app.connectors import llm_resolver

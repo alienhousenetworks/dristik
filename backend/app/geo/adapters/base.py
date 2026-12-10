@@ -62,6 +62,20 @@ class EngineRawResponse(BaseModel):
     )
 
 
+MAX_HISTORY_TURNS = 10
+
+
+def history_messages(history: Optional[List[Dict[str, Any]]]) -> List[Dict[str, str]]:
+    """Earlier turns of a conversation as chat messages (user/assistant only, bounded)."""
+    out: List[Dict[str, str]] = []
+    for m in (history or [])[-2 * MAX_HISTORY_TURNS:]:
+        role = m.get("role") if isinstance(m, dict) else None
+        content = str((m or {}).get("content") or "").strip()[:4000] if isinstance(m, dict) else ""
+        if role in ("user", "assistant") and content:
+            out.append({"role": role, "content": content})
+    return out
+
+
 def _record_query(fn):
     """Wrap an adapter's ``execute_query`` so its response always records the query."""
     if getattr(fn, "_records_query", False):
@@ -69,9 +83,14 @@ def _record_query(fn):
 
     @functools.wraps(fn)
     async def wrapper(self, prompt: str, *args: Any, **kwargs: Any) -> "EngineRawResponse":
+        from app.data_platform import ai_ledger
+
+        ai_ledger.check_budget()
         response = await fn(self, prompt, *args, **kwargs)
         if isinstance(response, EngineRawResponse) and not response.query:
             response.query = prompt
+        if isinstance(response, EngineRawResponse):
+            ai_ledger.record_engine_response(self, response)  # every live engine query is an AI execution with a cost
         return response
 
     wrapper._records_query = True  # type: ignore[attr-defined]

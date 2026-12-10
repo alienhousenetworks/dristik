@@ -198,7 +198,7 @@ export function CommandCenterPage() {
                 onExplain={() => navigate('/seo')}
               />
               <ScoreRing
-                label="AI Readiness"
+                label="Site AI Readiness (audit)"
                 value={scores.aiReadiness}
                 onExplain={() => navigate('/geo')}
               />

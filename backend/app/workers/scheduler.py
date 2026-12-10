@@ -131,6 +131,171 @@ class DristikScheduler:
             except Exception as exc:
                 logger.warning("Rank tracking run failed: %s", exc)
 
+        # 1b4. Dristik's own backlink verification (daily; visits known linking pages, no provider spend)
+        if getattr(self, "_last_link_verify_day", None) != today_str:
+            try:
+                from app.research.link_verifier import verify_all_projects
+
+                verified = await asyncio.to_thread(verify_all_projects)
+                self._last_link_verify_day = today_str
+                if verified:
+                    executed.append(f"link_verifications_{verified}")
+            except Exception as exc:
+                logger.warning("Link verification run failed: %s", exc)
+
+        # 1b5. AI visibility monitoring: due tracked prompts on each engine (hourly; projects that enabled it)
+        if getattr(self, "_last_ai_visibility_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            # Runs as a background task: consumer-UI collection can take minutes and must not hold up the loop.
+            task = getattr(self, "_ai_visibility_task", None)
+            if task is None or task.done():
+                try:
+                    from app.ai_visibility.runner import run_all_due as run_ai_visibility
+
+                    self._ai_visibility_task = asyncio.create_task(run_ai_visibility())
+                    self._last_ai_visibility_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("ai_visibility_run_started")
+                except Exception as exc:
+                    logger.warning("AI visibility monitoring run failed to start: %s", exc)
+
+        # 1b6. AI Shopping: automatic catalogue syncs and due shopping-question runs (hourly check, background)
+        if getattr(self, "_last_shopping_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_shopping_task", None)
+            if task is None or task.done():
+                try:
+                    from app.shopping.catalog import sync_all_due as sync_catalogues
+                    from app.shopping.monitor import run_all_due as run_shopping
+
+                    async def _shopping() -> None:
+                        await sync_catalogues()
+                        await run_shopping()
+
+                    self._shopping_task = asyncio.create_task(_shopping())
+                    self._last_shopping_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("ai_shopping_started")
+                except Exception as exc:
+                    logger.warning("AI shopping jobs failed to start: %s", exc)
+
+        # 1b7. Agent Pages: re-check due pages; recompile (and publish when allowed) the ones that changed
+        if getattr(self, "_last_axp_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_axp_task", None)
+            if task is None or task.done():
+                try:
+                    from app.agent_pages.service import check_all_due as check_agent_pages
+
+                    self._axp_task = asyncio.create_task(check_agent_pages())
+                    self._last_axp_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("agent_pages_started")
+                except Exception as exc:
+                    logger.warning("Agent Page checks failed to start: %s", exc)
+
+        # 1b7c. Workflows: every minute, fire due schedules, detect trigger events, expire approvals and
+        # resume queued runs, due retries and runs whose worker died (expired lease). Locked across workers.
+        if getattr(self, "_last_wf_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
+            task = getattr(self, "_wf_task", None)
+            if task is None or task.done():
+                try:
+                    from app.workflows.service import tick as workflow_tick
+
+                    self._wf_task = asyncio.create_task(workflow_tick())
+                    self._last_wf_minute = now.strftime("%Y-%m-%dT%H:%M")
+                    executed.append("workflows_tick_started")
+                except Exception as exc:
+                    logger.warning("Workflow tick failed to start: %s", exc)
+
+        # 1b7d. GEO Content Studio: every minute, run scheduled publications, draft due outreach follow-ups
+        # (they still need approval) and re-verify published outreach placements older than a week.
+        if getattr(self, "_last_gs_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
+            task = getattr(self, "_gs_task", None)
+            if task is None or task.done():
+                try:
+                    from app.geo_studio.tick import tick as studio_tick
+
+                    self._gs_task = asyncio.create_task(studio_tick())
+                    self._last_gs_minute = now.strftime("%Y-%m-%dT%H:%M")
+                    executed.append("geo_studio_tick_started")
+                except Exception as exc:
+                    logger.warning("GEO studio tick failed to start: %s", exc)
+
+        # 1b7e. Agency pitch workspaces: every minute, expire pitches after seven days (revoking share links),
+        # purge pitch data after its retention period, settle finished audit jobs and close stale jobs.
+        if getattr(self, "_last_ap_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
+            task = getattr(self, "_ap_task", None)
+            if task is None or task.done():
+                try:
+                    from app.agency_pitch.service import tick as pitch_tick
+
+                    self._ap_task = asyncio.create_task(pitch_tick())
+                    self._last_ap_minute = now.strftime("%Y-%m-%dT%H:%M")
+                    executed.append("agency_pitch_tick_started")
+                except Exception as exc:
+                    logger.warning("Agency pitch tick failed to start: %s", exc)
+
+        # 1b7f. Enterprise integrations: due syncs and retries, token refresh, stuck sign-ins, alerts, Slack
+        # deliveries, scheduled reports and monday.com workflow sync.
+        if getattr(self, "_last_ig_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
+            task = getattr(self, "_ig_task", None)
+            if task is None or task.done():
+                try:
+                    from app.enterprise_integrations.scheduler import tick as ig_tick
+
+                    self._ig_task = asyncio.create_task(ig_tick())
+                    self._last_ig_minute = now.strftime("%Y-%m-%dT%H:%M")
+                    executed.append("integrations_tick_started")
+                except Exception as exc:
+                    logger.warning("Integrations tick failed to start: %s", exc)
+
+        # 1b7g. Data platform: daily data-health re-check for organisations that use it (hourly gate; run_due skips <24h)
+        if getattr(self, "_last_dp_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_dp_task", None)
+            if task is None or task.done():
+                try:
+                    from app.data_platform.integrity import run_due as dp_run_due
+
+                    self._dp_task = asyncio.create_task(asyncio.to_thread(dp_run_due))
+                    self._last_dp_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("data_health_tick_started")
+                except Exception as exc:
+                    logger.warning("Data health tick failed to start: %s", exc)
+
+        # 1b7b. AI readiness: weekly live re-grade of graded pages and citation model retraining
+        if getattr(self, "_last_rd_day", None) != now.strftime("%Y-%m-%d"):
+            task = getattr(self, "_rd_task", None)
+            if task is None or task.done():
+                try:
+                    from app.readiness.service import scheduled_regrade
+
+                    self._rd_task = asyncio.create_task(scheduled_regrade())
+                    self._last_rd_day = now.strftime("%Y-%m-%d")
+                    executed.append("readiness_regrade_started")
+                except Exception as exc:
+                    logger.warning("Readiness re-grade failed to start: %s", exc)
+
+        # 1b7a. AI files manager: re-validate deployed robots.txt / llms.txt files that are due
+        if getattr(self, "_last_aif_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_aif_task", None)
+            if task is None or task.done():
+                try:
+                    from app.ai_files.service import validate_all_due as validate_ai_files
+
+                    self._aif_task = asyncio.create_task(validate_ai_files())
+                    self._last_aif_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("ai_files_validation_started")
+                except Exception as exc:
+                    logger.warning("AI files validation failed to start: %s", exc)
+
+        # 1b8. AI crawler telemetry: pull CloudFront logs from S3, evaluate alerts, apply retention
+        if getattr(self, "_last_ct_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_ct_task", None)
+            if task is None or task.done():
+                try:
+                    from app.crawler_telemetry.maintenance import run_hourly as crawler_telemetry_hourly
+
+                    self._ct_task = asyncio.create_task(crawler_telemetry_hourly())
+                    self._last_ct_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("crawler_telemetry_started")
+                except Exception as exc:
+                    logger.warning("Crawler telemetry jobs failed to start: %s", exc)
+
         # 1c. Project monitoring alerts (hourly; local observations only, no provider calls)
         hour_str = now.strftime("%Y-%m-%dT%H")
         if getattr(self, "_last_monitor_hour", None) != hour_str:

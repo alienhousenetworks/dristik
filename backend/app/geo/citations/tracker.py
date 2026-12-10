@@ -857,15 +857,19 @@ class AiCitationTracker:
         model: str,
         api_key: str,
         client: Optional[httpx.AsyncClient] = None,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """OpenAI Responses API with the web_search tool."""
+        """OpenAI Responses API with the web_search tool. ``history`` = earlier conversation turns."""
+        from app.geo.adapters.base import history_messages
+
+        prior = history_messages(history)
         model_id = (model or "gpt-4.1-mini").split("/", 1)[-1]
         body = {
             "model": model_id,
             "tools": [{"type": "web_search"}],
             "include": ["web_search_call.action.sources"],
             "instructions": "Search the web before answering. Base the answer on current sources and cite them.",
-            "input": query,
+            "input": [*prior, {"role": "user", "content": query}] if prior else query,
         }
         try:
             res = await self._post(
@@ -884,21 +888,39 @@ class AiCitationTracker:
         text_parts: List[str] = []
         cited: List[str] = []
         retrieved: List[str] = []
+        annotations: List[Dict[str, Any]] = []
+        queries: List[str] = []
+        offset = 0
         for item in data.get("output") or []:
             if not isinstance(item, dict):
                 continue
             if item.get("type") == "web_search_call":
-                for src in ((item.get("action") or {}).get("sources")) or []:
+                action = item.get("action") or {}
+                for q in [action.get("query"), *(action.get("queries") or [])]:
+                    if isinstance(q, str) and q.strip() and q.strip() not in queries:
+                        queries.append(q.strip())
+                for src in (action.get("sources")) or []:
                     if isinstance(src, dict) and src.get("url"):
                         retrieved.append(src["url"])
             elif item.get("type") == "message":
                 for part in item.get("content") or []:
                     if isinstance(part, dict) and part.get("type") == "output_text":
-                        text_parts.append(part.get("text", "") or "")
+                        text = part.get("text", "") or ""
+                        text_parts.append(text)
                         for ann in part.get("annotations") or []:
                             if isinstance(ann, dict) and ann.get("type") == "url_citation" and ann.get("url"):
                                 cited.append(ann["url"])
-        return self._result("".join(text_parts), cited, retrieved)
+                                start, end = ann.get("start_index"), ann.get("end_index")
+                                annotations.append({
+                                    "url": ann["url"], "title": ann.get("title") or "",
+                                    "start_index": offset + start if isinstance(start, int) else None,
+                                    "end_index": offset + end if isinstance(end, int) else None,
+                                })
+                        offset += len(text)
+        out = self._result("".join(text_parts), cited, retrieved)
+        out["annotations"] = annotations
+        out["web_search_queries"] = queries
+        return out
 
     async def _query_perplexity_live(
         self,

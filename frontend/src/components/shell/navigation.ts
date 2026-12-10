@@ -81,7 +81,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'GEO AI Visibility',
     icon: Globe,
     entry: '/geo',
-    items: [...sectionItems(GEO_SECTIONS), { label: 'Prompt Lab & Shopping', to: '/geo/prompt-lab' }, { label: 'AI Traffic & Revenue', to: '/geo/ai-traffic' }, { label: 'Pages & Crawlers', to: '/geo/pages' }, { label: 'AI Overviews & AI Mode', to: '/geo/ai-overviews' }, { label: 'AI PR prospects', to: '/geo/pr-prospects' }, { label: 'Media monitoring', to: '/geo/media-monitoring' }],
+    items: [...sectionItems(GEO_SECTIONS), { label: 'AI Visibility Monitoring', to: '/geo/ai-visibility' }, { label: 'Brand Knowledge Vault', to: '/geo/brand-vault' }, { label: 'Conversations & Query Fanout', to: '/geo/conversations' }, { label: 'AI Shopping', to: '/geo/shopping' }, { label: 'Agent Pages', to: '/geo/agent-pages' }, { label: 'AI Crawler Telemetry', to: '/geo/ai-crawlers' }, { label: 'Prompt Lab & Shopping', to: '/geo/prompt-lab' }, { label: 'AI Traffic & Revenue', to: '/geo/ai-traffic' }, { label: 'Pages & Crawlers', to: '/geo/pages' }, { label: 'AI Overviews & AI Mode', to: '/geo/ai-overviews' }, { label: 'AI PR prospects', to: '/geo/pr-prospects' }, { label: 'Citation & PR Outreach', to: '/geo/outreach' }, { label: 'Media monitoring', to: '/geo/media-monitoring' }],
   },
   {
     id: 'aeo',
@@ -102,7 +102,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Copywriting',
     icon: PenLine,
     entry: '/copywriting',
-    items: [{ label: 'Content Optimizer & Decay', to: '/content/studio' }, { label: 'Topic Finder', to: '/content/topics' }, { label: 'YouTube SEO', to: '/content/youtube' }, ...sectionItems(COPY_SECTIONS)],
+    items: [{ label: 'GEO Content Studio', to: '/content/geo-studio' }, { label: 'Content Optimizer & Decay', to: '/content/studio' }, { label: 'Topic Finder', to: '/content/topics' }, { label: 'YouTube SEO', to: '/content/youtube' }, ...sectionItems(COPY_SECTIONS)],
   },
   {
     id: 'findings',
@@ -128,6 +128,7 @@ export const NAV_GROUPS: NavGroup[] = [
     entry: '/reports',
     items: [
       { label: '5 Main PDFs & Library', to: '/reports' },
+      { label: 'BI Explorer & Analyst', to: '/bi' },
       { label: 'Phase PDF Catalog', to: '/reports/catalog' },
       { label: 'Deliverable Manifest', to: '/reports/generate' },
     ],
@@ -151,9 +152,11 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Plug,
     entry: '/integrations',
     items: [
+      { label: 'Enterprise Integrations Center', to: '/integrations/center' },
       { label: 'Connectors & Providers', to: '/integrations' },
       { label: 'Connected', to: '/integrations/connected' },
       { label: 'Usage & Credits', to: '/integrations/usage' },
+      { label: 'AI Cost, Executions & Evidence', to: '/platform' },
       { label: 'Diagnostic Tools', to: '/tools' },
       { label: 'Scoring Rubric', to: '/rubric' },
     ],
@@ -167,6 +170,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Organisation', to: '/organisation' },
       { label: 'White-Label', to: '/organisation/white-label' },
       { label: 'Client portfolio', to: '/organisation/clients' },
+      { label: 'Agency pitch workspaces', to: '/agency/pitches' },
       { label: 'Billing & Credits', to: '/billing' },
       { label: 'Sign-in Methods', to: '/account/security' },
       { label: 'System Admin', to: '/admin' },

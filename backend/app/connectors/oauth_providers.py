@@ -137,6 +137,17 @@ PROVIDERS: Dict[str, Dict[str, Any]] = {
         "scope": "https://www.googleapis.com/auth/analytics.readonly openid email",
         "extra": {"access_type": "offline", "prompt": "consent"},
     },
+    "google_merchant_center": {
+        "label": "Google Merchant Center",
+        "connector": ConnectorType.GOOGLE_MERCHANT_CENTER,
+        "client_id": "GOOGLE_CLIENT_ID",
+        "client_secret": "GOOGLE_CLIENT_SECRET",
+        "authorize": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token": "https://oauth2.googleapis.com/token",
+        # The Merchant API has no read-only scope; Dristik only reads products with it.
+        "scope": "https://www.googleapis.com/auth/content openid email",
+        "extra": {"access_type": "offline", "prompt": "consent"},
+    },
     "github": {
         "label": "GitHub",
         "connector": ConnectorType.GITHUB,

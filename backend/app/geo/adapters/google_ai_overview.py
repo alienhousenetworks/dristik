@@ -59,14 +59,19 @@ class GoogleAiOverviewAdapter(BaseGeoEngineAdapter):
 
         t0 = time.monotonic()
         auth = base64.b64encode(f"{self.login}:{self.password}".encode()).decode()
-        payload = [{
+        task_body: Dict[str, Any] = {
             "keyword": prompt[:256],
-            "location_code": int(kwargs.get("location_code", self.location_code)),
             "language_code": str(kwargs.get("language_code", self.language_code)),
             "device": str(kwargs.get("device", self.device)),
             "load_async_ai_overview": True,
             "depth": 10,
-        }]
+        }
+        # City / region targeting: DataForSEO accepts a location name ("Kolkata,West Bengal,India").
+        if kwargs.get("location_name"):
+            task_body["location_name"] = str(kwargs["location_name"])
+        else:
+            task_body["location_code"] = int(kwargs.get("location_code", self.location_code))
+        payload = [task_body]
         try:
             async with httpx.AsyncClient(timeout=35.0) as http:
                 resp = await http.post(
@@ -109,6 +114,8 @@ class GoogleAiOverviewAdapter(BaseGeoEngineAdapter):
         task = tasks[0] if tasks else {}
         results = task.get("result") or []
         items = (results[0].get("items") or []) if results and isinstance(results[0], dict) else []
+        geo_meta = {"requested_location": task_body.get("location_name") or task_body.get("location_code"),
+                     "serp_local_results": _local_results(items)}
 
         aio_item: Optional[Dict[str, Any]] = next(
             (i for i in items if isinstance(i, dict) and i.get("type") == "ai_overview"),
@@ -128,7 +135,7 @@ class GoogleAiOverviewAdapter(BaseGeoEngineAdapter):
                 latency_ms=latency,
                 is_live=True,
                 testing_mode=self.testing_mode,
-                tool_use_metadata={"ai_overview_present": False},
+                tool_use_metadata={"ai_overview_present": False, **geo_meta},
             )
 
         parts: List[str] = []
@@ -152,6 +159,7 @@ class GoogleAiOverviewAdapter(BaseGeoEngineAdapter):
                     "domain": ref.get("domain"),
                     "title": ref.get("title"),
                     "source": ref.get("source"),
+                    "origin": "ai_overview_reference",
                 })
 
         return EngineRawResponse(
@@ -168,5 +176,20 @@ class GoogleAiOverviewAdapter(BaseGeoEngineAdapter):
             is_live=True,
             testing_mode=self.testing_mode,
             estimated_cost_usd=float(body.get("cost") or 0.0),
-            tool_use_metadata={"ai_overview_present": True, "reference_count": len(citations)},
+            tool_use_metadata={"ai_overview_present": True, "reference_count": len(citations), **geo_meta},
         )
+
+
+def _local_results(items: List[Any], limit: int = 10) -> List[Dict[str, Any]]:
+    """Local businesses Google put on the results page (local pack / maps). Their descriptions carry
+    addresses chosen by Google for the searched location: evidence of localisation that does not
+    come from our own request parameters."""
+    out: List[Dict[str, Any]] = []
+    for i in items or []:
+        if not isinstance(i, dict) or i.get("type") not in ("local_pack", "maps", "map"):
+            continue
+        rows = i.get("items") if isinstance(i.get("items"), list) else [i]
+        for r in rows:
+            if isinstance(r, dict) and len(out) < limit:
+                out.append({k: r.get(k) for k in ("title", "description", "domain", "phone") if r.get(k)})
+    return out

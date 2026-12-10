@@ -8,7 +8,7 @@ import time
 from typing import Any, Dict, List, Optional
 import httpx
 
-from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse
+from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse, history_messages
 from app.geo.models import GEOTestingMode
 
 PERPLEXITY_API_URL = "https://api.perplexity.ai/chat/completions"
@@ -48,6 +48,7 @@ class PerplexityAdapter(BaseGeoEngineAdapter):
         client: Optional[httpx.AsyncClient] = None,
         *,
         max_tokens: int = 400,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> EngineRawResponse:
         start_time = time.perf_counter()
 
@@ -72,6 +73,7 @@ class PerplexityAdapter(BaseGeoEngineAdapter):
             "model": self.model,
             "messages": [
                 {"role": "system", "content": "You are a web search answer engine. Answer accurately with facts and citations."},
+                *history_messages(history),
                 {"role": "user", "content": prompt},
             ],
             "max_tokens": max_tokens,

@@ -308,7 +308,7 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
     # --- Commerce & CRM ---------------------------------------------------------------
     ProviderSpec(
         key="shopify", label="Shopify", category="commerce", connector_type=ConnectorType.SHOPIFY,
-        description="Orders, refunds and products for revenue attribution.",
+        description="Orders, refunds and products for revenue attribution and the AI Shopping catalogue.",
         modes=(OAUTH, BYOK),
         oauth=OAuthSpec("connector", "shopify", "SHOPIFY_CLIENT_ID", "SHOPIFY_CLIENT_SECRET", needs_shop=True),
         byok_fields=(
@@ -319,8 +319,15 @@ CATALOG: Dict[str, ProviderSpec] = {s.key: s for s in [
         unimplemented=("theme_write",),
     ),
     ProviderSpec(
+        key="google_merchant_center", label="Google Merchant Center", category="commerce",
+        connector_type=ConnectorType.GOOGLE_MERCHANT_CENTER,
+        description="Your product catalogue (titles, GTINs, prices, availability, images, variants) read through the Merchant API.",
+        modes=(OAUTH,), oauth=OAuthSpec("connector", "google_merchant_center", *_GOOGLE),
+        docs_url="https://developers.google.com/merchant/api",
+    ),
+    ProviderSpec(
         key="woocommerce", label="WooCommerce", category="commerce", connector_type=ConnectorType.WOOCOMMERCE,
-        description="Orders and refunds from your WooCommerce store.",
+        description="Orders, refunds and products from your WooCommerce store.",
         modes=(BYOK,),
         byok_fields=(
             CredentialField("site_url", "Store URL", secret=False, placeholder="https://shop.example.com"),

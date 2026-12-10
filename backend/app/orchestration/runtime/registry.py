@@ -16,7 +16,7 @@ class AgentDefinition(BaseModel):
     description: str = ""
     capabilities: List[str] = Field(default_factory=list)
     allowed_models: List[str] = Field(default_factory=list)
-    token_budget: int = 4000
+    token_budget: Optional[int] = 4000
     risk_level: str = "low"
     timeout_sec: int = 20
     dependencies: List[str] = Field(default_factory=list)
@@ -26,20 +26,50 @@ class AgentDefinition(BaseModel):
 # Canonical runtime workforce. Count is len(SPECIALIST_AGENTS_V3), not a marketing total.
 SPECIALIST_AGENTS_V3: Dict[str, AgentDefinition] = {
     # DOMAIN 1: BUSINESS INTELLIGENCE
+    "business.master_router.v3": AgentDefinition(
+        agent_id="business.master_router.v3",
+        agent_name="Master Business Understanding & Semantic Router",
+        domain="BUSINESS",
+        worker_type="analyst_worker",
+        description="Understands whole business at macro level, classifies every crawled page by meaning, routes evidence for recall, mints preliminary entity IDs, and flags crawl blind spots.",
+        capabilities=["holistic_thesis", "semantic_routing", "entity_minting", "blind_spot_detection"],
+        allowed_models=["reasoning_model", "fast_slm"],
+        token_budget=None,
+        risk_level="low",
+        timeout_sec=30,
+        dependencies=[],
+        required_evidence=["site_inventory", "navigation_tree", "homepage_full_evidence", "structured_data"],
+        forbidden_operations=["scoring_seo", "guessing_facts_without_evidence"]
+    ),
     "business.discovery.v3": AgentDefinition(
         agent_id="business.discovery.v3",
         agent_name="Business Discovery Agent",
         domain="BUSINESS",
         worker_type="analyst_worker",
-        description="Determines company name, products, services, industry, target customer, business model, and value proposition.",
-        capabilities=["business_identity", "offering_extraction", "value_prop_detection"],
+        description="Establishes what the company is: identity and legal/brand structure, classification (customer and business models, online/offline), footprint and channels, positioning and purpose, and ecosystem, from evidence routed by Agent 0.",
+        capabilities=["business_identity", "classification", "footprint", "positioning", "ecosystem"],
         allowed_models=["reasoning_model", "fast_slm"],
-        token_budget=4000,
+        token_budget=None,
         risk_level="low",
         timeout_sec=20,
-        dependencies=[],
+        dependencies=["business.master_router.v3"],
         required_evidence=["homepage_dom", "header_nav", "hero_text", "footer_text"],
         forbidden_operations=["inferring_unsupported_business_models", "guessing_pricing"]
+    ),
+    "business.offering.v3": AgentDefinition(
+        agent_id="business.offering.v3",
+        agent_name="Product, Service & Offering Intelligence Agent",
+        domain="BUSINESS",
+        worker_type="analyst_worker",
+        description="Builds a normalized catalogue of every distinct product, service, plan family, module, add-on, and package with stable IDs and candidate resolution.",
+        capabilities=["offering_catalogue", "candidate_resolution", "packaging_extraction", "cross_sell_mapping"],
+        allowed_models=["reasoning_model", "fast_slm"],
+        token_budget=None,
+        risk_level="low",
+        timeout_sec=25,
+        dependencies=["business.master_router.v3"],
+        required_evidence=["product_pages", "service_pages", "feature_tables", "structured_data"],
+        forbidden_operations=["inventing_features", "merging_distinct_offerings"]
     ),
     "business.icp.v3": AgentDefinition(
         agent_id="business.icp.v3",
@@ -47,13 +77,13 @@ SPECIALIST_AGENTS_V3: Dict[str, AgentDefinition] = {
         version="4.0.0",
         domain="BUSINESS",
         worker_type="analyst_worker",
-        description="Determines ideal customer profile, buyer type (B2B/B2C), company size, industry, buyer roles, and pain points.",
+        description="Maps who buys, uses, decides, influences and benefits: evidenced segments (confirmed vs targeted), ICPs, buying committees, psychology, journey, retention and value fit, keeping buyers and users distinct.",
         capabilities=["icp_classification", "buyer_role_mapping", "customer_problem_analysis"],
         allowed_models=["reasoning_model", "fast_slm"],
-        token_budget=4000,
+        token_budget=None,
         risk_level="low",
         timeout_sec=20,
-        dependencies=["business.discovery.v3"],
+        dependencies=["business.master_router.v3"],
         required_evidence=["homepage_dom", "use_cases_page", "case_studies", "external_ground_truth"]
     ),
     "business.intent.v3": AgentDefinition(
@@ -64,7 +94,7 @@ SPECIALIST_AGENTS_V3: Dict[str, AgentDefinition] = {
         description="Maps visitor search intents: Informational, Commercial Investigation, Transactional, Navigational, Comparison.",
         capabilities=["intent_classification", "journey_mapping", "funnel_stage_tagging"],
         allowed_models=["fast_slm", "reasoning_model"],
-        token_budget=3500,
+        token_budget=None,
         risk_level="low",
         timeout_sec=15,
         dependencies=["business.discovery.v3"],
@@ -76,13 +106,13 @@ SPECIALIST_AGENTS_V3: Dict[str, AgentDefinition] = {
         version="4.0.0",
         domain="BUSINESS",
         worker_type="analyst_worker",
-        description="Analyzes pricing models, packages, CTA friction, sales funnels, free trials, and commercial trust requirements.",
+        description="Builds an exact, offering-linked commercial profile: revenue models, every published price with currency/unit/frequency, fees, terms, free offers, and the purchase path; never invents or averages prices.",
         capabilities=["pricing_analysis", "monetization_detection", "commercial_friction"],
         allowed_models=["reasoning_model", "fast_slm"],
-        token_budget=4500,
+        token_budget=None,
         risk_level="medium",
         timeout_sec=20,
-        dependencies=["business.discovery.v3"],
+        dependencies=["business.master_router.v3"],
         required_evidence=["pricing_table", "cta_elements", "terms_of_sale", "external_ground_truth"]
     ),
     "business.semantic_strategist.v3": AgentDefinition(
@@ -90,13 +120,13 @@ SPECIALIST_AGENTS_V3: Dict[str, AgentDefinition] = {
         agent_name="Semantic Business Strategist",
         domain="BUSINESS",
         worker_type="strategist_worker",
-        description="Synthesizes business findings to detect identity, positioning, audience, product, or commercial conflicts.",
+        description="Final judge: reconciles Agent 0 with Agents 1-4, arbitrates validator conflicts on original evidence, analyses the market only from external evidence, and publishes the canonical business profile.",
         capabilities=["identity_arbitration", "conflict_detection", "canonical_business_synthesis"],
         allowed_models=["judge_model", "reasoning_model"],
-        token_budget=6000,
+        token_budget=None,
         risk_level="medium",
         timeout_sec=25,
-        dependencies=["business.discovery.v3", "business.icp.v3", "business.intent.v3", "business.commercial.v3"],
+        dependencies=["business.master_router.v3", "business.discovery.v3", "business.offering.v3", "business.icp.v3", "business.commercial.v3"],
         required_evidence=["claims"]
     ),
 
@@ -1523,14 +1553,16 @@ GEO_SPECIALISTS_V3: Dict[str, AgentDefinition] = {
 # Canonical DAG Dependencies (P1 Staged Architecture — Eliminates Wave 1 Blindness)
 DAG_DEPENDENCY_GRAPH: Dict[str, List[str]] = {
     # Stage 1: Roots
-    "business.discovery.v3": [],
+    "business.master_router.v3": [],
+    "business.discovery.v3": ["business.master_router.v3"],
+    "business.offering.v3": ["business.master_router.v3"],
     "seo.crawl.v3": [],
 
     # Stage 1 & 2: Business & Technical Discovery
-    "business.icp.v3": ["business.discovery.v3"],
+    "business.icp.v3": ["business.master_router.v3"],
     "business.intent.v3": ["business.discovery.v3"],
-    "business.commercial.v3": ["business.discovery.v3"],
-    "business.semantic_strategist.v3": ["business.discovery.v3", "business.icp.v3", "business.intent.v3", "business.commercial.v3"],
+    "business.commercial.v3": ["business.master_router.v3"],
+    "business.semantic_strategist.v3": ["business.master_router.v3", "business.discovery.v3", "business.offering.v3", "business.icp.v3", "business.commercial.v3"],
     "entity.graph.v3": ["business.discovery.v3"],
     "entity.knowledge_graph.v3": ["entity.graph.v3"],
     "seo.html.v3": ["seo.crawl.v3"],

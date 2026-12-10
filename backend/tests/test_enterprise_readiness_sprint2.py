@@ -82,7 +82,11 @@ def test_claude_adapter_native_web_search_citations_and_surcharge():
     assert "tools" in captured["body"]
     assert captured["body"]["tools"][0]["type"] == "web_search_20250305"
     assert captured["body"]["tools"][0]["max_uses"] == 1
-    assert res.citations == ["https://acmeflow.io/workflows", "https://rival.com/compare"]
+    # Only what the answer visibly cites is a citation; rival.com was retrieved by the search tool only.
+    assert res.citations == ["https://acmeflow.io/workflows"]
+    origins = {(src["url"], src["origin"]) for src in res.sources}
+    assert ("https://rival.com/compare", "web_search_tool_result") in origins
+    assert ("https://acmeflow.io/workflows", "citation") in origins
     # Cost includes $0.01 web search fee + token costs
     assert res.estimated_cost_usd >= 0.011
 

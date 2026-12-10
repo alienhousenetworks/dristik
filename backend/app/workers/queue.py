@@ -89,6 +89,7 @@ class DurableJobQueue:
         self._worker_task: Optional[asyncio.Task] = None
         self._stop_event: Optional[asyncio.Event] = None
         self._redis_client: Any = None
+        self.cancel_check_seconds = 2.0
         self._init_schema()
 
     def _get_redis(self) -> Any:
@@ -112,6 +113,8 @@ class DurableJobQueue:
                         s = stmt.strip()
                         if s:
                             conn.execute(text(s))
+                    for col, typ in (("idempotency_key", "TEXT"), ("next_retry_at", "TEXT"), ("cancel_requested", "INTEGER NOT NULL DEFAULT 0")):
+                        conn.execute(text(f"ALTER TABLE background_jobs ADD COLUMN IF NOT EXISTS {col} {typ}"))
             else:
                 with open_sqlite(self.db_path) as conn:
                     conn.executescript(_JOBS_TABLE_SQL)
@@ -120,6 +123,8 @@ class DurableJobQueue:
                         conn.execute("ALTER TABLE background_jobs ADD COLUMN idempotency_key TEXT")
                     if "next_retry_at" not in cols:
                         conn.execute("ALTER TABLE background_jobs ADD COLUMN next_retry_at TEXT")
+                    if "cancel_requested" not in cols:
+                        conn.execute("ALTER TABLE background_jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0")
                     conn.commit()
 
     def register_handler(self, job_type: str, handler: JobHandler) -> None:
@@ -142,16 +147,20 @@ class DurableJobQueue:
         max_attempts: int = 3,
         idempotency_key: Optional[str] = None,
     ) -> str:
-        """Persist a durable job row (deduplicating active jobs by idempotency_key when supplied)."""
-        if idempotency_key and not self._use_postgres:
-            with self._lock:
-                with open_sqlite(self.db_path) as conn:
-                    existing = conn.execute(
-                        "SELECT job_id FROM background_jobs WHERE idempotency_key = ? AND status IN ('queued', 'running', 'completed') LIMIT 1",
-                        (idempotency_key,),
-                    ).fetchone()
-                    if existing:
-                        return str(existing["job_id"])
+        """Persist a durable job row (deduplicating active jobs by idempotency_key when supplied).
+
+        Raises ``app.data_platform.executions.QuotaExceeded`` when the organisation's job quota for this job type is used up.
+        """
+        if idempotency_key:
+            existing = self._fetch_one(
+                "SELECT job_id FROM background_jobs WHERE idempotency_key = :k AND status IN ('queued', 'running', 'completed') LIMIT 1",
+                {"k": idempotency_key})
+            if existing:
+                return str(existing["job_id"])
+        if org_id:  # after the idempotency lookup: re-submitting an existing job never counts against a quota
+            from app.data_platform import executions as _exec
+
+            _exec.check_job_quota(org_id, job_type, queue=self)
 
         job_id = f"job_{uuid.uuid4().hex[:14]}"
         now_iso = _iso(_utcnow())
@@ -172,10 +181,10 @@ class DurableJobQueue:
             sql = """
                 INSERT INTO background_jobs (
                     job_id, job_type, org_id, analysis_id, payload_json,
-                    status, attempts, max_attempts, created_at, updated_at
+                    status, attempts, max_attempts, idempotency_key, created_at, updated_at
                 ) VALUES (
                     :job_id, :job_type, :org_id, :analysis_id, :payload_json,
-                    :status, :attempts, :max_attempts, :created_at, :updated_at
+                    :status, :attempts, :max_attempts, :idempotency_key, :created_at, :updated_at
                 )
             """
         else:
@@ -317,8 +326,10 @@ class DurableJobQueue:
                     row = conn.execute(
                         text(
                             "SELECT * FROM background_jobs WHERE status = 'queued' "
+                            "AND (next_retry_at IS NULL OR next_retry_at <= :now) "
                             "ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED"
-                        )
+                        ),
+                        {"now": now_iso},
                     ).mappings().first()
                     if not row:
                         return None
@@ -339,7 +350,9 @@ class DurableJobQueue:
             else:
                 with open_sqlite(self.db_path) as conn:
                     row = conn.execute(
-                        "SELECT * FROM background_jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
+                        "SELECT * FROM background_jobs WHERE status = 'queued' "
+                        "AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY created_at ASC LIMIT 1",
+                        (now_iso,),
                     ).fetchone()
                     if not row:
                         return None
@@ -377,6 +390,83 @@ class DurableJobQueue:
                     conn.execute(sql, params)
                     conn.commit()
 
+    # ------------------------------------------------------------------ shared SQL helpers
+    def _fetch_all(self, sql: str, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+        with self._lock:
+            if self._use_postgres:
+                with get_unified_engine(self.database_url).connect() as conn:
+                    return [dict(r) for r in conn.execute(text(sql), params).mappings().all()]
+            with open_sqlite(self.db_path) as conn:
+                return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    def _fetch_one(self, sql: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        rows = self._fetch_all(sql, params)
+        return rows[0] if rows else None
+
+    def _write(self, sql: str, params: Dict[str, Any]) -> int:
+        with self._lock:
+            if self._use_postgres:
+                with get_unified_engine(self.database_url).begin() as conn:
+                    return int(conn.execute(text(sql), params).rowcount or 0)
+            with open_sqlite(self.db_path) as conn:
+                cur = conn.execute(sql, params)
+                conn.commit()
+                return int(cur.rowcount or 0)
+
+    def list_jobs(self, *, org_id: str, status: Optional[str] = None, job_type: Optional[str] = None,
+                  since: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+        """One organisation's jobs, newest first. ``status='dead_letter'`` = failed with no retry left."""
+        sql, p = "SELECT * FROM background_jobs WHERE org_id = :org", {"org": org_id, "lim": int(limit)}
+        if status == "dead_letter":
+            sql += " AND status = 'failed'"
+        elif status:
+            sql += " AND status = :st"
+            p["st"] = status
+        if job_type:
+            sql += " AND job_type = :jt"
+            p["jt"] = job_type
+        if since:
+            sql += " AND created_at >= :since"
+            p["since"] = since
+        return self._fetch_all(sql + " ORDER BY created_at DESC LIMIT :lim", p)
+
+    def count_jobs(self, *, org_id: str, job_type: Optional[str] = None, statuses: tuple = ("queued", "running"),
+                   since: Optional[str] = None) -> int:
+        p: Dict[str, Any] = {"org": org_id}
+        marks = ",".join(f":s{i}" for i in range(len(statuses)))
+        p.update({f"s{i}": st for i, st in enumerate(statuses)})
+        sql = f"SELECT COUNT(*) AS n FROM background_jobs WHERE org_id = :org AND status IN ({marks})"
+        if job_type:
+            sql += " AND job_type = :jt"
+            p["jt"] = job_type
+        if since:
+            sql += " AND created_at >= :since"
+            p["since"] = since
+        row = self._fetch_one(sql, p)
+        return int((row or {}).get("n") or 0)
+
+    def request_cancel(self, job_id: str) -> str:
+        """Cancel a job: a queued one at once; a running one is stopped by its worker at the next check (seconds).
+        Returns the resulting state: cancelled | cancelling | not_cancellable."""
+        if self.cancel_job(job_id):
+            return "cancelled"
+        n = self._write("UPDATE background_jobs SET cancel_requested = 1, updated_at = :now WHERE job_id = :jid AND status = 'running'",
+                        {"now": _iso(_utcnow()), "jid": job_id})
+        return "cancelling" if n else "not_cancellable"
+
+    def retry_job(self, job_id: str) -> bool:
+        """Put a failed (dead-letter) or cancelled job back in the queue with a fresh attempt budget."""
+        n = self._write(
+            "UPDATE background_jobs SET status = 'queued', attempts = 0, next_retry_at = NULL, cancel_requested = 0, "
+            "completed_at = NULL, lease_owner = NULL, lease_expires_at = NULL, updated_at = :now "
+            "WHERE job_id = :jid AND status IN ('failed', 'cancelled')",
+            {"now": _iso(_utcnow()), "jid": job_id})
+        return n > 0
+
+    def _cancel_requested(self, job_id: str) -> bool:
+        row = self._fetch_one("SELECT cancel_requested FROM background_jobs WHERE job_id = :jid", {"jid": job_id})
+        return bool(row and int(row.get("cancel_requested") or 0))
+
     def cancel_job(self, job_id: str) -> bool:
         """Cancel a queued job so it will not be claimed."""
         now_iso = _iso(_utcnow())
@@ -405,7 +495,28 @@ class DurableJobQueue:
         try:
             payload = json.loads(job.get("payload_json") or "{}")
             timeout = self.audit_job_timeout_seconds if job_type == "audit.execute" else self.job_timeout_seconds
-            await asyncio.wait_for(handler(payload), timeout=timeout)
+            from app.data_platform.ai_ledger import ai_context
+
+            with ai_context(job.get("org_id") or None, feature=job_type.split(".")[0], execution_id=job_id):
+                work = asyncio.ensure_future(asyncio.wait_for(handler(payload), timeout=timeout))
+            while True:
+                done, _ = await asyncio.wait({work}, timeout=self.cancel_check_seconds)
+                if done:
+                    break
+                if self._cancel_requested(job_id):
+                    work.cancel()
+                    try:
+                        await work
+                    except BaseException:  # noqa: BLE001 - the handler's cancellation outcome is irrelevant now
+                        pass
+                    self._write("UPDATE background_jobs SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL, "
+                                "last_error = 'Cancelled while running.', completed_at = :now, updated_at = :now WHERE job_id = :jid",
+                                {"now": _iso(_utcnow()), "jid": job_id})
+                    return {"job_id": job_id, "status": "cancelled"}
+                # Renew the lease so a long job is not reclaimed by another worker while it is still running.
+                self._write("UPDATE background_jobs SET lease_expires_at = :exp WHERE job_id = :jid AND status = 'running'",
+                            {"exp": _iso(_utcnow() + timedelta(seconds=self.lease_seconds)), "jid": job_id})
+            work.result()
             self._finish_job(job_id, ok=True)
             return {"job_id": job_id, "status": "completed"}
         except Exception as exc:
@@ -417,13 +528,10 @@ class DurableJobQueue:
                 job_id, job_type, attempts, job["max_attempts"], err_msg,
             )
             self._finish_job(job_id, ok=False, error=err_msg[:500], requeue=can_retry)
-            if can_retry and not self._use_postgres:
+            if can_retry:
                 backoff_sec = min(300, 2 ** attempts)
                 next_at = _iso(_utcnow() + timedelta(seconds=backoff_sec))
-                with self._lock:
-                    with open_sqlite(self.db_path) as conn:
-                        conn.execute("UPDATE background_jobs SET next_retry_at = ? WHERE job_id = ?", (next_at, job_id))
-                        conn.commit()
+                self._write("UPDATE background_jobs SET next_retry_at = :at WHERE job_id = :jid", {"at": next_at, "jid": job_id})
             return {"job_id": job_id, "status": "queued" if can_retry else "failed", "error": err_msg}
 
     @property

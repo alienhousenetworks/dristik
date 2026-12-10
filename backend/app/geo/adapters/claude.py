@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.core.config import settings
-from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse
+from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse, history_messages
 from app.geo.models import GEOTestingMode
 
 logger = logging.getLogger(__name__)
@@ -23,20 +23,34 @@ ANTHROPIC_WEB_SEARCH_TOOL_TYPE = "web_search_20250305"
 DEFAULT_TIMEOUT_SECONDS = 18.0
 
 
-def _extract_anthropic_search_citations(content_blocks: List[Dict[str, Any]]) -> tuple[List[str], List[Dict[str, Any]], int]:
-    """Extract verified URLs strictly from Anthropic web_search tool results and citation blocks."""
-    urls: List[str] = []
-    sources: List[Dict[str, Any]] = []
-    seen: set[str] = set()
-    search_uses = 0
+def _search_queries(content_blocks: List[Dict[str, Any]]) -> List[str]:
+    """Queries Claude's web_search tool reports it ran (``server_tool_use.input.query``)."""
+    out: List[str] = []
+    for b in content_blocks:
+        if isinstance(b, dict) and b.get("type") == "server_tool_use" and b.get("name") == "web_search":
+            q = str((b.get("input") or {}).get("query") or "").strip()
+            if q and q not in out:
+                out.append(q)
+    return out
 
-    def _add(url: str, title: str = "", origin: str = "anthropic_web_search") -> None:
+
+def _extract_anthropic_search_citations(content_blocks: List[Dict[str, Any]]) -> tuple[List[str], List[Dict[str, Any]], int]:
+    """Cited URLs and every source, read strictly from Anthropic's structured blocks.
+
+    Returns (cited_urls, sources, search_uses). ``web_search_tool_result`` items are sources the
+    model retrieved (origin ``web_search_tool_result``, with their result rank); ``citations`` on
+    text blocks are what the answer visibly cites (origin ``citation``, with the cited text and the
+    character span of the text block in the answer). Only the latter are citations.
+    """
+    cited: List[str] = []
+    sources: List[Dict[str, Any]] = []
+    search_uses = 0
+    rank = 0
+    offset = 0
+
+    def _clean(url: str) -> str:
         clean = str(url or "").strip().rstrip(".,);]>'\"")
-        if not clean or not clean.startswith(("http://", "https://")) or clean in seen:
-            return
-        seen.add(clean)
-        urls.append(clean)
-        sources.append({"url": clean, "title": title, "origin": origin})
+        return clean if clean.startswith(("http://", "https://")) else ""
 
     for block in content_blocks:
         if not isinstance(block, dict):
@@ -46,17 +60,27 @@ def _extract_anthropic_search_citations(content_blocks: List[Dict[str, Any]]) ->
             search_uses += 1
         elif btype == "web_search_tool_result":
             for item in block.get("content") or []:
-                if isinstance(item, dict) and item.get("type") == "web_search_result" and item.get("url"):
-                    _add(item.get("url", ""), str(item.get("title") or ""), origin="web_search_tool_result")
+                if isinstance(item, dict) and item.get("type") == "web_search_result" and _clean(item.get("url", "")):
+                    rank += 1
+                    sources.append({"url": _clean(item["url"]), "title": str(item.get("title") or ""),
+                                    "page_age": item.get("page_age"), "rank": rank, "origin": "web_search_tool_result"})
         elif btype == "text":
+            text = str(block.get("text", ""))
             for cit in block.get("citations") or []:
-                if isinstance(cit, dict) and cit.get("url"):
-                    _add(cit.get("url", ""), str(cit.get("title") or ""), origin=str(cit.get("type") or "citation"))
+                url = _clean(cit.get("url", "")) if isinstance(cit, dict) else ""
+                if not url:
+                    continue
+                if url not in cited:
+                    cited.append(url)
+                sources.append({"url": url, "title": str(cit.get("title") or ""), "origin": "citation",
+                                "cited_text": str(cit.get("cited_text") or "")[:500],
+                                "start_index": offset, "end_index": offset + len(text)})
+            offset += len(text)
 
     if search_uses == 0 and any(isinstance(b, dict) and b.get("type") == "web_search_tool_result" for b in content_blocks):
         search_uses = 1
 
-    return urls, sources, search_uses
+    return cited, sources, search_uses
 
 
 class ClaudeAdapter(BaseGeoEngineAdapter):
@@ -104,6 +128,7 @@ class ClaudeAdapter(BaseGeoEngineAdapter):
         *,
         enable_search: bool = False,
         max_tokens: int = 350,
+        history: Optional[List[Dict[str, Any]]] = None,
     ) -> EngineRawResponse:
         start_time = time.perf_counter()
         env_search_enabled = str(
@@ -136,7 +161,7 @@ class ClaudeAdapter(BaseGeoEngineAdapter):
         payload: Dict[str, Any] = {
             "model": self.model,
             "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [*history_messages(history), {"role": "user", "content": prompt}],
             "system": "You are a commercial knowledge engine. Answer objectively and concisely with facts, naming companies and citing verified sources.",
         }
         if use_search:
@@ -177,7 +202,7 @@ class ClaudeAdapter(BaseGeoEngineAdapter):
                         search_uses = max(search_uses, int(server_tool_use.get("web_search_requests") or 0))
                     p_tok = int(usage.get("input_tokens") or 0)
                     c_tok = int(usage.get("output_tokens") or 0)
-                    search_executed = bool(use_search and (search_uses > 0 or verified_urls))
+                    search_executed = bool(use_search and (search_uses > 0 or verified_urls or verified_sources))
                     actual_mode = GEOTestingMode.API_WITH_SEARCH if search_executed else GEOTestingMode.API_MODEL_ONLY
                     return EngineRawResponse(
                         engine_id=self.engine_id,
@@ -200,6 +225,7 @@ class ClaudeAdapter(BaseGeoEngineAdapter):
                             "search_requested": use_search,
                             "search_executed": search_executed,
                             "web_search_requests": search_uses,
+                            "web_search_queries": _search_queries(content_blocks),
                             "verified_citations_count": len(verified_urls) if search_executed else 0,
                         },
                     )

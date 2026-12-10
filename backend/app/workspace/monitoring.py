@@ -30,6 +30,8 @@ DEFAULT_RULES: Dict[str, Dict[str, Any]] = {
     "lost_ai_citation": {"enabled": True},
     "search_clicks_drop": {"enabled": True, "threshold": 20.0},     # % vs previous 28 days
     "ai_traffic_drop": {"enabled": True, "threshold": 30.0, "min_sessions": 20},  # % vs previous 7 days
+    "prompt_visibility_lost": {"enabled": True},                   # tracked prompt stopped mentioning you
+    "engine_visibility_decline": {"enabled": True, "threshold": 10.0},  # mention-rate points, this vs last week
 }
 RULE_LABELS = {
     "site_health_drop": "Site health score dropped",
@@ -38,6 +40,8 @@ RULE_LABELS = {
     "lost_ai_citation": "AI engines stopped citing a page",
     "search_clicks_drop": "Organic clicks dropped",
     "ai_traffic_drop": "AI-referred visits dropped",
+    "prompt_visibility_lost": "A tracked AI prompt stopped mentioning you",
+    "engine_visibility_decline": "Your visibility on an AI engine declined",
 }
 EVAL_MIN_INTERVAL = timedelta(minutes=10)
 DELIVERY_TIMEOUT_S = 8.0
@@ -408,13 +412,63 @@ def _traffic_rule(org: str, project: Dict[str, Any], rules: Dict[str, Any], aler
         })
 
 
+def _tracked_prompt_rules(org: str, project: Dict[str, Any], rules: Dict[str, Any], alerts: List[Dict], checks: List[Dict]) -> None:
+    """Rules over AI visibility monitoring observations (only valid observations are compared)."""
+    from app.ai_visibility import metrics as aiv
+
+    pid = project["project_id"]
+    if rules["prompt_visibility_lost"]["enabled"]:
+        recent = (_now() - timedelta(days=7)).isoformat()
+        pairs = [p for p in aiv.latest_transitions(org, pid) if p["current"]["observed_at"] >= recent]
+        if not pairs:
+            checks.append(_check("prompt_visibility_lost", MeasurementStatus.NOT_MEASURED.value,
+                                 "Needs two valid observations of the same tracked prompt on the same engine."))
+        else:
+            lost = [p for p in pairs if p["previous"].get("brand_mentioned") and not p["current"].get("brand_mentioned")]
+            checks.append(_check("prompt_visibility_lost", "EVALUATED",
+                                 f"{len(lost)} of {len(pairs)} recently re-observed prompt/engine slot(s) lost the mention."))
+            if lost:
+                ids = sorted(p["current"]["observation_id"] for p in lost)
+                alerts.append({
+                    "rule": "prompt_visibility_lost", "severity": "high" if len(lost) >= 3 else "medium",
+                    "fingerprint": "prompt_visibility_lost:" + hashlib.sha256(",".join(ids).encode()).hexdigest()[:20],
+                    "title": f"AI answers stopped mentioning you for {len(lost)} tracked prompt(s)",
+                    "detail": "; ".join(f"“{p['current']['prompt_text']}” on {p['current']['engine_key']}"
+                                        for p in lost[:5]) + (" …" if len(lost) > 5 else ""),
+                    "evidence": {"lost": [{"prompt_id": p["current"]["prompt_id"], "engine": p["current"]["engine_key"],
+                                           "location": p["current"]["location_key"],
+                                           "previous_observation_id": p["previous"]["observation_id"],
+                                           "current_observation_id": p["current"]["observation_id"]} for p in lost]},
+                })
+    if rules["engine_visibility_decline"]["enabled"]:
+        cmp = aiv.compare(org, project, "week")
+        threshold = rules["engine_visibility_decline"]["threshold"]
+        measured = [e for e in cmp["engines"] if e["change_pts"] is not None]
+        if not measured:
+            checks.append(_check("engine_visibility_decline", MeasurementStatus.NOT_MEASURED.value,
+                                 "Needs the same prompts observed on an engine last week and this week."))
+        else:
+            checks.append(_check("engine_visibility_decline", "EVALUATED", f"Compared {len(measured)} engine(s) week over week."))
+            for e in measured:
+                if e["change_pts"] <= -threshold and e["current"]["denominator"] >= aiv.MIN_MATCHED_FOR_DECLINE:
+                    alerts.append({
+                        "rule": "engine_visibility_decline", "severity": "medium",
+                        "fingerprint": f"engine_visibility_decline:{cmp['windows']['current']['start'][:10]}:{e['engine_key']}",
+                        "title": f"{e['name']} mentions you {abs(e['change_pts'])} points less than last week",
+                        "detail": f"Mention rate {e['previous']['value']}% → {e['current']['value']}% on the same "
+                                  f"{e['current']['denominator']} prompt/location slot(s).",
+                        "evidence": {"engine": e["engine_key"], "previous": e["previous"], "current": e["current"],
+                                     "windows": cmp["windows"]},
+                    })
+
+
 def evaluate(org: str, project: Dict[str, Any], *, deliver: bool = True) -> Dict[str, Any]:
     store = get_monitor_store()
     settings = store.settings(org, project["project_id"])
     rules = settings["rules"]
     alerts: List[Dict[str, Any]] = []
     checks: List[Dict[str, Any]] = []
-    for fn in (_audit_rules, _ai_rules, _search_rule, _traffic_rule):
+    for fn in (_audit_rules, _ai_rules, _search_rule, _traffic_rule, _tracked_prompt_rules):
         try:
             fn(org, project, rules, alerts, checks)
         except Exception as exc:  # one broken source must not hide the others

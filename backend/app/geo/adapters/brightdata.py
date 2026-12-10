@@ -95,30 +95,51 @@ def filter_third_party_citations(urls: List[str]) -> List[str]:
     return clean
 
 
-def _extract_answer_and_sources(payload: Any) -> Tuple[str, List[str]]:
+_VISIBLE_KEYS = ("citations", "sources", "links", "links_attached")
+_RETRIEVED_KEYS = ("web_search_results",)
+
+
+def _extract_answer_and_sources(payload: Any) -> Tuple[str, List[str], List[Dict[str, Any]]]:
+    """Answer text, visible citation URLs, and every source with its origin.
+
+    Only structured source lists count. ``web_search_results`` are sources the product retrieved
+    but did not necessarily show, so they are kept as sources and never as citations. URLs typed
+    into the answer text are not citations.
+    """
     row = payload[0] if isinstance(payload, list) and payload else payload
     if not isinstance(row, dict):
-        return "", []
+        return "", [], []
     answer = ""
     for key in ("answer_text", "answer", "response", "text", "markdown", "content"):
         val = row.get(key)
         if isinstance(val, str) and val.strip():
             answer = val.strip()
             break
-    raw_urls: List[str] = []
-    for key in ("citations", "sources", "links", "links_attached", "web_search_results"):
+    visible: List[str] = []
+    sources: List[Dict[str, Any]] = []
+    for key in _VISIBLE_KEYS + _RETRIEVED_KEYS:
         val = row.get(key)
-        if isinstance(val, list):
-            for item in val:
-                if isinstance(item, str):
-                    raw_urls.append(item)
-                elif isinstance(item, dict):
-                    for uk in ("url", "link", "href", "uri"):
-                        if isinstance(item.get(uk), str):
-                            raw_urls.append(item[uk])
-                            break
-    raw_urls.extend(re.findall(r"https?://[^\s\)\],>'\"]+", answer))
-    return answer, filter_third_party_citations(raw_urls)
+        if not isinstance(val, list):
+            continue
+        for rank, item in enumerate(val, start=1):
+            url, title = "", ""
+            if isinstance(item, str):
+                url = item
+            elif isinstance(item, dict):
+                title = str(item.get("title") or item.get("name") or "")
+                for uk in ("url", "link", "href", "uri"):
+                    if isinstance(item.get(uk), str):
+                        url = item[uk]
+                        break
+            clean = filter_third_party_citations([url])
+            if not clean:
+                continue
+            if key in _VISIBLE_KEYS:
+                visible.append(clean[0])
+                sources.append({"url": clean[0], "title": title, "origin": f"consumer_ui_{key}", "rank": rank})
+            else:
+                sources.append({"url": clean[0], "title": title, "origin": "web_search_result", "rank": rank})
+    return answer, list(dict.fromkeys(visible)), sources
 
 
 class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
@@ -179,7 +200,7 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                 error="Missing BRIGHT_DATA_KEY. Configure BRIGHT_DATA_KEY to enable consumer-UI tracking.",
                 is_live=False,
                 testing_mode=GEOTestingMode.LIVE_PRODUCT_TEST,
-                tool_use_metadata={"country": country_code, "dataset_id": self.dataset_id},
+                tool_use_metadata={"requested_country": country_code, "dataset_id": self.dataset_id},
             )
 
         cache_key = (self.engine_id, country_code, prompt.strip().lower())
@@ -213,7 +234,7 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                         error=f"Bright Data HTTP {res.status_code}: {res.text[:200]}",
                         is_live=False,
                         testing_mode=GEOTestingMode.LIVE_PRODUCT_TEST,
-                        tool_use_metadata={"country": country_code, "dataset_id": self.dataset_id},
+                        tool_use_metadata={"requested_country": country_code, "dataset_id": self.dataset_id},
                     )
                 payload = res.json()
                 snapshot_id = payload.get("snapshot_id") if isinstance(payload, dict) else None
@@ -232,7 +253,7 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                         if poll.status_code != 202:
                             break
 
-                answer, citations = _extract_answer_and_sources(payload)
+                answer, citations, source_rows = _extract_answer_and_sources(payload)
                 resp = EngineRawResponse(
                     engine_id=self.engine_id,
                     engine_name=self.display_name,
@@ -240,14 +261,15 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                     requested_model=self.model,
                     raw_content=answer,
                     citations=citations,
-                    sources=[{"url": u, "origin": "brightdata_consumer_ui"} for u in citations],
+                    sources=source_rows,
                     status_code=200,
                     latency_ms=round((time.perf_counter() - start) * 1000, 1),
                     is_live=bool(answer),
                     testing_mode=GEOTestingMode.LIVE_PRODUCT_TEST,
                     estimated_cost_usd=self.cost_per_search_use_usd,
                     tool_use_metadata={
-                        "country": country_code,
+                        # The country we asked Bright Data to route through. Not proof of location.
+                        "requested_country": country_code,
                         "dataset_id": self.dataset_id,
                         "snapshot_id": snapshot_id,
                     },
@@ -270,7 +292,7 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                     error=f"Bright Data request error: {exc}",
                     is_live=False,
                     testing_mode=GEOTestingMode.LIVE_PRODUCT_TEST,
-                    tool_use_metadata={"country": country_code, "dataset_id": self.dataset_id},
+                    tool_use_metadata={"requested_country": country_code, "dataset_id": self.dataset_id},
                 )
 
         if client:

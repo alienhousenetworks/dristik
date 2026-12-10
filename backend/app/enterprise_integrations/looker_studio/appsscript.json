@@ -1,0 +1,26 @@
+{
+  "timeZone": "Etc/UTC",
+  "runtimeVersion": "V8",
+  "exceptionLogging": "STACKDRIVER",
+  "dependencies": {
+    "libraries": [
+      {"userSymbol": "OAuth2", "libraryId": "1B7FSrk5Zi6L1rSxxTDgDEUsPzlukDsi4KGuTMorsTQHhGBzBkMun4iDF", "version": "43"}
+    ]
+  },
+  "urlFetchWhitelist": ["__DRISTIK_API_BASE__/"],
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/script.external_request",
+    "https://www.googleapis.com/auth/script.container.ui"
+  ],
+  "dataStudio": {
+    "name": "Dristik",
+    "company": "Dristik",
+    "description": "AI visibility, citations, competitors, organic search, backlinks, AI traffic, conversions and revenue from Dristik.",
+    "authType": ["KEY", "OAUTH2"],
+    "feeType": ["FREE"],
+    "privacyPolicyUrl": "__DRISTIK_APP_URL__/privacy",
+    "termsOfServiceUrl": "__DRISTIK_APP_URL__/terms",
+    "supportUrl": "__DRISTIK_APP_URL__/integrations/center?view=bi",
+    "logoUrl": "__DRISTIK_APP_URL__/favicon.png"
+  }
+}

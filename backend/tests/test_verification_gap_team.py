@@ -113,8 +113,9 @@ def test_prompt_budget_enforced_with_documented_exceptions():
     from app.orchestration.runtime.task_cards import get_task_card_budget_report
     report = get_task_card_budget_report()
     # 68 original specialists + 14 promoted AEO + 16 promoted GEO specialists
+    # + business.master_router.v3 and business.offering.v3 (Agents 0 and 2)
     # (copywriting cards are budgeted separately).
-    assert len(report) == 98
+    assert len(report) == 100
     over_budget = [aid for aid, info in report.items() if not info["within_budget"]]
     assert not over_budget, f"Task cards exceeded ceiling: {over_budget}"
 

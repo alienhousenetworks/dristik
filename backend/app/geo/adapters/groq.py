@@ -5,7 +5,6 @@ Queries high-speed Llama 3.3 models via Groq's API.
 from __future__ import annotations
 
 import logging
-import re
 import time
 from typing import Any, Dict, List, Optional
 import httpx
@@ -68,7 +67,8 @@ class GroqAdapter(BaseGeoEngineAdapter):
                     choices = data.get("choices", [])
                     content = choices[0].get("message", {}).get("content", "") if choices else ""
 
-                    citations = re.findall(r"https?://[^\s\)\],>'\"]+", content)
+                    # No structured sources from this API: URLs typed in the answer are not citations.
+                    citations: List[str] = []
 
                     return EngineRawResponse(
                         engine_id=self.engine_id,

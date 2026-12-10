@@ -671,7 +671,8 @@ class AnalysisOrchestrator:
         resolved_tier = audit_tier or getattr(run, "audit_tier", None) or "premium"
         resolved_credits = int(credits_charged or getattr(run, "credits_charged", 0) or 0)
         from app.core.inference.llm_client import use_tenant_context
-        with use_tenant_context(clean_org):
+        from app.data_platform.ai_ledger import ai_context
+        with use_tenant_context(clean_org), ai_context(clean_org, feature="site_audit", execution_id=analysis_id):
             return await self._execute_analysis_pipeline_scoped(
                 run=run,
                 analysis_id=analysis_id,
@@ -4972,6 +4973,20 @@ class AnalysisOrchestrator:
             blackboard.user_declared_site_type = ctx["site_type"]
             blackboard.user_declared_site_type_notes = ctx.get("declared_site_type_notes")
         await BusinessUnderstandingOrchestrator(env["model_router"]).execute_business_understanding(blackboard)
+        try:
+            from app.orchestration.business_intelligence.runtime_bridge import run_business_intelligence_into_blackboard
+            await run_business_intelligence_into_blackboard(
+                analysis_id=analysis_id,
+                blackboard=blackboard,
+                model_router=env["model_router"],
+                org_id=str(ctx.get("org_id") or ""),
+            )
+        except Exception as exc:
+            logger.warning("BusinessIntelligenceLayer bridge skipped for %s: %s", analysis_id, exc)
+        # Agents 0-5 ran with AI once in the layer above. Here they make no model call: each one
+        # turns the layer's validated findings (business_layer_report_handoff) into its report
+        # results and adds its non-AI checks. business.intent.v3 is not in the layer and keeps its
+        # own model call. If the layer did not run at all, the agents fall back to one normal run.
         agents = await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
         return {"summary": f"Business identity resolved. {agents['summary']}"}
 

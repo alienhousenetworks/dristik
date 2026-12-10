@@ -269,7 +269,10 @@ def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
         return BrightDataConsumerAdapter(provider_id=eid, api_key=key)
 
     if eid in ("google_ai_overview", "ai_overview", "aio"):
-        return GoogleAiOverviewAdapter(login=api_key, password=endpoint_url)
+        return GoogleAiOverviewAdapter(
+            login=os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or "",
+            password=os.environ.get("DATAFORSEO_PASSWORD") or getattr(settings, "DATAFORSEO_PASSWORD", "") or "",
+        )
     if eid in ("dataforseo_ai", "dataforseo") or eid in DATAFORSEO_AI_ENGINES:
         target = DATAFORSEO_AI_ENGINES.get(eid, {}).get("default_engine", "chatgpt")
         login = os.environ.get("DATAFORSEO_LOGIN") or getattr(settings, "DATAFORSEO_LOGIN", "") or ""
@@ -304,6 +307,12 @@ def get_available_adapters() -> List[BaseGeoEngineAdapter]:
     ):
         all_adapters.append(get_adapter("dataforseo_ai"))
     return [a for a in all_adapters if a and a.is_configured()]
+
+
+def get_configured_adapters(org_id: Optional[str] = None) -> List[BaseGeoEngineAdapter]:
+    """Configured live adapters for an organization (platform credentials; the org id is reserved
+    for per-tenant connections)."""
+    return get_available_adapters()
 
 
 def get_all_adapters() -> List[BaseGeoEngineAdapter]:

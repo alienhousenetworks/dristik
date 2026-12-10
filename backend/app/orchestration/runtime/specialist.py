@@ -236,6 +236,13 @@ class SpecialistAgent(BaseAgent):
         if self.agent_id == "verification.contradiction.v3":
             self._route_contested_claims(blackboard)
 
+        handoff = self._business_layer_handoff(blackboard)
+        if handoff is not None:
+            # Agents 0-5 already ran with AI once in the Business Intelligence layer; reuse that run.
+            result = self._from_business_layer(blackboard, evidence_slice, handoff)
+            self._store(blackboard, result)
+            return result
+
         if self._deps_unmet(blackboard):
             result = {
                 "agent_id": self.agent_id,
@@ -304,6 +311,70 @@ class SpecialistAgent(BaseAgent):
         det = self._deterministic_audit(blackboard, evidence_slice)
         self._store(blackboard, det)
         return det
+
+    def _business_layer_handoff(self, blackboard: CognitiveBlackboard) -> Optional[Dict[str, Any]]:
+        from app.orchestration.business_intelligence.report_handoff import HANDOFF_KEY
+
+        handoff = (getattr(blackboard, "blackboard_state", None) or {}).get(HANDOFF_KEY)
+        if not isinstance(handoff, dict):
+            return None
+        entry = (handoff.get("agents") or {}).get(self.agent_id)
+        return {**entry, "profile_version": handoff.get("profile_version")} if isinstance(entry, dict) else None
+
+    def _from_business_layer(self, blackboard: CognitiveBlackboard, evidence_slice, entry: Dict[str, Any]) -> Dict[str, Any]:
+        """Findings from the business layer's single AI run plus this agent's cheap non-AI checks. No model call."""
+        det_claims: List[Dict[str, Any]] = []
+        det_obs: Dict[str, Any] = {}
+        det = self._deterministic_audit(blackboard, evidence_slice)  # pure Python, always cheap
+        det_obs = dict(det.get("observations") or {})
+        det_claims = [c for c in (det.get("claims") or []) if isinstance(c, dict)]
+
+        from app.domain.enums import ClaimType as DomainClaimType
+
+        registered: List[Dict[str, Any]] = []
+        for f in entry.get("findings") or []:
+            statement = (f.get("statement") or "").strip()
+            if not statement:
+                continue
+            claim = self.register_claim(
+                blackboard=blackboard,
+                statement=statement,
+                category=_category_for(self.definition),
+                severity=_severity(f.get("severity") or "INFO"),
+                claim_type=DomainClaimType.FACT if f.get("claim_type") == "fact" else DomainClaimType.INFERENCE,
+                evidence_refs=list(f.get("evidence_refs") or []),
+                confidence=float(f.get("confidence") or 0.6),
+                recommendation=f.get("recommendation") or "",
+                why_it_matters=f.get("why_it_matters") or None,
+                confidence_basis=f.get("confidence_basis") or None,
+            )
+            registered.append({
+                "claim_id": claim.id,
+                "statement": statement,
+                "recommendation": f.get("recommendation") or "",
+                "evidence_refs": list(f.get("evidence_refs") or []),
+                "severity": f.get("severity") or "INFO",
+                "label": f.get("label"),
+            })
+        claims = registered + [c for c in det_claims if not any(r["statement"] == c.get("statement") for r in registered)]
+
+        observations = {**det_obs, **(entry.get("observations") or {}),
+                        "source": "business_intelligence_layer",
+                        "business_profile_version": entry.get("profile_version"),
+                        "model_call": False}
+        observations.pop("mode", None)
+        status = entry.get("status") or "completed"
+        reason = entry.get("unavailable_reason") or None
+        if status == "unavailable" and det_claims:
+            status = "partial"  # the non-AI checks still produced findings
+        return {
+            "agent_id": self.agent_id,
+            "status": status,
+            "mode": "BUSINESS_LAYER",
+            "claims": claims,
+            "observations": observations,
+            "unavailable_reason": reason if status in ("unavailable", "partial") else None,
+        }
 
     def _deps_unmet(self, blackboard: CognitiveBlackboard) -> bool:
         deps = self.definition.dependencies or []
@@ -430,20 +501,22 @@ class SpecialistAgent(BaseAgent):
         is_groq = (active_provider or "").lower() == "groq"
 
         models = self.definition.allowed_models or []
+        defined_budget = self.definition.token_budget
+        token_budget: Optional[int]
         if is_groq:
             # Under Groq, route deep reasoning/critic/synthesis with appropriate token budget
             if self.capability in ("synthesizer", "geo_analysis", "ai_search_simulation", "critic", "cross_analyst") and "reasoning_model" in models:
                 tier = "reasoning_model"
-                token_budget = max(2048, int(self.definition.token_budget or 4000))
+                token_budget = None if defined_budget is None else max(2048, int(defined_budget or 4000))
             elif "fast_slm" in models:
                 tier = "fast_slm"
-                token_budget = max(2048, min(int(self.definition.token_budget or 3000), 4000))
+                token_budget = None if defined_budget is None else max(2048, min(int(defined_budget or 3000), 4000))
             elif "judge_model" in models:
                 tier = "judge_model"
-                token_budget = max(2048, int(self.definition.token_budget or 3500))
+                token_budget = None if defined_budget is None else max(2048, int(defined_budget or 3500))
             else:
                 tier = "fast_slm"
-                token_budget = 2048
+                token_budget = None if defined_budget is None else 2048
         else:
             if "judge_model" in models:
                 tier = "judge_model"
@@ -453,7 +526,7 @@ class SpecialistAgent(BaseAgent):
                 tier = "fast_slm"
             else:
                 tier = "fast_slm"
-            token_budget = int(self.definition.token_budget or 3000)
+            token_budget = None if defined_budget is None else int(defined_budget or 3000)
 
         max_claims = int(getattr(self.definition, "max_claims", 0) or 8)
         extra_context_parts: List[str] = []

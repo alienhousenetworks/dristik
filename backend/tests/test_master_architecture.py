@@ -99,7 +99,8 @@ def test_35_specialist_agents_registry():
     valid_workers = {"analyst_worker", "research_worker", "extractor_worker", "critic_worker", "verifier_worker", "strategist_worker", "remediation_worker", "synthesizer_worker"}
     for agent in specialists:
         assert agent.worker_type in valid_workers
-        assert agent.token_budget > 0
+        # Business-understanding agents run uncapped (None); every other agent needs a positive budget.
+        assert agent.token_budget is None and agent.agent_id.startswith("business.") or (agent.token_budget or 0) > 0
         assert len(agent.capabilities) > 0
 
 def test_claim_state_machine_and_evidence_hierarchy():

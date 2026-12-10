@@ -136,3 +136,11 @@ def authed_client():
         yield TestClient(app)
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+@_pytest.fixture(autouse=True)
+def _isolated_research_warehouse(tmp_path, monkeypatch):
+    """Each test gets an empty research warehouse (never the real data directory)."""
+    monkeypatch.setenv("WAREHOUSE_DB", str(tmp_path / "warehouse.db"))
+    monkeypatch.delenv("WAREHOUSE_DATABASE_URL", raising=False)
+    yield

@@ -1,4 +1,5 @@
 import type { ScoreValue } from '@/api/types';
+import { Link } from 'react-router-dom';
 import { EmptyState } from '@/components/states/DataStates';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
@@ -63,13 +64,14 @@ export function OverviewSection({ section, data, audit }: GeoSectionProps) {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Card>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-ink-primary">System A · On-Page GEO Readiness (Deterministic)</span>
+              <span className="text-[12px] font-semibold text-ink-primary">System A · Site AI Readiness (audit, deterministic)</span>
               <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
             </div>
             <ScoreRing
-              label="GEO Readiness"
+              label="Site AI Readiness (audit)"
               value={toScoreValue(sc?.readiness_score, sc?.readiness_grade, sc?.readiness_status, sc?.methodology_version)}
             />
+            <PerPageNote />
             <div className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
               <Metric label="Entity consistency" value={fmtNum(ready.entity_consistency_score)} />
               <Metric label="Content quality" value={fmtNum(ready.content_quality_score)} />
@@ -155,6 +157,16 @@ export function OverviewSection({ section, data, audit }: GeoSectionProps) {
   );
 }
 
+/** The audit score and the per-page grader measure different things; say so wherever the audit score appears. */
+function PerPageNote() {
+  return (
+    <p className="mt-2 text-[11px] text-ink-muted">
+      Whole-site score from this audit's crawl. For a reproducible grade of one page, a draft or a prompt, use the{' '}
+      <Link to="/geo/readiness" className="text-accent hover:underline">AI Readiness grader</Link>.
+    </p>
+  );
+}
+
 function Metric({ label, value }: { label: string; value: string | null }) {
   return (
     <div className="rounded-control bg-elevated p-2.5">
@@ -179,9 +191,10 @@ export function ReadinessSection({ section, data }: GeoSectionProps) {
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Card>
             <ScoreRing
-              label="GEO Readiness"
+              label="Site AI Readiness (audit)"
               value={toScoreValue(sc?.readiness_score, sc?.readiness_grade, sc?.readiness_status, sc?.methodology_version)}
             />
+            <PerPageNote />
           </Card>
           <Card title="Readiness dimensions" className="lg:col-span-2">
             {dims.length === 0 ? (

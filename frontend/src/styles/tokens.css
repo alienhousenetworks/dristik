@@ -61,6 +61,10 @@
   --status-failed: #B42318;
   --status-unknown: #64748B;
 
+  /* Categorical chart series (validated: CVD + normal-vision separation; fixed order, never cycled) */
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+
   /* Subtle Elevation (drawers & popovers only) */
   --shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
   --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.1);
@@ -118,6 +122,10 @@
   --status-degraded: #FBBF24;
   --status-failed: #F97066;
   --status-unknown: #94A3B8;
+
+  /* Categorical chart series, stepped for the dark surface */
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
 
   --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
   --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.55);

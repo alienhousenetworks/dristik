@@ -25,6 +25,24 @@ const ToolsPage = lazy(() =>
   import('@/features/tools/ToolsPage').then((m) => ({ default: m.ToolsPage })),
 );
 const DomainOverviewPage = lazy(() => import('@/features/seo/DomainOverviewPage').then((m) => ({ default: m.DomainOverviewPage })));
+const AiVisibilityPage = lazy(() => import('@/features/ai-visibility/AiVisibilityPage').then((m) => ({ default: m.AiVisibilityPage })));
+const BrandVaultPage = lazy(() => import('@/features/brand-vault/BrandVaultPage').then((m) => ({ default: m.BrandVaultPage })));
+const JourneysPage = lazy(() => import('@/features/journeys/JourneysPage').then((m) => ({ default: m.JourneysPage })));
+const CrawlerTelemetryPage = lazy(() => import('@/features/crawler-telemetry/CrawlerTelemetryPage').then((m) => ({ default: m.CrawlerTelemetryPage })));
+const AiFilesPage = lazy(() => import('@/features/ai-files/AiFilesPage').then((m) => ({ default: m.AiFilesPage })));
+const ContentStudioPage = lazy(() => import('@/features/geo-studio/ContentStudioPage').then((m) => ({ default: m.ContentStudioPage })));
+const AgencyPitchPage = lazy(() => import('@/features/agency-pitch/AgencyPitchPage').then((m) => ({ default: m.AgencyPitchPage })));
+const BiPage = lazy(() => import('@/features/bi/BiPage').then((m) => ({ default: m.BiPage })));
+const IntegrationsCenterPage = lazy(() => import('@/features/integrations-center/IntegrationsCenterPage').then((m) => ({ default: m.IntegrationsCenterPage })));
+const PlatformPage = lazy(() => import('@/features/platform/PlatformPage').then((m) => ({ default: m.PlatformPage })));
+const OAuthConsentPage = lazy(() => import('@/features/integrations-center/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })));
+const PublicBiReportPage = lazy(() => import('@/features/bi/PublicBiReportPage').then((m) => ({ default: m.PublicBiReportPage })));
+const PublicPitchReportPage = lazy(() => import('@/features/agency-pitch/PublicPitchReportPage').then((m) => ({ default: m.PublicPitchReportPage })));
+const OutreachPage = lazy(() => import('@/features/geo-studio/OutreachPage').then((m) => ({ default: m.OutreachPage })));
+const WorkflowsPage = lazy(() => import('@/features/workflows/WorkflowsPage').then((m) => ({ default: m.WorkflowsPage })));
+const ReadinessPage = lazy(() => import('@/features/readiness/ReadinessPage').then((m) => ({ default: m.ReadinessPage })));
+const AgentPagesPage = lazy(() => import('@/features/agent-pages/AgentPagesPage').then((m) => ({ default: m.AgentPagesPage })));
+const ShoppingPage = lazy(() => import('@/features/shopping/ShoppingPage').then((m) => ({ default: m.ShoppingPage })));
 const GeoPromptLabPage = lazy(() => import('@/features/geo/GeoPromptLabPage').then((m) => ({ default: m.GeoPromptLabPage })));
 const ContentOptimizerPage = lazy(() => import('@/features/content/ContentOptimizerPage').then((m) => ({ default: m.ContentOptimizerPage })));
 const LocalWorkspacePage = lazy(() => import('@/features/local/LocalWorkspacePage').then((m) => ({ default: m.LocalWorkspacePage })));
@@ -306,11 +324,25 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/seo/position-tracking': withSuspense(<PositionTrackingPage />),
   '/seo/domain-overview': withSuspense(<DomainOverviewPage />),
   '/seo/backlink-research': withSuspense(<BacklinkResearchPage />),
+  '/geo/ai-visibility': withSuspense(<AiVisibilityPage />),
+  '/geo/brand-vault': withSuspense(<BrandVaultPage />),
+  '/geo/conversations': withSuspense(<JourneysPage />),
+  '/geo/shopping': withSuspense(<ShoppingPage />),
+  '/geo/agent-pages': withSuspense(<AgentPagesPage />),
+  '/geo/ai-files': withSuspense(<AiFilesPage />),
+  '/geo/readiness': withSuspense(<ReadinessPage />),
+  '/geo/ai-crawlers': withSuspense(<CrawlerTelemetryPage />),
   '/geo/prompt-lab': withSuspense(<GeoPromptLabPage />),
   '/geo/ai-traffic': withSuspense(<AiTrafficPage />),
   '/geo/pages': withSuspense(<GeoPagesPage />),
   '/geo/ai-overviews': withSuspense(<AiSearchPage />),
   '/geo/pr-prospects': withSuspense(<PrProspectsPage />),
+  '/geo/outreach': withSuspense(<OutreachPage />),
+  '/content/geo-studio': withSuspense(<ContentStudioPage />),
+  '/agency/pitches': withSuspense(<AgencyPitchPage />),
+  '/bi': withSuspense(<BiPage />),
+  '/integrations/center': withSuspense(<IntegrationsCenterPage />),
+  '/platform': withSuspense(<PlatformPage />),
   '/geo/media-monitoring': withSuspense(<MediaMonitoringPage />),
   '/content/studio': withSuspense(<ContentOptimizerPage />),
   '/content/topics': withSuspense(<TopicFinderPage />),
@@ -344,6 +376,7 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/agents/failures': withSuspense(<AgentsWorkforcePage defaultFilter="failures" />),
   '/agents/verification': withSuspense(<AgentVerificationPage />),
   '/agents/providers': withSuspense(<IntegrationsWorkspacePage />),
+  '/agents/workflows': withSuspense(<WorkflowsPage />),
   '/reports': withSuspense(<DeliverablesWorkspacePage mode="library" />),
   '/reports/catalog': withSuspense(<DeliverablesWorkspacePage mode="catalog" />),
   '/reports/generate': withSuspense(<DeliverablesWorkspacePage mode="generate" />),
@@ -388,6 +421,8 @@ export const router = createBrowserRouter([
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },
   { path: '/grader/r/:gradeId', element: withSuspense(<PublicGraderPage />) },
   { path: '/portal/:token', element: withSuspense(<ClientApprovalPortalPage />) },
+  { path: '/r/pitch/:token', element: withSuspense(<PublicPitchReportPage />) },
+  { path: '/r/bi/:token', element: withSuspense(<PublicBiReportPage />) },
   { path: '/rubric', element: withSuspense(<RubricPage />) },
   {
     path: '/',
@@ -404,6 +439,7 @@ export const router = createBrowserRouter([
       { path: '/competitors/*', element: withSuspense(<CompetitorsWorkspacePage />) },
       { path: '/remediation/*', element: withSuspense(<RemediationWorkspacePage />) },
       { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },
+      { path: '/oauth/consent', element: withSuspense(<OAuthConsentPage />) },
       { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
       { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
       { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },

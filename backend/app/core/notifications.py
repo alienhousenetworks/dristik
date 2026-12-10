@@ -22,6 +22,8 @@ def notify(
     body: str,
     to_email: Optional[str] = None,
     event: str = "notice",
+    reply_to: Optional[str] = None,
+    sender_name: Optional[str] = None,
 ) -> dict:
     recipient = (to_email or settings.NOTIFY_EMAIL or "").strip()
     host = (settings.SMTP_HOST or "").strip()
@@ -34,7 +36,14 @@ def notify(
         }
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = sender
+    if sender_name:
+        from email.utils import formataddr
+
+        message["From"] = formataddr((sender_name, sender))
+    else:
+        message["From"] = sender
+    if reply_to:
+        message["Reply-To"] = reply_to
     message["To"] = recipient
     message.set_content(body)
     try:
