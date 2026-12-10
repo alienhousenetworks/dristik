@@ -712,12 +712,23 @@ class LLMClient:
             "temperature": temperature,
             "max_tokens": max_tokens
         }
-        if sticky_cache_provider:
-            # Each OpenRouter provider (Anthropic, Bedrock, Vertex, Azure) keeps its own cache, so a
-            # follow-up turn routed elsewhere misses it. Prefer one provider; fallbacks stay on.
-            order = [p.strip() for p in str(getattr(settings, "OPENROUTER_CLAUDE_PROVIDER_ORDER", "Anthropic") or "").split(",") if p.strip()]
-            if order:
-                payload["provider"] = {"order": order, "allow_fallbacks": True}
+        if provider == "openrouter":
+            only_providers = [
+                p.strip()
+                for p in str(getattr(settings, "OPENROUTER_PROVIDER_ONLY", None) or "").split(",")
+                if p.strip()
+            ]
+            if only_providers:
+                payload["provider"] = {
+                    "only": only_providers,
+                    "allow_fallbacks": bool(getattr(settings, "OPENROUTER_ALLOW_FALLBACKS", True)),
+                }
+            elif sticky_cache_provider:
+                # Each OpenRouter provider (Anthropic, Bedrock, Vertex, Azure) keeps its own cache, so a
+                # follow-up turn routed elsewhere misses it. Prefer one provider; fallbacks stay on.
+                order = [p.strip() for p in str(getattr(settings, "OPENROUTER_CLAUDE_PROVIDER_ORDER", "Anthropic") or "").split(",") if p.strip()]
+                if order:
+                    payload["provider"] = {"order": order, "allow_fallbacks": True}
         strict_fmt = build_strict_json_response_format(provider, model, json_schema)
         if strict_fmt is not None:
             payload["response_format"] = strict_fmt
@@ -725,8 +736,12 @@ class LLMClient:
             payload["response_format"] = {"type": "json_object"}
         elif response_format is not None:
             payload["response_format"] = response_format
-        if provider == "openrouter" and thinking_effort in ("low", "medium", "high"):
-            payload["reasoning"] = {"effort": thinking_effort}
+        if provider == "openrouter":
+            effort = thinking_effort or str(getattr(settings, "OPENROUTER_REASONING_EFFORT", None) or "").strip().lower()
+            if effort in ("low", "medium", "high"):
+                payload["reasoning"] = {"effort": effort}
+                # Reasoning shares the output budget with the visible answer; reserve >= 2000 tokens.
+                payload["max_tokens"] = max(int(payload.get("max_tokens") or 0), 2000)
         if provider in ("nvidia", "nvidiaapi", "nim"):
             workload_tier = extra_headers.pop("X-Dristik-Workload-Tier", "fast") if isinstance(extra_headers, dict) else "fast"
             payload.update(_nvidia_reasoning_fields(model, response_format, workload_tier=workload_tier))

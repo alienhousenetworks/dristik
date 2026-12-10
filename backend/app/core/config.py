@@ -156,6 +156,9 @@ class Settings(BaseSettings):
     OPENROUTER_MODEL: Optional[str] = None
     OPENROUTER_MODEL_FAST: Optional[str] = None
     OPENROUTER_MODEL_REASONING: Optional[str] = None
+    OPENROUTER_PROVIDER_ONLY: Optional[str] = Field(default=None, description="Comma-separated OpenRouter provider.only routing list (e.g. google-vertex/global)")
+    OPENROUTER_ALLOW_FALLBACKS: bool = Field(default=True, description="OpenRouter provider.allow_fallbacks flag when OPENROUTER_PROVIDER_ONLY is set")
+    OPENROUTER_REASONING_EFFORT: Optional[str] = Field(default=None, description="Default OpenRouter reasoning.effort (low | medium | high)")
     OPENROUTER_SITE_URL: Optional[str] = Field(default="https://dristik.ai", description="HTTP-Referer header for OpenRouter rankings")
     OPENROUTER_SITE_NAME: Optional[str] = Field(default="Dristik AI", description="X-Title header for OpenRouter rankings")
     TOGETHER_MODEL: Optional[str] = None
