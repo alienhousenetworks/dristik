@@ -143,7 +143,8 @@ def test_module_reports_per_module_without_an_audit(env, monkeypatch, tmp_path):
     monkeypatch.setattr(BrowserRenderService, "render_pdf", staticmethod(fake_render))
     b = f"/api/v1/projects/{pid}/reports/modules"
     mods = {m["module"] for m in c.get(b).json()["modules"]}
-    assert mods == {"ai_visibility", "regional", "sources", "perception", "brand_vault", "journeys", "shopping", "agent_pages", "crawler_telemetry"}
+    assert mods == {"ai_visibility", "regional", "sources", "perception", "brand_vault", "journeys", "shopping", "agent_pages", "crawler_telemetry",
+                    "readiness", "ai_files", "geo_studio", "attribution", "backlinks"}
     for m in mods:
         h = c.get(f"{b}/{m}", params={"format": "html"})
         assert h.status_code == 200 and "could not be rendered" not in h.text and "acmeshoes.in" in h.text, m

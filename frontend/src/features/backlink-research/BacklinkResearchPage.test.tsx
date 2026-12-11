@@ -31,6 +31,7 @@ test('audit runs only on request, shows flagged domains and records a disavow de
     </QueryClientProvider>,
   );
   expect(get).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: 'Download backlinks report as PDF' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Run backlink audit/ }));
   expect(await screen.findByText('spammy.xyz')).toBeInTheDocument();
   expect(screen.queryByText('news.com')).not.toBeInTheDocument(); // default view: flagged only

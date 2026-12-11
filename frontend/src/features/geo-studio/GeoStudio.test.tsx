@@ -142,6 +142,7 @@ test('studio has eight screens and shows the research the writer used', async ()
   const nav = screen.getByRole('navigation', { name: 'Content Studio screens' });
   expect(within(nav).getAllByRole('button')).toHaveLength(8);
   expect(await screen.findByText('Citable sources the writer may use (1)')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Download GEO content & outreach report as PDF' })).toBeInTheDocument();
   expect(screen.getAllByText('CRM migration guide').length).toBeGreaterThan(0);
   expect(screen.getByText('C:clm1')).toBeInTheDocument();
   expect(screen.getByText('crm data migration checklist')).toBeInTheDocument();
@@ -212,6 +213,7 @@ test('performance shows measured and not-measured metrics with reasons', async (
 
 test('outreach has seven screens; opportunity shows selection reasons and unmeasured factors', async () => {
   renderAt(<OutreachPage />, '/geo/outreach?view=opportunities&prospect=prs_1');
+  expect(screen.getByRole('link', { name: 'Download GEO content & outreach report as PDF' })).toBeInTheDocument();
   const nav = screen.getByRole('navigation', { name: 'Outreach screens' });
   expect(within(nav).getAllByRole('button')).toHaveLength(7);
   expect(await screen.findByText('Not sourced: run discovery with the backlink gap.')).toBeInTheDocument();

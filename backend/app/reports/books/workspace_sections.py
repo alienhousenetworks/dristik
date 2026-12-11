@@ -10,7 +10,7 @@ what a surface cannot observe prints "Unobservable"; a module that is not set up
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.reports.books.data import BookData, clean
 
@@ -446,6 +446,230 @@ def crawler_block(d: BookData) -> str:
     return "".join(out)
 
 
+# ------------------------------------------------------------------------------ GEO: AI readiness grades
+BAND_KIND = {"strong": "pass", "fair": "risk", "weak": "risk", "poor": "broken", "not_scored": "unchecked"}
+
+
+def readiness_block(d: BookData) -> str:
+    r = _r()
+    m = mod(d, "readiness")
+    ov = (m or {}).get("overview") or {}
+    if not m or not ov.get("pages_graded"):
+        return _missing(d, "readiness", "The AI Readiness Grader", "Grade pages in AI Readiness to score how well AI engines can read and cite them.")
+    q = ov.get("queue") or {}
+    ac = ov.get("actual_citations") or {}
+    rate_txt = (f"<b>{round(ac['rate'] * 100, 1)}%</b>" if ac.get("rate") is not None else '<span class="muted">Not measured</span>')
+    out = [r.kpis([
+        ("Pages graded", str(ov["pages_graded"]), "latest grade of each page"),
+        ("Average readiness", f"<b>{ov['average']}</b>" if ov.get("average") is not None else '<span class="muted">Not scored</span>', "0–100"),
+        ("Open fixes", str(m.get("open_total", 0)), " · ".join(f"{k} {v}" for k, v in sorted((q.get("open_by_priority") or {}).items())) or "none open"),
+        ("Cited in AI answers (30 d)", rate_txt, f"{ac.get('runs_citing_you', 0)} of {ac.get('runs_30d', 0)} tracked answers"),
+    ])]
+    dims = [r.tr(r.esc(x["label"]), f'<span class="mono">{x["weight"]}</span>',
+                 f"<b>{x['average']}</b>" if x.get("average") is not None else '<span class="muted">Not scored</span>') for x in ov.get("dimensions") or []]
+    if dims:
+        out.append("<h4>Readiness by dimension</h4>" + r.table([("Dimension", "width:50%"), ("Weight", ""), ("Average", "")], dims))
+    low = [r.tr(f'<span class="mono small">{r.esc(r.url_path(g.get("url"), d.domain))}</span>', f"<b>{g.get('overall')}</b>",
+                r.status(BAND_KIND.get(str(g.get("band")), "unchecked"), str(g.get("band") or "—").replace("_", " ")), r.esc(g.get("page_type") or ""),
+                r.esc(str(g.get("created_at") or "")[:10])) for g in (ov.get("lowest") or [])[:_lim(d, 8)]]
+    if low:
+        out.append("<h4>Lowest-scoring pages</h4>" + r.table([("Page", ""), ("Score", "width:9%"), ("Band", "width:14%"), ("Type", "width:14%"),
+                                                            ("Graded", "width:12%")], low))
+    recs = [r.tr(f"<b>{r.esc(x.get('priority'))}</b>", f'<span class="mono small">{r.esc(r.url_path(x.get("url"), d.domain))}</span>',
+                 r.esc(x.get("finding")), r.esc(x.get("suggested_correction"))) for x in (m.get("open_recommendations") or [])[:_lim(d, 10)]]
+    if recs:
+        out.append("<h4>Open fixes, highest priority first</h4>" + r.table([("Priority", "width:8%"), ("Page", "width:22%"), ("Finding", "width:35%"),
+                                                                          ("Fix", "")], recs))
+    md = ov.get("model") or {}
+    out.append(f'<p class="small muted">Scores are deterministic checks (scoring version {r.esc(ov.get("scoring_version"))}). '
+               + ("The citation-likelihood model is validated on your own citation data." if md.get("status") == "validated"
+                  else "The citation-likelihood model is not validated for this project yet, so no likelihood is claimed.") + '</p>')
+    out.append(_source_line(d, "AI Readiness Grader"))
+    return "".join(out)
+
+
+# ------------------------------------------------------------------------------ GEO: AI files
+def _http_kind(code: Any) -> Tuple[str, str]:
+    if not isinstance(code, int):
+        return "unchecked", "Not reachable"
+    return ("pass" if code == 200 else "risk" if code < 400 else "broken"), f"HTTP {code}"
+
+
+def ai_files_block(d: BookData) -> str:
+    r = _r()
+    m = mod(d, "ai_files")
+    if not m:
+        return _missing(d, "ai_files", "AI files (llms.txt and the AI crawler policy)", "Generate and publish them in AI Files.")
+    pub, lv = m.get("published") or {}, m.get("last_validation") or {}
+    lv_status = str(lv.get("status") or "")
+    out = [r.kpis([
+        ("Published release", f"v{pub['version_no']}" if pub.get("version_no") else '<span class="muted">None</span>',
+         f"published {str(pub.get('published_at') or '')[:10]}" if pub else "nothing published yet"),
+        ("Releases", str(m.get("releases", 0)), f"{m.get('pending_review', 0)} awaiting review · {m.get('approved_unpublished', 0)} approved, not published"),
+        ("Live check", r.status({"passed": "pass", "warning": "risk", "failed": "broken"}.get(lv_status, "unchecked"), lv_status.title() or "Not checked"),
+         f"{str(lv.get('created_at') or '')[:16].replace('T', ' ')}" if lv else "never checked"),
+        ("Live files match", r.status("broken", "Drift") if lv.get("drift") else (r.status("pass", "Yes") if lv else r.status("unchecked")),
+         "what the site serves vs the published release"),
+    ])]
+    files = [r.tr(f'<span class="mono">{r.esc(name)}</span>', r.status(*_http_kind(v.get("status"))),
+                  "yes" if v.get("managed") else "no", f'<span class="mono small">{r.esc(v.get("url") or "")}</span>')
+             for name, v in (m.get("live_files") or {}).items()]
+    if files:
+        out.append("<h4>Files the site serves</h4>" + r.table([("File", "width:18%"), ("Status", "width:16%"), ("Managed by Dristik", "width:16%"), ("URL", "")], files))
+    deps = [r.tr(r.esc(str(x.get("created_at") or "")[:16].replace("T", " ")), r.esc(x.get("action")), r.esc(x.get("target")),
+                 r.status("pass" if x.get("status") in ("written", "notified") else "broken" if x.get("status") == "failed" else "unchecked", str(x.get("status"))))
+            for x in (m.get("deployments") or [])[:_lim(d, 5)]]
+    if deps:
+        out.append("<h4>Recent deployments</h4>" + r.table([("When", "width:20%"), ("Action", "width:18%"), ("Target", ""), ("Result", "width:14%")], deps))
+    out.append('<p class="small muted">Releases are generated from the crawled site and approved by a person before publishing. The live check fetches '
+               'each file from the site and compares it with the published release.</p>')
+    out.append(_source_line(d, "AI Files"))
+    return "".join(out)
+
+
+# ------------------------------------------------------------------------------ GEO: content studio & outreach
+CONTENT_KIND = {"PUBLISHED": "pass", "APPROVED": "pass", "IN_REVIEW": "unchecked", "DRAFT": "unchecked", "CHANGES_REQUESTED": "risk",
+                "REJECTED": "broken", "PUBLISH_FAILED": "broken", "ARCHIVED": "unchecked"}
+
+
+def geo_studio_block(d: BookData) -> str:
+    r = _r()
+    m = mod(d, "geo_studio")
+    if not m:
+        return _missing(d, "geo_studio", "GEO Content Studio and citation outreach", "Create content or discover outreach prospects in the GEO Content Studio.")
+    items = m.get("content") or []
+    perf = m.get("outreach") or {}
+    by: Dict[str, int] = {}
+    for c in items:
+        by[c["status"]] = by.get(c["status"], 0) + 1
+    resp = perf.get("response_rate")
+    out = [r.kpis([
+        ("Content pieces", str(len(items)), " · ".join(f"{k.replace('_', ' ').lower()} {v}" for k, v in sorted(by.items())) or "none"),
+        ("Published", str(by.get("PUBLISHED", 0)), "live through a connected CMS"),
+        ("Outreach contacted", str(perf.get("contacted", 0)), f"{perf.get('messages_sent', 0)} messages sent"),
+        ("Response rate", f"<b>{resp}%</b>" if resp is not None else '<span class="muted">Not measured</span>',
+         f"{perf.get('published', 0)} placements · {perf.get('verified_backlinks', 0)} verified links"),
+    ])]
+    rows = [r.tr(r.esc(c.get("title")), r.esc(str(c.get("format") or "").replace("_", " ")), r.esc(c.get("target_prompt") or c.get("target_keyword") or "—"),
+                 r.status(CONTENT_KIND.get(c["status"], "unchecked"), c["status"].replace("_", " ").title()),
+                 f'<span class="mono small">{r.esc(r.url_path(c.get("published_url"), d.domain))}</span>' if c.get("published_url") else "—")
+            for c in items[:_lim(d, 12)]]
+    if rows:
+        out.append("<h4>Content</h4>" + r.table([("Title", "width:28%"), ("Format", "width:12%"), ("Target prompt / keyword", ""), ("Status", "width:13%"),
+                                               ("Published at", "width:18%")], rows))
+    if perf.get("delivery_not_configured") or perf.get("delivery_failed"):
+        out.append(_note(f"<b>Outreach delivery:</b> {perf.get('delivery_not_configured', 0)} message(s) were not sent because email delivery is not "
+                         f"configured; {perf.get('delivery_failed', 0)} failed. These are not counted as contacted."))
+    camps = [r.tr(r.esc(c.get("name")), r.esc(str(c.get("outreach_type") or "").replace("_", " ")), r.esc(c.get("status") or "")) for c in (m.get("campaigns") or [])[:_lim(d, 6)]]
+    if camps:
+        out.append("<h4>Outreach campaigns</h4>" + r.table([("Campaign", "width:45%"), ("Type", ""), ("Status", "width:16%")], camps))
+    out.append('<p class="small muted">Each piece passes research, brand fact-check, duplicate and evidence gates and a human approval before it can be '
+               'published. A placement counts as a verified link only after Dristik has fetched the page and found the link.</p>')
+    out.append(_source_line(d, "GEO Content Studio"))
+    return "".join(out)
+
+
+# ------------------------------------------------------------------------------ CRO: revenue attribution
+def _money(v: float, cur: str) -> str:
+    return f"{cur + ' ' if cur and cur != '?' else ''}{v:,.0f}"
+
+
+def attribution_block(d: BookData) -> str:
+    r = _r()
+    m = mod(d, "attribution")
+    if m and "_restricted" in m:
+        return _note("<b>Revenue attribution is restricted in your organisation</b> to these roles: "
+                     f"{r.esc(', '.join(x.replace('_', ' ') for x in m['_restricted']))}. It is left out of this shared report; people with "
+                     "access can download the Revenue Attribution report from the Integrations Center.")
+    if not m:
+        return _missing(d, "attribution", "Revenue attribution", "Connect HubSpot, Salesforce or Adobe Analytics in the Integrations Center.")
+    crm, ana = m.get("crm") or {}, m.get("analytics") or {}
+    out = [f'<p class="small">Period {r.esc(m.get("start"))} to {r.esc(m.get("end"))}.</p>']
+    if crm.get("status") == "MEASURED" and crm.get("rows"):
+        rows = crm["rows"]
+        leads = [x for x in rows if x["kind"] == "lead"]
+        deals = [x for x in rows if x["kind"] == "deal_won"]
+        ai_leads = [x for x in leads if x.get("ai_engine")]
+        ai_deals = [x for x in deals if x.get("ai_engine")]
+        curs = sorted({x.get("currency") or "?" for x in deals})
+        cur = curs[0] if len(curs) == 1 else ""
+        out.append(r.kpis([
+            ("CRM leads", str(len(leads)), f"{sum(x.get('converted') or 0 for x in leads)} converted"),
+            ("From AI engines", str(len(ai_leads)), "lead's first touch was an AI referrer"),
+            ("Won deals", str(len(deals)), _money(sum(x.get("amount") or 0 for x in deals), cur) + (" (mixed currencies)" if len(curs) > 1 else "")),
+            ("Won revenue from AI", _money(sum(x.get("amount") or 0 for x in ai_deals), cur), f"{len(ai_deals)} deal(s)"),
+        ]))
+        by: Dict[str, Dict[str, float]] = {}
+        for x in rows:
+            k = x.get("ai_engine") or x.get("channel") or "unknown"
+            b = by.setdefault(k, {"leads": 0, "deals": 0, "revenue": 0.0})
+            if x["kind"] == "lead":
+                b["leads"] += 1
+            else:
+                b["deals"] += 1
+                b["revenue"] += x.get("amount") or 0
+        trs = [r.tr(r.esc(k.replace("_", " ")), str(int(v["leads"])), str(int(v["deals"])), _money(v["revenue"], cur))
+               for k, v in sorted(by.items(), key=lambda kv: -kv[1]["revenue"])[:_lim(d, 10)]]
+        out.append("<h4>Leads and won revenue by source (AI engine where known, otherwise channel)</h4>"
+                   + r.table([("Source", "width:40%"), ("Leads", ""), ("Won deals", ""), ("Won revenue", "")], trs))
+        for n in crm.get("notes") or []:
+            out.append(f'<p class="small muted">{r.esc(n)}</p>')
+    else:
+        out.append(_note(f"<b>CRM:</b> {r.esc(crm.get('reason') or 'No CRM data.')}"))
+    if ana.get("status") == "MEASURED" and ana.get("rows"):
+        agg: Dict[str, Dict[str, float]] = {}
+        for x in ana["rows"]:
+            a = agg.setdefault(x.get("channel") or "unknown", {"sessions": 0, "conversions": 0, "revenue": 0.0})
+            for f in ("sessions", "conversions", "revenue"):
+                a[f] += x.get(f) or 0
+        trs = [r.tr(r.esc(k), f"{int(v['sessions']):,}", f"{int(v['conversions']):,}", f"{v['revenue']:,.0f}")
+               for k, v in sorted(agg.items(), key=lambda kv: -kv[1]["sessions"])[:_lim(d, 10)]]
+        out.append("<h4>Adobe Analytics by channel</h4>" + r.table([("Channel", "width:40%"), ("Sessions", ""), ("Conversions", ""), ("Revenue", "")], trs))
+    elif ana.get("status") != "NOT_CONNECTED":
+        out.append(_note(f"<b>Adobe Analytics:</b> {r.esc(ana.get('reason') or 'No data.')}"))
+    out.append('<p class="small muted">A won deal is attributed to the first touch of its earliest associated contact (HubSpot) or the lead it was converted '
+               'from (Salesforce). Amounts are in the CRM currency and are not converted. Data synchronised from the customer\'s own systems.</p>')
+    out.append(_source_line(d, "Integrations Center (CRM and analytics)"))
+    return "".join(out)
+
+
+# ------------------------------------------------------------------------------ SEO: backlinks
+LINK_KIND = {"live": "pass", "missing": "broken", "broken": "broken", "unreachable": "unchecked"}
+
+
+def backlinks_block(d: BookData) -> str:
+    r = _r()
+    m = mod(d, "backlinks")
+    if not m:
+        return _missing(d, "backlinks", "Backlink data", "Open Backlinks to collect the link profile; Dristik then verifies links itself.")
+    sm = (m.get("summary") or {}).get("metrics") or {}
+    vs = m.get("verified_states") or {}
+    total_v = m.get("verified_total", 0)
+    live = vs.get("live", 0)
+    dec = m.get("decisions") or {}
+    fmt = lambda v: f"{v:,}" if isinstance(v, int) else '<span class="muted">Not measured</span>'  # noqa: E731
+    out = [r.kpis([
+        ("Referring domains", fmt(sm.get("referring_domains")), "link index estimate (DataForSEO)"),
+        ("Backlinks", fmt(sm.get("backlinks")), f"domain rank {sm.get('domain_rank') if sm.get('domain_rank') is not None else '—'} (0–1000, not Google's)"),
+        ("Links verified by Dristik", f"{total_v:,}", f"{live:,} live · {vs.get('missing', 0):,} gone · {vs.get('broken', 0):,} page broken"),
+        ("Disavow review", str(dec.get("reviewed", 0)), f"{dec.get('disavow', 0)} marked disavow · {dec.get('keep', 0)} keep"),
+    ])]
+    if total_v:
+        out.append(_note(f"<b>{round(live / total_v * 100, 1)}% of the links Dristik checked are live.</b> The link index reports links it has seen; "
+                         "Dristik fetched each linking page itself to confirm the link is still there."))
+    rows = [r.tr(f'<span class="mono small">{r.esc(x.get("source_url"))}</span>', r.status(LINK_KIND.get(str(x.get("link_state")), "unchecked"),
+                 str(x.get("link_state") or "—")), r.esc(x.get("anchor") or "—"),
+                 "follow" if x.get("dofollow") else ("nofollow" if x.get("dofollow") == 0 else "—"), r.esc(str(x.get("last_verified") or "")[:10]))
+            for x in (m.get("verified") or [])[:_lim(d, 12)]]
+    if rows:
+        out.append("<h4>Recently verified links</h4>" + r.table([("Linking page", "width:42%"), ("State", "width:12%"), ("Anchor", ""), ("Rel", "width:10%"),
+                                                                ("Checked", "width:12%")], rows))
+    out.append('<p class="small muted">Index figures are third-party estimates (EXTERNAL). Verified link states are MEASURED by Dristik and obey robots.txt; '
+               'pages Dristik could not reach are reported as unreachable, never as lost links. Only cached index data is used in reports.</p>')
+    out.append(_source_line(d, "Backlinks"))
+    return "".join(out)
+
+
 GEO_SECTIONS: List[tuple] = [
     ("Continuous AI visibility monitoring", ai_visibility_block),
     ("AI visibility by country & language", regional_block),
@@ -453,11 +677,27 @@ GEO_SECTIONS: List[tuple] = [
     ("Sources AI engines cite", sources_block),
     ("Agent Pages for AI crawlers", agent_pages_block),
     ("AI crawlers seen in your CDN logs", crawler_block),
+    ("AI readiness of your pages", readiness_block),
+    ("AI files: llms.txt & AI crawler policy", ai_files_block),
+    ("GEO content & citation outreach", geo_studio_block),
+]
+SEO_SECTIONS: List[tuple] = [
+    ("Backlinks: link index & Dristik-verified links", backlinks_block),
+]
+CRO_SECTIONS: List[tuple] = [
+    ("Revenue attribution: AI referrals, leads & won deals", attribution_block),
 ]
 AEO_SECTIONS: List[tuple] = [
     ("Multi-turn conversations & query fan-out", journeys_block),
     ("AI shopping surfaces & SKU visibility", shopping_block),
 ]
+
+
+def numbered_sections(d: BookData, prefix: str, start: int, sections: List[tuple]) -> str:
+    """For chapters with fixed numbering (no Subchapters helper): ``prefix.start``, ``prefix.start+1`` …"""
+    if snap(d) is None:
+        return ""
+    return "".join(f"<h3>{prefix}.{start + i} {_r().esc(title)}</h3>" + _safe(fn, d) for i, (title, fn) in enumerate(sections))
 
 
 def chapter_sections(d: BookData, S: Any, sections: List[tuple]) -> str:

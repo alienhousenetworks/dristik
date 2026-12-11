@@ -13,14 +13,16 @@ GLOBAL_SYSTEM_POLICY = GLOBAL_POLICY  # backward compatibility
 
 _PROMPTS_DIR = os.path.join(os.path.dirname(__file__), "prompts")
 
-def load_prompt(prompt_name: str) -> str:
-    """Loads a prompt template from the prompts directory."""
+def load_prompt(prompt_name: str, *, required: bool = True) -> str:
+    """Loads a prompt template from the prompts directory. Fails closed when a mandatory prompt is missing."""
     if not prompt_name.endswith(".txt"):
         prompt_name = f"{prompt_name}.txt"
     path = os.path.join(_PROMPTS_DIR, prompt_name)
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as f:
             return f.read().strip()
+    if required:
+        raise FileNotFoundError(f"Mandatory prompt file missing: {path}")
     return ""
 
 

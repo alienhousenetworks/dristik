@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Eye, Globe, Maximize2, Minimize2, Radio } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Eye, Globe, Image as ImageIcon, Maximize2, Minimize2, Radio } from 'lucide-react';
 import { API_BASE } from '@/api/client';
 import type { VisualCaptureManifest } from '@/api/types';
 import { useLiveAuditStore } from '@/stores/liveAuditStore';
@@ -31,11 +31,13 @@ export function scaleBoxToRendered(
 
 export function LiveWebsiteInspector({
   analysisId,
+  websiteUrl,
   findings,
   selectedFindingId,
   onSelectFinding,
 }: {
   analysisId: string;
+  websiteUrl?: string;
   findings: LiveFindingRecord[];
   selectedFindingId: string | null;
   onSelectFinding: (findingId: string) => void;
@@ -43,13 +45,16 @@ export function LiveWebsiteInspector({
   const capturedPages = useLiveAuditStore((s) => s.capturedPages);
   const selectedPageHash = useLiveAuditStore((s) => s.selectedPageHash);
   const activeVisualFocus = useLiveAuditStore((s) => s.activeVisualFocus);
+  const activeHighlight = useLiveAuditStore((s) => s.activeHighlight);
   const followLiveAgent = useLiveAuditStore((s) => s.followLiveAgent);
   const selectPageManually = useLiveAuditStore((s) => s.selectPageManually);
   const setFollowLiveAgent = useLiveAuditStore((s) => s.setFollowLiveAgent);
 
+  const [viewMode, setViewMode] = useState<'iframe' | 'screenshot'>('iframe');
   const [zoom, setZoom] = useState<'fit' | '100'>('fit');
   const [renderedSize, setRenderedSize] = useState({ width: 0, height: 0 });
   const imgRef = useRef<HTMLImageElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const pages = Object.values(capturedPages);
   const activeManifest: VisualCaptureManifest | null =
@@ -58,6 +63,38 @@ export function LiveWebsiteInspector({
   const activeSection = activeManifest?.sections.find(
     (s) => s.section_id === activeVisualFocus?.sectionId,
   );
+
+  const effectiveUrl = activeHighlight?.pageUrl || activeManifest?.url || websiteUrl || '';
+  const iframeSrc = effectiveUrl
+    ? `${API_BASE}/analyses/${analysisId}/pages/render?url=${encodeURIComponent(effectiveUrl)}`
+    : null;
+
+  const postHighlight = () => {
+    if (!iframeRef.current?.contentWindow || !activeHighlight) return;
+    iframeRef.current.contentWindow.postMessage(
+      {
+        type: 'DRISTIK_HIGHLIGHT',
+        selector: activeHighlight.selector || 'main, h1, header',
+        label: activeHighlight.label || 'Inspecting section',
+        color: activeHighlight.color || '#3b82f6',
+        box: activeSection
+          ? {
+              x: activeSection.x,
+              y: activeSection.y,
+              width: activeSection.width,
+              height: activeSection.height,
+            }
+          : null,
+      },
+      '*',
+    );
+  };
+
+  useEffect(() => {
+    if (viewMode === 'iframe') {
+      postHighlight();
+    }
+  }, [activeHighlight, activeSection, viewMode]);
 
   const pageFindings = findings.filter(
     (f) => f.visual_anchor?.page_hash && f.visual_anchor.page_hash === activeManifest?.page_hash,
@@ -95,10 +132,42 @@ export function LiveWebsiteInspector({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Globe className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
           <span className="truncate font-mono text-[12px] text-ink-primary">
-            {activeManifest?.url ?? 'Waiting for Playwright visual capture…'}
+            {effectiveUrl || 'Waiting for website URL…'}
           </span>
+          {activeHighlight?.label ? (
+            <span
+              className="hidden shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold text-white sm:inline-block"
+              style={{ backgroundColor: activeHighlight.color || '#3b82f6' }}
+            >
+              {activeHighlight.label}
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-[6px] border border-line-subtle bg-surface p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setViewMode('iframe')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium',
+                viewMode === 'iframe' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+              )}
+            >
+              <Globe className="h-3 w-3" />
+              Live Site
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('screenshot')}
+              className={cn(
+                'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium',
+                viewMode === 'screenshot' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+              )}
+            >
+              <ImageIcon className="h-3 w-3" />
+              Screenshot
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setFollowLiveAgent(!followLiveAgent)}
@@ -154,18 +223,27 @@ export function LiveWebsiteInspector({
         </div>
       ) : null}
 
-      {/* Screenshot Canvas */}
-      <div className="relative flex-1 overflow-auto bg-canvas p-4">
-        {!activeManifest || !imageSrc ? (
-          <div className="flex h-full items-center justify-center">
+      {/* Live Website Iframe or Screenshot Canvas */}
+      <div className="relative flex-1 overflow-auto bg-canvas">
+        {viewMode === 'iframe' && iframeSrc ? (
+          <iframe
+            ref={iframeRef}
+            src={iframeSrc}
+            title={`Live preview of ${effectiveUrl}`}
+            sandbox="allow-same-origin"
+            onLoad={postHighlight}
+            className="h-full min-h-[480px] w-full border-0 bg-white"
+          />
+        ) : !activeManifest || !imageSrc ? (
+          <div className="flex h-full items-center justify-center p-4">
             <NotMeasured
               status="DATA_UNAVAILABLE"
-              reason="No Playwright screenshot captured for this audit yet. Visual captures appear here automatically when recorded."
+              reason="No Playwright screenshot captured for this audit yet. Switch to Live Site or wait for visual capture."
               className="max-w-md"
             />
           </div>
         ) : (
-          <div className={cn('relative mx-auto inline-block', zoom === 'fit' ? 'w-full' : 'w-max')}>
+          <div className={cn('relative mx-auto inline-block p-4', zoom === 'fit' ? 'w-full' : 'w-max')}>
             <img
               ref={imgRef}
               src={imageSrc}

@@ -36,6 +36,13 @@ async def module_report(project_id: str, module: str, format: str = Query("pdf",
     project = _project(user, project_id)
     if module not in mr.MODULES:
         raise HTTPException(status_code=404, detail=f"Unknown module. Available: {', '.join(mr.MODULES)}.")
+    if module == "attribution":  # CRM and analytics revenue follow the organisation's sensitive-data role rule (as in BI)
+        from app.bi import engine as bi_engine
+
+        try:
+            bi_engine.check_access(user, user.org_id, ["crm", "connected_analytics"])
+        except bi_engine.AccessDenied as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
     snap = await asyncio.to_thread(mr.snapshot, user.org_id, project, module)
     if format == "html":
         return HTMLResponse(await asyncio.to_thread(mr.build_html, project, module, snap, for_pdf=False))

@@ -71,6 +71,36 @@ MODULES: Dict[str, Tuple[str, str, str, List[str], List[Tuple[str, Callable[...,
         ["crawler_telemetry"], [("AI crawlers seen in your CDN logs", ws.crawler_block)],
         "Requests come from the CDN logs you connected. Identity is IP-verified against each operator's published ranges or DNS; "
         "user-agent-only matches are reported separately and never as verified. Intent is classified per request with its evidence."),
+    "readiness": (
+        "AI Readiness of Your Pages", "AI Readiness Grader · page-level scores",
+        "How well AI engines can read, understand and cite each page, the lowest-scoring pages and the open fixes, highest priority first.",
+        ["readiness"], [("AI readiness of your pages", ws.readiness_block)],
+        "Each page is graded with deterministic checks across the readiness dimensions; the score is the weighted average. A page that "
+        "could not be graded is listed as not scored, never as zero. Citation rates come from tracked AI answers that cite your pages."),
+    "ai_files": (
+        "AI Files: llms.txt & AI Crawler Policy", "AI-facing files · releases & live checks",
+        "The llms.txt and AI crawler policy releases you approved, what the site actually serves today, and whether the two match.",
+        ["ai_files"], [("AI files: llms.txt & AI crawler policy", ws.ai_files_block)],
+        "Releases are generated from the crawled site and approved by a person. The live check fetches each file from the site and "
+        "compares its content hash with the published release; any difference is reported as drift."),
+    "geo_studio": (
+        "GEO Content & Citation Outreach", "GEO Content Studio · outreach results",
+        "Content created to be cited by AI engines, where it is in review and publishing, and what citation outreach has achieved.",
+        ["geo_studio"], [("GEO content & citation outreach", ws.geo_studio_block)],
+        "Content passes research, brand fact-check, duplicate and evidence gates and a human approval before publishing. Outreach "
+        "counts only messages actually delivered; a placement is a verified link only after Dristik has found it on the page."),
+    "attribution": (
+        "Revenue Attribution: AI Referrals, Leads & Won Deals", "CRM & analytics · last 30 days",
+        "Leads and won revenue from your CRM and sessions and conversions from Adobe Analytics, attributed to AI engines where the first touch was an AI referrer.",
+        ["attribution"], [("Revenue attribution", ws.attribution_block)],
+        "Data is synchronised from the customer's own HubSpot, Salesforce and Adobe Analytics through the Integrations Center. A won deal "
+        "takes the first touch of its earliest contact or originating lead. Currencies are not converted."),
+    "backlinks": (
+        "Backlinks: Link Index & Verified Links", "Backlinks · third-party index and Dristik verification",
+        "The link profile reported by the link index, which of those links Dristik has confirmed are still live, and your disavow review.",
+        ["backlinks"], [("Backlinks: link index & Dristik-verified links", ws.backlinks_block)],
+        "Index figures are DataForSEO estimates, taken from cached data only. Dristik fetches linking pages itself (respecting robots.txt) "
+        "to confirm each link; unreachable pages are not counted as lost links."),
 }
 
 _ROOT = Path(__file__).resolve().parents[2] / "data" / "module_reports"

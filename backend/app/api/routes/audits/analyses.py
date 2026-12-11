@@ -1730,22 +1730,30 @@ async def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: 
 @router.get("/{analysis_id}/agent-workforce")
 async def get_agent_workforce_state(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
-    Returns live execution status, claims produced, and observations across all 50 specialist agents.
+    Returns live or persisted execution status, claims produced, and observations across all specialist agents.
+    Never fabricates 'completed' from overall audit status when an agent has no execution record.
     """
     run = _get_org_run(analysis_id, user)
+    from app.orchestration.agent_execution_ledger import load_agent_executions
+    durable_results = load_agent_executions(analysis_id)
     blackboard = orchestrator.blackboards.get(analysis_id)
-    agent_results = (blackboard.blackboard_state.get("agent_results") if blackboard else {}) or {}
-    
+    live_results = (blackboard.blackboard_state.get("agent_results") if blackboard else {}) or {}
+    agent_results = {**durable_results, **live_results}
+
+    run_terminal = str(run.status or "").lower() in ("completed", "failed", "stopped", "cancelled")
     from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
     workforce = []
     for agent_id, defn in SPECIALIST_AGENTS_V3.items():
         res = agent_results.get(agent_id) or {}
+        actual_status = res.get("status")
+        if not actual_status:
+            actual_status = "not_executed" if run_terminal else "pending"
         workforce.append({
             "agent_id": agent_id,
             "agent_name": defn.agent_name,
             "domain": defn.domain,
             "description": defn.description,
-            "status": res.get("status") or ("completed" if run.status == "completed" else "pending"),
+            "status": actual_status,
             "mode": res.get("mode") or ("DETERMINISTIC" if "deterministic" in defn.allowed_models else "HYBRID"),
             "claims_count": len(res.get("claims") or []),
             "claims": res.get("claims") or [],

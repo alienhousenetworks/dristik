@@ -70,12 +70,76 @@ export interface VisualFocus {
   pageUrl?: string;
 }
 
+export interface LiveLLMCall {
+  callId: string;
+  phaseId?: string | null;
+  subPhaseId?: string | null;
+  agentId?: string | null;
+  agentName?: string | null;
+  provider: string;
+  model: string;
+  temperature?: number | null;
+  maxTokens?: number | null;
+  systemPrompt: string;
+  userPrompt: string;
+  thinking: string;
+  content: string;
+  status: 'running' | 'completed' | 'failed';
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  durationMs?: number | null;
+  error?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+}
+
+export interface SubPhaseLiveState {
+  subPhaseId: string;
+  label: string;
+  status: LifecycleStatus;
+  agentName?: string | null;
+  latestSummary?: string | null;
+  callIds: string[];
+  pageUrl?: string | null;
+  startedAt: string;
+  completedAt?: string | null;
+}
+
+export interface PhaseLiveState {
+  phaseId: string;
+  label: string;
+  status: LifecycleStatus;
+  startedAt: string;
+  completedAt?: string | null;
+  latestSummary?: string | null;
+  subPhases: Record<string, SubPhaseLiveState>;
+  subPhaseOrder: string[];
+  callIds: string[];
+}
+
+export interface ActiveHighlight {
+  pageUrl?: string | null;
+  pageHash?: string | null;
+  selector?: string | null;
+  sectionId?: string | null;
+  label?: string | null;
+  color?: string | null;
+}
+
 export interface LiveAuditState {
   analysisId: string | null;
   executionStatus: AnalysisStatus | null;
   currentStage: string | null;
   agents: Record<string, AgentLiveState>;
   selectedAgentId: string | null;
+  phases: Record<string, PhaseLiveState>;
+  phaseOrder: string[];
+  llmCalls: Record<string, LiveLLMCall>;
+  llmCallOrder: string[];
+  selectedCallId: string | null;
+  followLiveCall: boolean;
+  activeHighlight: ActiveHighlight | null;
   activityFeed: ExecutionEvent[];
   seenEventIds: Record<string, true>;
   capturedPages: Record<string, VisualCaptureManifest>;
@@ -121,6 +185,13 @@ export function createInitialLiveAuditState(analysisId: string | null = null): L
     currentStage: null,
     agents: {},
     selectedAgentId: null,
+    phases: {},
+    phaseOrder: [],
+    llmCalls: {},
+    llmCallOrder: [],
+    selectedCallId: null,
+    followLiveCall: true,
+    activeHighlight: null,
     activityFeed: [],
     seenEventIds: {},
     capturedPages: {},
@@ -273,12 +344,225 @@ export function applyStreamEvent(
   else if (et === 'audit.paused' || event.stage === 'paused') nextExecutionStatus = 'paused';
   else if (et === 'audit.stopped' || event.stage === 'stopped') nextExecutionStatus = 'stopped';
 
+  // --- LLM Call lifecycle ---
+  const nextLlmCalls = { ...state.llmCalls };
+  const nextLlmCallOrder = [...state.llmCallOrder];
+  let nextSelectedCallId = state.selectedCallId;
+  const callId = typeof payload.call_id === 'string' ? payload.call_id : null;
+
+  if (callId && et.startsWith('llm_call.')) {
+    const prevCall = nextLlmCalls[callId];
+    if (!nextLlmCallOrder.includes(callId)) {
+      nextLlmCallOrder.push(callId);
+    }
+    if (et === 'llm_call.started') {
+      nextLlmCalls[callId] = {
+        callId,
+        phaseId: (typeof payload.phase_id === 'string' ? payload.phase_id : event.phase_id ?? event.stage) ?? null,
+        subPhaseId: (typeof payload.sub_phase_id === 'string' ? payload.sub_phase_id : null),
+        agentId: (typeof payload.agent_id === 'string' ? payload.agent_id : event.agent_id) ?? null,
+        agentName: (typeof payload.agent_name === 'string' ? payload.agent_name : event.agent_name) ?? null,
+        provider: String(payload.provider ?? prevCall?.provider ?? 'unknown'),
+        model: String(payload.model ?? prevCall?.model ?? 'unknown'),
+        temperature: typeof payload.temperature === 'number' ? payload.temperature : null,
+        maxTokens: typeof payload.max_tokens === 'number' ? payload.max_tokens : null,
+        systemPrompt: String(payload.system_prompt ?? ''),
+        userPrompt: String(payload.user_prompt ?? ''),
+        thinking: prevCall?.thinking ?? '',
+        content: prevCall?.content ?? '',
+        status: 'running',
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        durationMs: null,
+        error: null,
+        startedAt: event.timestamp,
+        completedAt: null,
+      };
+      if (state.followLiveCall || !nextSelectedCallId) {
+        nextSelectedCallId = callId;
+      }
+    } else if (et === 'llm_call.delta' && prevCall) {
+      nextLlmCalls[callId] = {
+        ...prevCall,
+        thinking: prevCall.thinking + String(payload.thinking_delta ?? ''),
+        content: prevCall.content + String(payload.content_delta ?? ''),
+      };
+    } else if (et === 'llm_call.completed') {
+      nextLlmCalls[callId] = {
+        ...(prevCall ?? {
+          callId,
+          provider: String(payload.provider ?? 'unknown'),
+          model: String(payload.model ?? 'unknown'),
+          systemPrompt: '',
+          userPrompt: '',
+          thinking: '',
+          content: '',
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          startedAt: event.timestamp,
+        }),
+        phaseId: (typeof payload.phase_id === 'string' ? payload.phase_id : prevCall?.phaseId ?? event.phase_id ?? event.stage) ?? null,
+        provider: String(payload.provider ?? prevCall?.provider ?? 'unknown'),
+        model: String(payload.model ?? prevCall?.model ?? 'unknown'),
+        thinking: typeof payload.thinking === 'string' && payload.thinking ? payload.thinking : (prevCall?.thinking ?? ''),
+        content: typeof payload.content === 'string' ? payload.content : (prevCall?.content ?? ''),
+        status: 'completed',
+        promptTokens: Number(payload.prompt_tokens ?? prevCall?.promptTokens ?? 0),
+        completionTokens: Number(payload.completion_tokens ?? prevCall?.completionTokens ?? 0),
+        totalTokens: Number(payload.total_tokens ?? prevCall?.totalTokens ?? 0),
+        durationMs: typeof payload.duration_ms === 'number' ? payload.duration_ms : prevCall?.durationMs ?? null,
+        completedAt: event.timestamp,
+      };
+      if (state.followLiveCall && !nextSelectedCallId) {
+        nextSelectedCallId = callId;
+      }
+    } else if (et === 'llm_call.failed') {
+      nextLlmCalls[callId] = {
+        ...(prevCall ?? {
+          callId,
+          provider: String(payload.provider ?? 'unknown'),
+          model: String(payload.model ?? 'unknown'),
+          systemPrompt: '',
+          userPrompt: '',
+          thinking: '',
+          content: '',
+          promptTokens: 0,
+          completionTokens: 0,
+          totalTokens: 0,
+          startedAt: event.timestamp,
+        }),
+        status: 'failed',
+        error: String(payload.error ?? event.message ?? 'LLM call failed'),
+        durationMs: typeof payload.duration_ms === 'number' ? payload.duration_ms : null,
+        completedAt: event.timestamp,
+      };
+    }
+  }
+
+  // --- Phase & Sub-phase tree ---
+  const nextPhases = { ...state.phases };
+  const nextPhaseOrder = [...state.phaseOrder];
+  const rawPhaseId = String(payload.phase_id ?? event.phase_id ?? event.stage ?? '').trim();
+  if (rawPhaseId && !['paused', 'stopped'].includes(rawPhaseId.toLowerCase())) {
+    const prevStage = state.currentStage;
+    if (prevStage && prevStage !== rawPhaseId && nextPhases[prevStage]?.status === 'running') {
+      nextPhases[prevStage] = {
+        ...nextPhases[prevStage],
+        status: 'completed',
+        completedAt: nextPhases[prevStage].completedAt ?? event.timestamp,
+      };
+    }
+    if (!nextPhaseOrder.includes(rawPhaseId)) {
+      nextPhaseOrder.push(rawPhaseId);
+    }
+    const existingPhase = nextPhases[rawPhaseId];
+    const phaseLabel =
+      (typeof payload.phase_name === 'string' && payload.phase_name) ||
+      existingPhase?.label ||
+      rawPhaseId.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    const subPhases = { ...(existingPhase?.subPhases ?? {}) };
+    const subPhaseOrder = [...(existingPhase?.subPhaseOrder ?? [])];
+    const rawSubId =
+      (typeof payload.sub_phase_id === 'string' && payload.sub_phase_id) ||
+      event.agent_id ||
+      event.task_id ||
+      null;
+
+    if (rawSubId) {
+      if (!subPhaseOrder.includes(rawSubId)) subPhaseOrder.push(rawSubId);
+      const prevSub = subPhases[rawSubId];
+      const subCallIds = prevSub ? [...prevSub.callIds] : [];
+      if (callId && !subCallIds.includes(callId)) subCallIds.push(callId);
+      const subStatus: LifecycleStatus = et.includes('failed')
+        ? 'failed'
+        : et.includes('completed')
+          ? 'completed'
+          : 'running';
+      subPhases[rawSubId] = {
+        subPhaseId: rawSubId,
+        label:
+          (typeof payload.sub_phase_name === 'string' && payload.sub_phase_name) ||
+          event.agent_name ||
+          prevSub?.label ||
+          rawSubId,
+        status: subStatus,
+        agentName: event.agent_name ?? prevSub?.agentName ?? null,
+        latestSummary: event.message ?? prevSub?.latestSummary ?? null,
+        callIds: subCallIds,
+        pageUrl: pageUrl ?? prevSub?.pageUrl ?? null,
+        startedAt: prevSub?.startedAt ?? event.timestamp,
+        completedAt: subStatus === 'completed' || subStatus === 'failed' ? event.timestamp : prevSub?.completedAt ?? null,
+      };
+    }
+
+    const phaseCallIds = existingPhase ? [...existingPhase.callIds] : [];
+    if (callId && !phaseCallIds.includes(callId)) phaseCallIds.push(callId);
+
+    const phaseStatus: LifecycleStatus =
+      nextExecutionStatus === 'completed'
+        ? 'completed'
+        : nextExecutionStatus === 'failed'
+          ? 'failed'
+          : et === 'phase.completed'
+            ? 'completed'
+            : et === 'phase.failed'
+              ? 'failed'
+              : 'running';
+
+    nextPhases[rawPhaseId] = {
+      phaseId: rawPhaseId,
+      label: phaseLabel,
+      status: phaseStatus,
+      startedAt: existingPhase?.startedAt ?? event.timestamp,
+      completedAt: phaseStatus === 'completed' || phaseStatus === 'failed' ? event.timestamp : existingPhase?.completedAt ?? null,
+      latestSummary: event.message ?? existingPhase?.latestSummary ?? null,
+      subPhases,
+      subPhaseOrder,
+      callIds: phaseCallIds,
+    };
+  }
+
+  // --- Live website highlight ---
+  let nextHighlight = state.activeHighlight;
+  const selector =
+    (typeof payload.section_selector === 'string' ? payload.section_selector : null) ??
+    (typeof payload.selector === 'string' ? payload.selector : null);
+  if (pageUrl || selector || event.section_id) {
+    const pillarKey = String(event.pillar ?? rawPhaseId ?? '').toLowerCase();
+    const color = pillarKey.includes('geo')
+      ? '#8b5cf6'
+      : pillarKey.includes('aeo')
+        ? '#06b6d4'
+        : pillarKey.includes('cro')
+          ? '#f59e0b'
+          : pillarKey.includes('crawl') || pillarKey.includes('ingest')
+            ? '#10b981'
+            : '#3b82f6';
+    nextHighlight = {
+      pageUrl: pageUrl ?? nextHighlight?.pageUrl ?? null,
+      pageHash: event.page_hash ?? nextHighlight?.pageHash ?? null,
+      selector: selector ?? nextHighlight?.selector ?? 'main, h1, header',
+      sectionId: event.section_id ?? nextHighlight?.sectionId ?? null,
+      label: [event.agent_name ?? rawPhaseId, event.message?.slice(0, 48)].filter(Boolean).join(' · '),
+      color,
+    };
+  }
+
   return {
     ...state,
     executionStatus: nextExecutionStatus,
     currentStage: event.phase_id ?? event.stage ?? state.currentStage,
     agents: nextAgents,
     selectedAgentId: nextSelectedAgentId,
+    phases: nextPhases,
+    phaseOrder: nextPhaseOrder,
+    llmCalls: nextLlmCalls,
+    llmCallOrder: nextLlmCallOrder,
+    selectedCallId: nextSelectedCallId,
+    activeHighlight: nextHighlight,
     activityFeed: nextFeed,
     seenEventIds: nextSeen,
     activeVisualFocus: nextFocus,
@@ -293,6 +577,9 @@ interface LiveAuditStore extends LiveAuditState {
   ingestBatch: (events: ExecutionEvent[]) => void;
   setConnectionStatus: (status: SseConnectionStatus) => void;
   selectAgent: (agentId: string | null) => void;
+  selectCall: (callId: string | null) => void;
+  setFollowLiveCall: (follow: boolean) => void;
+  setActiveHighlight: (highlight: ActiveHighlight | null) => void;
   selectPageManually: (pageHash: string) => void;
   setFollowLiveAgent: (follow: boolean) => void;
   upsertCapturedPage: (manifest: VisualCaptureManifest) => void;
@@ -307,6 +594,16 @@ export const useLiveAuditStore = create<LiveAuditStore>((set) => ({
     set((state) => events.reduce<LiveAuditState>((acc, ev) => applyStreamEvent(acc, ev), state)),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
+  selectCall: (selectedCallId) => set({ selectedCallId, followLiveCall: false }),
+  setFollowLiveCall: (followLiveCall) =>
+    set((s) => ({
+      followLiveCall,
+      selectedCallId:
+        followLiveCall && s.llmCallOrder.length > 0
+          ? s.llmCallOrder[s.llmCallOrder.length - 1]
+          : s.selectedCallId,
+    })),
+  setActiveHighlight: (activeHighlight) => set({ activeHighlight }),
   selectPageManually: (pageHash) =>
     set({ selectedPageHash: pageHash, followLiveAgent: false }),
   setFollowLiveAgent: (followLiveAgent) =>

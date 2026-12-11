@@ -670,9 +670,25 @@ class AnalysisOrchestrator:
 
         resolved_tier = audit_tier or getattr(run, "audit_tier", None) or "premium"
         resolved_credits = int(credits_charged or getattr(run, "credits_charged", 0) or 0)
-        from app.core.inference.llm_client import use_tenant_context
+        from app.core.inference.llm_client import use_tenant_context, use_live_llm_sink, use_correlation_id
         from app.data_platform.ai_ledger import ai_context
-        with use_tenant_context(clean_org), ai_context(clean_org, feature="site_audit", execution_id=analysis_id):
+
+        def _live_llm_sink(payload: Dict[str, Any]) -> None:
+            evt_type = str(payload.get("event_type") or "llm_call.event")
+            active_run = self.runs.get(analysis_id)
+            eff_stage = str(payload.get("phase_id") or (getattr(active_run, "current_stage", None) if active_run else None) or "specialist_execution")
+            eff_progress = int(getattr(active_run, "progress_percentage", 0) or 0) if active_run else 0
+            model_label = payload.get("model") or "unknown"
+            prov_label = payload.get("provider") or "unknown"
+            msg = f"[{prov_label}/{model_label}] {evt_type}"
+            enriched = {**payload, "phase_id": eff_stage, "event_type": evt_type}
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._emit_event(analysis_id, eff_stage, eff_progress, msg, data=enriched))
+            except RuntimeError:
+                pass
+
+        with use_tenant_context(clean_org), use_correlation_id(analysis_id), ai_context(clean_org, feature="site_audit", execution_id=analysis_id), use_live_llm_sink(_live_llm_sink):
             return await self._execute_analysis_pipeline_scoped(
                 run=run,
                 analysis_id=analysis_id,

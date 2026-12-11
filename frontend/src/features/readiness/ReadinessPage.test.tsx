@@ -100,6 +100,7 @@ function renderAt(q: string) {
 test('overview has the ten screens and keeps readiness, likelihood and actual citation apart', async () => {
   renderAt('');
   expect(await screen.findByText('3 of 10 observed AI answers cited your site')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Download AI readiness report as PDF' })).toBeInTheDocument();
   expect(within(screen.getByRole('navigation', { name: 'AI readiness screens' })).getAllByRole('button')).toHaveLength(10);
   const legend = screen.getByLabelText('What the numbers mean');
   expect(within(legend).getByText('Readiness score')).toBeInTheDocument();

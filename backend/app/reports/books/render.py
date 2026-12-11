@@ -1304,7 +1304,9 @@ def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         if cwv_rows:
             out.append("<h4>Template-level Core Web Vitals breakdown</h4>")
             out.append(table([("Template", "width:24%"), ("Avg LCP", "width:18%"), ("Avg INP", "width:18%"), ("Avg CLS", "width:18%"), ("Sample", "")], cwv_rows))
-    out.append(register_digest(d, "SEO", f"{num.lstrip('0') or '0'}.8", own_only=not full))
+    has_ws = workspace_sections.snap(d) is not None
+    out.append(workspace_sections.numbered_sections(d, num.lstrip('0') or '0', 8, workspace_sections.SEO_SECTIONS))
+    out.append(register_digest(d, "SEO", f"{num.lstrip('0') or '0'}.{8 + (len(workspace_sections.SEO_SECTIONS) if has_ws else 0)}", own_only=not full))
     out.append(check_ledger(d.pillar_checks("SEO"), "SEO"))
     out.append("</section>")
     return "".join(out)
@@ -2628,8 +2630,13 @@ def ch_cro(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     if gs:
         out.append(S.h("10", "Growth opportunities (not defects)"))
         out.append(gs.replace("<h3> Growth opportunities (not defects)</h3>", "", 1))
+    if workspace_sections.snap(d) is not None:
+        S.used.add("10")  # keep the attribution section after the chapter's own numbers
+        for title, fn in workspace_sections.CRO_SECTIONS:
+            out.append(S.h(S.next_key(), title))
+            out.append(workspace_sections._safe(fn, d))
     out.append(S.end())
-    out.append(register_digest(d, "CRO", f"{S.n}.11", own_only=not full))
+    out.append(register_digest(d, "CRO", f"{S.n}.{S.next_key()}", own_only=not full))
     out.append(check_ledger(d.pillar_checks("CRO"), "CRO"))
     out.append("</section>")
     return "".join(out)
@@ -3208,10 +3215,10 @@ def build_html(d: BookData, book: str, *, for_pdf: bool, page_map: Optional[Dict
                      ch_executive(d, book, for_pdf)))
     builders = {"SEO": ch_seo, "GEO": ch_geo, "AEO": ch_aeo, "CRO": ch_cro}
     subs = {
-        "SEO": "Technical telemetry · findings · check ledger",
-        "GEO": "Extractability · crawler access · claims & passages · findings" + (" · AI visibility · perception · sources · Agent Pages" if workspace_sections.snap(d) else ""),
+        "SEO": "Technical telemetry · findings · check ledger" + (" · verified backlinks" if workspace_sections.snap(d) else ""),
+        "GEO": "Extractability · crawler access · claims & passages · findings" + (" · AI visibility · perception · sources · Agent Pages · readiness · AI files · content" if workspace_sections.snap(d) else ""),
         "AEO": "Question coverage · unanswered questions · findings" + (" · conversations · AI shopping" if workspace_sections.snap(d) else ""),
-        "CRO": "Viewports · value proposition · WCAG · findings",
+        "CRO": "Viewports · value proposition · WCAG · findings" + (" · revenue attribution" if workspace_sections.snap(d) else ""),
     }
     n = 1
     order = PILLARS if not pillar else (pillar,)

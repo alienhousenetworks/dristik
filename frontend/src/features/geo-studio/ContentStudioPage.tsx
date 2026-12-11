@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useActiveProject } from '@/stores/projectStore';
 import { useReviewQueue } from './api';
@@ -37,7 +38,7 @@ export function ContentStudioPage() {
   const waiting = queue.data?.filter((q) => q.status === 'IN_REVIEW').length ?? 0;
   return (
     <div className="space-y-4">
-      <PageHeader title="GEO Content Studio"
+      <PageHeader title="GEO Content Studio" actions={<ModuleReportButton pid={project.project_id} module="geo_studio" />}
         description="Research first, then write brand-safe content AI engines can cite. Every factual statement is tied to an approved brand claim or a research source; ten quality gates run on every version; people approve the exact version that is published, and results are tracked afterwards." />
       <Tabs aria="Content Studio screens" items={STUDIO_VIEWS} value={view} onChange={(v) => open(props.focus, v)} counts={{ approvals: waiting }} />
       {view === 'research' && <ResearchView {...props} />}

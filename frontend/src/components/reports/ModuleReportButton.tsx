@@ -1,11 +1,13 @@
 import { Download, FileText } from 'lucide-react';
 import { API_BASE } from '@/api/client';
 
-export type ReportModule = 'ai_visibility' | 'regional' | 'sources' | 'perception' | 'brand_vault' | 'journeys' | 'shopping' | 'agent_pages' | 'crawler_telemetry';
+export type ReportModule = 'ai_visibility' | 'regional' | 'sources' | 'perception' | 'brand_vault' | 'journeys' | 'shopping' | 'agent_pages' | 'crawler_telemetry'
+  | 'readiness' | 'ai_files' | 'geo_studio' | 'attribution' | 'backlinks';
 
 const LABEL: Record<ReportModule, string> = {
   ai_visibility: 'AI visibility', regional: 'regional visibility', sources: 'citation sources', perception: 'perception',
   brand_vault: 'brand vault', journeys: 'conversations', shopping: 'AI shopping', agent_pages: 'Agent Pages', crawler_telemetry: 'AI crawler telemetry',
+  readiness: 'AI readiness', ai_files: 'AI files', geo_studio: 'GEO content & outreach', attribution: 'revenue attribution', backlinks: 'backlinks',
 };
 
 /** Download (or open) the standalone PDF report for one workspace module. No audit is needed. */

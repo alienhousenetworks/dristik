@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
@@ -45,7 +46,7 @@ export function AiFilesPage() {
   const props: FViewProps = { pid: project.project_id, domain: project.primary_domain, focus: params.get('focus'), goTo };
   return (
     <div className="space-y-4">
-      <PageHeader title="llms.txt & AI Robots Manager"
+      <PageHeader title="llms.txt & AI Robots Manager" actions={<ModuleReportButton pid={project.project_id} module="ai_files" />}
         description="Generate and review /llms.txt and /llms-full.txt from your best pages, set which AI crawlers may read the site, then deploy, validate and roll back without editing server files." />
       <nav className="flex flex-wrap items-center gap-1 border-b border-line-subtle pb-2" aria-label="AI files screens">
         {F_VIEWS.map(([id, text]) => (

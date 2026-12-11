@@ -14,9 +14,12 @@ and strict path/filename validation to prevent path traversal.
 from __future__ import annotations
 
 from typing import Optional
+from urllib.parse import urlparse
+import re
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from app.crawl.visual_snapshots import VisualSnapshotStore
 from app.identity.access import require_analysis
@@ -164,3 +167,131 @@ async def list_execution_events(
         "count": len(events),
         "events": [e.model_dump(mode="json") for e in events],
     }
+
+
+_HIGHLIGHT_BRIDGE_SCRIPT = """
+<script data-dristik-highlight-bridge>
+(function () {
+  var overlayId = '__dristik_live_highlight__';
+  var badgeId = '__dristik_live_badge__';
+  function ensureOverlay() {
+    var ov = document.getElementById(overlayId);
+    if (!ov) {
+      ov = document.createElement('div');
+      ov.id = overlayId;
+      ov.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483646;border-radius:8px;transition:all 260ms ease;box-sizing:border-box;';
+      document.body.appendChild(ov);
+    }
+    var badge = document.getElementById(badgeId);
+    if (!badge) {
+      badge = document.createElement('div');
+      badge.id = badgeId;
+      badge.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483647;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;font-weight:600;color:#fff;padding:3px 8px;border-radius:999px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,0.35);transition:all 260ms ease;';
+      document.body.appendChild(badge);
+    }
+    return { ov: ov, badge: badge };
+  }
+  window.addEventListener('message', function (ev) {
+    var msg = ev && ev.data;
+    if (!msg || msg.type !== 'DRISTIK_HIGHLIGHT') return;
+    var els = ensureOverlay();
+    var color = msg.color || '#3b82f6';
+    var rect = null;
+    if (msg.selector) {
+      try {
+        var target = document.querySelector(msg.selector);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          var r = target.getBoundingClientRect();
+          rect = {
+            left: r.left + window.scrollX,
+            top: r.top + window.scrollY,
+            width: Math.max(r.width, 40),
+            height: Math.max(r.height, 28)
+          };
+        }
+      } catch (e) {}
+    }
+    if (!rect && msg.box && msg.box.width > 0 && msg.box.height > 0) {
+      rect = { left: msg.box.x, top: msg.box.y, width: msg.box.width, height: msg.box.height };
+      window.scrollTo({ top: Math.max(0, rect.top - 120), behavior: 'smooth' });
+    }
+    if (!rect) {
+      els.ov.style.display = 'none';
+      els.badge.style.display = 'none';
+      return;
+    }
+    els.ov.style.display = 'block';
+    els.ov.style.left = rect.left + 'px';
+    els.ov.style.top = rect.top + 'px';
+    els.ov.style.width = rect.width + 'px';
+    els.ov.style.height = rect.height + 'px';
+    els.ov.style.border = '3px solid ' + color;
+    els.ov.style.background = color + '22';
+    els.ov.style.boxShadow = '0 0 0 4px ' + color + '33';
+    els.badge.style.display = msg.label ? 'block' : 'none';
+    els.badge.textContent = msg.label || '';
+    els.badge.style.background = color;
+    els.badge.style.left = rect.left + 'px';
+    els.badge.style.top = Math.max(4, rect.top - 28) + 'px';
+  });
+})();
+</script>
+"""
+
+
+def _inject_iframe_helpers(html: str, base_url: str) -> str:
+    cleaned = re.sub(
+        r'<meta[^>]+http-equiv=["\']?content-security-policy["\']?[^>]*>',
+        "",
+        html,
+        flags=re.IGNORECASE,
+    )
+    base_tag = f'<base href="{base_url}" target="_blank">'
+    if re.search(r"<head[^>]*>", cleaned, flags=re.IGNORECASE):
+        cleaned = re.sub(r"(<head[^>]*>)", r"\1" + base_tag, cleaned, count=1, flags=re.IGNORECASE)
+    else:
+        cleaned = base_tag + cleaned
+    if re.search(r"</body>", cleaned, flags=re.IGNORECASE):
+        cleaned = re.sub(r"</body>", _HIGHLIGHT_BRIDGE_SCRIPT + "</body>", cleaned, count=1, flags=re.IGNORECASE)
+    else:
+        cleaned = cleaned + _HIGHLIGHT_BRIDGE_SCRIPT
+    return cleaned
+
+
+@router.get("/{analysis_id}/pages/render", response_class=HTMLResponse)
+async def render_audited_page_iframe(
+    analysis_id: str,
+    url: Optional[str] = Query(default=None),
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Proxies an audited page's HTML for sandboxed iframe rendering with live section highlighting."""
+    run = require_analysis(analysis_id, user)
+    audit_url = str(getattr(run, "website_url", None) or (run.get("website_url") if isinstance(run, dict) else "") or "").strip()
+    target_url = (url or audit_url).strip()
+    if not target_url:
+        raise HTTPException(status_code=400, detail="No URL available for this audit.")
+    if not target_url.startswith(("http://", "https://")):
+        target_url = "https://" + target_url
+    audit_host = urlparse(audit_url if audit_url.startswith(("http://", "https://")) else f"https://{audit_url}").hostname or ""
+    target_host = urlparse(target_url).hostname or ""
+    if audit_host and target_host and not (target_host == audit_host or target_host.endswith("." + audit_host)):
+        raise HTTPException(status_code=403, detail="Requested URL does not belong to the audited domain.")
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(
+                target_url,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; DristikLiveInspector/1.0)"},
+            )
+            html = resp.text
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Unable to load page for live iframe preview: {exc}") from exc
+
+    return HTMLResponse(
+        content=_inject_iframe_helpers(html, target_url),
+        headers={
+            "Cache-Control": "private, max-age=120",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

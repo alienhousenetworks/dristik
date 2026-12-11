@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { Tabs } from '@/features/geo-studio/ui';
 import { useActiveProject } from '@/stores/projectStore';
 import { useOverview } from './api';
@@ -32,7 +33,7 @@ export function IntegrationsCenterPage() {
   const failing = (ov.data?.connections ?? []).filter((c) => c.status === 'FAILED' || c.status === 'DEGRADED').length;
   return (
     <div className="space-y-4">
-      <PageHeader title="Enterprise Integrations Center"
+      <PageHeader title="Enterprise Integrations Center" actions={project ? <ModuleReportButton pid={project.project_id} module="attribution" /> : undefined}
         description="Connect analytics, CRM, collaboration and BI tools, and give AI assistants read-only access over MCP. A connection is marked operational only after Dristik has signed in, checked each permission it needs and read real data; credentials are encrypted per organisation and can be revoked at any time." />
       {oauthError && <div role="alert" className="rounded-card border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">Sign-in did not complete: {oauthError}</div>}
       {connected && <div role="status" className="rounded-card border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800">

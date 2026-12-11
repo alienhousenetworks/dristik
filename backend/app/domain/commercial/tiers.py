@@ -644,8 +644,17 @@ def list_serialized_tiers() -> List[Dict[str, Any]]:
     return [serialize_tier(t) for t in ordered]
 
 
+def _canonical_specialist_id(agent_id: str) -> str:
+    """Normalize versioned specialist IDs (e.g. 'seo.crawl.v3' -> 'seo.crawl') for canonical tier matching."""
+    aid = (agent_id or "").strip().lower()
+    for suffix in (".v3", ".v2", ".v1"):
+        if aid.endswith(suffix):
+            return aid[: -len(suffix)]
+    return aid
+
+
 def specialist_allowed_for_tier(tier_id: Optional[str], agent_id: str, index_in_pool: int = 0) -> bool:
-    """Determine if a specialist agent is unlocked for the given tier."""
+    """Determine if a specialist agent is unlocked for the given tier using deterministic canonical IDs."""
     spec = get_tier_spec(tier_id)
     limit = spec.features.specialist_limit
     if limit <= 0:
@@ -653,10 +662,11 @@ def specialist_allowed_for_tier(tier_id: Optional[str], agent_id: str, index_in_
     if limit >= 35:
         return True
     aid = (agent_id or "").strip().lower()
+    canonical = _canonical_specialist_id(aid)
     if limit <= 10:
-        return aid in STARTER_SPECIALIST_IDS or index_in_pool < limit
+        return aid in STARTER_SPECIALIST_IDS or canonical in STARTER_SPECIALIST_IDS
     if limit <= 20:
-        return aid in GROWTH_SPECIALIST_IDS or index_in_pool < limit
+        return aid in GROWTH_SPECIALIST_IDS or canonical in GROWTH_SPECIALIST_IDS
     return index_in_pool < limit
 
 

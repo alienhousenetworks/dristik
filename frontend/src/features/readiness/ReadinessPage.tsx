@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
@@ -47,7 +48,7 @@ export function ReadinessPage() {
   const props: RViewProps = { pid: project.project_id, domain: project.primary_domain, focus: params.get('focus'), prefill: params.get('prompt'), goTo };
   return (
     <div className="space-y-4">
-      <PageHeader title="AI Readiness & Citation Readiness"
+      <PageHeader title="AI Readiness & Citation Readiness" actions={<ModuleReportButton pid={project.project_id} module="readiness" />}
         description="Grade real pages for AI crawlers and answer engines on six dimensions, assess how well a page answers each prompt against the pages engines actually cited, and work the fixes through a verified queue. Readiness scores are deterministic, not probabilities." />
       <nav className="flex flex-wrap items-center gap-1 border-b border-line-subtle pb-2" aria-label="AI readiness screens">
         {R_VIEWS.map(([id, text]) => (

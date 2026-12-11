@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useActiveProject } from '@/stores/projectStore';
 import { useOutreachApprovals } from './api';
@@ -36,7 +37,7 @@ export function OutreachPage() {
   const waiting = approvals.data?.filter((m) => m.status === 'AWAITING_APPROVAL' || m.status === 'APPROVED').length ?? 0;
   return (
     <div className="space-y-4">
-      <PageHeader title="Citation & PR Outreach"
+      <PageHeader title="Citation & PR Outreach" actions={<ModuleReportButton pid={project.project_id} module="geo_studio" />}
         description="Find the sites AI engines cite instead of you, score them on documented factors, and contact them with drafts that only use verified brand information. Nothing is sent without your recorded authorisation and approval of each message; replies, placements, links and AI citations are tracked." />
       <Tabs aria="Outreach screens" items={OUTREACH_VIEWS} value={view} onChange={(v) => open(props.focus, v)} counts={{ approvals: waiting }} />
       {view === 'discovery' && <DiscoveryView {...props} />}

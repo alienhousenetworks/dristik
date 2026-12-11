@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { ExternalLink, Globe, Pause, Play, Radio, Square } from 'lucide-react';
+import { Activity, Cpu, ExternalLink, Globe, Layers, Pause, Play, Radio, Square, Users } from 'lucide-react';
 import { api } from '@/api/client';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
@@ -10,6 +10,8 @@ import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/cn';
 import { useLiveAuditSession } from './hooks/useLiveAuditSession';
 import { PipelineStageLadder } from './components/PipelineStageLadder';
+import { PhaseExecutionTree } from './components/PhaseExecutionTree';
+import { LLMCallInspector } from './components/LLMCallInspector';
 import { AgentManagerPanel } from './components/AgentManagerPanel';
 import { ExecutionTracePanel } from './components/ExecutionTracePanel';
 import { LiveWebsiteInspector } from './components/LiveWebsiteInspector';
@@ -19,11 +21,17 @@ import { ExecutionTerminalDock } from './components/ExecutionTerminalDock';
 export function LiveAuditStudioPage() {
   const { id } = useParams<{ id: string }>();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const [leftTab, setLeftTab] = useState<'phases' | 'agents'>('phases');
+  const [rightTab, setRightTab] = useState<'llm' | 'website' | 'trace' | 'evidence'>('llm');
   const setContext = useUiStore((s) => s.setContext);
   const connectionStatus = useLiveAuditStore((s) => s.connectionStatus);
   const liveStatus = useLiveAuditStore((s) => s.executionStatus);
   const capturedPagesCount = useLiveAuditStore((s) => Object.keys(s.capturedPages).length);
+  const llmCallCount = useLiveAuditStore((s) => s.llmCallOrder.length);
+  const phases = useLiveAuditStore((s) => s.phases);
+  const phaseOrder = useLiveAuditStore((s) => s.phaseOrder);
   const selectPageManually = useLiveAuditStore((s) => s.selectPageManually);
+  const setActiveHighlight = useLiveAuditStore((s) => s.setActiveHighlight);
 
   const { statusQuery, findingsQuery } = useLiveAuditSession(id);
 
@@ -198,36 +206,128 @@ export function LiveAuditStudioPage() {
         connectionStatus={connectionStatus}
       />
 
-      {/* 3-Column Command Center Workspace */}
-      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100vh-360px)] lg:min-h-[480px] lg:grid-cols-12">
-        <div className="min-h-0 lg:col-span-3">
-          <AgentManagerPanel />
+      {/* Antigravity-Style 2-Area Execution Workspace */}
+      <div className="grid grid-cols-1 gap-3 lg:h-[calc(100vh-340px)] lg:min-h-[540px] lg:grid-cols-12">
+        {/* Left: Phase Execution Tree / Agent Manager */}
+        <div className="flex min-h-0 flex-col gap-2 lg:col-span-4">
+          <div className="flex items-center justify-between rounded-control border border-line-subtle bg-surface px-2 py-1.5">
+            <div className="inline-flex gap-1">
+              <button
+                type="button"
+                onClick={() => setLeftTab('phases')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  leftTab === 'phases' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Phases ({phaseOrder.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftTab('agents')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  leftTab === 'agents' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Users className="h-3.5 w-3.5" />
+                Agents
+              </button>
+            </div>
+            <span className="font-mono text-[10.5px] text-ink-muted">
+              {phaseOrder.filter((pid) => phases[pid]?.status === 'completed').length} done
+            </span>
+          </div>
+
+          <div className="min-h-0 flex-1">
+            {leftTab === 'phases' ? (
+              <PhaseExecutionTree
+                onSelectCall={() => setRightTab('llm')}
+                onInspectPage={(pageUrl, label) => {
+                  setActiveHighlight({ pageUrl, label, selector: 'main, h1, header', color: '#3b82f6' });
+                  setRightTab('website');
+                }}
+              />
+            ) : (
+              <AgentManagerPanel />
+            )}
+          </div>
         </div>
 
-        <div className="min-h-0 lg:col-span-4">
-          <ExecutionTracePanel
-            findings={findings}
-            onSelectFinding={handleSelectFinding}
-          />
-        </div>
+        {/* Right: Switchable LLM Inspector | Live Website Iframe | Execution Trace | Evidence */}
+        <div className="flex min-h-0 flex-col gap-2 lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line-subtle bg-surface px-2 py-1.5">
+            <div className="inline-flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => setRightTab('llm')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  rightTab === 'llm' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                LLM Inspector ({llmCallCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('website')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  rightTab === 'website' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Live Website
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('trace')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  rightTab === 'trace' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Activity className="h-3.5 w-3.5" />
+                Event Trace
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('evidence')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  rightTab === 'evidence' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                Findings ({findings.length})
+              </button>
+            </div>
+          </div>
 
-        <div className="flex min-h-0 flex-col gap-3 lg:col-span-5">
-          <div className="min-h-0 flex-[3]">
-            {id ? (
+          <div className="min-h-0 flex-1">
+            {rightTab === 'llm' ? (
+              <LLMCallInspector />
+            ) : rightTab === 'website' && id ? (
               <LiveWebsiteInspector
                 analysisId={id}
+                websiteUrl={websiteUrl}
                 findings={findings}
                 selectedFindingId={selectedFindingId}
                 onSelectFinding={handleSelectFinding}
               />
-            ) : null}
-          </div>
-          <div className="min-h-0 flex-[2]">
-            <LiveEvidenceInspector
-              findings={findings}
-              selectedFindingId={selectedFindingId}
-              onSelectFinding={handleSelectFinding}
-            />
+            ) : rightTab === 'trace' ? (
+              <ExecutionTracePanel
+                findings={findings}
+                onSelectFinding={handleSelectFinding}
+              />
+            ) : (
+              <LiveEvidenceInspector
+                findings={findings}
+                selectedFindingId={selectedFindingId}
+                onSelectFinding={handleSelectFinding}
+              />
+            )}
           </div>
         </div>
       </div>

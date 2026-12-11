@@ -21,7 +21,8 @@ import logging
 import random
 import re
 import time
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Callable, Dict, Any, Optional, List, Tuple
+import uuid
 import httpx
 from app.core.config import settings, Settings, ANTHROPIC_DEFAULT_FAST
 from app.core.inference.pricing import extract_provider_cost, provider_billed_usd
@@ -29,6 +30,116 @@ from app.core.inference.pricing import extract_provider_cost, provider_billed_us
 logger = logging.getLogger("dristik.llm_client")
 
 _ACTIVE_TENANT_ID: ContextVar[str] = ContextVar("dristik_llm_tenant_id", default="__global__")
+_CORRELATION_ID: ContextVar[Optional[str]] = ContextVar("dristik_correlation_id", default=None)
+_LIVE_LLM_SINK: ContextVar[Optional[Callable[[Dict[str, Any]], None]]] = ContextVar("dristik_live_llm_sink", default=None)
+_LIVE_LLM_CTX: ContextVar[Dict[str, Any]] = ContextVar("dristik_live_llm_ctx", default={})
+
+_MAX_PROMPT_TELEMETRY_CHARS = 24000
+_MAX_OUTPUT_TELEMETRY_CHARS = 32000
+
+
+class CircuitBreakerOpenError(RuntimeError):
+    """Raised when a provider circuit breaker is open after consecutive failures."""
+
+
+class ProviderCircuitBreaker:
+    """Lightweight per-provider circuit breaker to prevent cascading stalls across concurrent audits."""
+
+    def __init__(self, failure_threshold: int = 5, recovery_seconds: float = 30.0) -> None:
+        self.failure_threshold = failure_threshold
+        self.recovery_seconds = recovery_seconds
+        self._failures: Dict[str, int] = {}
+        self._opened_until: Dict[str, float] = {}
+
+    def check(self, provider: str) -> None:
+        prov = (provider or "unknown").strip().lower()
+        until = self._opened_until.get(prov, 0.0)
+        now = time.monotonic()
+        if until > now:
+            raise CircuitBreakerOpenError(
+                f"Provider '{prov}' circuit breaker is open for {until - now:.1f}s after repeated failures."
+            )
+        if until > 0.0:
+            # Half-open: allow a probe call
+            self._opened_until.pop(prov, None)
+
+    def record_success(self, provider: str) -> None:
+        prov = (provider or "unknown").strip().lower()
+        self._failures.pop(prov, None)
+        self._opened_until.pop(prov, None)
+
+    def record_failure(self, provider: str) -> None:
+        prov = (provider or "unknown").strip().lower()
+        count = self._failures.get(prov, 0) + 1
+        self._failures[prov] = count
+        if count >= self.failure_threshold:
+            self._opened_until[prov] = time.monotonic() + self.recovery_seconds
+            logger.error(
+                "[CircuitBreaker] Opened for provider '%s' (%d consecutive failures, cooldown %.0fs)",
+                prov,
+                count,
+                self.recovery_seconds,
+            )
+
+    def reset(self, provider: Optional[str] = None) -> None:
+        if provider is None:
+            self._failures.clear()
+            self._opened_until.clear()
+        else:
+            prov = provider.strip().lower()
+            self._failures.pop(prov, None)
+            self._opened_until.pop(prov, None)
+
+
+provider_circuit_breaker = ProviderCircuitBreaker()
+
+
+def get_correlation_id() -> Optional[str]:
+    return _CORRELATION_ID.get()
+
+
+@contextmanager
+def use_correlation_id(correlation_id: Optional[str]):
+    """Bind a distributed trace / correlation ID across async tasks, agents, and LLM calls."""
+    cid = (correlation_id or "").strip() or f"corr_{uuid.uuid4().hex[:12]}"
+    token = _CORRELATION_ID.set(cid)
+    try:
+        yield cid
+    finally:
+        _CORRELATION_ID.reset(token)
+
+
+def _emit_live_llm_event(payload: Dict[str, Any]) -> None:
+    sink = _LIVE_LLM_SINK.get()
+    if sink is None:
+        return
+    try:
+        sink(payload)
+    except Exception:
+        # Telemetry must never interrupt an audit run.
+        pass
+
+
+@contextmanager
+def use_live_llm_sink(sink: Optional[Callable[[Dict[str, Any]], None]]):
+    """Bind a best-effort live telemetry sink for all LLM calls in the current async task tree."""
+    token = _LIVE_LLM_SINK.set(sink)
+    try:
+        yield
+    finally:
+        _LIVE_LLM_SINK.reset(token)
+
+
+@contextmanager
+def use_live_llm_context(**fields: Any):
+    """Attach phase/sub-phase/agent metadata to live LLM telemetry events in this scope."""
+    prev = dict(_LIVE_LLM_CTX.get() or {})
+    merged = {**prev, **{k: v for k, v in fields.items() if v is not None}}
+    token = _LIVE_LLM_CTX.set(merged)
+    try:
+        yield
+    finally:
+        _LIVE_LLM_CTX.reset(token)
 
 
 def get_active_tenant_id() -> str:
@@ -976,14 +1087,73 @@ class LLMClient:
 
         ai_ledger.check_budget()
         model = kwargs.get("model") or (args[0] if args else None)
+        system_prompt = kwargs.get("system_prompt") if "system_prompt" in kwargs else (args[1] if len(args) > 1 else "")
+        user_prompt = kwargs.get("user_prompt") if "user_prompt" in kwargs else (args[2] if len(args) > 2 else "")
         provider = kwargs.get("provider_override") or self.provider
+        temperature = kwargs.get("temperature", args[3] if len(args) > 3 else 0.2)
+        max_tokens = kwargs.get("max_tokens", args[4] if len(args) > 4 else 3000)
+
+        call_id = f"llm_{uuid.uuid4().hex[:10]}"
+        started_wall = time.time()
+        ctx = dict(_LIVE_LLM_CTX.get() or {})
+        corr_id = get_correlation_id()
+        provider_circuit_breaker.check(str(provider or ""))
+        _emit_live_llm_event({
+            "event_type": "llm_call.started",
+            "call_id": call_id,
+            "correlation_id": corr_id,
+            "phase_id": ctx.get("phase_id"),
+            "sub_phase_id": ctx.get("sub_phase_id"),
+            "agent_id": ctx.get("agent_id"),
+            "agent_name": ctx.get("agent_name"),
+            "provider": str(provider or ""),
+            "model": str(model or ""),
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "system_prompt": str(system_prompt or "")[:_MAX_PROMPT_TELEMETRY_CHARS],
+            "user_prompt": str(user_prompt or "")[:_MAX_PROMPT_TELEMETRY_CHARS],
+            "started_at": started_wall,
+        })
         try:
             resp = await self._generate_chat_completion_impl(*args, **kwargs)
         except Exception as exc:
+            provider_circuit_breaker.record_failure(str(provider or ""))
             ai_ledger.record_router_response({}, error=exc, model=model, provider=provider)
+            _emit_live_llm_event({
+                "event_type": "llm_call.failed",
+                "call_id": call_id,
+                "correlation_id": corr_id,
+                "phase_id": ctx.get("phase_id"),
+                "sub_phase_id": ctx.get("sub_phase_id"),
+                "agent_id": ctx.get("agent_id"),
+                "agent_name": ctx.get("agent_name"),
+                "provider": str(provider or ""),
+                "model": str(model or ""),
+                "duration_ms": int((time.time() - started_wall) * 1000),
+                "error": str(exc)[:1000],
+            })
             raise
+        provider_circuit_breaker.record_success(str((resp.get("provider") if isinstance(resp, dict) else None) or provider or ""))
         if isinstance(resp, dict):
             ai_ledger.record_router_response(resp, model=model, provider=provider)
+            usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+            _emit_live_llm_event({
+                "event_type": "llm_call.completed",
+                "call_id": call_id,
+                "correlation_id": corr_id,
+                "phase_id": ctx.get("phase_id"),
+                "sub_phase_id": ctx.get("sub_phase_id"),
+                "agent_id": ctx.get("agent_id"),
+                "agent_name": ctx.get("agent_name"),
+                "provider": str(resp.get("provider") or provider or ""),
+                "model": str(resp.get("model") or model or ""),
+                "thinking": str(resp.get("reasoning") or "")[:_MAX_OUTPUT_TELEMETRY_CHARS],
+                "content": str(resp.get("content") or "")[:_MAX_OUTPUT_TELEMETRY_CHARS],
+                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                "completion_tokens": int(usage.get("completion_tokens") or 0),
+                "total_tokens": int(usage.get("total_tokens") or 0),
+                "duration_ms": int((time.time() - started_wall) * 1000),
+            })
         return resp
 
     async def _generate_chat_completion_impl(

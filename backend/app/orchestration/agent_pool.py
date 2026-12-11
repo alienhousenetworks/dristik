@@ -220,13 +220,43 @@ class AgentPool:
             async with sem:
                 return await self._run_one(aid, blackboard)
 
+        from app.orchestration.agent_execution_ledger import persist_agent_execution
+        analysis_id = str(getattr(blackboard, "analysis_id", "") or "")
+        failed_dep_statuses = {"error", "failed", "unavailable", "skipped_dependency"}
+
         for wave_index, full_wave in enumerate(self.waves):
             wave = [agent_id for agent_id in full_wave if agent_id in selected_set]
             if not wave:
                 continue
-            tasks = [_bounded_run(agent_id) for agent_id in wave]
+            existing_results = blackboard.blackboard_state.setdefault("agent_results", {})
+            runnable_wave = []
+            for agent_id in wave:
+                defn = SPECIALIST_AGENTS_V3[agent_id]
+                failed_deps = [
+                    dep
+                    for dep in (defn.dependencies or ())
+                    if dep in selected_set
+                    and (existing_results.get(dep) or {}).get("status") in failed_dep_statuses
+                ]
+                if failed_deps:
+                    completed += 1
+                    record = {
+                        "agent_id": agent_id,
+                        "status": "skipped_dependency",
+                        "unavailable_reason": f"Blocked by failed dependency: {', '.join(failed_deps)}",
+                        "claims": [],
+                    }
+                    existing_results[agent_id] = record
+                    persist_agent_execution(analysis_id, agent_id, record)
+                    summary["skipped"] += 1
+                    summary["results"][agent_id] = record
+                else:
+                    runnable_wave.append(agent_id)
+            if not runnable_wave:
+                continue
+            tasks = [_bounded_run(agent_id) for agent_id in runnable_wave]
             packed = await asyncio.gather(*tasks, return_exceptions=True)
-            for agent_id, payload in zip(wave, packed):
+            for agent_id, payload in zip(runnable_wave, packed):
                 completed += 1
                 if isinstance(payload, Exception):
                     record = {
@@ -235,13 +265,15 @@ class AgentPool:
                         "unavailable_reason": str(payload),
                         "claims": [],
                     }
-                    blackboard.blackboard_state.setdefault("agent_results", {})[agent_id] = record
+                    existing_results[agent_id] = record
+                    persist_agent_execution(analysis_id, agent_id, record)
                     summary["errors"] += 1
                     summary["results"][agent_id] = record
                 else:
                     payload = validate_agent_result(agent_id, payload)
                     status = payload["status"]
-                    blackboard.blackboard_state.setdefault("agent_results", {})[agent_id] = payload
+                    existing_results[agent_id] = payload
+                    persist_agent_execution(analysis_id, agent_id, payload)
                     summary["agents_ran"] += 1
                     if status in ("unavailable", "failed"):
                         summary["unavailable"] += 1

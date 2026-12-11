@@ -100,6 +100,7 @@ function renderAt(q: string) {
 test('overview lists the nine screens, drift and the next step', async () => {
   renderAt('');
   expect(await screen.findByText('No (drift)')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Download AI files report as PDF' })).toBeInTheDocument();
   const nav = screen.getByRole('navigation', { name: 'AI files screens' });
   expect(within(nav).getAllByRole('button')).toHaveLength(9);
   expect(screen.getByText('1 release(s) waiting for review.')).toBeInTheDocument();

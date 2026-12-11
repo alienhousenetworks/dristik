@@ -85,6 +85,7 @@ beforeEach(() => {
 test('shows every category with honest statuses, failing checks and the reason', async () => {
   renderAt('/integrations/center');
   const hs = await screen.findByTestId('conn-c_hs');
+  expect(screen.getByRole('link', { name: 'Download revenue attribution report as PDF' })).toBeInTheDocument();
   expect(within(hs).getByText('FAILED')).toBeInTheDocument();
   expect(within(hs).getByText(/denied access \(403\)/)).toBeInTheDocument();
   expect(within(hs).getByText(/✗ read deals/)).toBeInTheDocument();

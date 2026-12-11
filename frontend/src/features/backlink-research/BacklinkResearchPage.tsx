@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { MeasurementBadge, actionLink } from '@/components/measurement/MetricCard';
 import { relativeTime, type MeasurementStatus } from '@/components/measurement/types';
@@ -253,7 +254,7 @@ export function BacklinkResearchPage() {
   const set = (next: Record<string, string>) => setParams({ ...Object.fromEntries(params), ...next });
   return (
     <div className="space-y-4">
-      <PageHeader title="Backlinks" description="Link inventory, competitor gap and audit from the DataForSEO link index — third-party estimates." />
+      <PageHeader title="Backlinks" actions={<ModuleReportButton pid={project.project_id} module="backlinks" />} description="Link inventory, competitor gap and audit from the DataForSEO link index — third-party estimates." />
       {tab === 'overview' || tab === 'links' ? (
         <form className="flex gap-2 text-[12px]" onSubmit={(e) => { e.preventDefault(); set({ domain: draft.trim() }); }}>
           <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`${project.primary_domain} (or any domain)`} aria-label="Domain" className="flex-1 rounded-control border border-line-subtle bg-surface px-3 py-1.5" />
