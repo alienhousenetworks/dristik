@@ -5,6 +5,7 @@ import { isSystemAdmin } from '@/api/types';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton, PermissionState } from '@/components/states/DataStates';
 import { useAuth } from '@/features/auth-public/useAuth';
+import { FormattedData } from '@/components/data/DataView';
 
 export function AdminWorkspacePage() {
   const { user } = useAuth();
@@ -65,11 +66,9 @@ export function AdminWorkspacePage() {
       </div>
       <details className="rounded-card border border-line-subtle bg-surface p-4">
         <summary className="cursor-pointer font-mono text-[12px] font-medium text-ink-secondary">
-          Inspect full system payload
+          All system details
         </summary>
-        <pre className="mt-3 overflow-auto font-mono text-[11px] text-ink-secondary">
-          {JSON.stringify(overviewQuery.data, null, 2)}
-        </pre>
+        <FormattedData data={overviewQuery.data} className="mt-3" />
       </details>
     </div>
   );

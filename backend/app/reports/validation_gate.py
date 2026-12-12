@@ -2000,19 +2000,14 @@ class ValidationGate:
                 f"Gate warning on {gname}: {gdata.get('details', '')}" for gname, gdata in gates_dict.items() if gdata.get("status") == "WARNING"
             ]
         else:
-            narr_mode = str(getattr(repaired_report, "narrative_mode", "") or "").strip().lower()
-            ai_failed = narr_mode in ("deterministic_fallback", "budget_exhausted", "unavailable", "failed")
-            tel = getattr(repaired_report, "telemetry", None)
-            budget_hit = bool(getattr(tel, "budget_exceeded", False)) if tel is not None else False
-            if ai_failed or budget_hit:
-                reason = (
-                    "LLM budget was exhausted during execution; AI narrative sections are NOT GENERATED."
-                    if budget_hit or narr_mode == "budget_exhausted"
-                    else f"AI synthesis did not complete ({narr_mode or 'unavailable'}); report cannot be CERTIFIED."
-                )
+            from app.verification.ai_stage_health import assess as assess_ai_stages
+            ai_health = assess_ai_stages(repaired_report)
+            if not ai_health["ok"]:
                 repaired_report.certification_status = "PARTIAL"
                 repaired_report.publication_status = PublicationStatus.INTERNAL_REVIEW
-                repaired_report.publication_blocking_reasons = [reason]
+                repaired_report.publication_blocking_reasons = [
+                    f"{item['stage']}: {item['reason']} The report cannot be CERTIFIED." for item in ai_health["reasons"]
+                ]
             else:
                 repaired_report.certification_status = "CERTIFIED"
                 repaired_report.publication_status = PublicationStatus.READY_FOR_PUBLICATION

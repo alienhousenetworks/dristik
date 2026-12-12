@@ -88,6 +88,11 @@ describe('CRO & Conversion Intelligence (16-section + Exports architecture)', ()
     ).toBeInTheDocument();
   });
 
+  it('opens the right section under a project URL', async () => {
+    renderCro('/p/prj_1/cro/wcag');
+    await waitFor(() => expect(screen.getByText('1.4.3 Contrast (Minimum)')).toBeInTheDocument());
+  });
+
   it('renders honest NotMeasured states for disconnected Behavioural Analytics and Funnels', async () => {
     renderCro('/cro/behavioural');
     await waitFor(() =>

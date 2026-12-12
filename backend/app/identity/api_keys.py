@@ -145,12 +145,12 @@ class CreateApiKeyBody(BaseModel):
 
 
 @router.get("")
-async def api_list_keys(user: UserIdentity = Depends(require_permission("org:manage"))):
+def api_list_keys(user: UserIdentity = Depends(require_permission("org:manage"))):
     return {"keys": list_api_keys(user.org_id)}
 
 
 @router.post("")
-async def api_create_key(body: CreateApiKeyBody, user: UserIdentity = Depends(require_permission("org:manage"))):
+def api_create_key(body: CreateApiKeyBody, user: UserIdentity = Depends(require_permission("org:manage"))):
     return create_api_key(
         user.org_id,
         name=body.name,
@@ -161,7 +161,7 @@ async def api_create_key(body: CreateApiKeyBody, user: UserIdentity = Depends(re
 
 
 @router.delete("/{key_id}")
-async def api_revoke_key(key_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+def api_revoke_key(key_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     if not revoke_api_key(user.org_id, key_id):
         raise HTTPException(status_code=404, detail="API key not found or already revoked.")
     return {"revoked": True, "key_id": key_id}

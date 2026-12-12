@@ -235,7 +235,7 @@ def test_content_brief_engine_and_term_density():
     assert brief.copywriter_directive != ""
 
 
-def test_analytics_ingestion_api():
+def test_analytics_ingestion_api_requires_site_key():
     from fastapi.testclient import TestClient
     from app.main import app
 
@@ -244,20 +244,13 @@ def test_analytics_ingestion_api():
     assert health_res.status_code == 200
     assert health_res.json()["status"] == "HEALTHY"
 
+    # No site key: anonymous events are refused, whatever org_id the body claims.
     collect_res = client.post(
         "/api/v1/analytics/collect",
         json={
+            "org_id": "org_victim",
             "domain": "test-saas.com",
-            "events": [
-                {
-                    "event_name": "page_view",
-                    "url": "https://test-saas.com/pricing",
-                    "device_category": "desktop",
-                    "consent_granted": True,
-                }
-            ],
+            "events": [{"event_name": "page_view", "url": "https://test-saas.com/pricing"}],
         },
     )
-    assert collect_res.status_code == 202
-    assert collect_res.json()["status"] == "ACCEPTED"
-    assert collect_res.json()["events_received"] == 1
+    assert collect_res.status_code == 401

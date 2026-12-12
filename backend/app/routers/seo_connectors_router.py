@@ -27,7 +27,7 @@ def _resolve_workspace(user: UserIdentity, workspace_id: Optional[str]) -> tuple
 
 
 @router.get("", response_model=List[ConnectorStatus])
-async def list_connectors(
+def list_connectors(
     workspace_id: Optional[str] = Query(default=None),
     user: UserIdentity = Depends(get_current_user),
 ) -> List[ConnectorStatus]:
@@ -36,7 +36,7 @@ async def list_connectors(
 
 
 @router.get("/{provider_id}", response_model=ConnectorStatus)
-async def get_connector(
+def get_connector(
     provider_id: str,
     workspace_id: Optional[str] = Query(default=None),
     user: UserIdentity = Depends(get_current_user),
@@ -48,7 +48,7 @@ async def get_connector(
 
 
 @router.post("/{provider_id}/connect", response_model=ConnectorStatus)
-async def connect_connector(
+def connect_connector(
     provider_id: str,
     payload: Dict[str, Any] = Body(default_factory=dict),
     workspace_id: Optional[str] = Query(default=None),
@@ -66,7 +66,7 @@ async def connect_connector(
 
 
 @router.post("/{provider_id}/disconnect")
-async def disconnect_connector(
+def disconnect_connector(
     provider_id: str,
     workspace_id: Optional[str] = Query(default=None),
     user: UserIdentity = Depends(get_current_user),

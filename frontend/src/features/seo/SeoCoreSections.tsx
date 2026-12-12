@@ -16,6 +16,7 @@ import type {
   TrackedKeywordItem,
 } from './seoTypes';
 import type { UrlFilterParams } from './useSeoWorkspaceData';
+import { FormattedData } from '@/components/data/DataView';
 
 export interface CoreSectionsProps {
   section: SeoSectionMeta;
@@ -831,9 +832,7 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                   Lab Performance (Synthetic)
                 </h3>
                 {perf?.lab ? (
-                  <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                    {JSON.stringify(perf.lab, null, 2)}
-                  </pre>
+                  <FormattedData data={perf.lab} className="mt-3" />
                 ) : (
                   <div className="mt-3">
                     <NotMeasured reason="Lab PageSpeed metrics were not returned for this audit." />
@@ -845,9 +844,7 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                   Field Performance (CrUX Real Users)
                 </h3>
                 {perf?.field ? (
-                  <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                    {JSON.stringify(perf.field, null, 2)}
-                  </pre>
+                  <FormattedData data={perf.field} className="mt-3" />
                 ) : (
                   <div className="mt-3">
                     <NotMeasured

@@ -7,6 +7,7 @@ ZERO-FAKE CONTRACT: Every check result is computed from actual DOM/HTTP/XML pars
 No hardcoded `passed=True`, no `or True` guards, no synthetic HTML fallbacks.
 If data is unavailable, the status is FAILED_RECRAWL or INCONCLUSIVE — never fabricated.
 """
+from app.core.security.safe_http import safe_async_client
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -111,7 +112,7 @@ class RemediationVerificationService:
 
         if crawled_html is None and website_url.startswith("http"):
             try:
-                async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                async with safe_async_client(timeout=8.0, follow_redirects=True) as client:
                     t0 = time.monotonic()
                     resp = await client.get(website_url, headers={"User-Agent": "Dristik-Assurance-Bot/4.0"})
                     recrawl_ttfb_ms = round((time.monotonic() - t0) * 1000, 1)
@@ -144,7 +145,7 @@ class RemediationVerificationService:
             try:
                 parsed = urlparse(website_url)
                 robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
-                async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+                async with safe_async_client(timeout=5.0, follow_redirects=True) as client:
                     resp = await client.get(robots_url, headers={"User-Agent": "Dristik-Assurance-Bot/4.0"})
                     if resp.status_code == 200:
                         crawled_robots = resp.text
@@ -156,7 +157,7 @@ class RemediationVerificationService:
             try:
                 parsed = urlparse(website_url)
                 sitemap_url = f"{parsed.scheme}://{parsed.netloc}/sitemap.xml"
-                async with httpx.AsyncClient(timeout=5.0, follow_redirects=True) as client:
+                async with safe_async_client(timeout=5.0, follow_redirects=True) as client:
                     resp = await client.get(sitemap_url, headers={"User-Agent": "Dristik-Assurance-Bot/4.0"})
                     if resp.status_code == 200:
                         crawled_sitemap = resp.text

@@ -85,7 +85,7 @@ export function ScimPanel() {
           <ul className="mt-3 list-disc space-y-1 pl-4 text-ink-muted">{d.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </div>
         <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[12px] text-ink-secondary">
-          <span className="font-medium text-ink-primary">SAML single sign-on:</span> not available yet. Signing in through SAML needs verified XML signatures, which this deployment does not provide. Members sign in with email and password or Google.
+          <span className="font-medium text-ink-primary">SAML single sign-on:</span> set it up in the panel above. Members provisioned here can then sign in through your identity provider.
         </div>
       </div>
     </div>

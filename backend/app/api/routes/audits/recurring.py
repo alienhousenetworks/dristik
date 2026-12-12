@@ -64,7 +64,7 @@ def _plan_limit(user: UserIdentity) -> int:
 
 
 @router.post("", status_code=201)
-async def create_recurring_audit(
+def create_recurring_audit(
     payload: RecurringAuditCreate,
     user: UserIdentity = Depends(require_permission("mission:create")),
 ):
@@ -95,7 +95,7 @@ async def create_recurring_audit(
 
 
 @router.get("")
-async def list_recurring_audits(
+def list_recurring_audits(
     limit: int = 100,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -103,7 +103,7 @@ async def list_recurring_audits(
 
 
 @router.delete("/{schedule_id}", status_code=204)
-async def cancel_recurring_audit(
+def cancel_recurring_audit(
     schedule_id: str,
     user: UserIdentity = Depends(require_permission("mission:create")),
 ):

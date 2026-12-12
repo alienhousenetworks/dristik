@@ -4,6 +4,7 @@ import { NotMeasured } from '@/components/trust/NotMeasured';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { EmptyState } from '@/components/states/DataStates';
+import { Link } from '@/lib/projectRouting';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import { DataTableCard, KpiGrid, normalizeSeverity } from '@/features/seo/SeoSectionLayout';
 import { CopywritingPanel } from './CopywritingPanel';
@@ -434,13 +435,22 @@ export function CroCoreSections(props: CroCoreProps) {
           { label: 'Draft / Planned', value: experiments.filter((e) => !['running', 'completed'].includes(String(e.status).toLowerCase())).length },
         ]}
       />
+      <div className="flex justify-end">
+        <Link to="/cro/experiments/new" className="inline-flex items-center rounded-control bg-accent px-3 py-1.5 text-[13px] font-medium text-white hover:bg-accent-hover">
+          New experiment
+        </Link>
+      </div>
       <DataTableCard
         title="CRO Experiments & Statistical Registry"
         count={experiments.length}
         columns={['Experiment', 'Primary Metric', 'Baseline / MDE', 'Duration', 'Status', 'Owner']}
         rows={experiments.map((ex) => [
           <div key="t" className="space-y-0.5">
-            <div className="font-medium">{ex.title}</div>
+            {ex.experiment_id ? (
+              <Link to={`/cro/experiments/${encodeURIComponent(ex.experiment_id)}`} className="font-medium text-accent hover:underline">{ex.title}</Link>
+            ) : (
+              <div className="font-medium">{ex.title}</div>
+            )}
             {ex.hypothesis_statement ? (
               <div className="text-[11px] text-ink-secondary">{ex.hypothesis_statement}</div>
             ) : null}
@@ -455,7 +465,7 @@ export function CroCoreSections(props: CroCoreProps) {
           <span key="o" className="text-ink-secondary">{ex.owner || '—'}</span>,
         ])}
         emptyTitle="No CRO experiments registered"
-        emptyDescription="Create an A/B experiment via the CRO Enterprise API to track hypotheses, sample sizes, guardrails, and statistical outcomes."
+        emptyDescription="Create an experiment to fix its hypothesis, sample size, guardrails and decision rule before it runs."
       />
     </CroSectionFrame>
   );

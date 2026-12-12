@@ -249,7 +249,7 @@ def review(project_id: str, user: UserIdentity = Depends(_read)) -> Dict[str, An
 
 
 @router.post(BASE + "/sources/classify", status_code=202)
-async def classify(project_id: str, background: BackgroundTasks, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+def classify(project_id: str, background: BackgroundTasks, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     """Re-run classification for all source domains; reads undecided sites in the background."""
     project = _project(user, project_id)
     _ensure_backfill(user.org_id, project)
@@ -352,7 +352,7 @@ async def _refresh(org_id: str, project: Dict[str, Any], days: int) -> Dict[str,
 
 
 @router.post(BASE + "/opportunities/refresh", status_code=202)
-async def refresh_opportunities(project_id: str, background: BackgroundTasks, days: int = Query(30, ge=1, le=365),
+def refresh_opportunities(project_id: str, background: BackgroundTasks, days: int = Query(30, ge=1, le=365),
                                 user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     project = _project(user, project_id)
     _ensure_backfill(user.org_id, project)

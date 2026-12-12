@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState } from '@/components/states/DataStates';
+import { FormattedData } from '@/components/data/DataView';
 
 type ToolSlug = 'ai-crawler-checker' | 'llms-txt-validator';
 
@@ -103,9 +104,7 @@ export function ToolsPage() {
             <summary className="cursor-pointer font-mono text-[12px] font-medium text-ink-secondary">
               Detailed Tool Output
             </summary>
-            <pre className="mt-2 overflow-auto font-mono text-[11px] text-ink-secondary">
-              {JSON.stringify(runTool.data, null, 2)}
-            </pre>
+            <FormattedData data={runTool.data} className="mt-2" />
           </details>
         </div>
       ) : null}

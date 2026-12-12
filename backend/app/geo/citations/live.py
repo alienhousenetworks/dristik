@@ -575,7 +575,7 @@ def get_live_ai_citation_engine() -> LiveAICitationEngine:
 # ---------------------------------------------------------------------------
 
 @router.post("/query-bank")
-async def evaluate_query_bank_endpoint(
+def evaluate_query_bank_endpoint(
     req: QueryBankRequest,
     user: Optional[UserIdentity] = Depends(get_current_user_optional)
 ):
@@ -592,7 +592,7 @@ async def evaluate_query_bank_endpoint(
 
 
 @router.get("/live")
-async def get_live_citations_endpoint(
+def get_live_citations_endpoint(
     domain: str,
     query: str,
     engine: str = "perplexity",

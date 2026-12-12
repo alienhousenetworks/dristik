@@ -195,10 +195,11 @@ class OpportunityGapReport(BaseModel):
 # --- Competitive Scoring & 10/10 Acceptance (Phase 7.8) ---
 class DisciplineComparisonScore(BaseModel):
     discipline: str  # SEO, GEO, AEO, CRO
-    target_score: int = Field(..., ge=0, le=100)
-    benchmark_median_score: int = Field(..., ge=0, le=100)
+    # None means not measured: never substitute a default number.
+    target_score: Optional[int] = Field(default=None, ge=0, le=100)
+    benchmark_median_score: Optional[int] = Field(default=None, ge=0, le=100)
     competitor_scores: Dict[str, int] = Field(default_factory=dict)
-    delta: int = 0  # target_score - benchmark_median_score
+    delta: Optional[int] = None  # target_score - benchmark_median_score, when both were measured
     status: str = "AVAILABLE"  # AVAILABLE, PARTIAL, UNMEASURED
     sample_size: int = 0
     methodology: str = ""
@@ -222,7 +223,7 @@ class CompetitiveScorecard(BaseModel):
     geo_score: DisciplineComparisonScore
     aeo_score: DisciplineComparisonScore
     cro_score: DisciplineComparisonScore
-    overall_competitive_index: float = Field(..., ge=0.0, le=100.0)
+    overall_competitive_index: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     sample_coverage_summary: Dict[str, Any] = Field(default_factory=dict)
     statements_ledger: List[Competitive10Of10Statement] = Field(default_factory=list)
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

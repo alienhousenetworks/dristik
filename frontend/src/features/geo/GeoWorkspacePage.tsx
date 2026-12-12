@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNavigate } from '@/lib/projectRouting';
+import { useSearchParams } from 'react-router-dom';
+import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
@@ -64,7 +64,7 @@ const normalizeDomain = (d?: string | null) =>
   String(d ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
 
 export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: GeoSectionId }) {
-  const location = useLocation();
+  const location = useLogicalLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
 

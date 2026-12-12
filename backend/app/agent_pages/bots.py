@@ -7,6 +7,7 @@ served, unless the customer opts in or adds the operator's ranges themselves (``
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import ipaddress
 import socket
@@ -77,7 +78,7 @@ FetchJson = Callable[[str], Awaitable[Any]]
 
 
 async def _http_json(url: str) -> Any:
-    async with httpx.AsyncClient(timeout=10, follow_redirects=True, headers={"User-Agent": "DristikAgentPages/1.0"}) as c:
+    async with safe_async_client(timeout=10, follow_redirects=True, headers={"User-Agent": "DristikAgentPages/1.0"}) as c:
         r = await c.get(url)
         r.raise_for_status()
         return r.json()

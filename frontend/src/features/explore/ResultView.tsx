@@ -187,6 +187,24 @@ function download(data: unknown, filename: string) {
   URL.revokeObjectURL(href);
 }
 
+/** Readable view of any payload (tables for record lists, labelled fields for objects), no toolbar. */
+export function FormattedData({ data, className }: { data: unknown; className?: string }) {
+  if (data === null || data === undefined || (Array.isArray(data) && data.length === 0)) {
+    return <p className={cn('text-[12px] text-ink-muted', className)}>No data.</p>;
+  }
+  if (typeof data === 'string') return <p className={cn('whitespace-pre-wrap text-[12px] text-ink-primary', className)}>{data}</p>;
+  if (isTable(data)) return <div className={className}><DataTable rows={data} /></div>;
+  if (isRecord(data)) {
+    return (
+      <div className={cn('rounded-control border border-line-subtle bg-surface p-3', className)}>
+        <KeyValues data={data} />
+      </div>
+    );
+  }
+  if (Array.isArray(data)) return <p className={cn('text-[12px]', className)}><Cell value={data} /></p>;
+  return <p className={cn('text-[12px]', className)}><Cell value={data} /></p>;
+}
+
 /** Renders any API result: tables for record lists, fields for objects, text as text. */
 export function ResultView({ data, filename }: { data: unknown; filename: string }) {
   const [copied, setCopied] = useState(false);

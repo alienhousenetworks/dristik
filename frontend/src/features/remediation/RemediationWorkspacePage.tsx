@@ -12,8 +12,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
-import { Link } from '@/lib/projectRouting';
+import { Link, useLogicalLocation } from '@/lib/projectRouting';
 import { api, API_BASE } from '@/api/client';
 import { integrationsApi } from '@/api/integrations';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -27,6 +26,7 @@ import { ContentStudioPanel } from './ContentStudioPanel';
 import { CROExperimentsPanel } from './CROExperimentsPanel';
 import { AuthorityCampaignsPanel } from './AuthorityCampaignsPanel';
 import { AgencyDeskPanel } from './AgencyDeskPanel';
+import { FormattedData } from '@/components/data/DataView';
 
 interface RemediationPatch {
   patch_id?: string;
@@ -125,7 +125,7 @@ function patchCredits(p: RemediationPatch): number {
 }
 
 export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialTab?: RemTab }) {
-  const { pathname } = useLocation();
+  const { pathname } = useLogicalLocation();
   const [tab, setTab] = useState<RemTab>(initialTab);
 
   useEffect(() => {
@@ -708,9 +708,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
                         Cost: {previewData.credit_cost} cr (Balance: {previewData.credit_balance} cr)
                       </span>
                     </div>
-                    <pre className="mt-1.5 max-h-40 overflow-auto font-mono text-[11px] text-ink-secondary">
-                      {JSON.stringify(previewData.preview, null, 2)}
-                    </pre>
+                    <FormattedData data={previewData.preview} className="mt-1.5 max-h-60 overflow-auto" />
                   </div>
                 ) : null}
 

@@ -41,13 +41,13 @@ def _owned_item(item_id: str, user: UserIdentity) -> Dict:
 
 
 @router.get("/{analysis_id}")
-async def list_content_items(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def list_content_items(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = require_analysis(analysis_id, user)
     return {"analysis_id": run.analysis_id, "items": content_studio.list_items(analysis_id=run.analysis_id, org_id=run.org_id)}
 
 
 @router.post("/{analysis_id}/calendar")
-async def generate_content_calendar(
+def generate_content_calendar(
     analysis_id: str,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
@@ -64,7 +64,7 @@ async def generate_content_calendar(
 
 
 @router.post("/{analysis_id}/items")
-async def create_content_item(
+def create_content_item(
     analysis_id: str,
     req: CreateContentItemRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -91,7 +91,7 @@ class AeoQuestionHandoffRequest(BaseModel):
 
 
 @router.post("/{analysis_id}/from-aeo-question")
-async def handoff_aeo_question_to_studio(
+def handoff_aeo_question_to_studio(
     analysis_id: str,
     req: AeoQuestionHandoffRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -119,7 +119,7 @@ async def handoff_aeo_question_to_studio(
 
 
 @router.post("/items/{item_id}/draft")
-async def generate_draft(
+def generate_draft(
     item_id: str,
     req: DraftRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -151,7 +151,7 @@ def _item_project(item: Dict, user: UserIdentity) -> Optional[Dict]:
 
 
 @router.post("/items/{item_id}/approve")
-async def approve_content_item(
+def approve_content_item(
     item_id: str,
     req: Optional[ApproveRequest] = None,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -193,7 +193,7 @@ class RepurposeRequest(BaseModel):
 
 
 @router.post("/analyze")
-async def analyze_live_draft(
+def analyze_live_draft(
     req: AnalyzeDraftRequest,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -202,7 +202,7 @@ async def analyze_live_draft(
 
 
 @router.patch("/items/{item_id}/schedule")
-async def update_item_schedule(
+def update_item_schedule(
     item_id: str,
     req: ScheduleUpdateRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -219,7 +219,7 @@ async def update_item_schedule(
 
 
 @router.post("/items/{item_id}/repurpose")
-async def repurpose_content_item(
+def repurpose_content_item(
     item_id: str,
     req: RepurposeRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -229,7 +229,7 @@ async def repurpose_content_item(
 
 
 @router.get("/project/{project_id}/decay")
-async def project_content_decay(
+def project_content_decay(
     project_id: str,
     period_days: int = 28,
     user: UserIdentity = Depends(get_current_user),

@@ -7,6 +7,7 @@ share of checks that were actually run and passed. It is not a citation rank.
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import re
 from typing import List, Optional
 from urllib.parse import urlparse
@@ -130,7 +131,7 @@ async def validate_llms_txt(
         return {"present": False, "status": "NOT_MEASURED", "reason": reason}
 
     try:
-        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+        async with safe_async_client(timeout=6.0, follow_redirects=True) as client:
             resp = await client.get(target, headers={"User-Agent": "Dristik-Intelligence-Bot/2.0"})
             if resp.status_code != 200:
                 return {
@@ -193,7 +194,7 @@ async def _llms_file_signal(website_url: str, filename: str, signal_key: str) ->
     if not safe:
         return _signal(signal_key, "NOT_MEASURED", f"/{filename} was not requested: {reason}")
     try:
-        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True) as client:
+        async with safe_async_client(timeout=6.0, follow_redirects=True) as client:
             response = await client.head(target, headers={"User-Agent": "Dristik-Intelligence-Bot/2.0"})
             if response.status_code == 405:
                 response = await client.get(target, headers={"User-Agent": "Dristik-Intelligence-Bot/2.0"})

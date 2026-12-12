@@ -233,7 +233,7 @@ async def submit_ai_response(body: OnboardingResponse,
     }
 
 @router.get("/submissions")
-async def list_submissions(user: UserIdentity = Depends(get_current_user), limit: int = 50):
+def list_submissions(user: UserIdentity = Depends(get_current_user), limit: int = 50):
     limit = max(1, min(limit, 100))
     conn = _db()
     try:

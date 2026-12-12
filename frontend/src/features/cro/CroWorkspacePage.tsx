@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNavigate } from '@/lib/projectRouting';
+import { useSearchParams } from 'react-router-dom';
+import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { api } from '@/api/client';
 import { CROExperimentsPanel } from '@/features/remediation/CROExperimentsPanel';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -21,6 +21,7 @@ import { useCroWorkspaceData } from './useCroWorkspaceData';
 import { CroCoreSections } from './CroCoreSections';
 import { CroExtendedSections } from './CroExtendedSections';
 import { CroSectionCharts } from './CroSectionCharts';
+import { FormattedData } from '@/components/data/DataView';
 
 const CORE_CRO_SECTION_IDS = new Set<CroSectionId>([
   'overview',
@@ -34,7 +35,7 @@ const CORE_CRO_SECTION_IDS = new Set<CroSectionId>([
 ]);
 
 export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: CroSectionId }) {
-  const location = useLocation();
+  const location = useLogicalLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [engineMode, setEngineMode] = useState<'Core' | 'CRO Enterprise'>('CRO Enterprise');
@@ -229,9 +230,7 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
             {behavioralAgentsQ.isLoading && <div className="text-xs text-ink-secondary">Loading behavioral telemetry…</div>}
             {behavioralAgentsQ.isError && <div className="text-xs text-ink-secondary">No behavioral agent runs recorded for {selectedDomain} yet.</div>}
             {behavioralAgentsQ.data && (
-              <pre className="text-[11px] text-ink-secondary bg-elevated rounded-lg p-3 overflow-x-auto max-h-60">
-                {JSON.stringify(behavioralAgentsQ.data, null, 2)}
-              </pre>
+              <FormattedData data={behavioralAgentsQ.data} />
             )}
           </div>
           <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
@@ -239,9 +238,7 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
             {heatmapsQ.isLoading && <div className="text-xs text-ink-secondary">Loading heatmap summaries…</div>}
             {heatmapsQ.isError && <div className="text-xs text-ink-secondary">No heatmap data collected for {selectedDomain} yet.</div>}
             {heatmapsQ.data && (
-              <pre className="text-[11px] text-ink-secondary bg-elevated rounded-lg p-3 overflow-x-auto max-h-60">
-                {JSON.stringify(heatmapsQ.data, null, 2)}
-              </pre>
+              <FormattedData data={heatmapsQ.data} />
             )}
           </div>
         </div>

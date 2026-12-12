@@ -27,7 +27,7 @@ router = APIRouter(prefix="/connectors", tags=["Platform Connectors"])
 router.include_router(oauth_router)
 
 @router.get("/webhooks/whatsapp/{integration_id}")
-async def verify_whatsapp_webhook(integration_id: str, request: Request):
+def verify_whatsapp_webhook(integration_id: str, request: Request):
     """Meta webhook challenge verification for a specific tenant connection."""
     integration = connector_store.get_integration(integration_id)
     if not integration or integration.provider != ConnectorType.WHATSAPP_BUSINESS:
@@ -245,7 +245,7 @@ async def receive_telegram_webhook(integration_id: str, request: Request):
 
 
 @router.get("/audit-events")
-async def connector_audit_events(limit: int = 100, user: UserIdentity = Depends(get_current_user)):
+def connector_audit_events(limit: int = 100, user: UserIdentity = Depends(get_current_user)):
     """Return connector lifecycle events for the current organization only."""
     if not Authorizer.can_perform(user, "mission:read"):
         raise HTTPException(status_code=403, detail="You do not have permission to view connector audit history.")
@@ -253,7 +253,7 @@ async def connector_audit_events(limit: int = 100, user: UserIdentity = Depends(
 
 
 @router.get("/registry")
-async def connector_registry(user: UserIdentity = Depends(get_current_user)):
+def connector_registry(user: UserIdentity = Depends(get_current_user)):
     """List all planned providers with honest adapter and per-organization connection state."""
     if not Authorizer.can_perform(user, "mission:read"):
         raise HTTPException(status_code=403, detail="You do not have permission to view connectors.")
@@ -345,7 +345,7 @@ def _owned_integration(integration_id: str, user: UserIdentity) -> Integration:
 
 
 @router.get("", response_model=List[Integration])
-async def list_integrations(user: UserIdentity = Depends(get_current_user)):
+def list_integrations(user: UserIdentity = Depends(get_current_user)):
     """List platform connectors for the caller's organization."""
     if not Authorizer.can_perform(user, "mission:read"):
         raise HTTPException(status_code=403, detail="You do not have permission to view connectors.")
@@ -596,7 +596,7 @@ async def reconnect_integration(
 
 
 @router.post("/{integration_id}/revoke")
-async def revoke_integration_credentials(
+def revoke_integration_credentials(
     integration_id: str,
     user: UserIdentity = Depends(require_permission("patches:generate")),
 ):
@@ -778,7 +778,7 @@ async def execute_connector_action(
 
 
 @router.delete("/{integration_id}")
-async def delete_integration(integration_id: str, user: UserIdentity = Depends(require_permission("patches:generate"))):
+def delete_integration(integration_id: str, user: UserIdentity = Depends(require_permission("patches:generate"))):
     """Disconnect and remove an integration owned by the caller's organization."""
     integration = _owned_integration(integration_id, user)
     connector_store.record_event(
@@ -792,7 +792,7 @@ async def delete_integration(integration_id: str, user: UserIdentity = Depends(r
     return {"success": True, "message": f"Integration {integration_id} disconnected"}
 
 @router.get("/wordpress/download-plugin")
-async def download_wp_bridge_plugin():
+def download_wp_bridge_plugin():
     """Download the official Dristik WordPress Bridge Plugin as a .zip file."""
     import io
     import zipfile
@@ -909,7 +909,7 @@ def _get_gsc_redirect_uri(request: Optional[Request] = None) -> str:
 
 
 @router.get("/google/oauth/status")
-async def google_oauth_status(request: Request, user: UserIdentity = Depends(get_current_user)):
+def google_oauth_status(request: Request, user: UserIdentity = Depends(get_current_user)):
     del user
     """Returns whether Google OAuth credentials are configured on the server."""
     client_id = os.environ.get("GOOGLE_CLIENT_ID") or settings.GOOGLE_CLIENT_ID
@@ -921,7 +921,7 @@ async def google_oauth_status(request: Request, user: UserIdentity = Depends(get
     }
 
 @router.get("/google/oauth/authorize")
-async def google_oauth_authorize(
+def google_oauth_authorize(
     request: Request,
     domain: str = "example.com",
     service: str = "search_console",
@@ -946,7 +946,7 @@ async def google_oauth_authorize(
     )
 
 @router.get("/google_analytics/oauth/authorize")
-async def google_analytics_oauth_authorize(
+def google_analytics_oauth_authorize(
     request: Request,
     domain: str = "example.com",
     property_id: str = "",
@@ -987,7 +987,7 @@ async def google_oauth_callback(
 
 
 @router.post("/google/oauth/quick-connect")
-async def google_oauth_quick_connect(req: GoogleOAuthQuickConnectRequest):
+def google_oauth_quick_connect(req: GoogleOAuthQuickConnectRequest):
     """Refuses to mint tokens. OAuth must go through Google's consent screen."""
     raise HTTPException(
         status_code=400,

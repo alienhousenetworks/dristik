@@ -236,7 +236,7 @@ def _display_name(body: Dict[str, Any], fallback: str) -> str:
 
 # ------------------------------------------------------------------ discovery
 @router.get("/ServiceProviderConfig", name="scim_service_provider_config")
-async def service_provider_config():
+def service_provider_config():
     return _ok({
         "schemas": ["urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig"],
         "patch": {"supported": True}, "bulk": {"supported": False, "maxOperations": 0, "maxPayloadSize": 0},
@@ -248,7 +248,7 @@ async def service_provider_config():
 
 
 @router.get("/ResourceTypes")
-async def resource_types():
+def resource_types():
     return _ok({"schemas": [LIST_SCHEMA], "totalResults": 2, "startIndex": 1, "itemsPerPage": 2, "Resources": [
         {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"], "id": "User", "name": "User", "endpoint": "/Users", "schema": USER_SCHEMA},
         {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:ResourceType"], "id": "Group", "name": "Group", "endpoint": "/Groups", "schema": GROUP_SCHEMA},
@@ -479,7 +479,7 @@ def _token_rows(org_id: str) -> List[Dict[str, Any]]:
 
 
 @admin_router.get("")
-async def scim_status(request: Request, user: UserIdentity = Depends(require_permission("org:manage"))):
+def scim_status(request: Request, user: UserIdentity = Depends(require_permission("org:manage"))):
     """SCIM setup: base URL, tokens (never the secret), provisioned-user counts."""
     ext = _external_ids(user.org_id)
     members = _members(user.org_id)
@@ -497,7 +497,7 @@ async def scim_status(request: Request, user: UserIdentity = Depends(require_per
 
 
 @admin_router.post("/tokens")
-async def scim_create_token(user: UserIdentity = Depends(require_permission("org:manage"))):
+def scim_create_token(user: UserIdentity = Depends(require_permission("org:manage"))):
     """Create a SCIM token. The secret is returned once and stored only as a hash."""
     from app.identity.sso import create_scim_bearer_token
 
@@ -507,7 +507,7 @@ async def scim_create_token(user: UserIdentity = Depends(require_permission("org
 
 
 @admin_router.delete("/tokens/{token_id}")
-async def scim_revoke_token(token_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+def scim_revoke_token(token_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     from fastapi import HTTPException
 
     from app.identity.sso import _get_sso_conn

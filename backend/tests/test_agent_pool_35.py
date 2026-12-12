@@ -131,7 +131,9 @@ async def test_deterministic_crawl_agent_uses_manifest_not_fiction():
     bb, ev = _board()
     agent = SpecialistAgent(SPECIALIST_AGENTS_V3["seo.crawl.v3"], _FakeRouter())
     result = await agent.run(bb)
-    assert result["status"] == "completed"
+    # The fake router has no model: deterministic claims are kept, and the result says the AI layer did not run.
+    assert result["status"] == "partial"
+    assert result["unavailable_reason"]
     assert result["mode"] == "DETERMINISTIC"
     assert result["observations"]["sitemap_found"] is False
     statements = [c.statement for c in bb.claim_registry.get_all()]

@@ -20,6 +20,8 @@ export default defineConfig({
       '/api': {
         target: backendTarget,
         changeOrigin: true,
+        // Send X-Forwarded-For/Host so the API sees the real client (rate limits) and origin (CSRF check).
+        xfwd: true,
       },
       '/openapi.json': {
         target: backendTarget,

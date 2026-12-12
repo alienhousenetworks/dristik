@@ -50,6 +50,9 @@ const ContentOptimizerPage = lazy(() => import('@/features/content/ContentOptimi
 const LocalWorkspacePage = lazy(() => import('@/features/local/LocalWorkspacePage').then((m) => ({ default: m.LocalWorkspacePage })));
 const ClientPortfolioPage = lazy(() => import('@/features/organisation/ClientPortfolioPage').then((m) => ({ default: m.ClientPortfolioPage })));
 const CustomReportsPage = lazy(() => import('@/features/reports/CustomReportsPage').then((m) => ({ default: m.CustomReportsPage })));
+const CroExperimentCreatePage = lazy(() => import('@/features/cro/CroExperimentPages').then((m) => ({ default: m.CroExperimentCreatePage })));
+const CroExperimentDetailPage = lazy(() => import('@/features/cro/CroExperimentPages').then((m) => ({ default: m.CroExperimentDetailPage })));
+const CroAuditDetailPage = lazy(() => import('@/features/cro/CroAuditDetailPage').then((m) => ({ default: m.CroAuditDetailPage })));
 const ExplorePage = lazy(() => import('@/features/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const KeywordResearchPage = lazy(() => import('@/features/keyword-research/KeywordResearchPage').then((m) => ({ default: m.KeywordResearchPage })));
 const PositionTrackingPage = lazy(() => import('@/features/position-tracking/PositionTrackingPage').then((m) => ({ default: m.PositionTrackingPage })));
@@ -418,6 +421,9 @@ const WILDCARD_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
   { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
   { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
+  { path: '/cro/audits/:auditId', element: withSuspense(<CroAuditDetailPage />) },
+  { path: '/cro/experiments/new', element: withSuspense(<CroExperimentCreatePage />) },
+  { path: '/cro/experiments/:experimentId', element: withSuspense(<CroExperimentDetailPage />) },
   { path: '/cro/pages', element: withSuspense(<CroWorkspacePage initialTab="pages" />) },
   { path: '/cro/*', element: withSuspense(<CroWorkspacePage />) },
   { path: '/copywriting/*', element: withSuspense(<CopywritingWorkspacePage />) },

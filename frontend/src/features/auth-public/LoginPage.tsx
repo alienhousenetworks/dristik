@@ -3,6 +3,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './useAuth';
 import { ApiError } from '@/api/client';
+import { SamlSignIn } from './SamlSignIn';
 import { SsoButtons } from './SsoButtons';
 
 export function LoginPage() {
@@ -45,6 +46,7 @@ export function LoginPage() {
         </div>
 
         <SsoButtons returnTo={returnTo} />
+        <SamlSignIn returnTo={returnTo} />
 
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-6 space-y-4">
           <div>

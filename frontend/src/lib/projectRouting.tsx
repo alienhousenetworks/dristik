@@ -10,6 +10,7 @@ import {
   Link as RouterLink,
   Navigate as RouterNavigate,
   NavLink as RouterNavLink,
+  useLocation,
   useNavigate as useRouterNavigate,
   type LinkProps,
   type NavigateOptions,
@@ -17,7 +18,7 @@ import {
   type NavLinkProps,
   type To,
 } from 'react-router-dom';
-import { toProjectPath } from '@/app/projectScope';
+import { toLogicalPath, toProjectPath } from '@/app/projectScope';
 import { useActiveProjectId } from '@/stores/projectSelection';
 
 function scopeTo(to: To, projectId: string | null): To {
@@ -65,4 +66,13 @@ export function useNavigate(): NavigateFn {
     }) as NavigateFn,
     [navigate, projectId],
   );
+}
+
+/**
+ * The current location with the project prefix removed: `/p/prj_x/seo/keywords` -> `/seo/keywords`.
+ * Use this, not `useLocation()`, for logic that matches on the path (section tabs, active state).
+ */
+export function useLogicalLocation() {
+  const location = useLocation();
+  return { ...location, pathname: toLogicalPath(location.pathname) };
 }

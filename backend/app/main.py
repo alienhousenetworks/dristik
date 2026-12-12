@@ -13,11 +13,9 @@ from app.api.router import mount_http
 from app.core.config import settings, validate_production_configuration
 from app.identity.store import get_store
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
+from app.logging_config import setup_logging
+
+setup_logging()
 
 
 @asynccontextmanager
@@ -159,7 +157,7 @@ import json
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 @app.get("/docs", include_in_schema=False)
-async def get_documentation(_user: UserIdentity = Depends(verify_docs_access)):
+def get_documentation(_user: UserIdentity = Depends(verify_docs_access)):
     html_resp = get_swagger_ui_html(openapi_url="/openapi.json", title=f"{settings.APP_NAME} - Swagger UI")
     body = html_resp.body.decode("utf-8")
     top_bar = """
@@ -187,12 +185,12 @@ async def get_documentation(_user: UserIdentity = Depends(verify_docs_access)):
 
 
 @app.get("/redoc", include_in_schema=False)
-async def get_redoc_documentation(_user: UserIdentity = Depends(verify_docs_access)):
+def get_redoc_documentation(_user: UserIdentity = Depends(verify_docs_access)):
     return get_redoc_html(openapi_url="/openapi.json", title=f"{settings.APP_NAME} - ReDoc")
 
 
 @app.get("/openapi.json", include_in_schema=False)
-async def get_open_api_endpoint(_user: UserIdentity = Depends(verify_docs_access)):
+def get_open_api_endpoint(_user: UserIdentity = Depends(verify_docs_access)):
     return JSONResponse(
         get_openapi(
             title=settings.APP_NAME,
@@ -205,7 +203,7 @@ async def get_open_api_endpoint(_user: UserIdentity = Depends(verify_docs_access
 
 @app.get("/api/v1/openapi/download", include_in_schema=False)
 @app.get("/openapi.json/download", include_in_schema=False)
-async def download_openapi_json(_user: UserIdentity = Depends(verify_docs_access)):
+def download_openapi_json(_user: UserIdentity = Depends(verify_docs_access)):
     schema = get_openapi(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
@@ -220,7 +218,7 @@ async def download_openapi_json(_user: UserIdentity = Depends(verify_docs_access
 
 
 @app.get("/api/v1/openapi/markdown", include_in_schema=False)
-async def download_openapi_markdown(_user: UserIdentity = Depends(verify_docs_access)):
+def download_openapi_markdown(_user: UserIdentity = Depends(verify_docs_access)):
     schema = get_openapi(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
@@ -265,20 +263,50 @@ from app.agency_pitch.guard import PitchGuard  # noqa: E402
 
 app.add_middleware(PitchGuard)
 
+# Per-client request limits (login, public tools, credential checks, and an overall API ceiling).
+from app.core.security.abuse_guard import AbuseGuardMiddleware  # noqa: E402
+
+app.add_middleware(AbuseGuardMiddleware)
+
+# Cookie-authenticated writes must come from our own origin (CSRF defence in depth over SameSite=Lax).
+from app.core.security.csrf import CSRFOriginMiddleware  # noqa: E402
+
+app.add_middleware(CSRFOriginMiddleware, allowed_origins=origins)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(dict.fromkeys(origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID", "Retry-After"],
 )
+
+# Outermost: every response (including 429/403 from the guards and CORS) carries X-Request-ID.
+from app.core.observability.request_context import RequestContextMiddleware  # noqa: E402
+
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error(request: Request, exc: Exception):
+    """Log the traceback with the request id; never leak internals to the client."""
+    from fastapi.responses import JSONResponse as _JSONResponse
+
+    from app.logging_config import request_id_var
+
+    rid = request_id_var.get()
+    logging.getLogger("dristik.errors").exception("Unhandled error on %s %s", request.method, request.url.path)
+    return _JSONResponse(status_code=500, content={"detail": "Internal server error.", "request_id": rid},
+                         headers={"X-Request-ID": rid})
 
 mount_http(app)
 
 
 
 @app.get("/health", tags=["Health"])
-async def health_check():
+def health_check():
+    """Liveness: the process is up and serving. Use /health/ready to decide whether to send traffic."""
     return {
         "status": "healthy",
         "app": settings.APP_NAME,
@@ -286,8 +314,60 @@ async def health_check():
     }
 
 
+def _readiness_checks(state) -> dict:
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from app.db.session import verify_database_connection
+
+    checks: dict = {}
+    try:
+        verify_database_connection(timeout_seconds=3.0)
+        checks["database"] = {"ok": True}
+    except Exception as exc:
+        checks["database"] = {"ok": False, "error": type(exc).__name__}
+
+    from app.core.config import DATA_DIR
+
+    data_dir = Path(DATA_DIR)
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=data_dir, prefix=".ready_", delete=True) as fh:
+            fh.write(b"ok")
+        usage = shutil.disk_usage(data_dir)
+        free_mb = usage.free // (1024 * 1024)
+        low = free_mb < 1024 and usage.free / max(usage.total, 1) < 0.05
+        checks["storage"] = {"ok": not low, "free_mb": free_mb}
+    except Exception as exc:
+        checks["storage"] = {"ok": False, "error": type(exc).__name__}
+
+    checks["worker_queue"] = {"ok": bool(getattr(state, "worker_queue_ready", False))}
+    checks["scheduler"] = {"ok": bool(getattr(state, "scheduler_ready", False))}
+    return checks
+
+
+@app.get("/health/ready", tags=["Health"])
+async def readiness_check(request: Request):
+    """Readiness: database reachable, data volume writable with space left, background workers running.
+
+    Returns 503 when any check fails, so load balancers and container health checks stop routing
+    traffic to an instance that would accept audits it cannot run.
+    """
+    import asyncio
+
+    from fastapi.responses import JSONResponse
+
+    checks = await asyncio.to_thread(_readiness_checks, request.app.state)
+    ready = all(c.get("ok") for c in checks.values())
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ready" if ready else "not_ready", "version": settings.APP_VERSION, "checks": checks},
+    )
+
+
 @app.get("/", tags=["Root"])
-async def root(request: Request):
+def root(request: Request):
     accept = (request.headers.get("accept") or "").lower()
     if getattr(settings, "ENABLE_AGENT_DISCOVERY", False) and "text/markdown" in accept:
         from fastapi.responses import PlainTextResponse
@@ -311,7 +391,7 @@ async def root(request: Request):
 
 
 @app.get("/llms.txt", tags=["Agent Discovery"])
-async def llms_txt_endpoint():
+def llms_txt_endpoint():
     from fastapi import HTTPException
     from fastapi.responses import PlainTextResponse
     if not getattr(settings, "ENABLE_AGENT_DISCOVERY", False):
@@ -331,7 +411,7 @@ async def llms_txt_endpoint():
 
 
 @app.get("/llms-full.txt", tags=["Agent Discovery"])
-async def llms_full_txt_endpoint():
+def llms_full_txt_endpoint():
     from fastapi import HTTPException
     from fastapi.responses import PlainTextResponse
     if not getattr(settings, "ENABLE_AGENT_DISCOVERY", False):

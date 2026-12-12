@@ -148,10 +148,22 @@ class IngestionRateLimiter:
         self.max_payload_bytes = max(1024, max_payload_bytes)
         self._buckets: Dict[str, Tuple[float, float]] = {}
 
+    MAX_KEYS = 50_000
+
+    def _prune(self, t: float) -> None:
+        """Forget buckets idle for over a minute (they have refilled), so random keys cannot grow memory."""
+        stale = [k for k, (_, last) in self._buckets.items() if t - last > 60.0]
+        for k in stale:
+            del self._buckets[k]
+        if len(self._buckets) >= self.MAX_KEYS:
+            self._buckets.clear()
+
     def allow(self, key: str, payload_bytes: int = 0, now: Optional[float] = None) -> Tuple[bool, str]:
         if payload_bytes > self.max_payload_bytes:
             return False, f"Payload exceeds {self.max_payload_bytes} bytes limit."
         t = now if now is not None else time.monotonic()
+        if len(self._buckets) >= self.MAX_KEYS:
+            self._prune(t)
         rate_per_sec = self.max_requests_per_min / 60.0
         tokens, last_t = self._buckets.get(key, (float(self.max_requests_per_min), t))
         tokens = min(float(self.max_requests_per_min), tokens + (t - last_t) * rate_per_sec)

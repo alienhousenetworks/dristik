@@ -850,9 +850,14 @@ class AnalysisOrchestrator:
         media_assets_rep = analyze_media_assets(eval_pages)
         media_findings = MediaAssetAnalyzer.generate_findings(media_assets_rep)
 
-        sitemap_urls_sample = [manifest.sitemap_url] if (manifest and manifest.sitemap_url) else []
+        # Orphan detection needs the URLs listed in the sitemap, not the sitemap file's own address.
+        _inv = getattr(manifest, "crawl_inventory", None) if manifest else None
+        _listed = (_inv.get("discovered_via_sitemap") if isinstance(_inv, dict)
+                   else getattr(_inv, "discovered_via_sitemap", None))
+        sitemap_urls_sample = [u for u in _listed if isinstance(u, str) and u.strip()] if isinstance(_listed, list) else []
+        _full_crawl = str(getattr(manifest, "sampling_status", "") or "").upper() == "FULL_CRAWL" if manifest else False
         click_depth_rep, orphan_pages_rep, anchor_text_audit_rep = analyze_link_depth_and_orphans(
-            eval_pages, sitemap_urls=sitemap_urls_sample, homepage_url=website_url
+            eval_pages, sitemap_urls=sitemap_urls_sample, homepage_url=website_url, full_crawl=_full_crawl
         )
         link_findings = LinkDepthAnalyzer.generate_findings(click_depth_rep, orphan_pages_rep, anchor_text_audit_rep)
 
@@ -1127,6 +1132,7 @@ class AnalysisOrchestrator:
             Severity.INFO: 1,
         }
         sev_lookup = {s.value.upper(): s for s in Severity}
+        calibration = {"canaries": 0, "caught": 0, "missed": 0}
 
         async def _review_batch(batch_idx: int, batch: List[Any]) -> int:
             async with sem:
@@ -1169,6 +1175,37 @@ class AnalysisOrchestrator:
                                 "sections": sec_heads,
                             })
 
+                # Calibration canary: a planted finding the page context plainly contradicts (the page
+                # has a title). A reviewer that confirms it is not discriminating, so the batch's
+                # verdicts are discarded instead of being reported as AI-verified.
+                canary_id = None
+                canary_page = next((p for p in (blackboard.pages or [])
+                                    if getattr(p, "url", None) and (getattr(p, "title", "") or "").strip()
+                                    and int(getattr(p, "status_code", 0) or 0) == 200), None)
+                if canary_page is not None:
+                    import random as _random
+                    import uuid as _uuid
+                    canary_id = f"det_{_uuid.uuid4().hex[:8]}"
+                    items_payload.insert(_random.randrange(len(items_payload) + 1), {
+                        "finding_id": canary_id,
+                        "category": "seo",
+                        "severity": "high",
+                        "title": "Page has no <title> element",
+                        "description": "The page returns HTML without any <title> tag, so search engines show no title.",
+                        "affected_urls": [canary_page.url],
+                        "recommendation": "Add a unique <title> element to the page.",
+                    })
+                    if canary_page.url not in seen_urls:
+                        seen_urls.add(canary_page.url)
+                        relevant_page_snippets.insert(0, {
+                            "url": canary_page.url,
+                            "title": canary_page.title or "",
+                            "status_code": canary_page.status_code,
+                            "word_count": canary_page.word_count,
+                            "sections": [],
+                        })
+                    calibration["canaries"] += 1
+
                 task_contract = (
                     f"{biz_summary}\n\n"
                     f"AFFECTED PAGES CONTEXT:\n{_json.dumps(relevant_page_snippets[:10], indent=2)}\n\n"
@@ -1187,7 +1224,7 @@ class AnalysisOrchestrator:
                         evidence_list=batch_ev[:25],
                         output_schema_desc=_json.dumps(_FindingVerificationBatch.model_json_schema(), indent=2),
                         site_facts=getattr(blackboard, "site_facts", None),
-                        max_claims=len(batch),
+                        max_claims=len(items_payload),
                         allow_fallback=False,
                         model_tier="reasoning_model",
                     )
@@ -1201,6 +1238,18 @@ class AnalysisOrchestrator:
                 raw_items = res.get("verifications") or []
                 if not isinstance(raw_items, list) or not raw_items:
                     return 0
+
+                if canary_id is not None:
+                    canary_verdict = next((str((ri.get("verdict") if isinstance(ri, dict) else getattr(ri, "verdict", "")) or "").upper()
+                                           for ri in raw_items
+                                           if (ri.get("finding_id") if isinstance(ri, dict) else getattr(ri, "finding_id", None)) == canary_id), None)
+                    if canary_verdict == "FALSE_POSITIVE":
+                        calibration["caught"] += 1
+                    else:
+                        calibration["missed"] += 1
+                        logger.warning("AI review batch %d failed calibration (planted false finding judged %s); "
+                                       "discarding its verdicts", batch_idx + 1, canary_verdict or "MISSING")
+                        return 0
 
                 reviewed_here = 0
                 for raw_item in raw_items:
@@ -1258,7 +1307,10 @@ class AnalysisOrchestrator:
             if reviewed_total >= len(det_findings)
             else ("partial" if reviewed_total > 0 else "unavailable")
         )
+        if calibration["missed"]:
+            status = "uncalibrated" if reviewed_total == 0 else "partial"
         ledger = {
+            "calibration": dict(calibration),
             "deterministic_findings_total": len(det_findings),
             "deterministic_findings_ai_reviewed": reviewed_total,
             "confirmed_count": verdict_vals.count("CONFIRMED"),
@@ -3996,17 +4048,22 @@ class AnalysisOrchestrator:
                     logger.warning("Evidence ledger changed after sealing: %d entries", len(_lv.tampered))
             except Exception as ledger_err:
                 logger.warning("Evidence ledger verification failed to run: %s", ledger_err)
-            narr_mode = str(getattr(report, "narrative_mode", "") or "").strip().lower()
-            ai_incomplete = narr_mode in ("deterministic_fallback", "budget_exhausted", "unavailable", "failed")
+            from app.verification.ai_stage_health import assess as assess_ai_stages
+            ai_health = assess_ai_stages(report, {
+                **(blackboard.blackboard_state.get("execution_coverage") or {}),
+                "review_ledger": blackboard.blackboard_state.get("coverage_ledger") or {},
+            })
+            report.quality_gate_results["ai_stage_health"] = ai_health
             if report.certification_status == "QA_FAILED":
                 pass
-            elif ai_incomplete:
+            elif not ai_health["ok"]:
                 report.certification_status = "PARTIAL"
                 report.withheld_sections = list(report.withheld_sections or [])
-                report.withheld_sections.append({
-                    "section": "AI Executive Narrative",
-                    "reason": f"NOT GENERATED ({narr_mode}): AI synthesis did not complete; report cannot be CERTIFIED.",
-                })
+                for item in ai_health["reasons"]:
+                    report.withheld_sections.append({
+                        "section": item["stage"],
+                        "reason": f"{item['reason']} The report cannot be CERTIFIED.",
+                    })
             elif integrity_result["certified"]:
                 report.certification_status = "CERTIFIED"
             else:

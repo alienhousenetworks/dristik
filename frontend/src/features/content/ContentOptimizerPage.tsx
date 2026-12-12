@@ -9,6 +9,45 @@ import type { MeasurementStatus } from '@/components/measurement/types';
 
 type Tab = 'optimizer' | 'decay';
 
+/** Response of POST /content-studio/analyze (app/content_studio/pipeline.py analyze_draft). */
+interface DraftAnalysis {
+  score: number;
+  word_count: number;
+  sentence_count: number;
+  avg_sentence_words: number;
+  h1_count: number;
+  h2_count: number;
+  keyword_occurrences: number;
+  keyword_in_intro: boolean;
+  checks: { id: string; passed: boolean; label: string }[];
+  lint_issues: { rule: string; severity: string; message: string }[];
+  method: string;
+}
+
+interface DecayingPage {
+  url: string | null;
+  clicks: number | null;
+  previous_clicks: number | null;
+  clicks_change_pct: number;
+  impressions: number | null;
+  average_position: number | null;
+  organic_sessions: number | null;
+  recommended_status: string;
+  reason: string;
+}
+
+/** Response of GET /content-studio/project/{id}/decay (app/workspace/content_decay.py). */
+interface ContentDecay {
+  project_id: string;
+  period_days: number;
+  status: 'MEASURED' | 'NOT_MEASURED';
+  reason: string | null;
+  pages_evaluated?: number;
+  decaying_count?: number;
+  decaying_pages: DecayingPage[];
+  source?: string;
+}
+
 export function ContentOptimizerPage() {
   const activeProjectId = useProjectStore((s) => s.activeProjectId);
   const [tab, setTab] = useState<Tab>('optimizer');
@@ -20,7 +59,7 @@ export function ContentOptimizerPage() {
 
   const analyzeMut = useMutation({
     mutationFn: () =>
-      api.post<any>('/content-studio/analyze', {
+      api.post<DraftAnalysis>('/content-studio/analyze', {
         markdown,
         target_query: targetQuery,
       }),
@@ -29,7 +68,7 @@ export function ContentOptimizerPage() {
   const decayQ = useQuery({
     queryKey: ['content-decay', activeProjectId],
     enabled: Boolean(activeProjectId && tab === 'decay'),
-    queryFn: () => api.get<any>(`/content-studio/project/${activeProjectId}/decay`, { period_days: 28 }),
+    queryFn: () => api.get<ContentDecay>(`/content-studio/project/${activeProjectId}/decay`, { period_days: 28 }),
   });
 
   return (
@@ -99,7 +138,7 @@ export function ContentOptimizerPage() {
                   </span>
                 </div>
                 <div className="space-y-1.5">
-                  {(analyzeMut.data.checks || []).map((c: any) => (
+                  {(analyzeMut.data.checks || []).map((c) => (
                     <div key={c.id} className="flex items-center gap-2 text-xs">
                       {c.passed ? (
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
@@ -113,7 +152,7 @@ export function ContentOptimizerPage() {
                 {(analyzeMut.data.lint_issues || []).length > 0 && (
                   <div className="border-t border-border pt-3 space-y-1">
                     <div className="text-xs font-semibold text-amber-400">Draft Linter Warnings</div>
-                    {analyzeMut.data.lint_issues.map((iss: any, idx: number) => (
+                    {analyzeMut.data.lint_issues.map((iss, idx) => (
                       <div key={idx} className="text-[11px] text-text-secondary">
                         [{iss.severity}] {iss.message}
                       </div>
@@ -153,7 +192,7 @@ export function ContentOptimizerPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {decayQ.data.decaying_pages.map((p: any, idx: number) => (
+                      {decayQ.data.decaying_pages.map((p, idx) => (
                         <tr key={idx}>
                           <td className="px-3 py-2 font-medium text-text-primary max-w-xs truncate">{p.url}</td>
                           <td className="px-3 py-2">{p.clicks ?? '—'}</td>

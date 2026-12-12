@@ -8,6 +8,87 @@ import type { MeasurementStatus } from '@/components/measurement/types';
 
 type Tab = 'prompt-lab' | 'narratives' | 'brand-facts' | 'shopping';
 
+/** Response shapes from app/workspace/{prompts,narrative_drivers,brand_facts}.py and app/research/shopping.py. */
+interface TrackedPrompt {
+  prompt_id: string;
+  prompt_text: string;
+  category: string;
+  intent: string;
+  market: string;
+  language: string;
+  tracking_frequency: string;
+  created_at: string;
+  latest_runs: { engine_id: string; brand_mentioned: number | boolean; brand_cited: number | boolean; observed_at: string }[];
+}
+
+interface PromptTestRun {
+  run_id?: string;
+  engine_id: string;
+  engine_name: string;
+  testing_mode: string;
+  is_live: boolean;
+  raw_content: string;
+  brand_mentioned?: boolean;
+  brand_cited?: boolean;
+  cited_urls?: string[];
+  competitors_mentioned?: string[];
+  latency_ms: number;
+  error: string | null;
+  observed_at?: string;
+}
+
+interface PromptTest {
+  status: string;
+  reason?: string;
+  prompt_text: string;
+  observed_at?: string;
+  results: PromptTestRun[];
+}
+
+interface NarrativeTheme {
+  theme_id: string;
+  label: string;
+  positive_count: number;
+  negative_count: number;
+  neutral_count: number;
+  total_mentions: number;
+  evidence: { polarity: string; sentence: string; engine: string; prompt: string; cited_urls: string[] }[];
+}
+
+interface NarrativeDrivers {
+  status: string;
+  reason: string | null;
+  answers_analyzed: number;
+  themes: NarrativeTheme[];
+}
+
+interface FactVerification {
+  fact_id: string;
+  category: string;
+  subject: string;
+  expected_value: string;
+  source_url: string | null;
+  verdict: string;
+  verified_in_count: number;
+  contradicted_in_count: number;
+}
+
+interface BrandFacts {
+  facts: unknown[];
+  verification: { status: string; reason: string | null; facts_count: number; answers_checked: number; results: FactVerification[] };
+}
+
+interface ShoppingVisibility {
+  ai_shopping: { status: string; reason: string | null; answers_analyzed: number; brand_shortlist_rate_pct: number | null };
+  google_shopping: {
+    query: string;
+    meta?: { status: string; reason?: string | null };
+    total_products?: number;
+    brand_share_pct: number | null;
+    merchant_leaderboard: { merchant: string; listings: number; share_pct: number }[];
+  } | null;
+}
+
 export function GeoPromptLabPage() {
   const activeProjectId = useProjectStore((s) => s.activeProjectId);
   const qc = useQueryClient();
@@ -26,12 +107,12 @@ export function GeoPromptLabPage() {
   const promptsQ = useQuery({
     queryKey: ['geo-prompts', activeProjectId],
     enabled: Boolean(activeProjectId && tab === 'prompt-lab'),
-    queryFn: () => api.get<any>(`/projects/${activeProjectId}/geo/prompts`),
+    queryFn: () => api.get<{ prompts: TrackedPrompt[] }>(`/projects/${activeProjectId}/geo/prompts`),
   });
 
   const addPromptMut = useMutation({
     mutationFn: () =>
-      api.post<any>(`/projects/${activeProjectId}/geo/prompts`, { prompt_text: promptInput.trim(), category }),
+      api.post<unknown>(`/projects/${activeProjectId}/geo/prompts`, { prompt_text: promptInput.trim(), category }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['geo-prompts', activeProjectId] });
     },
@@ -39,7 +120,7 @@ export function GeoPromptLabPage() {
 
   const testPromptMut = useMutation({
     mutationFn: (payload: { prompt_text: string; prompt_id?: string }) =>
-      api.post<any>(`/projects/${activeProjectId}/geo/prompts/test`, payload),
+      api.post<PromptTest>(`/projects/${activeProjectId}/geo/prompts/test`, payload),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['geo-prompts', activeProjectId] });
     },
@@ -47,25 +128,25 @@ export function GeoPromptLabPage() {
 
   const delPromptMut = useMutation({
     mutationFn: (promptId: string) =>
-      api.delete<any>(`/projects/${activeProjectId}/geo/prompts/${promptId}`),
+      api.delete<{ deleted: boolean }>(`/projects/${activeProjectId}/geo/prompts/${promptId}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['geo-prompts', activeProjectId] }),
   });
 
   const narrativesQ = useQuery({
     queryKey: ['geo-narratives', activeProjectId],
     enabled: Boolean(activeProjectId && tab === 'narratives'),
-    queryFn: () => api.get<any>(`/projects/${activeProjectId}/geo/narrative-drivers`),
+    queryFn: () => api.get<NarrativeDrivers>(`/projects/${activeProjectId}/geo/narrative-drivers`),
   });
 
   const factsQ = useQuery({
     queryKey: ['geo-brand-facts', activeProjectId],
     enabled: Boolean(activeProjectId && tab === 'brand-facts'),
-    queryFn: () => api.get<any>(`/projects/${activeProjectId}/geo/brand-facts`),
+    queryFn: () => api.get<BrandFacts>(`/projects/${activeProjectId}/geo/brand-facts`),
   });
 
   const addFactMut = useMutation({
     mutationFn: () =>
-      api.post<any>(`/projects/${activeProjectId}/geo/brand-facts`, {
+      api.post<unknown>(`/projects/${activeProjectId}/geo/brand-facts`, {
         category: factCategory,
         subject: factSubject.trim(),
         claim: factClaim.trim(),
@@ -83,7 +164,7 @@ export function GeoPromptLabPage() {
 
   const delFactMut = useMutation({
     mutationFn: (factId: string) =>
-      api.delete<any>(`/projects/${activeProjectId}/geo/brand-facts/${factId}`),
+      api.delete<{ deleted: boolean }>(`/projects/${activeProjectId}/geo/brand-facts/${factId}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['geo-brand-facts', activeProjectId] }),
   });
 
@@ -91,7 +172,7 @@ export function GeoPromptLabPage() {
     queryKey: ['geo-shopping', activeProjectId, submittedShopQ],
     enabled: Boolean(activeProjectId && tab === 'shopping'),
     queryFn: () =>
-      api.get<any>(
+      api.get<ShoppingVisibility>(
         `/projects/${activeProjectId}/geo/shopping-visibility`,
         submittedShopQ ? { query: submittedShopQ } : undefined,
       ),
@@ -176,7 +257,7 @@ export function GeoPromptLabPage() {
                   <span className="text-text-secondary">{testPromptMut.data.reason || `Observed across ${(testPromptMut.data.results || []).length} engine(s)`}</span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {(testPromptMut.data.results || []).map((r: any) => (
+                  {(testPromptMut.data.results || []).map((r) => (
                     <div key={r.run_id} className="rounded-lg border border-border bg-surface-elevated p-3 space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-text-primary">{r.engine_name}</span>
@@ -195,7 +276,7 @@ export function GeoPromptLabPage() {
                       ) : (
                         <p className="text-xs text-text-secondary whitespace-pre-wrap max-h-48 overflow-y-auto">{r.raw_content}</p>
                       )}
-                      {r.cited_urls?.length > 0 && (
+                      {r.cited_urls && r.cited_urls.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {r.cited_urls.slice(0, 5).map((u: string) => (
                             <a key={u} href={u} target="_blank" rel="noreferrer" className="text-[11px] text-accent hover:underline inline-flex items-center gap-0.5">
@@ -218,7 +299,7 @@ export function GeoPromptLabPage() {
               <div className="text-xs text-text-secondary">No tracked prompts yet. Add one above to monitor AI visibility over time.</div>
             )}
             <div className="divide-y divide-border">
-              {(promptsQ.data?.prompts || []).map((p: any) => (
+              {(promptsQ.data?.prompts || []).map((p) => (
                 <div key={p.prompt_id} className="py-2.5 flex items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-medium text-text-primary">{p.prompt_text}</div>
@@ -259,7 +340,7 @@ export function GeoPromptLabPage() {
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(narrativesQ.data.themes || []).map((t: any) => (
+                {(narrativesQ.data.themes || []).map((t) => (
                   <div key={t.theme_id} className="rounded-xl border border-border bg-surface p-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-medium text-text-primary flex items-center gap-1.5">
@@ -270,7 +351,7 @@ export function GeoPromptLabPage() {
                       </span>
                     </div>
                     <div className="space-y-1.5">
-                      {(t.evidence || []).slice(0, 3).map((ev: any, idx: number) => (
+                      {(t.evidence || []).slice(0, 3).map((ev, idx) => (
                         <div key={idx} className="rounded-lg bg-surface-elevated p-2 text-xs">
                           <div className="text-text-primary">“{ev.sentence}”</div>
                           <div className="text-[11px] text-text-secondary mt-0.5">
@@ -351,7 +432,7 @@ export function GeoPromptLabPage() {
                   {factsQ.data.verification?.reason || 'No canonical brand facts defined yet.'}
                 </div>
               ) : (
-                factsQ.data.verification.results.map((f: any) => (
+                factsQ.data.verification.results.map((f) => (
                   <div key={f.fact_id} className="p-3 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-xs font-medium text-text-primary">
@@ -436,7 +517,7 @@ export function GeoPromptLabPage() {
                     </div>
                     {(shoppingQ.data.google_shopping.merchant_leaderboard || []).length > 0 && (
                       <div className="divide-y divide-border text-xs">
-                        {shoppingQ.data.google_shopping.merchant_leaderboard.map((m: any) => (
+                        {shoppingQ.data.google_shopping.merchant_leaderboard.map((m) => (
                           <div key={m.merchant} className="py-1.5 flex justify-between">
                             <span className="text-text-primary">{m.merchant}</span>
                             <span className="text-text-secondary">{m.listings} ({m.share_pct}%)</span>

@@ -372,7 +372,7 @@ def _find_finding_across_runs(finding_id: str, user: UserIdentity) -> tuple[Anal
 
 
 @router.get("/audits/{analysis_id}")
-async def get_canonical_audit_record(
+def get_canonical_audit_record(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -438,7 +438,7 @@ async def get_canonical_audit_record(
 
 
 @router.get("/audits/{analysis_id}/coverage")
-async def get_audit_coverage(
+def get_audit_coverage(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -458,7 +458,7 @@ async def get_audit_coverage(
 
 
 @router.get("/audits/{analysis_id}/evidence")
-async def get_audit_evidence_manifest(
+def get_audit_evidence_manifest(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -518,7 +518,7 @@ async def get_audit_evidence_manifest(
 
 
 @router.get("/audits/{analysis_id}/findings")
-async def get_audit_canonical_findings(
+def get_audit_canonical_findings(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -541,7 +541,7 @@ async def get_audit_canonical_findings(
 
 
 @router.get("/audits/{analysis_id}/scorecard")
-async def get_audit_scorecard(
+def get_audit_scorecard(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -555,7 +555,7 @@ async def get_audit_scorecard(
 
 
 @router.get("/audits/{analysis_id}/comparison")
-async def get_audit_comparison(
+def get_audit_comparison(
     analysis_id: str,
     baseline_audit_id: Optional[str] = None,
     user: UserIdentity = Depends(get_current_user),
@@ -654,7 +654,7 @@ async def get_audit_comparison(
 
 
 @router.post("/audits/{analysis_id}/reports")
-async def generate_audit_deliverables_manifest(
+def generate_audit_deliverables_manifest(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -720,7 +720,7 @@ async def get_finding_detail(
 
 
 @router.post("/findings/{finding_id}/assign")
-async def assign_finding_lifecycle(
+def assign_finding_lifecycle(
     finding_id: str,
     req: FindingAssignRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -773,7 +773,7 @@ async def assign_finding_lifecycle(
 
 
 @router.post("/findings/{finding_id}/retest")
-async def retest_finding_verification(
+def retest_finding_verification(
     finding_id: str,
     req: FindingRetestRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -875,7 +875,7 @@ async def get_report_validation_gates(
 
 
 @router.get("/audits/{analysis_id}/root-causes")
-async def get_audit_root_causes(
+def get_audit_root_causes(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:

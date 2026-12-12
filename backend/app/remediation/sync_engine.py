@@ -113,7 +113,7 @@ def get_developer_sync_engine() -> DeveloperSyncEngine:
 # ---------------------------------------------------------------------------
 
 @router.post("/github/create-pr")
-async def create_github_pr_endpoint(
+def create_github_pr_endpoint(
     req: CreatePRRequest,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -122,7 +122,7 @@ async def create_github_pr_endpoint(
 
 
 @router.post("/jira/create-issue")
-async def create_jira_issue_endpoint(
+def create_jira_issue_endpoint(
     req: CreateIssueRequest,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -131,7 +131,7 @@ async def create_jira_issue_endpoint(
 
 
 @router.post("/linear/create-issue")
-async def create_linear_issue_endpoint(
+def create_linear_issue_endpoint(
     req: CreateIssueRequest,
     user: UserIdentity = Depends(get_current_user)
 ):

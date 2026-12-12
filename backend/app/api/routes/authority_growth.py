@@ -45,7 +45,7 @@ def _owned_target(campaign_id: str, user: UserIdentity):
 
 
 @router.get("/{analysis_id}")
-async def list_authority_targets(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def list_authority_targets(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = require_analysis(analysis_id, user)
     targets = authority_campaign_engine.list_targets(analysis_id=run.analysis_id, org_id=run.org_id)
     counts = {}
@@ -55,7 +55,7 @@ async def list_authority_targets(analysis_id: str, user: UserIdentity = Depends(
 
 
 @router.post("/{analysis_id}/seed")
-async def seed_authority_targets(
+def seed_authority_targets(
     analysis_id: str,
     req: SeedAuthorityRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -77,7 +77,7 @@ async def seed_authority_targets(
 
 
 @router.post("/{analysis_id}/targets")
-async def create_authority_target(
+def create_authority_target(
     analysis_id: str,
     req: CreateAuthorityTargetRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -97,7 +97,7 @@ async def create_authority_target(
 
 
 @router.post("/targets/{campaign_id}/pitch")
-async def generate_authority_pitch(
+def generate_authority_pitch(
     campaign_id: str,
     req: GeneratePitchRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -110,7 +110,7 @@ async def generate_authority_pitch(
 
 
 @router.post("/targets/{campaign_id}/status")
-async def update_authority_status(
+def update_authority_status(
     campaign_id: str,
     req: UpdateAuthorityStatusRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -125,7 +125,7 @@ async def update_authority_status(
 
 
 @router.get("/{analysis_id}/export.csv")
-async def export_authority_csv(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def export_authority_csv(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = require_analysis(analysis_id, user)
     csv_text = authority_campaign_engine.export_csv(analysis_id=run.analysis_id, org_id=run.org_id)
     return PlainTextResponse(content=csv_text, media_type="text/csv")

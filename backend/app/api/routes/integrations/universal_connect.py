@@ -239,7 +239,7 @@ def _citation_tracking_unavailable_payload(domain: str, queries: list[str] | Non
 
 
 @router.get("/connect/connections")
-async def list_connections(user: UserIdentity = Depends(get_current_user)):
+def list_connections(user: UserIdentity = Depends(get_current_user)):
     with _db() as conn:
         rows = conn.execute("SELECT * FROM uc_connections WHERE org_id=? ORDER BY created_at DESC", (user.org_id,)).fetchall()
     return {"connections": [{**dict(r), "capabilities": json.loads(r["capabilities_json"])} for r in rows]}
@@ -394,7 +394,7 @@ async def upload_artifact(task_id: str, request: Request, user: UserIdentity = D
 
 
 @router.get("/connect/artifacts/{artifact_id}")
-async def get_artifact(artifact_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_artifact(artifact_id: str, user: UserIdentity = Depends(get_current_user)):
     with _db() as conn:
         row = _require_org(conn.execute("SELECT * FROM uc_artifacts WHERE id=?", (artifact_id,)).fetchone(), user)
     path = Path(row["storage_path"])
@@ -637,7 +637,7 @@ async def list_ai_connections(user: UserIdentity = Depends(require_permission("o
 
 @router.post("/connect/ai-connections/validate")
 @router.post("/ai-connections/validate")
-async def validate_ai_connection(body: AIConnectionValidate):
+def validate_ai_connection(body: AIConnectionValidate):
     """Validate credentials without returning secrets or granting additional permissions."""
     key_hash = hashlib.sha256(body.api_key.encode("utf-8")).hexdigest()
     with _db() as conn:
@@ -923,7 +923,7 @@ async def get_ai_connection_activity(
 
 
 @router.get("/mcp")
-async def mcp_server_info(request: Request, user: UserIdentity = Depends(get_mcp_user)):
+def mcp_server_info(request: Request, user: UserIdentity = Depends(get_mcp_user)):
     """MCP server discovery, capabilities, and transport endpoints."""
     endpoint = _resolve_mcp_endpoint(request)
     sse_endpoint = endpoint.rstrip("/") + "/sse"

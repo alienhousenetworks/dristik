@@ -15,6 +15,7 @@ Maintains strict verification states:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 from enum import Enum
 import logging
 from typing import Any, Dict, List, Optional
@@ -75,7 +76,7 @@ class IndexNowClient:
         target_url = self.key_location or f"https://{clean}/{active_key}.txt"
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
+            async with safe_async_client(timeout=self.timeout, follow_redirects=True) as client:
                 res = await client.get(target_url)
                 if res.status_code == 200:
                     body = res.text.strip()

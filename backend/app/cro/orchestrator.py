@@ -22,6 +22,7 @@ Capabilities:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import logging
 import time
@@ -190,7 +191,7 @@ class CROAuditOrchestrator:
         if not safe:
             raise ValueError(f"SSRF guard blocked target URL '{self.target_url}': {reason}")
         try:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=10.0) as client:
+            async with safe_async_client(follow_redirects=True, timeout=10.0) as client:
                 resp = await client.get(self.target_url, headers={"User-Agent": "Dristik-CRO-Auditor/2.0"})
                 return [
                     {

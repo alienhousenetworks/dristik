@@ -56,6 +56,24 @@ def _resolve_hostname_ips(hostname: str) -> Tuple[str, ...]:
 _resolve_hostname_ips.cache_clear = _DNS_CACHE.clear  # type: ignore[attr-defined]
 
 
+def _ip_blocked(ip_obj) -> Optional[str]:
+    """Why an address is off limits, or None. Unwraps IPv4-mapped/6to4 IPv6 so ::ffff:127.0.0.1 is caught."""
+    candidates = [ip_obj]
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            candidates.append(ip_obj.ipv4_mapped)
+        if ip_obj.sixtofour is not None:
+            candidates.append(ip_obj.sixtofour)
+    for cand in candidates:
+        if (cand.is_loopback or cand.is_private or cand.is_link_local or cand.is_multicast
+                or cand.is_reserved or cand.is_unspecified):
+            return "restricted range"
+        for net in BLOCKED_IP_NETWORKS:
+            if cand.version == net.version and cand in net:
+                return f"restricted network {net}"
+    return None
+
+
 def is_safe_url(target_url: str, egress_allowlist: Optional[list[str]] = None) -> Tuple[bool, str]:
     """
     Validates that a URL is safe to fetch and does not target internal infrastructure.
@@ -83,21 +101,20 @@ def is_safe_url(target_url: str, egress_allowlist: Optional[list[str]] = None) -
         # Check raw IP literals
         try:
             ip_obj = ipaddress.ip_address(hostname_clean)
-            if ip_obj.is_loopback or ip_obj.is_private or ip_obj.is_link_local:
-                return False, f"Direct IP '{hostname_clean}' is in restricted range."
-            for net in BLOCKED_IP_NETWORKS:
-                if ip_obj in net:
-                    return False, f"Direct IP '{hostname_clean}' is in restricted network {net}."
         except ValueError:
-            pass  # It is a hostname, proceed to DNS resolution check
+            ip_obj = None
+        if ip_obj is not None:
+            why = _ip_blocked(ip_obj)
+            if why:
+                return False, f"Direct IP '{hostname_clean}' is in {why}."
+            return True, "URL is safe"
 
         # Attempt to resolve hostname to IP addresses (DNS Pinning validation)
         try:
             for ip_str in _resolve_hostname_ips(hostname_clean):
-                ip_obj = ipaddress.ip_address(ip_str)
-                for net in BLOCKED_IP_NETWORKS:
-                    if ip_obj in net:
-                        return False, f"Resolved IP '{ip_str}' is within restricted private range ({net})."
+                why = _ip_blocked(ipaddress.ip_address(ip_str.split("%", 1)[0]))
+                if why:
+                    return False, f"Resolved IP '{ip_str}' is within {why}."
         except socket.gaierror:
             return False, f"DNS resolution failed for hostname '{hostname_clean}' (fail-closed SSRF policy)."
 

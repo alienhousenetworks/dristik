@@ -2734,6 +2734,9 @@ class ClickDepthReport(BaseModel):
     pages_by_depth: Dict[str, List[str]] = Field(default_factory=dict)
     depth_distribution_pct: Dict[str, float] = Field(default_factory=dict)
     high_depth_warning_count: int = 0
+    # Crawled pages with no link path from the homepage inside the crawled sample. Their real depth
+    # is unknown (the linking pages may simply not have been crawled), so they are not "depth 4+".
+    unreached_in_sample_count: int = 0
     link_graph_edges: int = 0
     status: str = "MEASURED"
 

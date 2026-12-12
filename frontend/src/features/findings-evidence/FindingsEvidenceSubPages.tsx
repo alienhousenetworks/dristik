@@ -15,6 +15,7 @@ import {
   TierSummary,
   useIssueRegister,
 } from './issueRegister';
+import { FormattedData } from '@/components/data/DataView';
 
 export function FindingsVerificationPage() {
   const { auditId, audit, isLoading, error } = useActiveAudit(null, 50);
@@ -214,8 +215,8 @@ export function EvidenceGraphPage() {
             </div>
           ) : (
             <details className="rounded-card border border-line-subtle bg-surface p-4">
-              <summary className="cursor-pointer font-mono text-[12px] text-ink-secondary">Inspect raw graph payload</summary>
-              <pre className="mt-2 overflow-auto font-mono text-[11px]">{JSON.stringify(graphQuery.data, null, 2)}</pre>
+              <summary className="cursor-pointer text-[12px] text-ink-secondary">Graph details</summary>
+              <FormattedData data={graphQuery.data} className="mt-2" />
             </details>
           )}
         </div>
@@ -269,9 +270,7 @@ export function EvidenceContradictionsAndIntegrityPage({ mode }: { mode: 'contra
           ))}
         </ul>
       ) : (
-        <pre className="overflow-auto rounded-card border border-line-subtle bg-surface p-5 font-mono text-[12px]">
-          {JSON.stringify(payload, null, 2)}
-        </pre>
+        <FormattedData data={payload} />
       )}
     </div>
   );

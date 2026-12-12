@@ -5,6 +5,7 @@ metrics, and keep field data separate from Lighthouse lab measurements.
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import ipaddress
 import os
 import socket
@@ -186,7 +187,7 @@ async def fetch_pagespeed(url: str, strategy: str = "mobile", categories: list[s
     if api_key:
         params["key"] = api_key
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=8), follow_redirects=True) as client:
+        async with safe_async_client(timeout=httpx.Timeout(90, connect=8), follow_redirects=True) as client:
             response = await client.get("https://www.googleapis.com/pagespeedonline/v5/runPagespeed", params=params)
         if response.status_code == 429:
             return _error(provider, "Google PageSpeed API quota or rate limit was reached.", http_status=429)
@@ -232,7 +233,7 @@ class PageSpeedRequest(BaseModel):
 
 
 @router.get("/status")
-async def performance_data_status(user: UserIdentity = Depends(get_current_user)):
+def performance_data_status(user: UserIdentity = Depends(get_current_user)):
     from app.core.config import settings
     crux_key = (
         os.getenv("GOOGLE_CRUX_API_KEY")

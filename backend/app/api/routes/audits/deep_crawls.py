@@ -152,7 +152,7 @@ async def _worker(job_id: str, org_id: str) -> None:
 
 
 @router.post("", status_code=202)
-async def create_deep_crawl(
+def create_deep_crawl(
     payload: DeepCrawlRequest,
     background_tasks: BackgroundTasks,
     user: UserIdentity = Depends(require_permission("mission:create")),
@@ -172,7 +172,7 @@ async def create_deep_crawl(
 
 
 @router.get("/{job_id}")
-async def get_deep_crawl(job_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_deep_crawl(job_id: str, user: UserIdentity = Depends(get_current_user)):
     try:
         return _store().get_job(job_id, user.org_id)
     except KeyError as exc:
@@ -180,7 +180,7 @@ async def get_deep_crawl(job_id: str, user: UserIdentity = Depends(get_current_u
 
 
 @router.post("/{job_id}/cancel")
-async def cancel_deep_crawl(job_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def cancel_deep_crawl(job_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     try:
         _store().request_cancel(job_id, user.org_id)
         return _store().get_job(job_id, user.org_id)

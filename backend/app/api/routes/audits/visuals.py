@@ -13,6 +13,7 @@ and strict path/filename validation to prevent path traversal.
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 from typing import Optional
 from urllib.parse import urlparse
 import re
@@ -39,7 +40,7 @@ _MIME_BY_EXT = {
 
 
 @router.get("/{analysis_id}/visuals")
-async def get_visual_capture_index(
+def get_visual_capture_index(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -62,7 +63,7 @@ async def get_visual_capture_index(
 
 
 @router.get("/{analysis_id}/visuals/{page_hash}")
-async def get_page_visual_captures(
+def get_page_visual_captures(
     analysis_id: str,
     page_hash: str,
     user: UserIdentity = Depends(get_current_user),
@@ -93,7 +94,7 @@ async def get_page_visual_captures(
 
 
 @router.get("/{analysis_id}/visuals/{page_hash}/{capture_id}")
-async def get_visual_capture_manifest(
+def get_visual_capture_manifest(
     analysis_id: str,
     page_hash: str,
     capture_id: str,
@@ -117,7 +118,7 @@ async def get_visual_capture_manifest(
 
 
 @router.get("/{analysis_id}/visuals/{page_hash}/{capture_id}/assets/{asset_path:path}")
-async def get_visual_asset(
+def get_visual_asset(
     analysis_id: str,
     page_hash: str,
     capture_id: str,
@@ -142,7 +143,7 @@ async def get_visual_asset(
 
 
 @router.get("/{analysis_id}/events")
-async def list_execution_events(
+def list_execution_events(
     analysis_id: str,
     since_sequence: int = Query(default=0, ge=0),
     limit: int = Query(default=200, ge=1, le=1000),
@@ -279,7 +280,7 @@ async def render_audited_page_iframe(
         raise HTTPException(status_code=403, detail="Requested URL does not belong to the audited domain.")
 
     try:
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        async with safe_async_client(timeout=10.0, follow_redirects=True) as client:
             resp = await client.get(
                 target_url,
                 headers={"User-Agent": "Mozilla/5.0 (compatible; DristikLiveInspector/1.0)"},

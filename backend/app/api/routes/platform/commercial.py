@@ -61,7 +61,7 @@ class PatchPolicyRequest(BaseModel):
 
 
 @router.get("/engines")
-async def list_engine_capabilities():
+def list_engine_capabilities():
     capabilities = []
     for item in engine_capability_registry():
         payload = item.model_dump()
@@ -76,7 +76,7 @@ async def list_engine_capabilities():
 
 
 @router.post("/measurement/assess")
-async def assess_visibility_sample(req: ProportionRequest):
+def assess_visibility_sample(req: ProportionRequest):
     try:
         assessment = assess_proportion(
             req.successes,
@@ -89,12 +89,12 @@ async def assess_visibility_sample(req: ProportionRequest):
 
 
 @router.post("/workflow")
-async def project_workflow(report: dict[str, Any]):
+def project_workflow(report: dict[str, Any]):
     return project_operating_workflow(report)
 
 
 @router.post("/integrity/seal")
-async def seal_evidence(req: SealRequest, user: UserIdentity = Depends(get_current_user)):
+def seal_evidence(req: SealRequest, user: UserIdentity = Depends(get_current_user)):
     """Refuse to sign a payload the caller invented.
 
     Audit sealing happens inside the pipeline, over records the server stored.
@@ -112,7 +112,7 @@ async def seal_evidence(req: SealRequest, user: UserIdentity = Depends(get_curre
 
 
 @router.post("/integrity/verify")
-async def verify_evidence(req: VerifyRequest, user: UserIdentity = Depends(get_current_user)):
+def verify_evidence(req: VerifyRequest, user: UserIdentity = Depends(get_current_user)):
     del user
     try:
         record = StructuredEvidenceRecord.model_validate(req.record).canonical_body()
@@ -122,7 +122,7 @@ async def verify_evidence(req: VerifyRequest, user: UserIdentity = Depends(get_c
 
 
 @router.post("/remediation/policy")
-async def remediation_policy(req: PatchPolicyRequest):
+def remediation_policy(req: PatchPolicyRequest):
     patch = type("PatchView", (), {})()
     patch.title = req.title
     patch.explanation = req.explanation
@@ -134,7 +134,7 @@ async def remediation_policy(req: PatchPolicyRequest):
 
 
 @router.post("/outcomes/flywheel")
-async def validate_flywheel(observation: FlywheelObservation):
+def validate_flywheel(observation: FlywheelObservation):
     return {
         "observation": observation,
         "stored": False,
@@ -144,16 +144,16 @@ async def validate_flywheel(observation: FlywheelObservation):
 
 
 @router.post("/economics/margin")
-async def margin(req: MarginRequest):
+def margin(req: MarginRequest):
     value = gross_margin_pct(req.revenue, req.direct_service_costs)
     return {"gross_margin_pct": value, "formula": "(revenue - direct service costs) / revenue"}
 
 
 @router.post("/economics/verified-remediations")
-async def count_verified(records: list[dict[str, Any]]):
+def count_verified(records: list[dict[str, Any]]):
     return {"verified_remediations": verified_remediation_count(records)}
 
 
 @router.get("/plans/hypotheses")
-async def plan_hypotheses():
+def plan_hypotheses():
     return {"hypotheses": SUBSCRIPTION_HYPOTHESES, "note": PLANNING_NOTE, "purchasable": False}

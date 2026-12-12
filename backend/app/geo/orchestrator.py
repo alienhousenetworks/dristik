@@ -18,6 +18,7 @@ spending live tokens), and all 17 canonical `geo.*` SSE events via EventStore.
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import hashlib
 import logging
@@ -369,7 +370,7 @@ class GEOAuditOrchestrator:
         if not safe:
             raise ValueError(f"SSRF guard blocked target URL '{self.target_url}': {reason}")
         try:
-            async with httpx.AsyncClient(follow_redirects=True, timeout=10.0) as client:
+            async with safe_async_client(follow_redirects=True, timeout=10.0) as client:
                 resp = await client.get(self.target_url, headers={"User-Agent": "Dristik-GEO-Auditor/1.0"})
                 final_url = str(resp.url)
                 html_text = resp.text[:250_000]

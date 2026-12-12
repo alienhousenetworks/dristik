@@ -1,4 +1,5 @@
 import { API_BASE } from '@/api/client';
+import { Link } from '@/lib/projectRouting';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
@@ -10,6 +11,7 @@ import type {
   CroRemediationTask,
   CroReportPayload,
 } from './croTypes';
+import { FormattedData } from '@/components/data/DataView';
 
 export interface CroExtendedProps {
   section: CroSectionMeta;
@@ -203,9 +205,7 @@ export function CroExtendedSections(props: CroExtendedProps) {
           <div className="rounded-card border border-line-subtle bg-surface p-5">
             <h3 className="text-[14px] font-semibold text-ink-primary">Lab Performance (Synthetic)</h3>
             {perf?.lab ? (
-              <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                {JSON.stringify(perf.lab, null, 2)}
-              </pre>
+              <FormattedData data={perf.lab} className="mt-3" />
             ) : (
               <div className="mt-3">
                 <NotMeasured reason="Lab PageSpeed metrics not returned for this audit." />
@@ -215,9 +215,7 @@ export function CroExtendedSections(props: CroExtendedProps) {
           <div className="rounded-card border border-line-subtle bg-surface p-5">
             <h3 className="text-[14px] font-semibold text-ink-primary">Field Performance (CrUX Real Users)</h3>
             {perf?.field ? (
-              <pre className="mt-3 overflow-auto rounded bg-elevated p-3 font-mono text-[12px]">
-                {JSON.stringify(perf.field, null, 2)}
-              </pre>
+              <FormattedData data={perf.field} className="mt-3" />
             ) : (
               <div className="mt-3">
                 <NotMeasured
@@ -382,16 +380,18 @@ export function CroExtendedSections(props: CroExtendedProps) {
               </button>,
             ]),
             ...croAudits.map((a) => [
-              <span key="id" className="font-mono text-[11px]">{a.audit_id || a.id}</span>,
+              <span key="id" className="font-mono text-[11px]">{a.audit_id}</span>,
               <span key="e" className="font-mono text-[11px]">CRO Enterprise</span>,
               <span key="st" className="font-mono text-[11px]">{a.status || '—'}</span>,
               <span key="sc" className="font-mono font-semibold tabular-nums">
-                {typeof a.overall_score === 'number' ? Math.round(a.overall_score) : '—'}
+                {typeof a.experience_score === 'number' ? Math.round(a.experience_score) : '—'}
               </span>,
               <span key="dt" className="font-mono text-[11px] text-ink-secondary">
                 {a.created_at ? new Date(a.created_at).toLocaleString() : '—'}
               </span>,
-              <span key="act" className="font-mono text-[11px] text-ink-muted">Standalone</span>,
+              <Link key="act" to={`/cro/audits/${encodeURIComponent(a.audit_id)}`} className="text-[12px] font-medium text-accent hover:underline">
+                Open →
+              </Link>,
             ]),
           ]}
           emptyTitle="No CRO audit history found"

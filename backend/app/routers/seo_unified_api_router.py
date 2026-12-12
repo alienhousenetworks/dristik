@@ -250,7 +250,7 @@ def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
 
 
 @router.post("/audits", status_code=status.HTTP_202_ACCEPTED)
-async def start_seo_audit(
+def start_seo_audit(
     req: StartAuditRequest,
     background_tasks: BackgroundTasks,
     user: UserIdentity = Depends(get_current_user),
@@ -306,7 +306,7 @@ async def start_seo_audit(
 
 
 @router.get("/audits/{audit_id}/events")
-async def stream_unified_audit_events(
+def stream_unified_audit_events(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -325,7 +325,7 @@ async def stream_unified_audit_events(
 
 
 @router.get("/audits/{audit_id}")
-async def get_audit_overview(
+def get_audit_overview(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -349,7 +349,7 @@ async def get_audit_overview(
 
 
 @router.get("/audits/{audit_id}/progress")
-async def get_audit_progress(
+def get_audit_progress(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -368,7 +368,7 @@ async def get_audit_progress(
 
 
 @router.get("/audits/{audit_id}/urls")
-async def get_audit_urls(
+def get_audit_urls(
     audit_id: str,
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -422,7 +422,7 @@ async def get_audit_urls(
 
 
 @router.get("/audits/{audit_id}/findings")
-async def get_audit_findings(
+def get_audit_findings(
     audit_id: str,
     severity: Optional[str] = None,
     category: Optional[str] = None,
@@ -475,7 +475,7 @@ async def get_audit_findings(
 
 
 @router.patch("/findings/{finding_id}")
-async def update_finding_state(
+def update_finding_state(
     finding_id: str,
     req: FindingUpdateRequest,
     audit_id: str = Query(...),
@@ -540,7 +540,7 @@ async def update_finding_state(
 
 
 @router.get("/audits/{audit_id}/scores")
-async def get_audit_scores(
+def get_audit_scores(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -553,7 +553,7 @@ async def get_audit_scores(
 
 
 @router.get("/audits/{audit_id}/evidence")
-async def get_audit_evidence(
+def get_audit_evidence(
     audit_id: str,
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -565,7 +565,7 @@ async def get_audit_evidence(
 
 
 @router.get("/audits/{audit_id}/agents")
-async def get_agent_execution_results(
+def get_agent_execution_results(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -582,7 +582,7 @@ async def get_agent_execution_results(
 
 @router.get("/audits/{audit_id}/recommendations")
 @router.get("/audits/{audit_id}/tasks")
-async def get_recommendations_and_tasks(
+def get_recommendations_and_tasks(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -629,7 +629,7 @@ async def get_recommendations_and_tasks(
 
 
 @router.post("/findings/{finding_id}/tasks", status_code=status.HTTP_201_CREATED)
-async def create_remediation_task(
+def create_remediation_task(
     finding_id: str,
     req: CreateTaskRequest = Body(default_factory=CreateTaskRequest),
     user: UserIdentity = Depends(get_current_user),
@@ -674,7 +674,7 @@ async def create_remediation_task(
 
 
 @router.patch("/tasks/{task_id}")
-async def update_remediation_task(
+def update_remediation_task(
     task_id: str,
     req: TaskUpdateRequest,
     audit_id: str = Query(...),
@@ -802,7 +802,7 @@ async def run_task_verification(
 
 
 @router.get("/audits/{audit_id}/history")
-async def get_audit_history(
+def get_audit_history(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -861,7 +861,7 @@ async def get_audit_history(
 
 
 @router.post("/audits/{audit_id}/reports")
-async def generate_publication_report(
+def generate_publication_report(
     audit_id: str,
     profile: str = Query(default="complete_book"),
     req: Optional[GenerateReportRequest] = Body(default=None),
@@ -1055,7 +1055,7 @@ async def submit_indexnow_endpoint(
 
 
 @router.post("/drift/compare")
-async def compare_seo_drift_endpoint(
+def compare_seo_drift_endpoint(
     req: DriftCompareRequest,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -1068,7 +1068,7 @@ async def compare_seo_drift_endpoint(
 
 
 @router.post("/content-brief/generate")
-async def generate_content_brief_endpoint(
+def generate_content_brief_endpoint(
     req: ContentBriefRequest,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -1087,7 +1087,7 @@ async def generate_content_brief_endpoint(
 
 
 @router.post("/audits/{audit_id}/monthly-report")
-async def generate_monthly_seo_report(
+def generate_monthly_seo_report(
     audit_id: str,
     req: Optional[Dict[str, Any]] = Body(default=None),
     user: UserIdentity = Depends(get_current_user),

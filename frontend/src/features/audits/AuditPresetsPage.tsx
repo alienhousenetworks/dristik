@@ -1,6 +1,7 @@
 import { Info } from 'lucide-react';
 import { useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { FormattedData } from '@/components/data/DataView';
 
 const CLIENT_PRESETS = [
   {
@@ -54,9 +55,7 @@ export function AuditPresetsPage() {
             <div>
               <h2 className="text-[15px] font-semibold text-ink-primary">{item.name}</h2>
               <p className="mt-1 text-[13px] text-ink-secondary">{item.summary}</p>
-              <pre className="mt-3 overflow-x-auto rounded-control bg-elevated p-2.5 font-mono text-[11px] text-ink-secondary">
-                {JSON.stringify(item.preset, null, 2)}
-              </pre>
+              <FormattedData data={item.preset} className="mt-3" />
             </div>
             <button
               type="button"

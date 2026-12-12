@@ -250,7 +250,9 @@ async def test_hybrid_technical_agent_runs_deterministic_first_without_llm():
     mock_router.generate_structured = AsyncMock(return_value={"status": "failed", "unavailable_reason": "llm_failed:test", "claims": []})
     defn = SPECIALIST_AGENTS_V3["seo.indexability.v3"]
     res = await SpecialistAgent(defn, mock_router).run(bb)
-    assert res["status"] == "completed"
+    assert res["status"] == "partial"
+    assert res["unavailable_reason"] == "llm_failed:test"
+    assert res["claims"]
 
 
 # ── Phase 4: SEO Math, Link Graph, Simulator, Topical, LCP Subparts ───────────

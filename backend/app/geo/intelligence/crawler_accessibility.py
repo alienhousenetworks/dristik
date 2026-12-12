@@ -18,6 +18,7 @@ Search retrieval access, user-requested fetching, and model-training access are 
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import re
 from enum import Enum
@@ -162,7 +163,7 @@ class CrawlerAccessibilityEngine:
         if not safe:
             return {"ai_ua_probe": probe, "ai_ua_blocked": ua_blocked, "skipped": f"ssrf_blocked: {reason}"}
 
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+        async with safe_async_client(timeout=timeout, follow_redirects=True) as client:
             for bot, ua in AI_UA_PROBES.items():
                 if not evaluate_robots(robots_txt, "/", user_agent=bot).allowed:
                     continue

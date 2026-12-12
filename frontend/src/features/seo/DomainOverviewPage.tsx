@@ -2,13 +2,89 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { Globe, Search, CheckCircle2, AlertTriangle, RefreshCw, ExternalLink, BarChart3 } from 'lucide-react';
-import { api } from '@/api/client';
+import { api, ApiError } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { useProject } from '@/features/projects/api';
 import { MeasurementBadge as StatusBadge } from '@/components/measurement/MetricCard';
 import type { MeasurementStatus } from '@/components/measurement/types';
 
 type Tab = 'overview' | 'organic' | 'competitors' | 'on-page';
+
+/** `meta` envelope of research responses (app/research/client.py envelope_meta). */
+interface ResearchMeta {
+  status: string;
+  reason?: string | null;
+  action?: string | null;
+  method?: string;
+  fetched_at?: string | null;
+  cached?: boolean;
+  cost_usd?: number | null;
+}
+
+/** GET /projects/{id}/seo/domain-overview (app/research/domain_overview.py). */
+interface DomainOverview {
+  domain: string;
+  meta: ResearchMeta;
+  organic: {
+    estimated_traffic: number | null;
+    keywords_count: number | null;
+    estimated_traffic_value_usd: number | null;
+    new_keywords?: number | null;
+    improved_keywords?: number | null;
+    declined_keywords?: number | null;
+    lost_keywords?: number | null;
+  } | null;
+  paid: { estimated_traffic: number | null; keywords_count: number | null; estimated_spend_usd: number | null } | null;
+  position_distribution: Record<string, number | null>;
+}
+
+interface OrganicKeyword {
+  keyword: string;
+  position: number;
+  previous_position: number | null;
+  position_change: number | null;
+  url: string | null;
+  search_volume: number | null;
+  etv: number | null;
+  cpc_usd: number | null;
+  keyword_difficulty: number | null;
+  intent: string | null;
+}
+
+/** GET /projects/{id}/seo/organic-research. */
+interface OrganicResearch {
+  domain: string;
+  meta: ResearchMeta;
+  total_count: number;
+  limit: number;
+  offset: number;
+  keywords: OrganicKeyword[];
+}
+
+/** GET /projects/{id}/seo/competitor-traffic: one domain overview per domain. */
+interface CompetitorTraffic {
+  evidence_class: string;
+  method?: string;
+  domains: DomainOverview[];
+}
+
+/** POST /projects/{id}/seo/on-page-check (app/research/on_page_checker.py). */
+interface OnPageCheck {
+  url: string;
+  http_status: number;
+  target_keyword: string;
+  on_page_score: number;
+  passed_checks: number;
+  total_checks: number;
+  signals: { word_count?: number; keyword_density_pct?: number } & Record<string, unknown>;
+  checks: { id: string; category: string; status: string; passed: boolean; title: string; detail: string }[];
+  serp_benchmark: {
+    meta: ResearchMeta;
+    current_rank: number | null;
+    top_results: { rank: number; url: string; domain: string | null; title: string; description: string }[];
+    missing_serp_terms: { term: string; serp_frequency: number }[];
+  };
+}
 
 export function DomainOverviewPage() {
   const [params] = useSearchParams();
@@ -29,14 +105,14 @@ export function DomainOverviewPage() {
     queryKey: ['seo-domain-overview', activeProjectId, targetDomain],
     enabled: Boolean(activeProjectId && targetDomain && tab === 'overview'),
     queryFn: () =>
-      api.get<any>(`/projects/${activeProjectId}/seo/domain-overview`, { domain: targetDomain }),
+      api.get<DomainOverview>(`/projects/${activeProjectId}/seo/domain-overview`, { domain: targetDomain }),
   });
 
   const organicQ = useQuery({
     queryKey: ['seo-organic-research', activeProjectId, targetDomain, orgOffset, orgSearch],
     enabled: Boolean(activeProjectId && targetDomain && tab === 'organic'),
     queryFn: () =>
-      api.get<any>(`/projects/${activeProjectId}/seo/organic-research`, {
+      api.get<OrganicResearch>(`/projects/${activeProjectId}/seo/organic-research`, {
         domain: targetDomain,
         limit: 50,
         offset: orgOffset,
@@ -47,12 +123,12 @@ export function DomainOverviewPage() {
   const compTrafficQ = useQuery({
     queryKey: ['seo-competitor-traffic', activeProjectId],
     enabled: Boolean(activeProjectId && tab === 'competitors'),
-    queryFn: () => api.get<any>(`/projects/${activeProjectId}/seo/competitor-traffic`),
+    queryFn: () => api.get<CompetitorTraffic>(`/projects/${activeProjectId}/seo/competitor-traffic`),
   });
 
   const onPageMut = useMutation({
     mutationFn: () =>
-      api.post<any>(`/projects/${activeProjectId}/seo/on-page-check`, {
+      api.post<OnPageCheck>(`/projects/${activeProjectId}/seo/on-page-check`, {
         url: onPageUrl.trim(),
         target_keyword: onPageKw.trim(),
       }),
@@ -238,7 +314,7 @@ export function DomainOverviewPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {organicQ.data.keywords.map((row: any, idx: number) => (
+                      {organicQ.data.keywords.map((row, idx) => (
                         <tr key={`${row.keyword}-${idx}`} className="hover:bg-surface-elevated/50">
                           <td className="px-3 py-2 font-medium text-text-primary">{row.keyword}</td>
                           <td className="px-3 py-2">{row.position}</td>
@@ -281,7 +357,7 @@ export function DomainOverviewPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {(compTrafficQ.data.domains || []).map((d: any) => (
+                  {(compTrafficQ.data.domains || []).map((d) => (
                     <tr key={d.domain}>
                       <td className="px-3 py-2 font-medium text-text-primary">{d.domain}</td>
                       <td className="px-3 py-2"><StatusBadge status={(d.meta?.status || 'NOT_MEASURED') as MeasurementStatus} /></td>
@@ -338,7 +414,7 @@ export function DomainOverviewPage() {
 
           {onPageMut.isError && (
             <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
-              {(onPageMut.error as any)?.response?.data?.detail || 'On-page check failed.'}
+              {onPageMut.error instanceof ApiError && onPageMut.error.detail ? onPageMut.error.detail : 'On-page check failed.'}
             </div>
           )}
 
@@ -367,7 +443,7 @@ export function DomainOverviewPage() {
               </div>
 
               <div className="rounded-xl border border-border bg-surface divide-y divide-border">
-                {(onPageMut.data.checks || []).map((c: any) => (
+                {(onPageMut.data.checks || []).map((c) => (
                   <div key={c.id} className="p-3 flex items-start justify-between gap-4">
                     <div className="flex items-start gap-2.5">
                       {c.passed ? (
@@ -389,7 +465,7 @@ export function DomainOverviewPage() {
                 <div className="rounded-xl border border-border bg-surface p-4">
                   <h3 className="text-xs font-semibold text-text-primary mb-2">High-Frequency SERP Terms Missing from Page</h3>
                   <div className="flex flex-wrap gap-2">
-                    {onPageMut.data.serp_benchmark.missing_serp_terms.map((t: any) => (
+                    {onPageMut.data.serp_benchmark.missing_serp_terms.map((t) => (
                       <span key={t.term} className="rounded-full border border-border bg-surface-elevated px-2.5 py-1 text-xs text-text-primary">
                         {t.term} <span className="text-text-secondary">({t.serp_frequency}/10)</span>
                       </span>

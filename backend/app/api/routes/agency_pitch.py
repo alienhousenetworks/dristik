@@ -132,7 +132,7 @@ def update_prompts(pitch_id: str, body: PromptsBody, user: UserIdentity = Depend
 
 
 @router.post("/agency/pitches/{pitch_id}/jobs")
-async def start_job(pitch_id: str, body: JobBody, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+def start_job(pitch_id: str, body: JobBody, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     return _call(service.start_job, user.org_id, pitch_id, user, body.kind, pages=body.pages)
 
 

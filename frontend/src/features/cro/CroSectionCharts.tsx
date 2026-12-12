@@ -451,7 +451,7 @@ export function CroSectionCharts({
           label: r.created_at
             ? new Date(r.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
             : `Run ${i + 1}`,
-          score: typeof r.overall_score === 'number' ? Math.round(r.overall_score) : null,
+          score: typeof r.experience_score === 'number' ? Math.round(r.experience_score) : null,
         }));
         cards.push(
           <ChartCard key="hs-line" title="CRO Score History">
@@ -466,11 +466,11 @@ export function CroSectionCharts({
           .slice(1)
           .map((r, i) => {
             const prev = runs[i];
-            if (typeof r.overall_score !== 'number' || typeof prev?.overall_score !== 'number') return null;
+            if (typeof r.experience_score !== 'number' || typeof prev?.experience_score !== 'number') return null;
             const label = r.created_at
               ? new Date(r.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
               : `Run ${i + 2}`;
-            return { name: label, delta: Math.round(r.overall_score - prev.overall_score) };
+            return { name: label, delta: Math.round(r.experience_score - prev.experience_score) };
           })
           .filter((d): d is { name: string; delta: number } => d !== null);
         if (deltas.length > 0) {

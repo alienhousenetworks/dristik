@@ -26,11 +26,25 @@ RUN playwright install --with-deps chromium \
 
 COPY backend /app
 
+# Unprivileged runtime user. The entrypoint fixes ownership of old root-owned volumes, then drops root.
+RUN groupadd --system app && useradd --system --gid app --create-home --home-dir /home/app app \
+    && mkdir -p /app/data /home/app/.cache/huggingface \
+    && chown -R app:app /app/data /home/app \
+    && chmod -R a+rX /ms-playwright
+COPY deployment/docker/api-entrypoint.sh /usr/local/bin/api-entrypoint.sh
+
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/home/app/.cache/huggingface \
     ENVIRONMENT=production \
     DEBUG=false \
     PRODUCTION_DATA_INTEGRITY_MODE=true
 
 EXPOSE 8000
 
+# Readiness, not just liveness: /health/ready checks the database and the worker queue.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/health/ready || exit 1
+
+ENTRYPOINT ["/usr/local/bin/api-entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

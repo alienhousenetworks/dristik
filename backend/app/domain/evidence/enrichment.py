@@ -5,6 +5,7 @@ and registers external evidence items (ext_NNN) into EvidenceStore for cross-age
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import logging
 import os
@@ -150,7 +151,7 @@ class ExternalEvidenceEnricher:
 
     async def _inspect_security_headers(self, hostname: str, evidence_store: EvidenceStore) -> Optional[Evidence]:
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True) as client:
+            async with safe_async_client(timeout=self.timeout_sec, follow_redirects=True) as client:
                 res = await client.get(f"https://{hostname}", headers={"User-Agent": "Dristik-Intelligence-Bot/2.0"})
                 hsts = res.headers.get("Strict-Transport-Security")
                 csp = res.headers.get("Content-Security-Policy")

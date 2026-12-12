@@ -22,3 +22,7 @@ Packages:
   persistence/    SQLite repositories
   workers/        reusable cognitive workers
 """
+
+from app import _module_aliases as _module_aliases
+
+_module_aliases.install()

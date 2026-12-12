@@ -22,7 +22,7 @@ router = APIRouter(prefix="/analyses", tags=["Progressive Reports"])
 
 
 @router.get("/{analysis_id}/reports/catalog")
-async def get_progressive_reports_catalog(
+def get_progressive_reports_catalog(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -33,7 +33,7 @@ async def get_progressive_reports_catalog(
 
 
 @router.get("/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/json")
-async def get_subphase_contract_json(
+def get_subphase_contract_json(
     analysis_id: str,
     phase_id: str,
     subphase_id: str,

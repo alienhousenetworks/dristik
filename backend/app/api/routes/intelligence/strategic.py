@@ -80,7 +80,7 @@ async def get_competitor_benchmark(
     )
 
 @router.post("/competitors/reject")
-async def record_competitor_rejection(
+def record_competitor_rejection(
     req: CompetitorRejectionRequest,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -339,7 +339,7 @@ async def run_live_geo_benchmark(
     )
 
 @router.get("/lead-gen", response_model=list[CommercialOpportunity])
-async def get_commercial_opportunities(
+def get_commercial_opportunities(
     domain: Optional[str] = None,
     biz_name: Optional[str] = None,
     niche: Optional[str] = None,
@@ -385,7 +385,7 @@ def _portfolio_call(fn, *args, **kwargs):
 
 
 @router.get("/agency")
-async def get_agency_workspace(user: UserIdentity = Depends(require_permission("audit:read"))):
+def get_agency_workspace(user: UserIdentity = Depends(require_permission("audit:read"))):
     """Agency portfolio: one row per client project with its latest canonical score, AI visibility,
     rank visibility and open alerts (stored data only)."""
     from app.workspace import portfolio
@@ -394,7 +394,7 @@ async def get_agency_workspace(user: UserIdentity = Depends(require_permission("
 
 
 @router.post("/agency/clients")
-async def add_agency_client(req: AddAgencyClientRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
+def add_agency_client(req: AddAgencyClientRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     """Add a client: creates a workspace project for the client's domain."""
     from app.workspace import portfolio
 
@@ -402,7 +402,7 @@ async def add_agency_client(req: AddAgencyClientRequest, user: UserIdentity = De
 
 
 @router.delete("/agency/clients/{client_id}")
-async def delete_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+def delete_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     """Archive a client's project. Nothing is deleted; it can be restored."""
     from app.workspace import portfolio
 
@@ -411,7 +411,7 @@ async def delete_agency_client(client_id: str, user: UserIdentity = Depends(requ
 
 
 @router.post("/agency/clients/{client_id}/restore")
-async def restore_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
+def restore_agency_client(client_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     from app.workspace import portfolio
 
     _portfolio_call(portfolio.restore_client, user.org_id, client_id, user.user_id)

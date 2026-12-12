@@ -119,7 +119,7 @@ async def run_geo_pipeline_snapshot(
 
 
 @router.get("/trends", response_model=GeoTrendResponse)
-async def get_geo_pipeline_trends(
+def get_geo_pipeline_trends(
     domain: str = Query(..., description="Target domain to inspect"),
     limit: int = Query(30, ge=1, le=100, description="Max history points to return"),
     user: UserIdentity = Depends(require_org_context),
@@ -170,7 +170,7 @@ async def get_geo_pipeline_trends(
 
 
 @router.get("/snapshots/{snapshot_id}", response_model=GeoSnapshotDetail)
-async def get_geo_snapshot_detail(
+def get_geo_snapshot_detail(
     snapshot_id: str,
     user: UserIdentity = Depends(require_org_context),
 ):
@@ -185,7 +185,7 @@ async def get_geo_snapshot_detail(
 
 
 @router.get("/tracked-domains")
-async def list_geo_tracked_domains(user: UserIdentity = Depends(require_org_context)):
+def list_geo_tracked_domains(user: UserIdentity = Depends(require_org_context)):
     """
     Lists all domains actively monitored by the GEO/AEO pipeline with snapshot counts.
     """
@@ -194,7 +194,7 @@ async def list_geo_tracked_domains(user: UserIdentity = Depends(require_org_cont
 
 
 @router.post("/citation-gap", response_model=CausalCitationGapReport)
-async def analyze_citation_gaps_endpoint(req: CitationGapAnalysisRequest):
+def analyze_citation_gaps_endpoint(req: CitationGapAnalysisRequest):
     """
     Executes Causal Citation Gap Analysis (Layers 3 & 4 of GEO architecture).
     Reverse-engineers why competitors win AI citations and emits exact drop-in
@@ -232,7 +232,7 @@ class CrawlerLogAnalysisRequest(BaseModel):
 
 
 @router.post("/fanout-cluster", response_model=BenchmarkSuite)
-async def generate_fanout_cluster_endpoint(req: DynamicFanOutClusterRequest):
+def generate_fanout_cluster_endpoint(req: DynamicFanOutClusterRequest):
     """
     Generates a dynamic multi-persona intent cluster of benchmark queries
     accompanied by reverse-engineered AI search fan-out sub-queries.
@@ -252,7 +252,7 @@ async def generate_fanout_cluster_endpoint(req: DynamicFanOutClusterRequest):
 
 
 @router.post("/share-of-model", response_model=ShareOfModelMetric)
-async def calculate_share_of_model_endpoint(req: ShareOfModelRequest):
+def calculate_share_of_model_endpoint(req: ShareOfModelRequest):
     """
     Computes enterprise Share of Model (SoM), ordinal position distributions,
     and competitor displacement instances where rivals captured top AI recommendations.
@@ -270,7 +270,7 @@ async def calculate_share_of_model_endpoint(req: ShareOfModelRequest):
 
 
 @router.post("/crawler-logs/analyze", response_model=CrawlerLogAnalysis)
-async def analyze_crawler_logs_endpoint(req: CrawlerLogAnalysisRequest):
+def analyze_crawler_logs_endpoint(req: CrawlerLogAnalysisRequest):
     """
     Analyzes server or CDN access logs (Cloudflare, Nginx, Apache) to measure
     real AI search crawler activity (GPTBot, PerplexityBot, ClaudeBot), blocked hits, and crawl health.
@@ -297,7 +297,7 @@ SimulateRagRequest = ControlledRetrievalRequest
 
 
 @router.post("/controlled-retrieval", response_model=ControlledRetrievalReport)
-async def controlled_retrieval_endpoint(req: ControlledRetrievalRequest):
+def controlled_retrieval_endpoint(req: ControlledRetrievalRequest):
     """
     Executes Dristik's controlled semantic retrieval analysis over crawled website content.
     Applies deterministic sentence-window chunking, configured embeddings (intfloat/e5-small-v2),
@@ -354,7 +354,7 @@ class AttributionVerificationRequest(BaseModel):
 
 
 @router.post("/sentiment-audit", response_model=HallucinationAuditReport)
-async def audit_sentiment_endpoint(req: SentimentAuditRequest):
+def audit_sentiment_endpoint(req: SentimentAuditRequest):
     """
     Audits verbatim AI answer engine responses for brand sentiment polarity,
     associated brand traits, and ground-truth factual hallucinations.
@@ -370,7 +370,7 @@ async def audit_sentiment_endpoint(req: SentimentAuditRequest):
 
 
 @router.post("/offpage-network", response_model=OffPageCitationReport)
-async def analyze_offpage_network_endpoint(req: OffPageNetworkRequest):
+def analyze_offpage_network_endpoint(req: OffPageNetworkRequest):
     """
     Audits third-party authority hubs (Reddit, G2, TechCrunch, Wikipedia)
     feeding generative search answers and generates a targeted profile acquisition roadmap.
@@ -388,7 +388,7 @@ async def analyze_offpage_network_endpoint(req: OffPageNetworkRequest):
 
 
 @router.post("/detect-displacements", response_model=DisplacementAnalysisResult)
-async def detect_displacements_endpoint(req: DisplacementDetectionRequest):
+def detect_displacements_endpoint(req: DisplacementDetectionRequest):
     """
     Compares two benchmark evaluation sets to isolate competitor conquesting,
     position drops, and lost citations across live AI engines.
@@ -407,7 +407,7 @@ async def detect_displacements_endpoint(req: DisplacementDetectionRequest):
 
 
 @router.post("/verify-attribution", response_model=GeoAttributionReport)
-async def verify_attribution_endpoint(req: AttributionVerificationRequest):
+def verify_attribution_endpoint(req: AttributionVerificationRequest):
     """
     Measures causal before/after deltas following remediation patch deployments,
     quantifying mention rate gains, citation gains, and Share of Model ROI.
@@ -434,7 +434,7 @@ class AeoRemediationRequest(BaseModel):
 
 
 @router.post("/remediation-pack", response_model=AeoRemediationPack)
-async def generate_remediation_pack_endpoint(req: AeoRemediationRequest):
+def generate_remediation_pack_endpoint(req: AeoRemediationRequest):
     """
     Synthesizes evidence-grounded AEO remediation patches:
     1. Verified 40-60 word definition answer blocks.
@@ -522,7 +522,7 @@ class DraftLintRequest(BaseModel):
 
 
 @router.post("/draft-lint")
-async def draft_lint_endpoint(req: DraftLintRequest):
+def draft_lint_endpoint(req: DraftLintRequest):
     """Run fabrication-risk linting on any GEO/AEO content draft before approval or publishing."""
     from app.geo.draft_linter import lint_draft
 
@@ -569,7 +569,7 @@ class ManualSheetImportRequest(BaseModel):
 
 
 @router.post("/manual-samples/import")
-async def manual_samples_import_endpoint(req: ManualSheetImportRequest, user: UserIdentity = Depends(get_current_user)):
+def manual_samples_import_endpoint(req: ManualSheetImportRequest, user: UserIdentity = Depends(get_current_user)):
     """Import manual/browser AI answer sheet, compute visibility metrics, and extract competitor source gaps."""
     # The tenant is the signed-in organization; a client-supplied tenant_id is ignored.
     req.tenant_id = require_org_context(user)
@@ -607,7 +607,7 @@ class DeclarativeCheckRequest(BaseModel):
 
 
 @router.post("/verification/declarative-check")
-async def declarative_check_endpoint(req: DeclarativeCheckRequest):
+def declarative_check_endpoint(req: DeclarativeCheckRequest):
     """Run a declarative verification checker and freshness guard check."""
     from app.geo.reporting.freshness_guard import check_delivery_freshness
     from app.geo.verification_engine import run_declarative_check
@@ -708,7 +708,7 @@ class RankSignalRunRequest(BaseModel):
 
 
 @router.get("/rank-signal/catalog")
-async def rank_signal_catalog_endpoint():
+def rank_signal_catalog_endpoint():
     """Return frozen 15-signal Rank Signal catalog (S00-S14) with credit pricing."""
     from app.geo.rank_signal import (
         BYOK_DEFAULT_MAX_USD,
@@ -791,7 +791,7 @@ class PersonaFanoutRequest(BaseModel):
 
 
 @router.post("/battlecards")
-async def generate_battlecards_endpoint(req: BattlecardsRequest):
+def generate_battlecards_endpoint(req: BattlecardsRequest):
     """Synthesize competitor battlecards strictly from observed AI responses."""
     from app.geo.battlecards import CompetitorBattlecardGenerator
 
@@ -804,7 +804,7 @@ async def generate_battlecards_endpoint(req: BattlecardsRequest):
 
 
 @router.post("/persona-fanout")
-async def generate_persona_fanout_endpoint(req: PersonaFanoutRequest):
+def generate_persona_fanout_endpoint(req: PersonaFanoutRequest):
     """Generate persona-angled buyer prompt variants (zero LLM cost)."""
     from app.geo.battlecards import generate_persona_fanout_prompts
 

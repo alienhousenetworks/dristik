@@ -5,6 +5,7 @@ import { API_BASE } from '@/api/client';
 import { DIM_LABEL, DIM_ORDER, base, fmt, useEvidence, usePages, useQueue, useRMutation, useTrends, type Rec } from './api';
 import type { RViewProps } from './ReadinessPage';
 import { CheckText, JsonBlock, Note, PriorityBadge, Score, queueStatusText, shortUrl } from './ui';
+import { FormattedData } from '@/components/data/DataView';
 
 // ------------------------------------------------------------------------------ Historical Score Trends
 export function TrendsView({ pid, focus, goTo }: RViewProps) {
@@ -105,7 +106,7 @@ export function EvidenceView({ pid, focus, goTo }: RViewProps) {
           <Card title={sel1.label} actions={<CheckText status={sel1.status} />}>
             <p className="text-[12px] text-ink-secondary">{sel1.detail}</p>
             <p className="mt-1 text-[11px] text-ink-muted">Score {sel1.score ?? '—'} · weight {sel1.weight}</p>
-            <div className="mt-2"><JsonBlock value={sel1.evidence} label={`Evidence for ${sel1.label}`} /></div>
+            <div className="mt-2"><FormattedData data={sel1.evidence} /></div>
           </Card>
         )}
       </div>
@@ -200,7 +201,7 @@ function RecDetail({ pid, r, goTo }: { pid: string; r: Rec; goTo: RViewProps['go
       <dl className="grid gap-2 text-[12px] md:grid-cols-[180px_1fr]">
         {fields.map(([k, v]) => <div key={k} className="contents"><dt className="font-medium text-ink-muted">{k}</dt><dd>{v}</dd></div>)}
       </dl>
-      <details className="mt-2 text-[12px]"><summary>Evidence data</summary><JsonBlock value={r.evidence.data} label="Evidence data" /></details>
+      <details className="mt-2 text-[12px]"><summary>Evidence data</summary><FormattedData data={r.evidence.data} className="mt-1" /></details>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="text-[12px]">Assignee<input className={input} value={assignee} onChange={(e) => setAssignee(e.target.value)} /></label>
         <label className="min-w-[240px] flex-1 text-[12px]">Note<input className={input} value={note} onChange={(e) => setNote(e.target.value)} /></label>

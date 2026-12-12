@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNavigate } from '@/lib/projectRouting';
+import { useSearchParams } from 'react-router-dom';
+import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
@@ -38,7 +38,7 @@ const CORE_SECTION_IDS = new Set<SeoSectionId>([
 ]);
 
 export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: SeoSectionId }) {
-  const location = useLocation();
+  const location = useLogicalLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [engineMode, setEngineMode] = useState<'Core' | 'SEO Engine'>('Core');

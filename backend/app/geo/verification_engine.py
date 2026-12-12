@@ -12,6 +12,7 @@ Non-negotiable verification rules:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import json
 import re
 from datetime import datetime, timezone
@@ -187,7 +188,7 @@ class GEOIndependentVerificationEngine:
                 unavailable_tests.append(f"Live re-crawl blocked by SSRF guard: {reason}")
             else:
                 try:
-                    async with httpx.AsyncClient(follow_redirects=True, timeout=10.0) as client:
+                    async with safe_async_client(follow_redirects=True, timeout=10.0) as client:
                         resp = await client.get(target_url, headers={"User-Agent": "Dristik-GEO-Verifier/1.0"})
                         if resp.status_code < 400:
                             fetched_after_html = resp.text[:250_000]

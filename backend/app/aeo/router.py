@@ -17,7 +17,7 @@ router = APIRouter(prefix="/reports", tags=["AEO Intelligence"])
 
 
 @router.get("/{analysis_id}/aeo-analytics")
-async def get_aeo_analytics(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_aeo_analytics(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Return evidence-state-aware AEO metrics for the selected analysis."""
     run = require_analysis(analysis_id, user)
     report = getattr(run, "report", None)
@@ -38,7 +38,7 @@ async def get_aeo_analytics(analysis_id: str, user: UserIdentity = Depends(get_c
 
 
 @router.get("/{analysis_id}/aeo-intelligence")
-async def get_aeo_intelligence(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_aeo_intelligence(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Return Question Universe, Question-Page Graph, Answer Completeness, Passage Extractability, and Voice Readiness."""
     run = require_analysis(analysis_id, user)
     report = getattr(run, "report", None)
@@ -53,7 +53,7 @@ async def get_aeo_intelligence(analysis_id: str, user: UserIdentity = Depends(ge
 
 
 @router.get("/{analysis_id}/aeo-analytics/history")
-async def get_aeo_analytics_history(
+def get_aeo_analytics_history(
     analysis_id: str,
     limit: int = 100,
     user: UserIdentity = Depends(get_current_user),

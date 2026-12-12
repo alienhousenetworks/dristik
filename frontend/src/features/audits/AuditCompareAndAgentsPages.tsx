@@ -5,6 +5,7 @@ import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { DivergingDeltaChart, NodeEdgeGraphView } from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { FormattedData } from '@/components/data/DataView';
 
 function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
   const entries = Object.entries(data);
@@ -66,9 +67,7 @@ function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
                 </table>
               </div>
             ) : (
-              <pre className="mt-2 max-h-64 overflow-auto rounded bg-elevated p-3 font-mono text-[11px] text-ink-secondary">
-                {JSON.stringify(v, null, 2)}
-              </pre>
+              <FormattedData data={v} className="mt-2" />
             )}
           </details>
         ))}

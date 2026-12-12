@@ -206,7 +206,7 @@ def workflow_audit(project_id: str, workflow_id: str, user: UserIdentity = Depen
 
 
 @router.post(S + "/{workflow_id}/runs", status_code=202)
-async def start_run(project_id: str, workflow_id: str, body: RunBody, user: UserIdentity = Depends(_write),
+def start_run(project_id: str, workflow_id: str, body: RunBody, user: UserIdentity = Depends(_write),
                     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     _project(user, project_id)
     key = (idempotency_key or "").strip()[:120] or None
@@ -228,7 +228,7 @@ def run_detail(project_id: str, run_id: str, user: UserIdentity = Depends(_read)
 
 
 @router.post(S + "-runs/{run_id}/{action}")
-async def control(project_id: str, run_id: str, action: str, user: UserIdentity = Depends(_write)):
+def control(project_id: str, run_id: str, action: str, user: UserIdentity = Depends(_write)):
     _project(user, project_id)
     if action not in ("cancel", "pause", "resume"):
         raise HTTPException(status_code=404, detail="Unknown action.")
@@ -278,13 +278,13 @@ def list_events(project_id: str, user: UserIdentity = Depends(_read)):
 
 
 @router.post(S + "-events/detect")
-async def detect(project_id: str, user: UserIdentity = Depends(_write)):
+def detect(project_id: str, user: UserIdentity = Depends(_write)):
     project = _project(user, project_id)
     return service.detect_now(user.org_id, project, user)
 
 
 @router.post(S + "-events/test", status_code=201)
-async def test_event(project_id: str, body: TestEventBody, user: UserIdentity = Depends(_write)):
+def test_event(project_id: str, body: TestEventBody, user: UserIdentity = Depends(_write)):
     from app.workflows import catalog, events
 
     _project(user, project_id)

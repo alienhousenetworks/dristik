@@ -23,7 +23,7 @@ class TriggerPulseRequest(BaseModel):
     new_scores: Optional[Dict[str, float]] = None
 
 @router.post("/subscriptions", response_model=RadarSubscription)
-async def create_subscription(
+def create_subscription(
     request: CreateSubscriptionRequest,
     user: UserIdentity = Depends(require_permission("mission:create")),
 ):
@@ -41,14 +41,14 @@ async def create_subscription(
     return sub
 
 @router.get("/subscriptions", response_model=List[RadarSubscription])
-async def list_subscriptions(
+def list_subscriptions(
     user: UserIdentity = Depends(get_current_user),
 ):
     """Lists all active radar subscriptions for the current user's organization."""
     return radar_service.list_subscriptions(org_id=user.org_id)
 
 @router.get("/subscriptions/{subscription_id}", response_model=RadarSubscription)
-async def get_subscription(
+def get_subscription(
     subscription_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -59,7 +59,7 @@ async def get_subscription(
     return sub
 
 @router.post("/subscriptions/{subscription_id}/pulse", response_model=RadarDiffResult)
-async def run_pulse_check(
+def run_pulse_check(
     subscription_id: str,
     payload: TriggerPulseRequest,
     user: UserIdentity = Depends(require_permission("mission:create")),
@@ -80,7 +80,7 @@ async def run_pulse_check(
     return diff
 
 @router.get("/subscriptions/{subscription_id}/latest-diff")
-async def get_latest_diff(
+def get_latest_diff(
     subscription_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):

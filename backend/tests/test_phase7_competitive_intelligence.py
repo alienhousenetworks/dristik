@@ -471,10 +471,22 @@ def test_phase7_8_competitive_scoring_and_provenance_ledger():
     assert scorecard.geo_score.discipline == "GEO"
     assert scorecard.aeo_score.discipline == "AEO"
     assert scorecard.cro_score.discipline == "CRO"
-    assert 0 <= scorecard.overall_competitive_index <= 100
+    # The target's own scores were not supplied, so nothing is invented: no index, no delta.
+    assert scorecard.overall_competitive_index is None
+    for d in (scorecard.seo_score, scorecard.geo_score, scorecard.aeo_score, scorecard.cro_score):
+        assert d.target_score is None and d.delta is None and d.status in ("PARTIAL", "UNMEASURED")
 
-    # 10/10 acceptance standards: Every statement has source, date, methodology
-    assert len(scorecard.statements_ledger) >= 4
+    measured = competitive_scorecard_engine.build_scorecard(
+        target_domain="mybrand.com", seo_comparisons=[seo_comp], geo_comparisons=[geo_comp],
+        aeo_comparisons=[aeo_comp], cro_comparisons=[cro_comp], sample_pages_count=5,
+        target_scores={"SEO": 70, "GEO": 60, "AEO": 50, "CRO": 40},
+    )
+    assert measured.overall_competitive_index == 55.0
+    assert measured.seo_score.target_score == 70
+
+    # 10/10 acceptance standards: every statement has source, date, methodology, and only
+    # measured comparisons produce statements.
+    assert len(scorecard.statements_ledger) >= 2
     for stmt in scorecard.statements_ledger:
         assert stmt.claim_id != ""
         assert stmt.source_url.startswith("http")
@@ -527,4 +539,5 @@ def test_phase7_unified_orchestration_e2e():
     assert len(report.aeo_comparisons) == 1
     assert len(report.cro_comparisons) == 1
     assert report.opportunity_gaps.total_gaps_identified > 0
-    assert report.scorecard.overall_competitive_index > 0
+    # Target discipline scores are not invented by this engine.
+    assert report.scorecard.overall_competitive_index is None

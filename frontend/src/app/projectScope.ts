@@ -119,6 +119,8 @@ const RECORD_ROUTES: { pattern: RegExp; listPath: string }[] = [
   { pattern: /^\/execution\/[^/]+$/, listPath: '/audits' },
   { pattern: /^\/reports\/(?!catalog$|generate$|builder$)[^/]+$/, listPath: '/reports' },
   { pattern: /^\/findings\/(?!critical$|verification$|hypotheses$|register$)[^/]+$/, listPath: '/findings' },
+  { pattern: /^\/cro\/audits\/[^/]+$/, listPath: '/cro/history' },
+  { pattern: /^\/cro\/experiments\/(?!new$)[^/]+$/, listPath: '/cro/experiments' },
 ];
 
 /**

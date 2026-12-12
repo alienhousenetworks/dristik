@@ -106,10 +106,9 @@ class LinkDepthAnalyzer:
                     visited.add(nxt)
                     queue.append((nxt, d + 1))
 
-        # Assign remaining unvisited crawled pages as Depth 4+ (disconnected or deep)
-        for u in all_crawled:
-            if u not in depths:
-                depths[u] = 4
+        # Pages with no path from the homepage inside the crawled sample have an unknown depth: the
+        # pages linking to them may not have been crawled. Report them apart, never as "depth 4+".
+        unreached = sorted(u for u in all_crawled if u not in depths)
 
         # Group pages by depth bucket
         d1, d2, d3, d4_plus = [], [], [], []
@@ -118,6 +117,7 @@ class LinkDepthAnalyzer:
             "depth_2": [],
             "depth_3": [],
             "depth_4_plus": [],
+            "unreached_in_sample": unreached,
         }
 
         for u, d in depths.items():
@@ -149,7 +149,7 @@ class LinkDepthAnalyzer:
 
         return ClickDepthReport(
             homepage_url=clean_home,
-            total_pages_analyzed=len(depths),
+            total_pages_analyzed=len(all_crawled),
             depth_1_count=len(d1),
             depth_2_count=len(d2),
             depth_3_count=len(d3),
@@ -158,15 +158,17 @@ class LinkDepthAnalyzer:
             pages_by_depth=pages_by_depth,
             depth_distribution_pct=dist_pct,
             high_depth_warning_count=len(d4_plus),
+            unreached_in_sample_count=len(unreached),
             link_graph_edges=total_edges,
-            status="MEASURED",
+            status="MEASURED" if not unreached else "PARTIAL",
         )
 
     @staticmethod
     def detect_orphans(
         pages: List[PageEvidence],
         sitemap_urls: List[str],
-        homepage_url: Optional[str] = None
+        homepage_url: Optional[str] = None,
+        full_crawl: bool = True,
     ) -> OrphanPageReport:
         html_sitemap_urls = [u for u in (sitemap_urls or []) if not is_non_html_utility_url(u)]
         if not html_sitemap_urls:
@@ -223,6 +225,23 @@ class LinkDepthAnalyzer:
                 orphan_urls.append(s_url)
 
         total_sitemap = len(html_sitemap_urls)
+        if not full_crawl:
+            # In a sample, "no link from the crawled pages" is not evidence of an orphan: the pages
+            # that link to it may simply not have been crawled. Report candidates, assert nothing.
+            return OrphanPageReport(
+                total_sitemap_urls=total_sitemap,
+                total_crawled_urls=len(pages),
+                orphan_urls=orphan_urls[:200],
+                orphan_count=0,
+                orphan_percentage=0.0,
+                summary=(
+                    f"Orphan pages not assessed: the crawl sampled {len(pages)} of the site's pages, so a sitemap URL "
+                    f"with no link from those pages may still be linked elsewhere. {len(orphan_urls)} of {total_sitemap} "
+                    "sitemap URLs had no link from the sampled pages; run a full crawl to confirm orphans."
+                ),
+                link_graph_edges=total_edges,
+                status="SAMPLED",
+            )
         orphan_count = len(orphan_urls)
         orphan_pct = round((orphan_count / max(1, total_sitemap)) * 100, 1)
 
@@ -328,7 +347,7 @@ class LinkDepthAnalyzer:
                 priority=6
             ))
 
-        if orphans.status != "UNMEASURED" and orphans.orphan_count > 0:
+        if orphans.status == "MEASURED" and orphans.orphan_count > 0:
             findings.append(Finding(
                 finding_id="finding_orphan_sitemap_pages",
                 category=Category.TECHNICAL_SEO,
@@ -390,9 +409,10 @@ class LinkDepthAnalyzer:
 def analyze_link_depth_and_orphans(
     pages: List[PageEvidence],
     sitemap_urls: Optional[List[str]] = None,
-    homepage_url: Optional[str] = None
+    homepage_url: Optional[str] = None,
+    full_crawl: bool = True,
 ) -> Tuple[ClickDepthReport, OrphanPageReport, AnchorTextAudit]:
     cd = LinkDepthAnalyzer.analyze_click_depth(pages, homepage_url)
-    orphans = LinkDepthAnalyzer.detect_orphans(pages, sitemap_urls or [], homepage_url)
+    orphans = LinkDepthAnalyzer.detect_orphans(pages, sitemap_urls or [], homepage_url, full_crawl=full_crawl)
     anchors = LinkDepthAnalyzer.audit_anchor_texts(pages)
     return cd, orphans, anchors

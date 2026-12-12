@@ -5,84 +5,113 @@ them to the enterprise conversion attribution engine.
 """
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List
 
-from app.analytics.ai_referral_engine import AiReferralEngine
-from app.analytics.conversion_attribution import ConversionAttributionEngine
+from fastapi import APIRouter, HTTPException, Request
+
+from app.security.privacy_governance import IngestionRateLimiter
 
 logger = logging.getLogger("dristik.analytics.ingestion")
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
-class EventPayload(BaseModel):
-    event_id: Optional[str] = None
-    event_name: str
-    event_ts_utc: Optional[str] = None
-    url: str
-    referrer: Optional[str] = None
-    device_category: Optional[str] = "desktop"
-    consent_granted: bool = True
-    session_id: Optional[str] = None
-    properties: Dict[str, Any] = Field(default_factory=dict)
+MAX_BATCH_EVENTS = 100
+MAX_BODY_BYTES = 262_144
+
+_rate_limiter = IngestionRateLimiter(max_requests_per_min=600, max_payload_bytes=MAX_BODY_BYTES)
 
 
-class BatchEventsRequest(BaseModel):
-    org_id: str = "org_default"
-    domain: str
-    events: List[EventPayload]
+def _sdk_event(item: Dict[str, Any], site_key: str, domain: Any) -> Dict[str, Any]:
+    """Map either SDK shape (``page_url``) or the older batch shape (``url``) to the ingest payload."""
+    event = dict(item)
+    event.pop("org_id", None)  # the organization always comes from the site key
+    if not event.get("page_url") and event.get("url"):
+        event["page_url"] = event.get("url")
+    if not event.get("http_referrer") and event.get("referrer"):
+        event["http_referrer"] = event.get("referrer")
+    props = event.get("properties") if isinstance(event.get("properties"), dict) else {}
+    if not event.get("visitor_id") and props.get("visitor_id"):
+        event["visitor_id"] = props.get("visitor_id")
+    if domain and not event.get("domain"):
+        event["domain"] = domain
+    event["site_key"] = site_key
+    return event
 
 
 @router.post("/collect", status_code=202)
-async def collect_events(
-    batch: BatchEventsRequest,
-    background_tasks: BackgroundTasks,
-    request: Request,
-):
-    """
-    Ingests batched first-party user events from dristik-events.js.
-    Performs zero-PII sanitization and deduplication.
-    """
-    if not batch.domain:
-        raise HTTPException(status_code=400, detail="Missing required domain")
+async def collect_events(request: Request):
+    """Browser SDK ingestion (``dristik-events.js``), authorised by the project's public site key.
 
-    accepted_count = 0
-    for idx, ev in enumerate(batch.events):
-        payload = ev.model_dump()
-        props = payload.get("properties") or {}
-        # Process asynchronously in background: both conversion attribution AND AI referral session tracking
-        background_tasks.add_task(
-            ConversionAttributionEngine.ingest_event,
-            org_id=batch.org_id,
-            domain=batch.domain,
-            payload=payload,
-        )
-        sid = payload.get("session_id") or payload.get("event_id") or f"sess_{batch.domain}_{idx}"
-        vid = str(props.get("visitor_id") or sid)
-        background_tasks.add_task(
-            AiReferralEngine.record_session,
-            org_id=batch.org_id,
-            domain=batch.domain,
-            session_id=sid,
-            visitor_id=vid,
-            landing_page=payload.get("url") or "/",
-            http_referrer=payload.get("referrer"),
-            utm_source=props.get("utm_source"),
-            utm_medium=props.get("utm_medium"),
-            utm_campaign=props.get("utm_campaign"),
-            device_category=payload.get("device_category") or "desktop",
-            consent_analytics=bool(payload.get("consent_granted", True)),
-            started_at_utc=payload.get("event_ts_utc"),
-        )
-        accepted_count += 1
+    Accepts one event (the SDK's shape) or a batch ``{"site_key", "domain", "events": [...]}``, sent
+    as JSON or as JSON in ``text/plain`` (what ``sendBeacon`` uses). The site key comes from the body
+    or the ``X-Dristik-Site-Key`` header. Any ``org_id`` in the body is ignored: the key decides the
+    organization and project, and every event must come from one of that project's hostnames.
+    """
+    from app.workspace.ingest import IngestRejected, ingest, resolve
 
+    raw_bytes = await request.body()
+    if len(raw_bytes) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Event payload too large.")
+    try:
+        body = json.loads(raw_bytes or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+
+    site_key = str(body.get("site_key") or request.headers.get("x-dristik-site-key") or "").strip()
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, reason = _rate_limiter.allow(f"{site_key[-12:] or 'nokey'}:{client_ip}", payload_bytes=len(raw_bytes))
+    if not allowed:
+        raise HTTPException(status_code=429, detail=reason)
+    if not site_key:
+        raise HTTPException(status_code=401, detail="A site key is required. Copy the snippet from the project's "
+                                                    "AI traffic page.")
+
+    events = body.get("events")
+    if events is None:
+        items = [body]
+    elif isinstance(events, list):
+        items = events
+    else:
+        raise HTTPException(status_code=400, detail="'events' must be a list.")
+    if len(items) > MAX_BATCH_EVENTS:
+        raise HTTPException(status_code=413, detail=f"At most {MAX_BATCH_EVENTS} events per request.")
+
+    try:
+        project = resolve(site_key)
+    except IngestRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+
+    accepted = deduplicated = 0
+    rejected: List[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            rejected.append("Each event must be an object.")
+            continue
+        try:
+            result = ingest(project, _sdk_event(item, site_key, body.get("domain")))
+        except IngestRejected as exc:
+            if len(items) == 1:
+                raise HTTPException(status_code=exc.status, detail=exc.reason) from exc
+            rejected.append(exc.reason)
+            continue
+        if result.get("deduplicated"):
+            deduplicated += 1
+        elif result.get("accepted"):
+            accepted += 1
+        else:
+            rejected.append(str(result.get("reason") or "rejected"))
     return {
-        "status": "ACCEPTED",
-        "events_received": len(batch.events),
-        "events_queued": accepted_count,
+        "status": "ACCEPTED" if accepted or deduplicated else "REJECTED",
+        "events_received": len(items),
+        "events_accepted": accepted,
+        "events_deduplicated": deduplicated,
+        "events_rejected": len(rejected),
+        "reasons": sorted(set(rejected))[:5],
     }
 
 

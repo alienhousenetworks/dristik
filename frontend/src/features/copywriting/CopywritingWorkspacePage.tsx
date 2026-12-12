@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNavigate } from '@/lib/projectRouting';
+import { useSearchParams } from 'react-router-dom';
+import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
@@ -39,7 +39,7 @@ const VIEWS: Record<CopySectionId, (p: CopyViewProps) => JSX.Element> = {
 const ALL_PAGE_SECTIONS = new Set<CopySectionId>(['overview', 'issues']);
 
 export function CopywritingWorkspacePage() {
-  const location = useLocation();
+  const location = useLogicalLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const sectionId = resolveCopySectionFromPath(location.pathname);

@@ -46,7 +46,7 @@ def _owned_exp(exp_id: str, user: UserIdentity):
 
 
 @router.get("/{analysis_id}")
-async def list_cro_experiments(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def list_cro_experiments(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = require_analysis(analysis_id, user)
     return {
         "analysis_id": run.analysis_id,
@@ -55,7 +55,7 @@ async def list_cro_experiments(analysis_id: str, user: UserIdentity = Depends(ge
 
 
 @router.post("/{analysis_id}")
-async def create_cro_experiment(
+def create_cro_experiment(
     analysis_id: str,
     req: CreateCROExperimentRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -77,7 +77,7 @@ async def create_cro_experiment(
 
 
 @router.post("/{exp_id}/launch")
-async def launch_cro_experiment(
+def launch_cro_experiment(
     exp_id: str,
     req: LaunchCROExperimentRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -96,7 +96,7 @@ async def launch_cro_experiment(
 
 
 @router.post("/{exp_id}/evaluate")
-async def evaluate_cro_experiment(
+def evaluate_cro_experiment(
     exp_id: str,
     req: EvaluateReadoutRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -119,7 +119,7 @@ async def evaluate_cro_experiment(
 
 
 @router.post("/{exp_id}/measure")
-async def measure_cro_experiment(
+def measure_cro_experiment(
     exp_id: str,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
@@ -150,7 +150,7 @@ class PromoteRequest(BaseModel):
 
 
 @router.post("/{exp_id}/promote")
-async def promote_cro_winner(
+def promote_cro_winner(
     exp_id: str,
     req: Optional[PromoteRequest] = None,
     user: UserIdentity = Depends(require_permission("patches:approve")),

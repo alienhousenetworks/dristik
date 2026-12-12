@@ -210,9 +210,9 @@ class ClientDecisionRequest(BaseModel):
 
 
 @router.get("/queue")
-async def get_agency_fulfillment_queue(user: UserIdentity = Depends(get_current_user)):
+def get_agency_fulfillment_queue(user: UserIdentity = Depends(get_current_user)):
     """Return Managed Agency fulfillment queue scoped to the caller's organization (or all orgs for admins)."""
-    is_admin = Authorizer.is_system_admin(user)
+    is_admin = Authorizer.is_system(user)
     packets = agency_desk_store.list_packets(org_id=None if is_admin else user.org_id)
     summary = {
         "total": len(packets),
@@ -224,7 +224,7 @@ async def get_agency_fulfillment_queue(user: UserIdentity = Depends(get_current_
 
 
 @router.post("/{analysis_id}/packets")
-async def create_client_approval_packet(
+def create_client_approval_packet(
     analysis_id: str,
     req: CreatePacketRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -273,7 +273,7 @@ def _assert_portal_token_valid(packet: Optional[Dict[str, Any]]) -> Dict[str, An
 
 
 @router.post("/packets/{packet_id}/revoke")
-async def revoke_client_approval_packet(
+def revoke_client_approval_packet(
     packet_id: str,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
@@ -283,7 +283,7 @@ async def revoke_client_approval_packet(
 
 
 @router.get("/portal/{share_token}")
-async def view_client_approval_portal(share_token: str):
+def view_client_approval_portal(share_token: str):
     """Read-only token-scoped Client Approval Portal with white-label branding & expiry enforcement."""
     from app.identity.tenancy.white_label import get_persisted_white_label
 

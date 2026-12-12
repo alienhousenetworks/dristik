@@ -74,4 +74,9 @@ describe('switchProjectUrl', () => {
   it('opens the project home from workspace pages', () => {
     expect(switchProjectUrl('/billing', 'b')).toBe('/p/b/dashboard');
   });
+  it('sends CRO records to their list when switching project', () => {
+    expect(switchProjectUrl('/p/a/cro/experiments/CRO-EXP-1', 'b')).toBe('/p/b/cro/experiments');
+    expect(switchProjectUrl('/p/a/cro/experiments/new', 'b')).toBe('/p/b/cro/experiments/new');
+    expect(switchProjectUrl('/p/a/cro/audits/cro_audit_1', 'b')).toBe('/p/b/cro/history');
+  });
 });

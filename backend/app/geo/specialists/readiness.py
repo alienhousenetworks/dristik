@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.geo.citation_passages import passage_analyzer
 from app.geo.claim_extractor import claim_extractor

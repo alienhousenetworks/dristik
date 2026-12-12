@@ -21,10 +21,12 @@ services:
       DATAFORSEO_ENABLED: ${DATAFORSEO_ENABLED:-true}
       DATAFORSEO_LOGIN: ${DATAFORSEO_LOGIN:-}
       DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
+      # The web container's nginx is one trusted proxy. Raise to 2 if another proxy (e.g. a CDN) sits in front.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     volumes:
       - ./backend:/app
       - dristik-data:/app/data
-      - hf-cache:/root/.cache/huggingface
+      - hf-cache:/home/app/.cache/huggingface
     dns:
       - 1.1.1.1
       - 208.67.222.222
@@ -46,7 +48,8 @@ services:
     environment:
       - BACKEND_URL=http://api:8000
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:

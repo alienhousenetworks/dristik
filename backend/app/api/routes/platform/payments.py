@@ -464,7 +464,7 @@ from app.payments.store import get_payment_store, OrderRecord
 # ============================================================================
 
 @router.get("/config")
-async def get_payment_config():
+def get_payment_config():
     """Returns Razorpay public key configuration and status."""
     has_keys = bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET)
     return {
@@ -483,7 +483,7 @@ def _depth_catalog() -> Dict[str, Any]:
 
 
 @router.get("/tiers")
-async def get_audit_tiers():
+def get_audit_tiers():
     """Returns the 5 user-selectable audit tiers, credit pricing formula, and Razorpay credit top-up packs."""
     return {
         "tiers": list_serialized_tiers(),
@@ -498,7 +498,7 @@ async def get_audit_tiers():
 
 
 @router.get("/quote")
-async def get_audit_quote(
+def get_audit_quote(
     tier_id: str = Query(default="basic", description="Audit tier: basic | starter | growth | premium | enterprise"),
     pages: int = Query(default=10, ge=1, le=10000, description="Number of pages to inspect"),
     audit_depth: str = Query(default="light", pattern="^(light|deep)$", description="light (tier price) or deep (+40%)"),
@@ -508,7 +508,7 @@ async def get_audit_quote(
 
 
 @router.get("/credits/balance")
-async def get_org_credit_balance(
+def get_org_credit_balance(
     limit: int = Query(default=25, ge=1, le=200),
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -527,7 +527,7 @@ async def get_org_credit_balance(
 
 
 @router.post("/credits/admin-grant")
-async def admin_grant_credits(
+def admin_grant_credits(
     req: AdminCreditGrantRequest,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -549,7 +549,7 @@ async def admin_grant_credits(
 
 
 @router.get("/plans")
-async def get_plans():
+def get_plans():
     """Returns the full catalog of Dristik audit tiers, credit packs, and continuous monitoring plans."""
     from app.commercial.plans import PLANNING_NOTE, SUBSCRIPTION_HYPOTHESES
 
@@ -722,7 +722,7 @@ async def create_order(req: CreateOrderRequest, user: UserIdentity = Depends(get
     )
 
 @router.post("/verify-payment", response_model=VoucherResponse)
-async def verify_payment(req: VerifyPaymentRequest):
+def verify_payment(req: VerifyPaymentRequest):
     """
     Verifies Razorpay HMAC signature against persisted order records.
     Never accepts unverified signatures or mock payment IDs in production.
@@ -815,7 +815,7 @@ async def verify_payment(req: VerifyPaymentRequest):
     )
 
 @router.post("/invoice", response_model=GstInvoiceResponse)
-async def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depends(get_current_user)):
+def generate_gst_invoice(req: GstInvoiceRequest, user: UserIdentity = Depends(get_current_user)):
     """
     Generates a formal Commercial Purchase Receipt for business expense accounting.
     Exempt / Unregistered under Section 22 of CGST Act (0% GST charged).

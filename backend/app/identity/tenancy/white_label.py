@@ -108,12 +108,12 @@ class WhiteLabelConfigRequest(BaseModel):
 
 
 @router.get("")
-async def get_white_label_config(user: UserIdentity = Depends(get_current_user)):
+def get_white_label_config(user: UserIdentity = Depends(get_current_user)):
     return get_persisted_white_label(user.org_id)
 
 
 @router.put("")
-async def update_white_label_config(
+def update_white_label_config(
     req: WhiteLabelConfigRequest,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ):
@@ -154,7 +154,7 @@ async def update_white_label_config(
 
 
 @router.post("/verify-dns")
-async def verify_white_label_dns(user: UserIdentity = Depends(require_permission("org:manage"))):
+def verify_white_label_dns(user: UserIdentity = Depends(require_permission("org:manage"))):
     """Verify custom domain ownership via DNS TXT lookup for _dristik-verify.<domain>."""
     cfg = get_persisted_white_label(user.org_id)
     domain = cfg.get("custom_domain")

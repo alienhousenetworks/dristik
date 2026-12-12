@@ -86,11 +86,12 @@ from app.api.routes.workspace.crawler_telemetry import ingest_router as crawler_
 from app.api.routes.workspace.crawler_telemetry import root_router as crawler_root_router
 from app.api.routes.workspace.crawler_telemetry import router as crawler_telemetry_router
 from app.identity.scim import admin_router as scim_admin_router, router as scim_router
+from app.identity.saml import router as saml_router
 
 # Mounted at both /api/v1 and /api.
 # SCIM 2.0 (app.identity.scim) authenticates with per-org bearer tokens and provisions real members.
-# The legacy app.identity.sso routes (in-memory SCIM, SAML configure without assertion verification)
-# stay unmounted: SAML sign-in needs XML signature verification, which is not implemented.
+# SAML 2.0 sign-in (app.identity.saml) verifies XML signatures with signxml. The legacy
+# app.identity.sso routes (in-memory SCIM, unverified SAML configure) stay unmounted.
 _PREFIXED_ROUTERS = (
     ig_router,
     data_platform_router,
@@ -170,6 +171,7 @@ _PREFIXED_ROUTERS = (
     workspace_search_router,
     scim_router,
     scim_admin_router,
+    saml_router,
 )
 
 

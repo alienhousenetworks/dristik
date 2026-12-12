@@ -45,82 +45,63 @@ class CompetitiveScorecardEngine:
         cro_comparisons: List[CompetitiveCroComparison],
         sample_pages_count: int = 10,
         observation_window: str = "2026-11",
+        target_scores: Optional[Dict[str, Optional[int]]] = None,
     ) -> CompetitiveScorecard:
         clean_target = normalize_domain(target_domain)
         benchmark_domains = [c.competitor_domain for c in seo_comparisons]
         now = datetime.now(timezone.utc)
 
-        # 1. SEO Score calculation
-        c_seo_scores = {c.competitor_domain: c.seo_parity_score for c in seo_comparisons}
-        seo_median = int(statistics.median(list(c_seo_scores.values()))) if c_seo_scores else 50
-        # Target SEO score relative to peers
-        target_seo = 75 if seo_median <= 70 else 65
-        seo_score = DisciplineComparisonScore(
-            discipline="SEO",
-            target_score=target_seo,
-            benchmark_median_score=seo_median,
-            competitor_scores=c_seo_scores,
-            delta=target_seo - seo_median,
-            status="AVAILABLE",
-            sample_size=sample_pages_count,
-            methodology="Identical 10-page crawl sample, DOM parsing, structured data inspection, and TTFB measurement.",
-        )
+        def _discipline(name: str, comps: Dict[str, Optional[int]], target: Optional[int], method: str) -> DisciplineComparisonScore:
+            measured = {d: int(v) for d, v in comps.items() if v is not None}
+            median = int(statistics.median(list(measured.values()))) if measured else None
+            if target is not None and median is not None:
+                status = "AVAILABLE"
+            elif target is not None or median is not None:
+                status = "PARTIAL"
+            else:
+                status = "UNMEASURED"
+            return DisciplineComparisonScore(
+                discipline=name,
+                target_score=target,
+                benchmark_median_score=median,
+                competitor_scores=measured,
+                delta=(target - median) if (target is not None and median is not None) else None,
+                status=status,
+                sample_size=sample_pages_count,
+                methodology=method,
+            )
 
-        # 2. GEO Score calculation
-        c_geo_scores = {c.competitor_domain: c.geo_parity_score for c in geo_comparisons}
-        geo_median = int(statistics.median(list(c_geo_scores.values()))) if c_geo_scores else 50
-        target_geo = 70 if geo_median <= 65 else 60
-        geo_score = DisciplineComparisonScore(
-            discipline="GEO",
-            target_score=target_geo,
-            benchmark_median_score=geo_median,
-            competitor_scores=c_geo_scores,
-            delta=target_geo - geo_median,
-            status="AVAILABLE",
-            sample_size=sample_pages_count,
-            methodology="Unified prompt benchmark suite, robots.txt crawler permission audit, and schema entity completeness.",
-        )
+        # The target's own discipline scores come from its audit; this engine does not invent them.
+        target_scores = dict(target_scores or {})
+        seo_score = _discipline("SEO", {c.competitor_domain: c.seo_parity_score for c in seo_comparisons},
+                                target_scores.get("SEO"),
+                                "Identical crawl sample, DOM parsing, structured data inspection, and TTFB measurement.")
+        geo_score = _discipline("GEO", {c.competitor_domain: c.geo_parity_score for c in geo_comparisons},
+                                target_scores.get("GEO"),
+                                "Prompt benchmark suite, robots.txt crawler permission audit, and schema entity completeness.")
+        aeo_score = _discipline("AEO", {c.competitor_domain: c.aeo_parity_score for c in aeo_comparisons},
+                                target_scores.get("AEO"),
+                                "Question coverage, answer extractability test, and FAQPage schema presence.")
+        cro_score = _discipline("CRO", {c.competitor_domain: c.cro_parity_score for c in cro_comparisons},
+                                target_scores.get("CRO"),
+                                "Above-the-fold value prop inspection, CTA density audit, and pricing transparency. (Checkout untested).")
+        target_seo, target_geo, target_aeo, target_cro = (seo_score.target_score, geo_score.target_score,
+                                                          aeo_score.target_score, cro_score.target_score)
 
-        # 3. AEO Score calculation
-        c_aeo_scores = {c.competitor_domain: c.aeo_parity_score for c in aeo_comparisons}
-        aeo_median = int(statistics.median(list(c_aeo_scores.values()))) if c_aeo_scores else 50
-        target_aeo = 72 if aeo_median <= 68 else 62
-        aeo_score = DisciplineComparisonScore(
-            discipline="AEO",
-            target_score=target_aeo,
-            benchmark_median_score=aeo_median,
-            competitor_scores=c_aeo_scores,
-            delta=target_aeo - aeo_median,
-            status="AVAILABLE",
-            sample_size=sample_pages_count,
-            methodology="Question Universe query coverage, 20-40 word answer extractability test, and FAQPage schema presence.",
-        )
-
-        # 4. CRO Score calculation
-        c_cro_scores = {c.competitor_domain: c.cro_parity_score for c in cro_comparisons}
-        cro_median = int(statistics.median(list(c_cro_scores.values()))) if c_cro_scores else 50
-        target_cro = 74 if cro_median <= 70 else 64
-        cro_score = DisciplineComparisonScore(
-            discipline="CRO",
-            target_score=target_cro,
-            benchmark_median_score=cro_median,
-            competitor_scores=c_cro_scores,
-            delta=target_cro - cro_median,
-            status="AVAILABLE",
-            sample_size=sample_pages_count,
-            methodology="Above-the-fold value prop inspection, CTA density audit, and pricing transparency analysis. (Checkout untested).",
-        )
-
-        # Overall competitive index
-        overall_index = round((target_seo * 0.25) + (target_geo * 0.25) + (target_aeo * 0.25) + (target_cro * 0.25), 1)
+        # Overall index only when all four target scores were measured.
+        parts = [target_seo, target_geo, target_aeo, target_cro]
+        overall_index = round(sum(parts) / 4.0, 1) if all(p is not None for p in parts) else None
 
         # Build 10/10 Statements Ledger
         statements: List[Competitive10Of10Statement] = []
 
         # Statement 1: Technical Speed
+        # A statement is written only when both sides were measured; nothing is defaulted.
         for c in seo_comparisons:
-            t_ttfb = c.technical_quality.get("target_avg_ttfb_ms", 180.0)
-            c_ttfb = c.technical_quality.get("competitor_avg_ttfb_ms", 220.0)
+            t_ttfb = c.technical_quality.get("target_avg_ttfb_ms")
+            c_ttfb = c.technical_quality.get("competitor_avg_ttfb_ms")
+            if t_ttfb is None or c_ttfb is None:
+                continue
             s1 = Competitive10Of10Statement(
                 claim_id=f"CLM_SEO_TTFB_{c.competitor_domain[:8]}",
                 statement=f"{clean_target} achieved average TTFB of {t_ttfb}ms vs {c.competitor_domain} at {c_ttfb}ms.",
@@ -151,8 +132,10 @@ class CompetitiveScorecardEngine:
 
         # Statement 3: Question Coverage
         for c in aeo_comparisons:
-            t_cov = c.question_coverage.get("target_coverage_pct", 60.0)
-            c_cov = c.question_coverage.get("competitor_coverage_pct", 70.0)
+            t_cov = c.question_coverage.get("target_coverage_pct")
+            c_cov = c.question_coverage.get("competitor_coverage_pct")
+            if t_cov is None or c_cov is None:
+                continue
             s3 = Competitive10Of10Statement(
                 claim_id=f"CLM_AEO_COV_{c.competitor_domain[:8]}",
                 statement=f"Question Universe coverage is {t_cov}% for {clean_target} vs {c_cov}% for {c.competitor_domain}.",

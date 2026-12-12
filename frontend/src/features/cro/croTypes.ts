@@ -193,13 +193,32 @@ export interface CroRemediationTask {
   verification_status?: string;
 }
 
-export interface CroAuditListItem {
-  audit_id?: string;
-  id?: string;
-  domain?: string;
-  target_url?: string;
-  status?: string;
-  mode?: string;
-  overall_score?: number | null;
-  created_at?: string;
+/** CROAudit (app/cro/models.py), as GET /cro/audits and GET /cro/audits/{id} return it. */
+export interface CroAudit {
+  audit_id: string;
+  domain: string;
+  target_url: string;
+  profile_id: string | null;
+  mode: string;
+  status: 'queued' | 'running' | 'paused' | 'completed' | 'partial' | 'failed' | 'cancelled' | string;
+  current_stage: string;
+  safe_mode: boolean;
+  browser_testing_enabled: boolean;
+  analytics_connected: boolean;
+  /** The conversion-experience score (0-100). */
+  experience_score: number | null;
+  measurement_score: number | null;
+  pages_audited: number;
+  findings_count: number;
+  critical_findings_count: number;
+  scope_coverage_pct: number | null;
+  test_coverage_pct: number | null;
+  evidence_coverage_pct: number | null;
+  qa_status: string;
+  limitations: string[];
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
 }
+
+export type CroAuditListItem = CroAudit;

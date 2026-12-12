@@ -61,8 +61,9 @@ class CompetitiveCroIntelligenceEngine:
         value_propositions = {
             "target_hero_value_prop": t_h1 or clean_target,
             "competitor_hero_value_prop": c_h1 or clean_comp,
-            "target_value_prop_clarity_score": 85 if len(t_h1) > 10 else 50,
-            "competitor_value_prop_clarity_score": 85 if len(c_h1) > 10 else 50,
+            # Clarity is not judged from H1 length; it stays unmeasured until a reviewed method exists.
+            "target_value_prop_clarity_score": None,
+            "competitor_value_prop_clarity_score": None,
         }
 
         # 2. Navigation

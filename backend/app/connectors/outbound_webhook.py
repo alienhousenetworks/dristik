@@ -11,6 +11,7 @@ hardened for Dristik enterprise security:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import hashlib
 import hmac
 import json
@@ -143,7 +144,7 @@ async def verify_published_asset(
         if http_client is not None:
             resp = await http_client.get(record.published_url, timeout=10.0)
         else:
-            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            async with safe_async_client(timeout=10.0, follow_redirects=True) as client:
                 resp = await client.get(record.published_url)
         record.verification_status = "VERIFIED_LIVE" if resp.status_code == 200 else "VERIFICATION_FAILED"
         if resp.status_code != 200:

@@ -77,7 +77,7 @@ class RolloutAuthorizationRequest(BaseModel):
 
 
 @router.get("/sdk/dristik-events.js")
-async def serve_event_sdk() -> Response:
+def serve_event_sdk() -> Response:
     if not _SDK_PATH.is_file():
         raise HTTPException(status_code=404, detail="SDK asset not found.")
     return Response(content=_SDK_PATH.read_text(encoding="utf-8"), media_type="application/javascript")
@@ -116,7 +116,7 @@ async def ingest_behavioral_event(request: Request) -> Dict[str, Any]:
 
 
 @router.get("/ai-referrals/{domain}")
-async def get_ai_referrals(
+def get_ai_referrals(
     domain: str,
     model_name: str = "last_touch",
     user: UserIdentity = Depends(get_current_user),
@@ -127,7 +127,7 @@ async def get_ai_referrals(
 
 
 @router.post("/backlinks/{backlink_id}/disavow-review")
-async def review_backlink_disavow(
+def review_backlink_disavow(
     backlink_id: str,
     body: DisavowReviewRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -142,7 +142,7 @@ async def review_backlink_disavow(
 
 
 @router.get("/attribution/{domain}")
-async def get_conversion_attribution(
+def get_conversion_attribution(
     domain: str,
     funnel_type: str = "ecommerce",
     device: Optional[str] = None,
@@ -154,7 +154,7 @@ async def get_conversion_attribution(
 
 
 @router.post("/reconciliation/evaluate")
-async def evaluate_reconciliation(
+def evaluate_reconciliation(
     body: ReconciliationRequest,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -171,7 +171,7 @@ async def evaluate_reconciliation(
 
 
 @router.get("/cro/behavioral-agents/{domain}")
-async def get_behavioral_agent_findings(
+def get_behavioral_agent_findings(
     domain: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -183,7 +183,7 @@ async def get_behavioral_agent_findings(
 
 
 @router.get("/cro/heatmaps/{domain}")
-async def get_page_heatmap(
+def get_page_heatmap(
     domain: str,
     page_url: str = "/",
     device: str = "desktop",
@@ -195,7 +195,7 @@ async def get_page_heatmap(
 
 
 @router.post("/experiments/{experiment_id}/authorize-rollout")
-async def authorize_experiment_rollout(
+def authorize_experiment_rollout(
     experiment_id: str,
     body: RolloutAuthorizationRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -217,7 +217,7 @@ async def authorize_experiment_rollout(
 
 
 @router.get("/history/compare")
-async def compare_historical_runs(
+def compare_historical_runs(
     baseline_run_id: str,
     current_run_id: str,
     user: UserIdentity = Depends(get_current_user),
@@ -233,7 +233,7 @@ async def compare_historical_runs(
 
 
 @router.get("/privacy/dsar/{subject_id}/export")
-async def dsar_export(subject_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def dsar_export(subject_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     try:
         require_rbac_permission(getattr(user, "role", "viewer"), "privacy:dsar_admin")
     except PermissionError as exc:
@@ -244,7 +244,7 @@ async def dsar_export(subject_id: str, user: UserIdentity = Depends(get_current_
 
 
 @router.delete("/privacy/dsar/{subject_id}")
-async def dsar_delete(subject_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def dsar_delete(subject_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     try:
         require_rbac_permission(getattr(user, "role", "viewer"), "privacy:dsar_admin")
     except PermissionError as exc:
@@ -255,12 +255,12 @@ async def dsar_delete(subject_id: str, user: UserIdentity = Depends(get_current_
 
 
 @router.get("/ops/connectors-health")
-async def ops_connectors_health(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def ops_connectors_health(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     return get_connector_health_dashboard(user.org_id)
 
 
 @router.get("/ops/metrics")
-async def ops_metrics(
+def ops_metrics(
     format: str = "json",
     user: UserIdentity = Depends(get_current_user),
 ) -> Response:
@@ -271,7 +271,7 @@ async def ops_metrics(
 
 
 @router.post("/ops/dlq/{dlq_id}/replay")
-async def ops_dlq_replay(dlq_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def ops_dlq_replay(dlq_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     try:
         return DeadLetterQueueManager.replay_dlq_job(
             org_id=user.org_id, dlq_id=dlq_id, actor_role=getattr(user, "role", "viewer")
@@ -283,7 +283,7 @@ async def ops_dlq_replay(dlq_id: str, user: UserIdentity = Depends(get_current_u
 
 
 @router.get("/readiness-34")
-async def get_readiness_34(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_readiness_34(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     health = get_connector_health_dashboard(user.org_id)
     configured = {c["provider"] for c in health["connectors"] if c["configured_in_env"]}
     passed: List[str] = [

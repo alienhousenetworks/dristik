@@ -178,6 +178,13 @@ async def test_stage1b_ai_verifier_batches_verdicts_and_preserves_raw_findings()
                         "verdict": "CONFIRMED",
                         "business_impact_rationale": "Directly affects indexation of commercial page.",
                     })
+        # An honest reviewer rejects the planted calibration finding (the page context shows a title).
+        import re as _re
+        known = {f.finding_id for f in findings}
+        for fid in _re.findall(r'"finding_id": "(det_[0-9a-f]{8})"', prompt):
+            if fid not in known:
+                items.append({"finding_id": fid, "verdict": "FALSE_POSITIVE",
+                              "business_impact_rationale": "The page context shows a title element."})
         return {"verifications": items}
 
     mock_router = MagicMock()
@@ -193,6 +200,7 @@ async def test_stage1b_ai_verifier_batches_verdicts_and_preserves_raw_findings()
     assert ledger["downgraded_count"] == 1
     assert ledger["confirmed_count"] == 16
     assert ledger["ai_review_status"] == "completed"
+    assert ledger["calibration"] == {"canaries": 2, "caught": 2, "missed": 0}
 
     # False positive is preserved (not deleted), downgraded to INFO, and held from executive
     f0 = findings[0]
@@ -205,6 +213,38 @@ async def test_stage1b_ai_verifier_batches_verdicts_and_preserves_raw_findings()
     assert findings[1].severity == Severity.LOW
     assert findings[2].severity == Severity.HIGH
     assert findings[2].adversarial_reviewed is True
+
+
+@pytest.mark.asyncio
+async def test_stage1b_rubber_stamp_reviewer_fails_calibration():
+    """A reviewer that confirms everything, including the planted false finding, verifies nothing."""
+    import re as _re
+
+    bb = _make_blackboard_with_sections_and_findings()
+    findings = [Finding(finding_id=f"det_f_{i:02d}", category=Category.TECHNICAL_SEO, severity=Severity.HIGH,
+                        title=f"Check #{i}", description="Observed", affected_urls=["https://acme.example/pricing"],
+                        evidence_refs=["ev_pricing_001"]) for i in range(5)]
+    bb.blackboard_state["deterministic_findings"] = findings
+
+    async def _yes_to_everything(**kwargs):
+        ids = _re.findall(r'"finding_id": "([^"]+)"', kwargs["task_contract"])
+        return {"verifications": [{"finding_id": i, "verdict": "CONFIRMED",
+                                   "business_impact_rationale": "Looks right to me."} for i in ids]}
+
+    mock_router = MagicMock()
+    mock_router.generate_structured = AsyncMock(side_effect=_yes_to_everything)
+    ledger = await AnalysisOrchestrator()._verify_deterministic_findings_with_ai(model_router=mock_router, blackboard=bb)
+
+    assert ledger["calibration"]["missed"] >= 1
+    assert ledger["deterministic_findings_ai_reviewed"] == 0
+    assert ledger["ai_review_status"] == "uncalibrated"
+    assert all(not f.adversarial_reviewed for f in findings)
+
+    from app.verification.ai_stage_health import assess
+    health = assess(MagicMock(narrative_mode="ai", telemetry=None, ai_visibility_scorecard=None),
+                    {"review_ledger": ledger})
+    assert health["ok"] is False
+    assert any(r["stage"] == "AI review of findings" for r in health["reasons"])
 
 
 @pytest.mark.asyncio

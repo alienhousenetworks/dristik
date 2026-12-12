@@ -156,7 +156,7 @@ async def start_seo_audit(
 
 
 @router.get("/audits/{audit_id}/events")
-async def stream_audit_events(
+def stream_audit_events(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -179,7 +179,7 @@ async def stream_audit_events(
 
 
 @router.get("/audits/{audit_id}/status", response_model=AuditStatusResponse)
-async def get_audit_status(
+def get_audit_status(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> AuditStatusResponse:
@@ -216,7 +216,7 @@ async def get_audit_status(
 
 
 @router.post("/audits/{audit_id}/cancel")
-async def cancel_audit(
+def cancel_audit(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
@@ -230,7 +230,7 @@ async def cancel_audit(
 
 
 @router.post("/audits/{audit_id}/resume")
-async def resume_audit(
+def resume_audit(
     audit_id: str,
     background_tasks: BackgroundTasks,
     user: UserIdentity = Depends(get_current_user),
@@ -264,7 +264,7 @@ async def resume_audit(
 
 @router.get("/audits/{audit_id}/link-graph")
 @router.get("/reports/{audit_id}/internal-link-graph")
-async def get_internal_link_graph(
+def get_internal_link_graph(
     audit_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { SamlPanel } from './SamlPanel';
 import { ScimPanel } from './ScimPanel';
 import { WhiteLabelForm } from './WhiteLabelForm';
 
@@ -56,7 +57,10 @@ export function OrganisationWorkspacePage({ initialTab = 'overview' }: { initial
       </div>
 
       {tab === 'sso' ? (
-        <ScimPanel />
+        <div className="space-y-4">
+          <SamlPanel />
+          <ScimPanel />
+        </div>
       ) : tab === 'white-label' ? (
         <WhiteLabelForm />
       ) : orgQuery.isLoading ? (

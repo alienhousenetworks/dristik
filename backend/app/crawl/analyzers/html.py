@@ -69,7 +69,8 @@ def calculate_readability(text: str) -> float:
     sentences = re.split(r"[.!?]+", text)
     sentences = [s for s in sentences if s.strip()]
     if not words or not sentences:
-        return 50.0
+        # No readable text: not measured (0.0 is the model's "unmeasured" value; callers check > 0).
+        return 0.0
 
     word_count = len(words)
     sentence_count = max(1, len(sentences))

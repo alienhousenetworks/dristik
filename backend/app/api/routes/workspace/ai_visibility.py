@@ -232,7 +232,7 @@ def prompt_detail(project_id: str, prompt_id: str, days: int = Query(90, ge=1, l
 
 # ------------------------------------------------------------------------------ runs
 @router.post(BASE + "/run", status_code=202)
-async def run_now(project_id: str, body: RunBody, background: BackgroundTasks,
+def run_now(project_id: str, body: RunBody, background: BackgroundTasks,
                   user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     project = _project(user, project_id)
     for e in body.engines or []:

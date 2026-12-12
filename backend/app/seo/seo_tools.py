@@ -9,6 +9,7 @@ Provides high-utility standalone checkers and generators:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -47,7 +48,7 @@ async def check_ai_crawlers_for_target(
         robots_url = f"{origin}/robots.txt"
         should_close = False
         if client is None:
-            client = httpx.AsyncClient(timeout=8.0, follow_redirects=True)
+            client = safe_async_client(timeout=8.0, follow_redirects=True)
             should_close = True
         try:
             resp = await client.get(robots_url, headers={"User-Agent": "DristikBot/1.0 (+https://dristik.ai/bot)"})

@@ -4,6 +4,7 @@ Orchestrates: Detect → Explain → Generate Fix → Approve → Deploy → Ver
 Re-crawls target URL DOM or verifies Pull Request merges, validating that issues are resolved
 and computing the resultant AI Citation & Discoverability Score Gain.
 """
+from app.core.security.safe_http import safe_async_client
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 import httpx
@@ -38,7 +39,7 @@ class VerificationEngine:
         # Attempt to fetch live target_url to verify presence of patch fix
         if target_url and target_url.startswith("http"):
             try:
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                async with safe_async_client(timeout=10.0, follow_redirects=True) as client:
                     resp = await client.get(target_url, headers={"User-Agent": "Dristik-Verification-Bot/3.0"})
                     if resp.status_code == 200:
                         html_content = resp.text

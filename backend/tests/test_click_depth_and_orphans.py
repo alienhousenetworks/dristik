@@ -29,7 +29,11 @@ def test_click_depth_histogram():
     assert "https://acme.com/p1" in report.pages_by_depth["depth_1"]
     assert "https://acme.com/p2" in report.pages_by_depth["depth_2"]
     assert "https://acme.com/p3" in report.pages_by_depth["depth_3"]
-    assert "https://acme.com/p4" in report.pages_by_depth["depth_4_plus"]
+    # p4 has no link path inside the sample: its depth is unknown, not "4+".
+    assert "https://acme.com/p4" in report.pages_by_depth["unreached_in_sample"]
+    assert "https://acme.com/p4" not in report.pages_by_depth["depth_4_plus"]
+    assert report.unreached_in_sample_count == 1 and report.depth_4_plus_count == 0
+    assert report.status == "PARTIAL"
     assert report.max_click_depth >= 3
 
 
@@ -118,3 +122,43 @@ def test_media_payload_and_mixed_content():
     assert media_rep.modern_format_count == 1
     assert media_rep.mixed_content_count == 1
     assert "http://insecure-cdn.com/icon.jpg" in media_rep.mixed_content_urls
+
+
+def test_real_depth_four_is_reported_and_unreached_pages_are_not():
+    from app.domain.models import PageEvidence
+    from app.seo.analyzers.link_depth import LinkDepthAnalyzer
+
+    chain = ["https://acme.com"] + [f"https://acme.com/c{i}" for i in range(1, 5)]
+    pages = [PageEvidence(url=u, internal_links=[chain[i + 1]] if i + 1 < len(chain) else [])
+             for i, u in enumerate(chain)]
+    pages.append(PageEvidence(url="https://acme.com/lonely", internal_links=[]))
+    report = LinkDepthAnalyzer.analyze_click_depth(pages, homepage_url="https://acme.com")
+    assert report.pages_by_depth["depth_4_plus"] == ["https://acme.com/c4"]
+    assert report.pages_by_depth["unreached_in_sample"] == ["https://acme.com/lonely"]
+    findings = LinkDepthAnalyzer.generate_findings(report, *_empty_orphan_and_anchor())
+    depth = [f for f in findings if f.finding_id == "finding_excessive_click_depth"]
+    assert depth and depth[0].title.startswith("1 Page")
+
+
+def _empty_orphan_and_anchor():
+    from app.domain.models import AnchorTextAudit, OrphanPageReport
+
+    return OrphanPageReport(), AnchorTextAudit()
+
+
+def test_sampled_crawl_never_asserts_orphans():
+    from app.domain.models import PageEvidence
+    from app.seo.analyzers.link_depth import LinkDepthAnalyzer
+
+    pages = [PageEvidence(url="https://acme.com", internal_links=["https://acme.com/a"]),
+             PageEvidence(url="https://acme.com/a", internal_links=[])]
+    sitemap = ["https://acme.com/a"] + [f"https://acme.com/p{i}" for i in range(50)]
+    sampled = LinkDepthAnalyzer.detect_orphans(pages, sitemap, "https://acme.com", full_crawl=False)
+    assert sampled.status == "SAMPLED" and sampled.orphan_count == 0
+    assert len(sampled.orphan_urls) == 50  # candidates listed, not asserted
+    full = LinkDepthAnalyzer.detect_orphans(pages, sitemap, "https://acme.com", full_crawl=True)
+    assert full.status == "MEASURED" and full.orphan_count == 50
+    cd = LinkDepthAnalyzer.analyze_click_depth(pages, "https://acme.com")
+    from app.domain.models import AnchorTextAudit
+    ids = [f.finding_id for f in LinkDepthAnalyzer.generate_findings(cd, sampled, AnchorTextAudit())]
+    assert "finding_orphan_sitemap_pages" not in ids

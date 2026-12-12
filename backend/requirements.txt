@@ -26,3 +26,5 @@ passlib>=1.7.4
 bcrypt>=4.1.2
 redis>=5.0.1  # optional: cross-worker job dispatch and live progress events (REDIS_URL)
 pytesseract>=0.3.10
+sentry-sdk[fastapi]>=2.0.0
+signxml>=4.0.0

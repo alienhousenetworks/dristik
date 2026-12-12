@@ -366,7 +366,7 @@ async def list_analyses(
 
 
 @router.delete("/{analysis_id}")
-async def delete_analysis(
+def delete_analysis(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -620,7 +620,7 @@ def _ensure_canonical_scorecard(report: Any) -> None:
 
 
 @router.get("/calibration")
-async def get_agent_calibration(limit: int = 200, user: UserIdentity = Depends(get_current_user)):
+def get_agent_calibration(limit: int = 200, user: UserIdentity = Depends(get_current_user)):
     """Measured precision per detecting agent across this organisation's audits.
 
     Built from human adjudications and deterministic claim checks, the outcomes that should
@@ -662,7 +662,7 @@ async def get_analysis_status(analysis_id: str, user: UserIdentity = Depends(get
     return run
 
 @router.get("/{analysis_id}/usage")
-async def get_analysis_usage(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_usage(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Page-credit usage for one audit: credits used, long pages, free failed pages, deep-layer checks."""
     run = _get_org_run(analysis_id, user)
     report = getattr(run, "report", None)
@@ -707,7 +707,7 @@ async def get_analysis_report(analysis_id: str, user: UserIdentity = Depends(get
 
 
 @router.get("/{analysis_id}/manifest")
-async def get_analysis_manifest(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_manifest(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Return the sealed run manifest used to reconstruct this audit."""
     from app.crawl.audit.manifest import load_manifest
     run = _get_org_run(analysis_id, user)
@@ -718,7 +718,7 @@ async def get_analysis_manifest(analysis_id: str, user: UserIdentity = Depends(g
 
 
 @router.get("/{analysis_id}/snapshots/{snapshot_id}")
-async def get_analysis_snapshot(analysis_id: str, snapshot_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_snapshot(analysis_id: str, snapshot_id: str, user: UserIdentity = Depends(get_current_user)):
     """Return a raw immutable snapshot (page body or API payload) by content-addressed ID."""
     from app.crawl.audit.snapshots import SnapshotStore
     run = _get_org_run(analysis_id, user)
@@ -731,7 +731,7 @@ async def get_analysis_snapshot(analysis_id: str, snapshot_id: str, user: UserId
     return record.model_dump()
 
 @router.get("/{analysis_id}/findings", response_model=list[Finding])
-async def get_analysis_findings(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_findings(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
         if getattr(run, "status", "") in ("queued", "running", "in_progress", "partial"):
@@ -740,7 +740,7 @@ async def get_analysis_findings(analysis_id: str, user: UserIdentity = Depends(g
     return run.report.findings
 
 @router.get("/{analysis_id}/twin")
-async def get_analysis_digital_twin(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_digital_twin(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
@@ -751,7 +751,7 @@ async def get_analysis_digital_twin(analysis_id: str, user: UserIdentity = Depen
     return twin.model_dump()
 
 @router.get("/{analysis_id}/intent-graph")
-async def get_analysis_intent_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_intent_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
@@ -762,7 +762,7 @@ async def get_analysis_intent_graph(analysis_id: str, user: UserIdentity = Depen
     return [p.model_dump() for p in paths]
 
 @router.get("/{analysis_id}/remediation")
-async def get_analysis_remediation_plan(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_remediation_plan(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
@@ -794,7 +794,7 @@ async def get_analysis_remediation_plan(analysis_id: str, user: UserIdentity = D
     return plan.model_dump()
 
 @router.get("/{analysis_id}/timeline")
-async def get_analysis_timeline(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_timeline(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     run = _get_org_run(analysis_id, user)
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
@@ -810,7 +810,7 @@ async def get_analysis_timeline(analysis_id: str, user: UserIdentity = Depends(g
     }
 
 @router.get("/{analysis_id}/patch-pack/zip")
-async def download_patch_pack_zip(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def download_patch_pack_zip(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Downloads a developer-ready ZIP containing schema.jsonld, metadata.html, faq.html, llms.txt, robots.txt."""
     from app.domain.commercial.tiers import is_feature_enabled
     run = _get_org_run(analysis_id, user)
@@ -843,7 +843,7 @@ async def download_patch_pack_zip(analysis_id: str, user: UserIdentity = Depends
     )
 
 @router.get("/{analysis_id}/patch-pack/files")
-async def get_patch_pack_files(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_patch_pack_files(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Returns individual text contents of the patch pack files for in-browser preview."""
     run = _get_org_run(analysis_id, user)
     if not run.report:
@@ -864,7 +864,7 @@ async def get_patch_pack_files(analysis_id: str, user: UserIdentity = Depends(ge
     }
 
 @router.get("/{analysis_id}/patch-pack/notion")
-async def get_patch_pack_notion(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_patch_pack_notion(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Returns a single clean Markdown block formatted for 1-click copy into Notion or Jira."""
     run = _get_org_run(analysis_id, user)
     if not run.report:
@@ -1065,7 +1065,7 @@ async def generate_audit_dynamic_sandbox(
     }
 
 @router.get("/{analysis_id}/ki-graph")
-async def get_ki_graph(
+def get_ki_graph(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1375,7 +1375,7 @@ async def run_competitor_bakeoff(
     return bakeoff_result
 
 @router.get("/{analysis_id}/whatsapp-summary")
-async def get_whatsapp_summary(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_whatsapp_summary(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Returns formatted plain text for WhatsApp sharing plus direct wa.me link."""
     run = _get_org_run(analysis_id, user)
     if not run.report:
@@ -1398,7 +1398,7 @@ async def get_whatsapp_summary(analysis_id: str, user: UserIdentity = Depends(ge
     }
 
 @router.get("/{analysis_id}/evidence-graph")
-async def get_evidence_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_evidence_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Returns the cryptographic Evidence Graph 2.0 structure with SHA-256 hashes,
     DOM selectors, and relational provenance edges.
@@ -1410,7 +1410,7 @@ async def get_evidence_graph(analysis_id: str, user: UserIdentity = Depends(get_
 
 
 @router.get("/{analysis_id}/evidence-explorer")
-async def get_evidence_explorer(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_evidence_explorer(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Enterprise Evidence Explorer: Returns deep end-to-end provenance traces connecting
     every Finding -> Claim -> Evidence Item -> Selector -> Snapshot -> Captured Timestamp.
@@ -1427,7 +1427,7 @@ async def get_evidence_explorer(analysis_id: str, user: UserIdentity = Depends(g
 
 
 @router.get("/{analysis_id}/score-explanation")
-async def get_score_explanation(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_score_explanation(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Score Explainability ('Why this score?'): Decomposes overall index into
     exact contributing dimensions, specific evidence tokens, and deduction reasons.
@@ -1442,7 +1442,7 @@ async def get_score_explanation(analysis_id: str, user: UserIdentity = Depends(g
 
 
 @router.get("/{analysis_id}/score-diff")
-async def get_score_diff(analysis_id: str, against: str, user: UserIdentity = Depends(get_current_user)):
+def get_score_diff(analysis_id: str, against: str, user: UserIdentity = Depends(get_current_user)):
     """Explain every score change between ``against`` (earlier run) and ``analysis_id``.
 
     Each change is classified as methodology change, coverage change, newly measured,
@@ -1522,7 +1522,7 @@ class AdjudicationRequest(BaseModel):
 
 
 @router.get("/{analysis_id}/adjudication")
-async def get_adjudication_queue(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_adjudication_queue(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Findings that need a human decision: contradicted, contested, unresolved evidence, or unverified high severity."""
     run = _get_org_run(analysis_id, user)
     if run.report is None:
@@ -1537,7 +1537,7 @@ async def get_adjudication_queue(analysis_id: str, user: UserIdentity = Depends(
 
 
 @router.post("/{analysis_id}/adjudication")
-async def post_adjudication(
+def post_adjudication(
     analysis_id: str,
     body: AdjudicationRequest,
     user: UserIdentity = Depends(require_permission("findings:approve")),
@@ -1563,7 +1563,7 @@ async def post_adjudication(
 
 
 @router.get("/{analysis_id}/checkpoints")
-async def get_analysis_checkpoints(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_checkpoints(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Returns all durable stage checkpoints for the analysis run.
     """
@@ -1579,7 +1579,7 @@ async def get_analysis_checkpoints(analysis_id: str, user: UserIdentity = Depend
 
 
 @router.get("/{analysis_id}/graph")
-async def get_analysis_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_analysis_graph(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Returns the full DAG execution topology, node statuses, dependency prerequisites,
     and recent activity events for the analysis.
@@ -1589,7 +1589,7 @@ async def get_analysis_graph(analysis_id: str, user: UserIdentity = Depends(get_
 
 
 @router.post("/{analysis_id}/pause")
-async def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Cooperatively pauses a running analysis run.
     """
@@ -1599,7 +1599,7 @@ async def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_
 
 
 @router.post("/{analysis_id}/stop")
-async def stop_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def stop_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Cooperatively stops a running or paused analysis run.
     """
@@ -1653,14 +1653,14 @@ def _rerun_quote(analysis_id: str, user: UserIdentity) -> Dict[str, Any]:
 
 
 @router.get("/{analysis_id}/run-all/quote")
-async def get_full_rerun_quote(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def get_full_rerun_quote(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """Preview what Run All will execute and what it will cost before the user confirms."""
     _get_org_run(analysis_id, user)
     return _rerun_quote(analysis_id, user)
 
 
 @router.post("/{analysis_id}/run-all")
-async def run_full_pipeline_again(
+def run_full_pipeline_again(
     analysis_id: str,
     background_tasks: BackgroundTasks,
     user: UserIdentity = Depends(require_permission("mission:create")),
@@ -1746,7 +1746,7 @@ async def run_full_pipeline_again(
 
 
 @router.post("/{analysis_id}/nodes/{node_id}/run")
-async def run_single_graph_node(analysis_id: str, node_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def run_single_graph_node(analysis_id: str, node_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Executes an individual sub-section or agent node separately, provided its upstream dependencies are met.
     """
@@ -1758,7 +1758,7 @@ async def run_single_graph_node(analysis_id: str, node_id: str, user: UserIdenti
 
 
 @router.post("/{analysis_id}/sections/{section_id}/run")
-async def run_pipeline_section_endpoint(analysis_id: str, section_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def run_pipeline_section_endpoint(analysis_id: str, section_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Executes all DAG nodes belonging to an entire phase / section sequentially.
     """
@@ -1770,7 +1770,7 @@ async def run_pipeline_section_endpoint(analysis_id: str, section_id: str, user:
 
 
 @router.post("/{analysis_id}/pillars/{pillar_key}/run")
-async def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Executes all DAG nodes belonging to a specific pillar (SEO, GEO, AEO, CRO) on demand.
     """
@@ -1789,7 +1789,7 @@ async def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: 
 
 
 @router.get("/{analysis_id}/agent-workforce")
-async def get_agent_workforce_state(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_agent_workforce_state(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Returns live or persisted execution status, claims produced, and observations across all specialist agents.
     Never fabricates 'completed' from overall audit status when an agent has no execution record.
@@ -1829,7 +1829,7 @@ async def get_agent_workforce_state(analysis_id: str, user: UserIdentity = Depen
 
 
 @router.get("/{analysis_id}/visual_intelligence")
-async def get_visual_intelligence(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_visual_intelligence(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Returns the AI-adaptive visual intelligence payload (tailored charts, graphs, and spotlight numbers).
     If not yet generated, dynamically evaluates the report context and synthesizes it on-the-fly.

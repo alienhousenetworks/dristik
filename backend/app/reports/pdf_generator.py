@@ -474,7 +474,7 @@ def get_executive_deck_generator() -> ExecutiveDeckGenerator:
 
 
 @router.get("/{analysis_id}/executive-deck")
-async def get_executive_deck(
+def get_executive_deck(
     analysis_id: str,
     format: str = "html",
     user: UserIdentity = Depends(get_current_user)
@@ -552,7 +552,7 @@ async def get_executive_deck(
 
 
 @router.get("/{analysis_id}/deck.pptx")
-async def get_presentation_deck_pptx(
+def get_presentation_deck_pptx(
     analysis_id: str,
     mode: str = "standard",
     user: UserIdentity = Depends(get_current_user)
@@ -593,7 +593,7 @@ async def get_presentation_deck_pptx(
 
 
 @router.get("/{analysis_id}/deck-manifest")
-async def get_presentation_deck_manifest(
+def get_presentation_deck_manifest(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -632,7 +632,7 @@ async def get_presentation_deck_manifest(
 
 
 @router.get("/{analysis_id}/seo/enterprise")
-async def get_enterprise_seo_assessment(
+def get_enterprise_seo_assessment(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -811,7 +811,7 @@ async def get_complete_seo_report(
 
 
 @router.get("/{analysis_id}/deliverables")
-async def get_audit_deliverables(
+def get_audit_deliverables(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1037,7 +1037,7 @@ async def export_issue_register_csv(
 
 
 @router.get("/{analysis_id}/export/urls.csv")
-async def export_urls_csv(
+def export_urls_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1068,7 +1068,7 @@ async def export_urls_csv(
 
 
 @router.get("/{analysis_id}/export/remediation-tracker.csv")
-async def export_remediation_tracker_csv(
+def export_remediation_tracker_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1157,7 +1157,7 @@ async def get_complete_geo_report(
 
 
 @router.get("/{analysis_id}/export/geo-remediation-tracker.csv")
-async def export_geo_remediation_tracker_csv(
+def export_geo_remediation_tracker_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1314,7 +1314,7 @@ async def get_complete_cro_report(
 
 
 @router.get("/{analysis_id}/export/aeo-remediation-tracker.csv")
-async def export_aeo_remediation_tracker_csv(
+def export_aeo_remediation_tracker_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1346,7 +1346,7 @@ async def export_aeo_remediation_tracker_csv(
 
 
 @router.get("/{analysis_id}/export/aeo-question-dataset.csv")
-async def export_aeo_question_dataset_csv(
+def export_aeo_question_dataset_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1378,7 +1378,7 @@ async def export_aeo_question_dataset_csv(
 
 
 @router.get("/{analysis_id}/export/aeo-live-benchmark.csv")
-async def export_aeo_live_benchmark_csv(
+def export_aeo_live_benchmark_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1410,7 +1410,7 @@ async def export_aeo_live_benchmark_csv(
 
 
 @router.get("/{analysis_id}/export/aeo-brand-facts.csv")
-async def export_aeo_brand_facts_csv(
+def export_aeo_brand_facts_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1442,7 +1442,7 @@ async def export_aeo_brand_facts_csv(
 
 
 @router.get("/{analysis_id}/export/aeo-evidence-ledger.csv")
-async def export_aeo_evidence_ledger_csv(
+def export_aeo_evidence_ledger_csv(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -1583,7 +1583,7 @@ async def get_section_pdf_report(
 
 
 @router.get("/{analysis_id}/sections/{section_key}/pptx")
-async def get_section_pptx_deck(
+def get_section_pptx_deck(
     analysis_id: str,
     section_key: str,
     mode: str = "standard",
@@ -1742,7 +1742,7 @@ async def get_adaptive_audit_book(
 
 
 @router.get("/{analysis_id}/books")
-async def list_five_main_books(
+def list_five_main_books(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:

@@ -32,7 +32,7 @@ ENTERPRISE_CAPABILITY_AREAS: List[CapabilityAreaSpec] = [
     CapabilityAreaSpec("local_seo", "Local SEO", "Locations, business profiles, NAP consistency, local landing pages",
                        ["app.domain.verticals.local_audit"], ["gbp"]),
     CapabilityAreaSpec("competitor_intelligence", "Competitor intelligence", "Competitor discovery, equivalent page comparisons and content gaps",
-                       ["app.competitive.unified_engine", "app.competitive.opportunity_gap_engine"], []),
+                       ["app.workspace.competitive", "app.seo.competitive.engine"], []),
     CapabilityAreaSpec("backlinks", "Backlinks", "Referring domains, link quality and authority data from providers",
                        ["app.connectors.authority.service"], ["authority"]),
     CapabilityAreaSpec("analytics", "Analytics", "GA4, GSC, event analytics and attribution",

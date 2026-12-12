@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { useNavigate } from '@/lib/projectRouting';
+import { useSearchParams } from 'react-router-dom';
+import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
@@ -33,7 +33,7 @@ const CORE_AEO_SECTION_IDS = new Set<AeoSectionId>([
 ]);
 
 export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: AeoSectionId }) {
-  const location = useLocation();
+  const location = useLogicalLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [engineMode, setEngineMode] = useState<'Core' | 'AEO Enterprise'>('AEO Enterprise');

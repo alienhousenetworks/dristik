@@ -162,7 +162,9 @@ async def test_llm_outage_keeps_deterministic_claims():
     board = _board([page])
     router = _UnavailableRouter()
     result = await SpecialistAgent(SPECIALIST_AGENTS_V3["seo.indexability.v3"], router).run(board)
-    assert result["status"] == "completed"
+    # Deterministic claims survive the outage; the status no longer hides that the AI layer failed.
+    assert result["status"] == "partial"
+    assert result["unavailable_reason"]
     assert result["claims"]
     assert result["mode"] == "DETERMINISTIC"
     assert "MEASURED_AWAITING_AGENT" not in str(result.get("mode"))

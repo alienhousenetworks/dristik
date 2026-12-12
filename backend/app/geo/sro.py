@@ -17,6 +17,7 @@ Architectural Principles:
 """
 from __future__ import annotations
 
+from app.core.security.safe_http import safe_async_client
 import asyncio
 import json
 import re
@@ -193,7 +194,7 @@ async def fetch_page_snapshot(url: str, timeout: float = 10.0) -> SROPageSnapsho
     if not safe:
         return SROPageSnapshot(url=url, error=f"ssrf_blocked: {reason}")
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+        async with safe_async_client(timeout=timeout, follow_redirects=True) as client:
             resp = await client.get(url, headers={"User-Agent": "Dristik-Intelligence-Bot/2.0"})
             if resp.status_code >= 400:
                 return SROPageSnapshot(url=url, error=f"HTTP {resp.status_code}")

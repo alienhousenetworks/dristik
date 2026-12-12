@@ -70,7 +70,7 @@ async def ai_crawler_checker(body: AICrawlerCheckRequest):
 
 
 @router.post("/llms-txt-validator")
-async def llms_txt_validator(body: LLMsTxtValidateRequest):
+def llms_txt_validator(body: LLMsTxtValidateRequest):
     """
     Validates syntax and structure of an llms.txt file against canonical specifications.
     """
@@ -78,7 +78,7 @@ async def llms_txt_validator(body: LLMsTxtValidateRequest):
 
 
 @router.post("/llms-txt-generator")
-async def llms_txt_generator(body: LLMsTxtGenerateRequest):
+def llms_txt_generator(body: LLMsTxtGenerateRequest):
     """
     Generates a structured, standard-compliant llms.txt file for answer engines.
     """
@@ -93,7 +93,7 @@ async def llms_txt_generator(body: LLMsTxtGenerateRequest):
 
 
 @router.post("/grounded-content-draft")
-async def grounded_content_draft(body: GroundedContentRequest):
+def grounded_content_draft(body: GroundedContentRequest):
     """
     Generates an SEO/GEO content draft where every claim carries an explicit bracketed citation [1], [2]
     anchored to verified source URLs or evidence tokens.
@@ -108,7 +108,7 @@ async def grounded_content_draft(body: GroundedContentRequest):
 
 
 @router.post("/ai-visibility-gap")
-async def ai_visibility_gap(body: AIVisibilityGapRequest):
+def ai_visibility_gap(body: AIVisibilityGapRequest):
     """
     Analyzes which third-party domains (Reddit, G2, review sites, competitors) AI answer engines
     cited instead of the brand's official domain.
@@ -121,7 +121,7 @@ async def ai_visibility_gap(body: AIVisibilityGapRequest):
 
 
 @router.get("/weekly-checkin")
-async def weekly_checkin(
+def weekly_checkin(
     analysis_id: Optional[str] = None,
     user: Optional[UserIdentity] = Depends(get_current_user_optional),
 ):

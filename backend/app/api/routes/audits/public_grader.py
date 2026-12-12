@@ -30,23 +30,10 @@ class PublicGradeRequest(BaseModel):
 
 
 def _client_key(request: Request) -> str:
-    """Use the socket address unless this process sits behind a trusted proxy.
+    """Quota key: the client IP, trusting only TRUSTED_PROXY_HOPS proxies (see core.security.client_ip)."""
+    from app.core.security.client_ip import client_ip
 
-    A client-supplied X-Forwarded-For header is not a quota key. TRUSTED_PROXY_HOPS
-    is the number of proxies this process trusts, counted from the right.
-    """
-    from app.core.config import settings
-
-    hops = int(getattr(settings, "TRUSTED_PROXY_HOPS", 0) or 0)
-    if hops > 0:
-        forwarded = request.headers.get("x-forwarded-for", "")
-        parts = [part.strip() for part in forwarded.split(",") if part.strip()]
-        client_index = len(parts) - hops - 1
-        if parts and client_index >= 0:
-            return parts[client_index]
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    return client_ip(request)
 
 
 def enforce_grade_quota(client_key: str, now: float | None = None) -> None:

@@ -283,7 +283,7 @@ async def create_cro_audit(
 
 
 @router.get("/audits")
-async def list_cro_audits(
+def list_cro_audits(
     domain: Optional[str] = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -294,7 +294,7 @@ async def list_cro_audits(
 
 
 @router.get("/audits/{audit_id}")
-async def get_cro_audit(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_cro_audit(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     audit = store.get_audit(tenant, audit_id)
@@ -310,7 +310,7 @@ async def get_cro_audit(audit_id: str, user: UserIdentity = Depends(get_current_
 
 
 @router.get("/audits/{audit_id}/progress")
-async def stream_cro_audit_progress(audit_id: str, user: UserIdentity = Depends(get_current_user)):
+def stream_cro_audit_progress(audit_id: str, user: UserIdentity = Depends(get_current_user)):
     tenant = _tenant(user)
     orch = ACTIVE_CRO_ORCHESTRATORS.get(f"{tenant}:{audit_id}")
     if not orch:
@@ -326,7 +326,7 @@ async def stream_cro_audit_progress(audit_id: str, user: UserIdentity = Depends(
 
 
 @router.post("/audits/{audit_id}/cancel")
-async def cancel_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+def cancel_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     tenant = _tenant(user)
     orch_key = f"{tenant}:{audit_id}"
     orch = ACTIVE_CRO_ORCHESTRATORS.get(orch_key)
@@ -379,7 +379,7 @@ def _require_audit(tenant: str, audit_id: str):
 
 
 @router.get("/audits/{audit_id}/pages")
-async def get_audit_pages(
+def get_audit_pages(
     audit_id: str,
     page_type: Optional[str] = None,
     limit: int = Query(default=100, ge=1, le=500),
@@ -393,7 +393,7 @@ async def get_audit_pages(
 
 
 @router.get("/audits/{audit_id}/journeys")
-async def get_audit_journeys(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_journeys(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_journeys(tenant, audit_id=audit_id)
@@ -401,7 +401,7 @@ async def get_audit_journeys(audit_id: str, user: UserIdentity = Depends(get_cur
 
 
 @router.get("/audits/{audit_id}/goals")
-async def get_audit_goals(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_goals(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_goals(tenant, audit_id=audit_id)
@@ -409,7 +409,7 @@ async def get_audit_goals(audit_id: str, user: UserIdentity = Depends(get_curren
 
 
 @router.get("/audits/{audit_id}/audiences")
-async def get_audit_audiences(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_audiences(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_audiences(tenant, audit_id=audit_id)
@@ -417,7 +417,7 @@ async def get_audit_audiences(audit_id: str, user: UserIdentity = Depends(get_cu
 
 
 @router.get("/audits/{audit_id}/elements")
-async def get_audit_elements(
+def get_audit_elements(
     audit_id: str,
     category: Optional[str] = None,
     device: Optional[str] = None,
@@ -432,7 +432,7 @@ async def get_audit_elements(
 
 
 @router.get("/audits/{audit_id}/ctas")
-async def get_audit_ctas(audit_id: str, device: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_ctas(audit_id: str, device: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_elements(tenant, audit_id, element_category="cta", device=device)
@@ -440,7 +440,7 @@ async def get_audit_ctas(audit_id: str, device: Optional[str] = None, user: User
 
 
 @router.get("/audits/{audit_id}/forms")
-async def get_audit_forms(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_forms(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_elements(tenant, audit_id, element_category="form")
@@ -449,7 +449,7 @@ async def get_audit_forms(audit_id: str, user: UserIdentity = Depends(get_curren
 
 
 @router.get("/audits/{audit_id}/findings")
-async def get_audit_findings(
+def get_audit_findings(
     audit_id: str,
     severity: Optional[str] = None,
     category: Optional[str] = None,
@@ -465,14 +465,14 @@ async def get_audit_findings(
 
 
 @router.get("/audits/{audit_id}/scores")
-async def get_audit_scores(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_scores(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     return get_cro_store().get_artifact(tenant, audit_id, "scorecard") or {"audit_id": audit_id, "status": "unavailable"}
 
 
 @router.get("/audits/{audit_id}/evidence")
-async def get_audit_evidence(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_evidence(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     store = get_cro_store()
@@ -484,7 +484,7 @@ async def get_audit_evidence(audit_id: str, user: UserIdentity = Depends(get_cur
 
 
 @router.get("/audits/{audit_id}/recommendations")
-async def get_audit_recommendations(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_recommendations(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_recommendations(tenant, audit_id)
@@ -492,7 +492,7 @@ async def get_audit_recommendations(audit_id: str, user: UserIdentity = Depends(
 
 
 @router.get("/audits/{audit_id}/funnels")
-async def get_audit_funnels(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_funnels(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_funnels(tenant, audit_id=audit_id)
@@ -500,7 +500,7 @@ async def get_audit_funnels(audit_id: str, user: UserIdentity = Depends(get_curr
 
 
 @router.get("/audits/{audit_id}/analytics")
-async def get_audit_analytics(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_analytics(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     art = (get_cro_store().get_artifact(tenant, audit_id, "department_artifacts") or {}).get("analytics_intelligence") or {}
@@ -508,7 +508,7 @@ async def get_audit_analytics(audit_id: str, user: UserIdentity = Depends(get_cu
 
 
 @router.get("/audits/{audit_id}/remediation")
-async def get_audit_remediation(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_remediation(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     pack = get_cro_store().get_remediation_pack(tenant, audit_id)
@@ -518,7 +518,7 @@ async def get_audit_remediation(audit_id: str, user: UserIdentity = Depends(get_
 
 
 @router.get("/audits/{audit_id}/reports")
-async def get_audit_reports(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_audit_reports(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     items = get_cro_store().list_reports(tenant, audit_id=audit_id)
@@ -531,7 +531,7 @@ async def get_audit_reports(audit_id: str, user: UserIdentity = Depends(get_curr
 
 
 @router.post("/business-profiles/create", status_code=status.HTTP_201_CREATED)
-async def create_business_profile(req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def create_business_profile(req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     profile, goals, audiences, scope = BusinessUnderstandingEngine.build(
         tenant_id=tenant,
@@ -549,7 +549,7 @@ async def create_business_profile(req: BusinessProfileRequest, user: UserIdentit
 
 
 @router.get("/business-profiles/{profile_id}")
-async def get_business_profile(profile_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_business_profile(profile_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     bp = get_cro_store().get_business_profile(_tenant(user), profile_id)
     if not bp:
         raise HTTPException(status_code=404, detail="CRO business profile not found.")
@@ -557,7 +557,7 @@ async def get_business_profile(profile_id: str, user: UserIdentity = Depends(get
 
 
 @router.put("/business-profiles/{profile_id}/update")
-async def update_business_profile(profile_id: str, req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def update_business_profile(profile_id: str, req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     existing = store.get_business_profile(tenant, profile_id)
@@ -576,7 +576,7 @@ async def update_business_profile(profile_id: str, req: BusinessProfileRequest, 
 
 
 @router.post("/goals/create", status_code=status.HTTP_201_CREATED)
-async def create_goal(req: CreateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def create_goal(req: CreateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     goal = CROGoal(
         tenant_id=_tenant(user),
         audit_id=req.audit_id,
@@ -595,7 +595,7 @@ async def create_goal(req: CreateGoalRequest, user: UserIdentity = Depends(get_c
 
 
 @router.get("/goals/{goal_id}")
-async def get_goal(goal_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_goal(goal_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     g = get_cro_store().get_goal(_tenant(user), goal_id)
     if not g:
         raise HTTPException(status_code=404, detail="CRO goal not found.")
@@ -603,7 +603,7 @@ async def get_goal(goal_id: str, user: UserIdentity = Depends(get_current_user))
 
 
 @router.post("/goals/{goal_id}/validate")
-async def validate_goal(goal_id: str, req: ValidateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def validate_goal(goal_id: str, req: ValidateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     g = store.get_goal(_tenant(user), goal_id)
     if not g:
@@ -662,7 +662,7 @@ async def create_browser_test(req: CreateBrowserTestRequest, user: UserIdentity 
 
 @router.get("/browser-tests/{test_id}")
 @router.get("/browser-tests/{test_id}/results")
-async def get_browser_test_results(test_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_browser_test_results(test_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     t = get_cro_store().get_interaction_test(_tenant(user), test_id)
     if not t:
         raise HTTPException(status_code=404, detail="Browser interaction test not found.")
@@ -675,7 +675,7 @@ async def get_browser_test_results(test_id: str, user: UserIdentity = Depends(ge
 
 
 @router.get("/analytics/connectors")
-async def list_cro_connectors(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_cro_connectors(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     connected: List[str] = []
     try:
         from app.connectors.store import connector_store
@@ -689,19 +689,19 @@ async def list_cro_connectors(user: UserIdentity = Depends(get_current_user)) ->
 
 
 @router.get("/analytics/events")
-async def list_cro_analytics_events(audit_id: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_cro_analytics_events(audit_id: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     items = get_cro_store().list_analytics_events(_tenant(user), audit_id=audit_id)
     return {"items": [e.model_dump() for e in items], "count": len(items)}
 
 
 @router.get("/analytics/funnels")
-async def list_cro_funnels(audit_id: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_cro_funnels(audit_id: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     items = get_cro_store().list_funnels(_tenant(user), audit_id=audit_id)
     return {"items": [f.model_dump() for f in items], "count": len(items)}
 
 
 @router.get("/analytics/segments")
-async def get_cro_segments(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_cro_segments(audit_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     tenant = _tenant(user)
     _require_audit(tenant, audit_id)
     art = (get_cro_store().get_artifact(tenant, audit_id, "department_artifacts") or {}).get("analytics_intelligence") or {}
@@ -709,7 +709,7 @@ async def get_cro_segments(audit_id: str, user: UserIdentity = Depends(get_curre
 
 
 @router.get("/analytics/attribution")
-async def get_cro_attribution(
+def get_cro_attribution(
     audit_id: str,
     hypothetical_lift_pct: Optional[float] = None,
     user: UserIdentity = Depends(get_current_user),
@@ -743,7 +743,7 @@ async def get_cro_attribution(
 
 
 @router.post("/experiments/create", status_code=status.HTTP_201_CREATED)
-async def create_experiment(req: CreateExperimentRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+def create_experiment(req: CreateExperimentRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     tenant = _tenant(user)
     stmt = format_hypothesis_statement(
         change_experience=req.change_experience,
@@ -777,13 +777,13 @@ async def create_experiment(req: CreateExperimentRequest, user: UserIdentity = D
 
 
 @router.get("/experiments")
-async def list_experiments(audit_id: Optional[str] = None, status_filter: Optional[str] = Query(default=None, alias="status"), user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_experiments(audit_id: Optional[str] = None, status_filter: Optional[str] = Query(default=None, alias="status"), user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     items = get_cro_store().list_experiments(_tenant(user), audit_id=audit_id, status=status_filter)
     return {"items": [e.model_dump() for e in items], "count": len(items)}
 
 
 @router.get("/experiments/{experiment_id}")
-async def get_experiment(experiment_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_experiment(experiment_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     exp = get_cro_store().get_experiment(_tenant(user), experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="CRO experiment not found.")
@@ -791,7 +791,7 @@ async def get_experiment(experiment_id: str, user: UserIdentity = Depends(get_cu
 
 
 @router.post("/experiments/{experiment_id}/variants")
-async def add_experiment_variant(experiment_id: str, req: AddVariantRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+def add_experiment_variant(experiment_id: str, req: AddVariantRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     exp = store.get_experiment(tenant, experiment_id)
@@ -812,7 +812,7 @@ async def add_experiment_variant(experiment_id: str, req: AddVariantRequest, use
 
 
 @router.post("/experiments/{experiment_id}/approve")
-async def approve_experiment(experiment_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
+def approve_experiment(experiment_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
     store = get_cro_store()
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
@@ -826,7 +826,7 @@ async def approve_experiment(experiment_id: str, user: UserIdentity = Depends(re
 
 
 @router.post("/experiments/{experiment_id}/start")
-async def start_experiment(experiment_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
+def start_experiment(experiment_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
     store = get_cro_store()
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
@@ -841,7 +841,7 @@ async def start_experiment(experiment_id: str, user: UserIdentity = Depends(requ
 
 
 @router.post("/experiments/{experiment_id}/stop")
-async def stop_experiment(experiment_id: str, reason: str = "manual_stop", user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
+def stop_experiment(experiment_id: str, reason: str = "manual_stop", user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
     store = get_cro_store()
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
@@ -854,7 +854,7 @@ async def stop_experiment(experiment_id: str, reason: str = "manual_stop", user:
 
 
 @router.post("/experiments/{experiment_id}/results")
-async def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResultsRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResultsRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
@@ -886,7 +886,7 @@ async def evaluate_experiment_results(experiment_id: str, req: RecordExperimentR
 
 
 @router.get("/experiments/{experiment_id}/results")
-async def get_experiment_results(experiment_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_experiment_results(experiment_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     exp = get_cro_store().get_experiment(_tenant(user), experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="CRO experiment not found.")
@@ -899,13 +899,13 @@ async def get_experiment_results(experiment_id: str, user: UserIdentity = Depend
 
 
 @router.get("/remediation/packs")
-async def list_remediation_packs(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_remediation_packs(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     packs = get_cro_store().list_remediation_packs(_tenant(user))
     return {"items": [p.model_dump() for p in packs], "count": len(packs)}
 
 
 @router.get("/remediation/tasks")
-async def list_remediation_tasks(
+def list_remediation_tasks(
     audit_id: Optional[str] = None,
     status_filter: Optional[str] = Query(default=None, alias="status"),
     department: Optional[str] = None,
@@ -916,7 +916,7 @@ async def list_remediation_tasks(
 
 
 @router.get("/remediation/tasks/{task_id}")
-async def get_remediation_task(task_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_remediation_task(task_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     task = store.get_remediation_task(tenant, task_id)
@@ -927,7 +927,7 @@ async def get_remediation_task(task_id: str, user: UserIdentity = Depends(get_cu
 
 
 @router.post("/remediation/tasks/{task_id}/approve")
-async def approve_remediation_task(task_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
+def approve_remediation_task(task_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))) -> Dict[str, Any]:
     store = get_cro_store()
     task = store.get_remediation_task(_tenant(user), task_id)
     if not task:
@@ -942,7 +942,7 @@ async def approve_remediation_task(task_id: str, user: UserIdentity = Depends(re
 
 
 @router.post("/remediation/tasks/{task_id}/deploy")
-async def deploy_remediation_task(task_id: str, req: DeployTaskRequest, user: UserIdentity = Depends(require_permission("patches:export_pr"))) -> Dict[str, Any]:
+def deploy_remediation_task(task_id: str, req: DeployTaskRequest, user: UserIdentity = Depends(require_permission("patches:export_pr"))) -> Dict[str, Any]:
     verifier = CROIndependentVerificationEngine(get_cro_store())
     try:
         task = verifier.mark_deployed(tenant_id=_tenant(user), task_id=task_id, deployed_by=user.email, deployment_ref=req.deployment_ref)
@@ -983,7 +983,7 @@ async def verify_remediation_task(task_id: str, req: VerifyTaskRequest, user: Us
 
 
 @router.post("/monitoring/schedules", status_code=status.HTTP_201_CREATED)
-async def create_monitoring_schedule(req: CreateScheduleRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+def create_monitoring_schedule(req: CreateScheduleRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     mon = CROMonitoringEngine(get_cro_store())
     sched = mon.create_schedule(
         tenant_id=_tenant(user),
@@ -996,19 +996,19 @@ async def create_monitoring_schedule(req: CreateScheduleRequest, user: UserIdent
 
 
 @router.get("/monitoring/schedules")
-async def list_monitoring_schedules(domain: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_monitoring_schedules(domain: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     items = get_cro_store().list_monitoring_schedules(_tenant(user), domain=domain)
     return {"items": [s.model_dump() for s in items], "count": len(items)}
 
 
 @router.get("/monitoring/alerts")
-async def list_monitoring_alerts(domain: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def list_monitoring_alerts(domain: Optional[str] = None, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     items = get_cro_store().list_monitoring_alerts(_tenant(user), domain=domain)
     return {"items": [a.model_dump() for a in items], "count": len(items)}
 
 
 @router.get("/monitoring/history")
-async def get_monitoring_history(domain: Optional[str] = None, limit: int = Query(default=30, ge=1, le=200), user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_monitoring_history(domain: Optional[str] = None, limit: int = Query(default=30, ge=1, le=200), user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     audits = store.list_audits(tenant, domain=domain, limit=limit)
@@ -1044,7 +1044,7 @@ async def create_cro_report(req: CreateReportRequest, user: UserIdentity = Depen
 
 
 @router.get("/reports/{report_id}")
-async def get_cro_report(report_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def get_cro_report(report_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     rep = get_cro_store().get_report(_tenant(user), report_id)
     if not rep:
         raise HTTPException(status_code=404, detail="CRO report not found.")
@@ -1052,7 +1052,7 @@ async def get_cro_report(report_id: str, user: UserIdentity = Depends(get_curren
 
 
 @router.get("/reports/{report_id}/download")
-async def download_cro_report(report_id: str, user: UserIdentity = Depends(get_current_user)):
+def download_cro_report(report_id: str, user: UserIdentity = Depends(get_current_user)):
     store = get_cro_store()
     rep = store.get_report(_tenant(user), report_id)
     if not rep or not rep.storage_uri:
@@ -1097,7 +1097,7 @@ class TestAuthorizationRequest(BaseModel):
 
 
 @router.post("/test-authorizations", status_code=status.HTTP_201_CREATED)
-async def create_test_authorization(
+def create_test_authorization(
     req: TestAuthorizationRequest,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
@@ -1118,13 +1118,13 @@ async def create_test_authorization(
 
 
 @router.get("/test-authorizations")
-async def list_test_authorizations(user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
+def list_test_authorizations(user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
     from app.cro.lab_store import get_lab_store
     return {"authorizations": get_lab_store().list(_tenant(user))}
 
 
 @router.delete("/test-authorizations/{authorization_id}")
-async def revoke_test_authorization(authorization_id: str, user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
+def revoke_test_authorization(authorization_id: str, user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
     from app.cro.lab_store import get_lab_store
     if not get_lab_store().revoke(_tenant(user), authorization_id, user.user_id):
         raise HTTPException(status_code=404, detail="Authorization not found or already revoked.")
@@ -1133,7 +1133,7 @@ async def revoke_test_authorization(authorization_id: str, user: UserIdentity = 
 
 
 @router.get("/artifacts/{content_hash}")
-async def get_lab_artifact(content_hash: str, user: UserIdentity = Depends(require_permission("audit:read"))) -> Response:
+def get_lab_artifact(content_hash: str, user: UserIdentity = Depends(require_permission("audit:read"))) -> Response:
     """A screenshot or video recorded by the conversion lab, served only to the organisation that owns it."""
     from app.cro.lab_store import get_lab_store
     from app.db.storage_cas import get_cas_storage

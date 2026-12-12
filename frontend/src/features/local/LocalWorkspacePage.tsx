@@ -6,6 +6,44 @@ import { useProjectStore } from '@/stores/projectStore';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
 import type { MeasurementStatus } from '@/components/measurement/types';
 
+/** One point of a geo-grid (app/research/local_geogrid.py). */
+interface GeoGridCell {
+  row: number;
+  col: number;
+  lat: number;
+  lng: number;
+  status: string;
+  reason?: string | null;
+  rank: number | null;
+  in_local_pack?: boolean;
+  top_competitors: unknown[];
+}
+
+interface GeoGrid {
+  grid_id?: string;
+  keyword: string;
+  business_name: string;
+  center_lat?: number;
+  center_lng?: number;
+  grid_size: number;
+  radius_km: number;
+  status: string;
+  reason?: string | null;
+  solv_pct: number | null;
+  avg_rank: number | null;
+  observed_at?: string;
+  cells: GeoGridCell[];
+}
+
+/** Response of GET /projects/{id}/local/overview (app/workspace/local_hub.py). */
+interface LocalOverview {
+  project_id: string;
+  domain: string;
+  gbp: { status: string; reason: string | null; observed_at: string | null; metrics: Record<string, unknown> };
+  listings: { status: string; reason: string | null; count: number; items: unknown[] };
+  geogrids: GeoGrid[];
+}
+
 export function LocalWorkspacePage() {
   const activeProjectId = useProjectStore((s) => s.activeProjectId);
   const qc = useQueryClient();
@@ -19,12 +57,12 @@ export function LocalWorkspacePage() {
   const localQ = useQuery({
     queryKey: ['local-overview', activeProjectId],
     enabled: Boolean(activeProjectId),
-    queryFn: () => api.get<any>(`/projects/${activeProjectId}/local/overview`),
+    queryFn: () => api.get<LocalOverview>(`/projects/${activeProjectId}/local/overview`),
   });
 
   const gridMut = useMutation({
     mutationFn: () =>
-      api.post<any>(`/projects/${activeProjectId}/local/geogrid`, {
+      api.post<GeoGrid>(`/projects/${activeProjectId}/local/geogrid`, {
         keyword: keyword.trim(),
         business_name: businessName.trim(),
         center_lat: Number(lat),
@@ -149,12 +187,12 @@ export function LocalWorkspacePage() {
                 {latestGrid.reason || `SoLV (Top-3): ${latestGrid.solv_pct ?? '—'}% · Avg Rank: ${latestGrid.avg_rank ?? '—'}`}
               </span>
             </div>
-            {latestGrid.cells?.length > 0 && (
+            {latestGrid.cells.length > 0 && (
               <div
                 className="grid gap-1.5 max-w-md"
                 style={{ gridTemplateColumns: `repeat(${latestGrid.grid_size || 3}, minmax(0, 1fr))` }}
               >
-                {latestGrid.cells.map((c: any, idx: number) => (
+                {latestGrid.cells.map((c, idx) => (
                   <div
                     key={idx}
                     className={`rounded-lg p-2 text-center text-xs font-mono ${

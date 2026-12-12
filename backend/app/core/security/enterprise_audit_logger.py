@@ -163,7 +163,7 @@ def get_enterprise_audit_logger() -> EnterpriseAuditLogger:
 
 
 @router.get("")
-async def get_audit_logs(
+def get_audit_logs(
     limit: int = 50,
     user: UserIdentity = Depends(get_current_user)
 ):

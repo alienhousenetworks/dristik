@@ -463,7 +463,7 @@ def compare_audit_reports(
 
 
 @router.get("/{analysis_id}/evidence")
-async def get_analysis_evidence(
+def get_analysis_evidence(
     analysis_id: str,
     url: Optional[str] = Query(default=None),
     source_type: Optional[str] = Query(default=None),
@@ -491,7 +491,7 @@ async def get_analysis_evidence(
 
 
 @router.get("/{base_analysis_id}/compare/{target_analysis_id}")
-async def compare_two_analyses(
+def compare_two_analyses(
     base_analysis_id: str,
     target_analysis_id: str,
     user: UserIdentity = Depends(get_current_user),

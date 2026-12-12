@@ -152,7 +152,7 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
     return patches
 
 @router.get("/patches/{analysis_id}", response_model=PatchesResponse)
-async def get_remediation_patches(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def get_remediation_patches(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """Retrieve remediation patches for an audit the caller owns."""
     patches = _get_or_generate_patches(analysis_id, user)
 
@@ -173,7 +173,7 @@ async def get_remediation_patches(analysis_id: str, user: UserIdentity = Depends
     )
 
 @router.post("/patches/{patch_id}/approve", response_model=RemediationPatch)
-async def approve_patch(
+def approve_patch(
     patch_id: str,
     req: ApprovePatchRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -184,7 +184,7 @@ async def approve_patch(
     return _persist_patch(updated)
 
 @router.post("/patches/{patch_id}/reject", response_model=RemediationPatch)
-async def reject_patch(
+def reject_patch(
     patch_id: str,
     req: RejectPatchRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
@@ -196,7 +196,7 @@ async def reject_patch(
 
 
 @router.post("/patches/{patch_id}/assign", response_model=RemediationPatch)
-async def assign_patch(
+def assign_patch(
     patch_id: str,
     req: AssignRemediationRequest,
     user: UserIdentity = Depends(require_permission("findings:assign")),
@@ -336,7 +336,7 @@ def _owned_connector(integration_id: str, user: UserIdentity):
 
 
 @router.get("/addons")
-async def get_execution_addons(user: UserIdentity = Depends(get_current_user)):
+def get_execution_addons(user: UserIdentity = Depends(get_current_user)):
     """Return purchasable Fix Execution Credit Packs, Autopilot, and Managed Agency Retainer SKUs."""
     return {
         "addons": list_execution_addons(),
@@ -475,7 +475,7 @@ async def rollback_patch(
 
 
 @router.post("/sprints")
-async def create_remediation_sprint(
+def create_remediation_sprint(
     req: CreateSprintRequest,
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
@@ -496,7 +496,7 @@ async def create_remediation_sprint(
 
 
 @router.get("/sprints/{analysis_id}")
-async def list_remediation_sprints(
+def list_remediation_sprints(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -654,7 +654,7 @@ async def deploy_remediation_sprint(
 
 
 @router.get("/growth-board/{analysis_id}")
-async def get_monthly_growth_board(
+def get_monthly_growth_board(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -859,7 +859,7 @@ async def verify_all_findings_remediation(
     return results
 
 @router.post("/roi-estimate", response_model=RoiEstimate)
-async def calculate_roi_estimate(inp: RoiInput, user: UserIdentity = Depends(get_current_user)):
+def calculate_roi_estimate(inp: RoiInput, user: UserIdentity = Depends(get_current_user)):
     del user
     """
     Computes commercial revenue upside based on client deal size, traffic, and conversion rates.
@@ -907,7 +907,7 @@ async def calculate_roi_estimate(inp: RoiInput, user: UserIdentity = Depends(get
     )
 
 @router.get("/download-pack/{analysis_id}")
-async def download_remediation_patch_pack(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+def download_remediation_patch_pack(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
     Downloads the 1-click deployable code fixes packaging:
     - schema.jsonld

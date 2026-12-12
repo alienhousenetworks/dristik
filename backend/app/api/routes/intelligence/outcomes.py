@@ -31,7 +31,7 @@ class RunOutcomeRequest(BaseModel):
 
 
 @router.post("/schedule")
-async def schedule_outcomes(
+def schedule_outcomes(
     analysis_id: str,
     user: UserIdentity = Depends(require_permission("mission:create")),
 ):
@@ -47,12 +47,12 @@ async def schedule_outcomes(
 
 
 @router.get("/due")
-async def list_due_jobs(user: UserIdentity = Depends(get_current_user)):
+def list_due_jobs(user: UserIdentity = Depends(get_current_user)):
     return {"jobs": get_outcome_store().due_jobs(org_id=user.org_id)}
 
 
 @router.post("/run")
-async def run_outcome_check(
+def run_outcome_check(
     payload: RunOutcomeRequest,
     user: UserIdentity = Depends(require_permission("mission:create")),
 ):
@@ -104,7 +104,7 @@ async def run_outcome_check(
 
 
 @router.get("/{analysis_id}")
-async def get_analysis_outcomes(
+def get_analysis_outcomes(
     analysis_id: str,
     user: UserIdentity = Depends(get_current_user),
 ):
@@ -118,6 +118,6 @@ async def get_analysis_outcomes(
 
 
 @router.get("/benchmark/table")
-async def get_benchmark_table(user: UserIdentity = Depends(get_current_user)):
+def get_benchmark_table(user: UserIdentity = Depends(get_current_user)):
     """Calibration table: finding_type × predicted_impact → observed outcomes."""
     return {"rows": get_outcome_store().benchmark(org_id=user.org_id)}

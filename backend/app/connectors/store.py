@@ -159,12 +159,24 @@ class ConnectorStore:
         for integration_id, integration_json, credentials_json in rows:
             try:
                 integration = Integration.model_validate(json.loads(integration_json))
+            except Exception as exc:
+                unreadable += 1
+                logger.debug("Connector integration %s has an invalid record (%s).", integration_id, type(exc).__name__)
+                continue
+            try:
                 plaintext = _decrypt(credentials_json)
                 credentials = ConnectorCredentials.model_validate(json.loads(plaintext))
             except Exception as exc:
-                # Never silently drop: count it so health views can surface it.
+                # The record is fine but its secret cannot be read (the encryption key changed). Keep
+                # it visible to its tenant as "reconnect required" instead of making it vanish. No
+                # credentials are loaded, so it cannot be used, and _write() never overwrites the row.
                 unreadable += 1
                 logger.debug("Connector integration %s could not be decrypted (%s).", integration_id, type(exc).__name__)
+                integration.status = ConnectorHealthStatus.AUTH_REQUIRED
+                integration.error_message = ("The saved credentials can no longer be read (the encryption key changed). "
+                                             "Reconnect this integration to use it again.")
+                integration.settings = {**(integration.settings or {}), "credentials_unreadable": True}
+                integrations[integration_id] = integration
                 continue
             integrations[integration_id] = integration
             credentials_map[integration_id] = credentials
@@ -173,7 +185,7 @@ class ConnectorStore:
         if unreadable and unreadable != self.unreadable_rows:
             logger.warning(
                 "%d connector integration row(s) could not be decrypted with the configured keys; "
-                "they are excluded until the original key is restored.", unreadable,
+                "they are shown to their tenants as reconnect-required until reconnected or removed.", unreadable,
             )
         self._integrations = integrations
         self._credentials = credentials_map
@@ -416,6 +428,9 @@ class ConnectorStore:
         previous_status = integration.status
         self._credentials[integration_id] = credentials
         integration.status = ConnectorHealthStatus.DISCONNECTED
+        if (integration.settings or {}).get("credentials_unreadable"):
+            integration.settings = {k: v for k, v in integration.settings.items() if k != "credentials_unreadable"}
+            integration.error_message = None
         self._integrations[integration_id] = integration
         try:
             self._write(integration)
@@ -442,7 +457,7 @@ class ConnectorStore:
 
     def get_connector(self, integration_id: str) -> Optional[BaseConnector]:
         integ = self.get_integration(integration_id)
-        if not integ:
+        if not integ or (integ.settings or {}).get("credentials_unreadable"):
             return None
         creds = self._credentials.get(integration_id, ConnectorCredentials(provider=integ.provider, api_url=integ.target_url))
         # Synchronize credential_mode from integration settings when present

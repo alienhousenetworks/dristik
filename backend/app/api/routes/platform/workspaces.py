@@ -351,7 +351,7 @@ def _owned_domain(workspace_id: str, domain_id: str, user: UserIdentity) -> dict
 
 
 @router.get("")
-async def list_workspaces(user: UserIdentity = Depends(get_current_user)):
+def list_workspaces(user: UserIdentity = Depends(get_current_user)):
     org_id = user.org_id
     org_workspaces = _load_org_workspaces(org_id)
     if not org_workspaces:
@@ -370,7 +370,7 @@ async def list_workspaces(user: UserIdentity = Depends(get_current_user)):
 
 
 @router.post("")
-async def create_workspace(
+def create_workspace(
     req: WorkspaceCreateRequest,
     user: UserIdentity = Depends(require_permission("org:manage"))
 ):
@@ -390,7 +390,7 @@ async def create_workspace(
 
 
 @router.get("/{workspace_id}/domains")
-async def list_domains(
+def list_domains(
     workspace_id: str,
     user: UserIdentity = Depends(get_current_user)
 ):
@@ -400,7 +400,7 @@ async def list_domains(
 
 
 @router.post("/{workspace_id}/domains")
-async def add_domain(
+def add_domain(
     workspace_id: str,
     req: DomainCreateRequest,
     user: UserIdentity = Depends(require_permission("org:manage"))
@@ -426,7 +426,7 @@ async def add_domain(
 
 
 @router.get("/{workspace_id}/domains/{domain_id}/history")
-async def get_domain_history(
+def get_domain_history(
     workspace_id: str,
     domain_id: str,
     user: UserIdentity = Depends(get_current_user)
@@ -438,7 +438,7 @@ async def get_domain_history(
 
 
 @router.get("/{workspace_id}/domains/{domain_id}/diff")
-async def get_domain_regression_diff(
+def get_domain_regression_diff(
     workspace_id: str,
     domain_id: str,
     audit_id: Optional[str] = None,

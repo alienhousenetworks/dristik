@@ -324,7 +324,7 @@ class SCIMGroupCreateRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.post("/api/v1/auth/sso/saml/configure")
-async def configure_saml(
+def configure_saml(
     req: SAMLConfigRequest,
     user: UserIdentity = Depends(require_permission("org:manage"))
 ):
@@ -358,7 +358,7 @@ async def configure_saml(
 
 
 @router.get("/api/v1/auth/sso/saml/config")
-async def read_saml_config(
+def read_saml_config(
     user: UserIdentity = Depends(require_permission("org:manage"))
 ):
     cfg = get_saml_config(user.org_id)
@@ -372,7 +372,7 @@ async def read_saml_config(
 # ---------------------------------------------------------------------------
 
 @router.get("/scim/v2/Users")
-async def list_scim_users(user: UserIdentity = Depends(require_permission("org:manage"))):
+def list_scim_users(user: UserIdentity = Depends(require_permission("org:manage"))):
     org_users = _load_scim_users_for_org(user.org_id)
     users_list = list(org_users.values())
     return {
@@ -385,7 +385,7 @@ async def list_scim_users(user: UserIdentity = Depends(require_permission("org:m
 
 
 @router.post("/scim/v2/Users", status_code=201)
-async def create_scim_user(
+def create_scim_user(
     req: SCIMUserCreateRequest,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ):
@@ -412,7 +412,7 @@ async def create_scim_user(
 
 
 @router.get("/scim/v2/Users/{user_id}")
-async def get_scim_user(
+def get_scim_user(
     user_id: str,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ):
@@ -423,7 +423,7 @@ async def get_scim_user(
 
 
 @router.delete("/scim/v2/Users/{user_id}", status_code=204)
-async def delete_scim_user(
+def delete_scim_user(
     user_id: str,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ):
@@ -435,7 +435,7 @@ async def delete_scim_user(
 
 
 @router.get("/scim/v2/Groups")
-async def list_scim_groups(user: UserIdentity = Depends(require_permission("org:manage"))):
+def list_scim_groups(user: UserIdentity = Depends(require_permission("org:manage"))):
     org_groups = _load_scim_groups_for_org(user.org_id)
     groups_list = list(org_groups.values())
     return {
@@ -448,7 +448,7 @@ async def list_scim_groups(user: UserIdentity = Depends(require_permission("org:
 
 
 @router.post("/scim/v2/Groups", status_code=201)
-async def create_scim_group(
+def create_scim_group(
     req: SCIMGroupCreateRequest,
     user: UserIdentity = Depends(require_permission("org:manage")),
 ):

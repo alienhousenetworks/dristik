@@ -10,15 +10,64 @@ import { AuthorityCampaignsPanel } from '@/features/remediation/AuthorityCampaig
 
 type IntelTab = 'overview' | 'schedules' | 'radar' | 'authority' | 'deep-crawls';
 
+/** GET /recurring-audits -> { schedules } (app/monitoring/recurring_audits.py). */
 interface RecurringAudit {
-  id?: string;
-  schedule_id?: string;
-  domain?: string;
-  website_url?: string;
-  cadence?: string;
-  cron?: string;
-  status?: string;
-  next_run?: string | null;
+  schedule_id: string;
+  website_url: string;
+  cadence_days: number;
+  max_pages: number;
+  status: string;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_analysis_id: string | null;
+  last_error: string | null;
+  run_count: number;
+}
+
+/** GET /radar/subscriptions -> RadarSubscription[] (app/core/monitoring/radar.py). */
+interface RadarSubscription {
+  subscription_id: string;
+  target_url: string;
+  domain: string;
+  plan_id: string;
+  status: string;
+  frequency: string;
+  last_run_at: string | null;
+  next_run_at: string | null;
+}
+
+/** GET /continuous-intelligence/profiles -> { profiles } (app/continuous_intelligence.py). */
+interface ContinuousProfile {
+  profile_id: string;
+  website_url: string;
+  domain: string;
+  max_pages: number;
+  schedule_enabled: boolean;
+  last_scheduled_month: string | null;
+}
+
+/** GET /continuous-intelligence/runs -> { runs }. */
+interface ContinuousRun {
+  run_id: string;
+  profile_id: string;
+  domain: string;
+  trigger_type: string;
+  status: string;
+  started_at: string;
+  completed_at: string | null;
+  error_message: string | null;
+}
+
+const CADENCE_DAYS: Record<string, number> = { weekly: 7, monthly: 30 };
+
+function cadenceLabel(days: number): string {
+  return days === 7 ? 'Weekly' : days === 30 ? 'Monthly' : `Every ${days} days`;
+}
+
+function formatWhen(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
 export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initialTab?: IntelTab }) {
@@ -31,37 +80,36 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
 
   const schedulesQuery = useQuery({
     queryKey: ['intelligence', 'recurring-audits'],
-    queryFn: () => api.get<RecurringAudit[] | { schedules?: RecurringAudit[] }>('/recurring-audits'),
+    queryFn: () => api.get<{ schedules: RecurringAudit[] }>('/recurring-audits'),
     retry: false,
   });
 
   const radarQuery = useQuery({
     queryKey: ['intelligence', 'radar-subscriptions'],
     enabled: tab === 'overview' || tab === 'radar',
-    queryFn: () => api.get<any>('/radar/subscriptions'),
+    queryFn: () => api.get<RadarSubscription[]>('/radar/subscriptions'),
     retry: false,
   });
 
   const profilesQuery = useQuery({
     queryKey: ['intelligence', 'continuous-profiles'],
     enabled: tab === 'overview' || tab === 'deep-crawls',
-    queryFn: () => api.get<any>('/continuous-intelligence/profiles'),
+    queryFn: () => api.get<{ profiles: ContinuousProfile[] }>('/continuous-intelligence/profiles'),
     retry: false,
   });
 
   const runsQuery = useQuery({
     queryKey: ['intelligence', 'continuous-runs'],
     enabled: tab === 'overview' || tab === 'deep-crawls',
-    queryFn: () => api.get<any>('/continuous-intelligence/runs'),
+    queryFn: () => api.get<{ runs: ContinuousRun[] }>('/continuous-intelligence/runs'),
     retry: false,
   });
 
   const createSchedule = useMutation({
     mutationFn: () => {
-      const cadenceDaysMap: Record<string, number> = { daily: 1, weekly: 7, monthly: 30 };
       return api.post('/recurring-audits', {
         website_url: domainInput.trim(),
-        cadence_days: cadenceDaysMap[cadence] ?? 7,
+        cadence_days: CADENCE_DAYS[cadence] ?? 7,
       });
     },
     onSuccess: () => {
@@ -79,25 +127,19 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
   });
 
   const pulseRadar = useMutation({
-    mutationFn: (subscriptionId: string) => api.post<any>(`/radar/subscriptions/${subscriptionId}/pulse`),
+    mutationFn: (subscriptionId: string) => api.post<unknown>(`/radar/subscriptions/${subscriptionId}/pulse`, {}),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['intelligence', 'radar-subscriptions'] }),
   });
 
   const runProfile = useMutation({
-    mutationFn: (profileId: string) => api.post<any>(`/continuous-intelligence/profiles/${profileId}/run`),
+    mutationFn: (profileId: string) => api.post<{ run_id: string; status: string }>(`/continuous-intelligence/profiles/${profileId}/run`),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['intelligence', 'continuous-runs'] }),
   });
 
-  const schedulesRaw = schedulesQuery.data as any;
-  const schedules: RecurringAudit[] = Array.isArray(schedulesRaw?.data)
-    ? schedulesRaw.data
-    : Array.isArray(schedulesRaw)
-    ? schedulesRaw
-    : schedulesRaw?.data?.schedules ?? schedulesRaw?.schedules ?? [];
-
-  const radarSubs: any[] = Array.isArray(radarQuery.data) ? radarQuery.data : radarQuery.data?.subscriptions ?? [];
-  const profiles: any[] = Array.isArray(profilesQuery.data) ? profilesQuery.data : profilesQuery.data?.profiles ?? [];
-  const runs: any[] = Array.isArray(runsQuery.data) ? runsQuery.data : runsQuery.data?.runs ?? [];
+  const schedules = schedulesQuery.data?.schedules ?? [];
+  const radarSubs = radarQuery.data ?? [];
+  const profiles = profilesQuery.data?.profiles ?? [];
+  const runs = runsQuery.data?.runs ?? [];
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -171,10 +213,10 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
                 <div className="text-xs text-ink-secondary">No continuous runs executed yet.</div>
               ) : (
                 <div className="divide-y divide-line-subtle text-xs">
-                  {runs.slice(0, 10).map((r: any, idx: number) => (
-                    <div key={r.run_id || r.id || idx} className="py-2 flex items-center justify-between">
-                      <span className="font-medium text-ink-primary">{r.domain || r.website_url || r.profile_id || r.run_id}</span>
-                      <span className="font-mono text-ink-secondary">{r.status || 'RECORDED'} · {r.created_at || r.started_at || '—'}</span>
+                  {runs.slice(0, 10).map((r) => (
+                    <div key={r.run_id} className="py-2 flex items-center justify-between">
+                      <span className="font-medium text-ink-primary">{r.domain}</span>
+                      <span className="font-mono text-ink-secondary" title={r.error_message ?? undefined}>{r.status} · {formatWhen(r.started_at)}</span>
                     </div>
                   ))}
                 </div>
@@ -214,7 +256,6 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
                 onChange={(e) => setCadence(e.target.value)}
                 className="mt-1 rounded-control border border-line-subtle bg-surface px-3 py-1.5 text-[13px]"
               >
-                <option value="daily">Daily</option>
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
               </select>
@@ -251,21 +292,21 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line-subtle">
-                  {schedules.map((s, i) => {
-                    const sid = s.id ?? s.schedule_id ?? String(i);
+                  {schedules.map((s) => {
+                    const sid = s.schedule_id;
                     return (
                       <tr key={sid} className="h-[var(--row-height)]">
                         <td className="px-[var(--cell-px)] font-medium text-ink-primary">
-                          {s.domain ?? s.website_url ?? sid}
+                          {s.website_url}
                         </td>
                         <td className="px-[var(--cell-px)] font-mono text-[12px]">
-                          {s.cadence ?? s.cron ?? '—'}
+                          {cadenceLabel(s.cadence_days)}
                         </td>
                         <td className="px-[var(--cell-px)] font-mono text-[12px] text-ink-secondary">
-                          {s.status ?? '—'}
+                          <span title={s.last_error ?? undefined}>{s.status}</span>
                         </td>
                         <td className="px-[var(--cell-px)] font-mono text-[11px] text-ink-muted">
-                          {s.next_run ?? 'Not provided'}
+                          {s.status === 'ACTIVE' ? formatWhen(s.next_run_at) : '—'}
                         </td>
                         <td className="px-[var(--cell-px)] text-right">
                           <button
@@ -300,16 +341,16 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
             />
           ) : (
             <div className="rounded-card border border-line-subtle bg-surface divide-y divide-line-subtle">
-              {radarSubs.map((sub: any) => {
-                const sid = sub.subscription_id || sub.id;
+              {radarSubs.map((sub) => {
+                const sid = sub.subscription_id;
                 return (
                   <div key={sid} className="p-4 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-ink-primary flex items-center gap-2">
-                        <Radio className="h-4 w-4 text-accent" /> {sub.domain || sub.website_url || sid}
+                        <Radio className="h-4 w-4 text-accent" /> {sub.domain || sub.target_url}
                       </div>
                       <div className="text-xs text-ink-secondary mt-0.5">
-                        Cadence: {sub.cadence || sub.frequency || 'monthly'} · Status: {sub.status || 'ACTIVE'}
+                        Cadence: {sub.frequency} · Status: {sub.status} · Last pulse: {formatWhen(sub.last_run_at)}
                       </div>
                     </div>
                     <button
@@ -356,14 +397,14 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
             />
           ) : (
             <div className="rounded-card border border-line-subtle bg-surface divide-y divide-line-subtle">
-              {profiles.map((p: any) => {
-                const pid = p.profile_id || p.id;
+              {profiles.map((p) => {
+                const pid = p.profile_id;
                 return (
                   <div key={pid} className="p-4 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-sm font-medium text-ink-primary">{p.website_url || p.domain || pid}</div>
+                      <div className="text-sm font-medium text-ink-primary">{p.website_url}</div>
                       <div className="text-xs text-ink-secondary mt-0.5">
-                        Cadence: {p.cadence || p.schedule || 'weekly'} · Status: {p.status || 'ACTIVE'}
+                        Schedule: {p.schedule_enabled ? 'Monthly' : 'Paused'} · Up to {p.max_pages} pages · Last scheduled: {p.last_scheduled_month ?? '—'}
                       </div>
                     </div>
                     <button
