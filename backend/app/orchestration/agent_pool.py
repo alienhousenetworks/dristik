@@ -285,6 +285,9 @@ class AgentPool:
                         summary["errors"] += 1
                     elif status == "partial":
                         summary["partial"] += 1
+                    elif str(payload.get("mode") or "").upper() == "NOT_APPLICABLE":
+                        summary.setdefault("not_applicable", 0)
+                        summary["not_applicable"] += 1
                     else:
                         summary["completed"] += 1
                     summary["results"][agent_id] = payload
@@ -351,6 +354,16 @@ class AgentPool:
             for aid, res in all_results.items()
             if res.get("status") == "skipped"
         }
+        unavailable_reasons = {
+            aid: (
+                res.get("unavailable_reason")
+                or res.get("error_code")
+                or (res.get("observations") or {}).get("unmeasured_reason")
+                or str(res.get("status") or "unavailable")
+            )
+            for aid, res in all_results.items()
+            if str(res.get("status") or "").lower() in ("unavailable", "failed", "error")
+        }
         not_applicable_reasons = {
             aid: (res.get("observations") or {}).get("unmeasured_reason") or "not_applicable"
             for aid, res in all_results.items()
@@ -366,6 +379,7 @@ class AgentPool:
             "not_applicable_agents": summary["not_applicable"],
             "not_applicable_reasons": not_applicable_reasons,
             "unavailable_agents": summary["unavailable"],
+            "unavailable_reasons": unavailable_reasons,
             "unmeasured_agents": summary["unmeasured"],
             "failed_agents": summary["errors"],
             "skipped_agents": summary["skipped"],

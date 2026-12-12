@@ -299,8 +299,17 @@ class SpecialistAgent(BaseAgent):
                     result = self._merge(det, llm_res)
                     self._store(blackboard, result)
                     return result
-                self._store(blackboard, det)
-                return det
+                llm_reason = llm_res.get("unavailable_reason") or str(llm_res.get("status") or "llm_unavailable")
+                if not (det.get("claims") or []):
+                    # Do not mask an LLM failure as a zero-claim deterministic completion.
+                    llm_res["unavailable_reason"] = llm_reason
+                    self._store(blackboard, llm_res)
+                    return llm_res
+                det_partial = dict(det)
+                det_partial["status"] = "partial"
+                det_partial["unavailable_reason"] = llm_reason
+                self._store(blackboard, det_partial)
+                return det_partial
 
         if has_llm_model:
             llm_res = await self._llm_audit(blackboard, evidence_slice)
@@ -614,10 +623,16 @@ class SpecialistAgent(BaseAgent):
         # budget_exceeded is a router refusal, not a completed audit with zero claims.
         # "failed" means the model call itself failed; reporting it as completed hides the error.
         if status in ("unavailable", "budget_exceeded", "failed") or raw.get("unavailable_reason") == "no_llm_key":
+            reason = (
+                raw.get("unavailable_reason")
+                or raw.get("error")
+                or raw.get("reason")
+                or status
+            )
             return {
                 "agent_id": self.agent_id,
                 "status": "unavailable",
-                "unavailable_reason": raw.get("unavailable_reason") or "unavailable",
+                "unavailable_reason": str(reason),
                 "claims": [],
                 "mode": raw.get("mode"),
             }
@@ -716,16 +731,22 @@ class SpecialistAgent(BaseAgent):
                 len(registered),
             )
 
-        observations = raw.get("observations") if isinstance(raw.get("observations"), dict) else {}
+        observations = dict(raw.get("observations") if isinstance(raw.get("observations"), dict) else {})
+        if dropped_no_refs:
+            observations["dropped_claims_no_refs"] = dropped_no_refs
         self._apply_side_effects(blackboard, observations, raw)
 
-        return {
+        out_status = "partial" if (dropped_no_refs and not registered) else "completed"
+        result = {
             "agent_id": self.agent_id,
-            "status": "completed",
+            "status": out_status,
             "mode": raw.get("mode") or "OBSERVED",
             "claims": registered,
             "observations": observations,
         }
+        if out_status == "partial":
+            result["unavailable_reason"] = f"dropped_{dropped_no_refs}_claims_without_valid_evidence_refs"
+        return result
 
     def _deterministic_audit(self, blackboard: CognitiveBlackboard, evidence_slice) -> Dict[str, Any]:
         pages = blackboard.pages or []
