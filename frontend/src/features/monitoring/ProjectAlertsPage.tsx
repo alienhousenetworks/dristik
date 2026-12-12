@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { BellRing, Check, RefreshCw } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';

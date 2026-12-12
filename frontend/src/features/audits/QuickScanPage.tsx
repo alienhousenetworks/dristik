@@ -1,13 +1,15 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { api } from '@/api/client';
+import { useActiveProject } from '@/stores/projectStore';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState } from '@/components/states/DataStates';
 
 export function QuickScanPage() {
-  const [url, setUrl] = useState('');
+  const { project } = useActiveProject();
+  const [url, setUrl] = useState(project ? `https://${project.primary_domain}` : '');
   const navigate = useNavigate();
 
   const launchMutation = useMutation({
@@ -18,6 +20,7 @@ export function QuickScanPage() {
         crawl_profile: 'quick',
         max_crawl_pages: 5,
         audit_tier: 'basic',
+        ...(project ? { project_id: project.project_id } : {}),
       }),
     onSuccess: (res) => navigate(`/execution/${res.analysis_id}`),
   });

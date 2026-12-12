@@ -1,5 +1,5 @@
 import type { ScoreValue } from '@/api/types';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { EmptyState } from '@/components/states/DataStates';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';

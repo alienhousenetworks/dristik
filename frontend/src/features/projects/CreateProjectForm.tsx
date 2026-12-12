@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { ErrorState } from '@/components/states/DataStates';
 import { useCreateProject, useMarketCatalogue } from './api';
 import { useProjectStore } from '@/stores/projectStore';

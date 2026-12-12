@@ -712,7 +712,7 @@ def keyword_strategy(project_id: str, body: StrategyBody, user: UserIdentity = D
     unique = {r["keyword"]: r for r in rows}
     pages: List[Any] = []
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    latest = next((a for a in audits_for_hosts(user.org_id, hosts, limit=5) if str(a.get("status")).lower() == "completed"), None)
+    latest = next((a for a in audits_for_hosts(user.org_id, hosts, limit=5, project_id=project.get("project_id")) if str(a.get("status")).lower() == "completed"), None)
     if latest:
         from app.workspace.geo_pages import _crawl_pages
 
@@ -1457,7 +1457,7 @@ def _latest_crawl_pages(org_id: str, project: Dict[str, Any]) -> tuple:
     from app.workspace.connections import audits_for_hosts
 
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5) if str(a.get("status")).lower() == "completed"), None)
+    latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5, project_id=project.get("project_id")) if str(a.get("status")).lower() == "completed"), None)
     if not latest:
         return None, []
     from app.workspace.geo_pages import _crawl_pages

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { useMutation } from '@tanstack/react-query';
 import { Copy, Repeat2 } from 'lucide-react';
 import { api } from '@/api/client';

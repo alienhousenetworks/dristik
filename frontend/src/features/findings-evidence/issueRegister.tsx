@@ -8,7 +8,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronRight, Download } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { api, API_BASE } from '@/api/client';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';

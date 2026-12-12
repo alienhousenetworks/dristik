@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
 
 /** One report section — same shape the backend renders into the email/PDF (app/reports/sections.py). */

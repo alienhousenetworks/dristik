@@ -61,6 +61,9 @@ class AuditRepository:
                 s = stmt.strip()
                 if s:
                     conn.execute(text(s))
+            # Additive column migrations for databases created before the column existed.
+            conn.execute(text("ALTER TABLE audits ADD COLUMN IF NOT EXISTS project_id VARCHAR(64)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS idx_audits_org_project ON audits(org_id, project_id)"))
 
     def _init_sqlite(self) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
@@ -84,6 +87,7 @@ class AuditRepository:
                 # Ensure unified compatibility between identity.store.audits and AuditRepository.audits
                 extra_cols = {
                     "workspace_id": "TEXT",
+                    "project_id": "TEXT",
                     "domain": "TEXT DEFAULT ''",
                     "progress": "INTEGER DEFAULT 0",
                     "stage": "TEXT DEFAULT 'queued'",
@@ -108,6 +112,7 @@ class AuditRepository:
                     if col not in columns:
                         conn.execute(f"ALTER TABLE audits ADD COLUMN {col} {col_def}")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_audits_org_workspace ON audits(org_id, workspace_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_audits_org_project ON audits(org_id, project_id)")
         except Exception as e:
             logger.warning(f"Failed to check or alter audits table schema: {e}")
 
@@ -173,18 +178,19 @@ class AuditRepository:
         started_iso = run.created_at.isoformat() if hasattr(run.created_at, "isoformat") else str(run.created_at or now_iso)
         sql = """
         INSERT INTO audits (
-            analysis_id, org_id, workspace_id, user_id, website_url, domain, status, progress,
+            analysis_id, org_id, workspace_id, project_id, user_id, website_url, domain, status, progress,
             stage, max_pages, page_count, overall_score, score_overall, score_human, score_google,
             score_ai_readiness, score_ai_visibility, score_band, started_at,
             completed_at, input_hash, output_hash, raw_report_json, error_message, created_at, updated_at
         ) VALUES (
-            :analysis_id, :org_id, :workspace_id, :user_id, :website_url, :domain, :status, :progress,
+            :analysis_id, :org_id, :workspace_id, :project_id, :user_id, :website_url, :domain, :status, :progress,
             :stage, :max_pages, :page_count, :overall_score, :score_overall, :score_human, :score_google,
             :score_ai_readiness, :score_ai_visibility, :score_band, :started_at,
             :completed_at, :input_hash, :output_hash, :raw_report_json, :error_message, :created_at, :updated_at
         )
         ON CONFLICT(analysis_id) DO UPDATE SET
             workspace_id = COALESCE(excluded.workspace_id, audits.workspace_id),
+            project_id = COALESCE(audits.project_id, excluded.project_id),
             domain = CASE WHEN excluded.domain != '' THEN excluded.domain ELSE audits.domain END,
             status = excluded.status,
             progress = excluded.progress,
@@ -208,6 +214,7 @@ class AuditRepository:
             "analysis_id": run.analysis_id,
             "org_id": run.org_id,
             "workspace_id": getattr(run, "workspace_id", None),
+            "project_id": getattr(run, "project_id", None),
             "user_id": user_id_val,
             "website_url": run.website_url,
             "domain": domain,
@@ -663,7 +670,7 @@ class AuditRepository:
                 return [dict(r) for r in cur.fetchall()]
 
     _SUMMARY_COLUMNS = (
-        "analysis_id, org_id, website_url, domain, status, progress, page_count, score_overall, "
+        "analysis_id, org_id, project_id, website_url, domain, status, progress, page_count, score_overall, "
         "score_human, score_google, score_ai_readiness, score_ai_visibility, score_band, "
         "started_at, completed_at, created_at"
     )
@@ -673,10 +680,14 @@ class AuditRepository:
         org_id: str,
         domains: Optional[List[str]] = None,
         limit: int = 50,
+        project_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Light audit rows (no report JSON) for one organization, optionally for given domains.
 
         ``domains`` match the stored ``domain`` column with and without ``www.``.
+        With ``project_id``, rows explicitly linked to that project are returned, plus unlinked
+        legacy rows whose domain matches ``domains`` (audits created before project linkage).
+        Rows linked to a *different* project are never returned.
         """
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
             raise ValueError("Tenant org_id is required for list_run_summaries.")
@@ -693,7 +704,12 @@ class AuditRepository:
                 from sqlalchemy import bindparam, text
                 sql = f"SELECT {self._SUMMARY_COLUMNS} FROM audits WHERE org_id = :org"
                 params: Dict[str, Any] = {"org": clean_org_id, "lim": limit}
-                stmt_text = sql + (" AND lower(domain) IN :doms" if wanted else "") + " ORDER BY created_at DESC LIMIT :lim"
+                if project_id:
+                    params["pid"] = project_id
+                    dom_clause = " OR (project_id IS NULL AND lower(domain) IN :doms)" if wanted else ""
+                    stmt_text = sql + f" AND (project_id = :pid{dom_clause}) ORDER BY created_at DESC LIMIT :lim"
+                else:
+                    stmt_text = sql + (" AND lower(domain) IN :doms" if wanted else "") + " ORDER BY created_at DESC LIMIT :lim"
                 stmt = text(stmt_text)
                 if wanted:
                     stmt = stmt.bindparams(bindparam("doms", expanding=True))
@@ -703,8 +719,17 @@ class AuditRepository:
             with self._get_conn() as conn:
                 sql = f"SELECT {self._SUMMARY_COLUMNS} FROM audits WHERE org_id = ?"
                 args: List[Any] = [clean_org_id]
-                if wanted:
-                    sql += f" AND lower(domain) IN ({','.join('?' for _ in wanted)})"
+                placeholders = ",".join("?" for _ in wanted)
+                if project_id:
+                    if wanted:
+                        sql += f" AND (project_id = ? OR (project_id IS NULL AND lower(domain) IN ({placeholders})))"
+                        args.append(project_id)
+                        args.extend(wanted)
+                    else:
+                        sql += " AND project_id = ?"
+                        args.append(project_id)
+                elif wanted:
+                    sql += f" AND lower(domain) IN ({placeholders})"
                     args.extend(wanted)
                 sql += " ORDER BY created_at DESC LIMIT ?"
                 args.append(limit)

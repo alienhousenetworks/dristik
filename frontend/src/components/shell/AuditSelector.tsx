@@ -1,4 +1,6 @@
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
+import { toLogicalPath } from '@/app/projectScope';
 import { formatAuditOptionLabel } from '@/lib/exactReason';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
@@ -7,7 +9,10 @@ import { useActiveAudit } from '@/lib/useActiveAudit';
  * Switching audits updates the persisted uiStore context and keeps :id / ?audit= routes in sync.
  */
 export function AuditSelector() {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { search } = location;
+  // Match on the path inside the project (/p/:id/audits/x -> /audits/x); navigate() re-scopes it.
+  const pathname = toLogicalPath(location.pathname);
   const navigate = useNavigate();
   const { auditId, analyses, isLoading, setActiveAuditId } = useActiveAudit(null, 50);
 

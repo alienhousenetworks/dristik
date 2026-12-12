@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { BookOpen, Download, ExternalLink, FileText } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { api, API_BASE } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';

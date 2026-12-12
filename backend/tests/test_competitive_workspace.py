@@ -32,7 +32,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKSPACE_REGISTRY_DB", str(tmp_path / "projects.db"))
     state = {"answers": ANSWERS, "audits": [{"analysis_id": "run_c1", "status": "completed",
                                              "completed_at": "2026-12-05T10:00:00+00:00"}]}
-    monkeypatch.setattr(competitive, "audits_for_hosts", lambda org, hosts, limit=10: state["audits"])
+    monkeypatch.setattr(competitive, "audits_for_hosts", lambda org, hosts, limit=10, **_: state["audits"])
     monkeypatch.setattr(competitive, "_load_report",
                         lambda org, aid: {"geo_benchmark_report": {"evaluations": state["answers"]}})
     yield state

@@ -190,11 +190,55 @@ def _listed_cro_reason(report: Any, status_str: str) -> Optional[str]:
     return "CRO pillar score was not produced for this audit run."
 
 
+def _project_hosts(org_id: str, project_id: str) -> set:
+    """Hostnames owned by a project of this organization (404 when it is not theirs)."""
+    from app.workspace.store import ProjectNotFound, get_registry
+
+    try:
+        project = get_registry().get_project(org_id, project_id)
+    except ProjectNotFound:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    hosts = {d["hostname"].lower() for d in project.get("domains") or [] if d.get("hostname")}
+    hosts.add(str(project.get("primary_domain") or "").lower())
+    return {h[4:] if h.startswith("www.") else h for h in hosts if h}
+
+
+def _resolve_audit_project(org_id: str, url: str, project_id: Optional[str]) -> Optional[str]:
+    """Project an audit belongs to.
+
+    An explicit ``project_id`` must belong to the organization and own the audited host (or
+    share its registrable domain). Without one, the audit is linked to the single active
+    project that owns the host, if any.
+    """
+    from app.workspace.hostnames import InvalidHostname, normalize_hostname, registrable_root
+    from app.workspace.store import get_registry
+
+    try:
+        host = normalize_hostname(urlparse(url).netloc)
+    except (InvalidHostname, ValueError):
+        host = urlparse(url).netloc.lower()
+    bare = host[4:] if host.startswith("www.") else host
+    if project_id:
+        hosts = _project_hosts(org_id, project_id)
+        if bare not in hosts and registrable_root(bare) not in {registrable_root(h) for h in hosts}:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{bare} is not a domain of this project. Add it to the project or audit one of its domains.",
+            )
+        return project_id
+    try:
+        match = get_registry().find_project_for_host(org_id, bare)
+    except Exception:
+        match = None
+    return match["project_id"] if match else None
+
+
 @router.get("", response_model=List[Dict[str, Any]])
 async def list_analyses(
     limit: int = 25,
     status: Optional[str] = None,
     domain: Optional[str] = None,
+    project_id: Optional[str] = None,
     user: UserIdentity = Depends(get_current_user),
 ):
     """
@@ -207,7 +251,9 @@ async def list_analyses(
     reconcile_finished_audits()
     org_id = user.org_id
     repo = orchestrator.repository
-    runs = repo.list_runs(org_id=org_id, limit=limit)
+    filtered = bool(project_id or domain or status)
+    # Filters apply after the fetch, so read a wider window to still return `limit` matches.
+    runs = repo.list_runs(org_id=org_id, limit=min(500, max(limit * 4, 100)) if filtered else limit)
     seen_ids = set()
     summaries = []
 
@@ -219,6 +265,7 @@ async def list_analyses(
             cro_score = canon["score_cro"]
             summaries.append({
                 "analysis_id": r.analysis_id,
+                "project_id": getattr(r, "project_id", None),
                 "website_url": r.website_url,
                 "domain": getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", ""),
                 "status": run_status,
@@ -252,6 +299,7 @@ async def list_analyses(
         cro_score = canon["score_cro"]
         stored = {
             "analysis_id": aid,
+            "project_id": r.get("project_id"),
             "website_url": r["website_url"],
             "domain": r.get("domain") or urlparse(r["website_url"]).netloc.replace("www.", ""),
             "status": run_status,
@@ -302,8 +350,19 @@ async def list_analyses(
     if domain:
         needle = domain.strip().lower()
         ordered = [s for s in ordered if needle in str(s.get("domain", "")).lower()]
+    if project_id:
+        hosts = _project_hosts(org_id, project_id)
 
-    return ordered
+        def _in_project(s: Dict[str, Any]) -> bool:
+            linked = s.get("project_id")
+            if linked:
+                return linked == project_id
+            d = str(s.get("domain") or "").lower()
+            return (d[4:] if d.startswith("www.") else d) in hosts
+
+        ordered = [s for s in ordered if _in_project(s)]
+
+    return ordered[:limit] if filtered else ordered
 
 
 @router.delete("/{analysis_id}")
@@ -458,6 +517,7 @@ async def start_analysis(
         # Debit atomically using a provisional reference; run_id is linked immediately below
         credits_charged = required_credits
 
+    linked_project_id = _resolve_audit_project(user.org_id, url, request.project_id)
     run = orchestrator.create_run(
         url,
         org_id=user.org_id,
@@ -465,6 +525,7 @@ async def start_analysis(
         target_pillars=request.target_pillars,
         audit_tier=tier_id,
         credits_charged=credits_charged,
+        project_id=linked_project_id,
     )
     if credits_charged > 0:
         ok, _bal = get_store().debit_credits(

@@ -4,6 +4,7 @@ Enterprise-grade autonomous website intelligence & growth auditor API Gateway.
 """
 from contextlib import asynccontextmanager
 import logging
+import os
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -29,30 +30,30 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logging.getLogger(__name__).info("external authority schema init skipped: %s", type(exc).__name__)
     require_workers = os.getenv("REQUIRE_BACKGROUND_WORKERS", "").strip().lower() in ("1", "true", "yes")
-    app.state.worker_queue_ready = False
-    app.state.worker_queue_error = None
-    app.state.scheduler_ready = False
-    app.state.scheduler_error = None
+    _app.state.worker_queue_ready = False
+    _app.state.worker_queue_error = None
+    _app.state.scheduler_ready = False
+    _app.state.scheduler_error = None
     try:
         import app.workers.audit_tasks  # noqa: F401
         import app.workers.crawl_tasks  # noqa: F401
         import app.workers.report_tasks  # noqa: F401
         from app.workers.queue import task_queue
         await task_queue.start()
-        app.state.worker_queue_ready = True
+        _app.state.worker_queue_ready = True
         from app.workers.audit_status import reconcile_finished_audits
         reconcile_finished_audits(force=True)
     except Exception as exc:
-        app.state.worker_queue_error = str(exc)
+        _app.state.worker_queue_error = str(exc)
         logging.getLogger(__name__).error("DurableJobQueue startup failed: %s", exc)
         if require_workers:
             raise
     try:
         from app.workers.scheduler import scheduler
         await scheduler.start()
-        app.state.scheduler_ready = True
+        _app.state.scheduler_ready = True
     except Exception as exc:
-        app.state.scheduler_error = str(exc)
+        _app.state.scheduler_error = str(exc)
         logging.getLogger(__name__).error("Autonomous scheduler startup failed: %s", exc)
         if require_workers:
             raise

@@ -1,6 +1,6 @@
 import { Command, Contrast, LogOut, Moon, Rows3, Sun } from 'lucide-react';
 import type { ThemeMode, UserIdentity } from '@/api/types';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { useUiStore } from '@/stores/uiStore';
 import { AuditSelector } from './AuditSelector';
 import { MarketSelector, ProjectSwitcher, UniversalSearch } from './ProjectBar';

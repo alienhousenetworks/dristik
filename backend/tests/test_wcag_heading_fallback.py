@@ -1,11 +1,8 @@
 """Regression: pages with no parsed <h1> must not crash the WCAG auditor."""
 from app.cro.accessibility.wcag_auditor import DeepWcagAuditor
 from app.domain.models import PageEvidence
-from app.reporting.contracts.subphase_contract import ExecutionStatus, ReportFinding
-from app.reporting.engines.subphase_report_builder import (
-    SubPhaseReportBuilder,
-    coerce_report_findings,
-)
+from app.reporting.contracts.subphase_contract import ExecutionStatus, ReportFinding, coerce_report_findings
+from app.reporting.engines.subphase_report_builder import SubPhaseReportBuilder
 
 
 def test_audit_pages_uses_evidence_h1_when_html_has_none():
@@ -70,4 +67,7 @@ def test_coerce_report_findings_keeps_existing_models():
     )
     coerced = coerce_report_findings([existing, "  ", "Plain statement"])
     assert coerced[0] is existing
-    assert [item.finding_id for item in coerced] == ["KEEP", "OBSERVED_CLAIM"]
+    assert len(coerced) == 2  # the blank string is dropped, not turned into a placeholder finding
+    observed = ReportFinding.model_validate(coerced[1])
+    assert observed.finding_id.startswith("obs_")
+    assert observed.description == "Plain statement"

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { Activity, Cpu, ExternalLink, Globe, Layers, Pause, Play, Radio, Square, Users } from 'lucide-react';
 import { api } from '@/api/client';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';

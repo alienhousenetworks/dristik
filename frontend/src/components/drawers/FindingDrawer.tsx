@@ -1,6 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { FindingDetailContent, type ForensicFinding } from './FindingDetailContent';

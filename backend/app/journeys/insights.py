@@ -42,7 +42,7 @@ def owned_pages(org_id: str, project: Dict[str, Any]) -> Dict[str, Any]:
 
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
     try:
-        latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5) if str(a.get("status")).lower() == "completed"), None)
+        latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5, project_id=project.get("project_id")) if str(a.get("status")).lower() == "completed"), None)
         if not latest:
             return {"status": "NOT_MEASURED", "reason": "Run an audit of your site to match questions to your pages.", "pages": []}
         from app.workspace.geo_pages import _crawl_pages

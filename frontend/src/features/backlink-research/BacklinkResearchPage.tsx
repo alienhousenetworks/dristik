@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from '@/lib/projectRouting';
 import { Download, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ModuleReportButton } from '@/components/reports/ModuleReportButton';

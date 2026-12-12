@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Circle, CircleDot, Eye, EyeOff, LayoutGrid, Loader2, Settings2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
 import { ErrorState } from '@/components/states/DataStates';
 import { MetricCard, actionLink } from '@/components/measurement/MetricCard';

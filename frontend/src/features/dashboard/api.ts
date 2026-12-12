@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import type { AnalysisStatus, NarrativeMode, ScoreValue, Severity } from '@/api/types';
+import { useUrlProjectId } from '@/stores/projectSelection';
 
 export interface AnalysisSummary {
+  project_id?: string | null;
   analysis_id: string;
   website_url: string;
   domain: string;
@@ -202,10 +204,15 @@ export function auditStatusLabel(status: string | null | undefined): string {
   return value.replaceAll('_', ' ');
 }
 
+/**
+ * Audits shown on the current page: the URL project's audits on project pages, every audit of
+ * the organization on workspace pages (portfolio, organisation).
+ */
 export function useAnalysesList(limit = 50, options?: { refetchInterval?: number | false }) {
+  const projectId = useUrlProjectId();
   return useQuery({
-    queryKey: ['analyses', 'list', limit],
-    queryFn: () => api.get<AnalysisSummary[]>('/analyses', { limit }),
+    queryKey: ['analyses', 'list', projectId ?? 'organization', limit],
+    queryFn: () => api.get<AnalysisSummary[]>('/analyses', { limit, project_id: projectId ?? undefined }),
     refetchInterval: options?.refetchInterval || false,
   });
 }

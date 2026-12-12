@@ -112,7 +112,7 @@ def kpi_organic_clicks(org_id: str, project: Dict[str, Any]) -> MetricEnvelope:
 
 def _latest_completed_audit(org_id: str, project: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     hosts = [d["hostname"] for d in project.get("domains") or [] if d.get("role") == "PRIMARY"] or [project["primary_domain"]]
-    for row in audits_for_hosts(org_id, hosts, limit=20):
+    for row in audits_for_hosts(org_id, hosts, limit=20, project_id=project.get("project_id")):
         if str(row.get("status") or "").lower() == "completed":
             return row
     return None
@@ -269,7 +269,7 @@ def trend_series(org_id: str, project: Dict[str, Any], days: int = 180) -> Dict[
     """Time series for the Command Center chart, one series per source. Points are real observations only."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     hosts = [d["hostname"] for d in project.get("domains") or [] if d.get("role") == "PRIMARY"] or [project["primary_domain"]]
-    audits = [a for a in audits_for_hosts(org_id, hosts, limit=200)
+    audits = [a for a in audits_for_hosts(org_id, hosts, limit=200, project_id=project.get("project_id"))
               if str(a.get("status") or "").lower() == "completed" and str(a.get("completed_at") or a.get("created_at")) >= since]
     audits.sort(key=lambda a: str(a.get("completed_at") or a.get("created_at")))
     dristik = {

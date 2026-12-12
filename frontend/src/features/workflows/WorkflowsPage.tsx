@@ -1,4 +1,5 @@
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';

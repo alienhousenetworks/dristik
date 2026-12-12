@@ -255,7 +255,7 @@ def _audit_rules(org: str, project: Dict[str, Any], rules: Dict[str, Any], alert
     if not rules["site_health_drop"]["enabled"]:
         return
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    rows = [r for r in audits_for_hosts(org, hosts, limit=10)
+    rows = [r for r in audits_for_hosts(org, hosts, limit=10, project_id=project.get("project_id"))
             if str(r.get("status") or "").lower() == "completed" and r.get("score_overall") is not None]
     if len(rows) < 2:
         checks.append(_check("site_health_drop", MeasurementStatus.NOT_MEASURED.value,

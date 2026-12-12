@@ -324,14 +324,6 @@ async def controlled_retrieval_endpoint(req: ControlledRetrievalRequest):
         raise HTTPException(status_code=500, detail=f"Failed to execute controlled retrieval analysis: {str(exc)}")
 
 
-@router.post("/simulate-rag", response_model=ControlledRetrievalReport, deprecated=True)
-async def simulate_rag_endpoint(req: ControlledRetrievalRequest):
-    """
-    Deprecated alias for /controlled-retrieval.
-    """
-    return await controlled_retrieval_endpoint(req)
-
-
 class SentimentAuditRequest(BaseModel):
     evaluations: List[EvaluatedQueryRun] = Field(default_factory=list, description="Evaluated query runs to audit")
     brand_name: str = Field(..., description="Brand name to evaluate sentiment and hallucinations for")

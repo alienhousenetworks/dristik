@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { api, ApiError } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { useActiveProject } from '@/stores/projectStore';
 import { ErrorState } from '@/components/states/DataStates';
 
 type PillarKey = 'seo' | 'geo' | 'aeo' | 'cro';
@@ -33,7 +35,8 @@ export function NewAuditWizardPage() {
   const preset = (location.state as { preset?: WizardPresetState } | null)?.preset;
 
   const [step, setStep] = useState(0);
-  const [websiteUrl, setWebsiteUrl] = useState('');
+  const { project } = useActiveProject();
+  const [websiteUrl, setWebsiteUrl] = useState(project ? `https://${project.primary_domain}` : '');
   const [country, setCountry] = useState('Global');
   const [language, setLanguage] = useState('en');
   const [industry, setIndustry] = useState('');
@@ -94,6 +97,7 @@ export function NewAuditWizardPage() {
 
   const payload = {
     website_url: websiteUrl.trim(),
+    ...(project ? { project_id: project.project_id } : {}),
     target_pillars: pillars,
     competitors,
     crawl_profile: crawlProfile,

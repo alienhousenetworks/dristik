@@ -3743,6 +3743,7 @@ class AnalysisRun(BaseModel):
     analysis_id: str
     org_id: str
     workspace_id: Optional[str] = None
+    project_id: Optional[str] = None
     mission_id: str = ""
     website_url: str
     status: AnalysisStage = AnalysisStage.QUEUED

@@ -5,6 +5,8 @@ import { LoadingSkeleton } from '@/components/states/DataStates';
 import { LoginPage } from '@/features/auth-public/LoginPage';
 import { useAuth } from '@/features/auth-public/useAuth';
 import { ROUTE_REGISTRY } from './registry';
+import { isProjectScoped, PROJECT_HOME } from './projectScope';
+import { HomeRedirect, LegacyProjectRedirect, ProjectScope, ProjectSettingsRedirect } from './ProjectRoutes';
 import { useUiStore } from '@/stores/uiStore';
 
 const SignupPage = lazy(() =>
@@ -48,6 +50,7 @@ const ContentOptimizerPage = lazy(() => import('@/features/content/ContentOptimi
 const LocalWorkspacePage = lazy(() => import('@/features/local/LocalWorkspacePage').then((m) => ({ default: m.LocalWorkspacePage })));
 const ClientPortfolioPage = lazy(() => import('@/features/organisation/ClientPortfolioPage').then((m) => ({ default: m.ClientPortfolioPage })));
 const CustomReportsPage = lazy(() => import('@/features/reports/CustomReportsPage').then((m) => ({ default: m.CustomReportsPage })));
+const ExplorePage = lazy(() => import('@/features/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const KeywordResearchPage = lazy(() => import('@/features/keyword-research/KeywordResearchPage').then((m) => ({ default: m.KeywordResearchPage })));
 const PositionTrackingPage = lazy(() => import('@/features/position-tracking/PositionTrackingPage').then((m) => ({ default: m.PositionTrackingPage })));
 const BacklinkResearchPage = lazy(() => import('@/features/backlink-research/BacklinkResearchPage').then((m) => ({ default: m.BacklinkResearchPage })));
@@ -306,10 +309,10 @@ function NotFoundPage() {
         <p className="text-[13px] text-ink-secondary">The requested route does not exist in Dristik Enterprise.</p>
         <button
           type="button"
-          onClick={() => navigate('/dashboard')}
+          onClick={() => navigate('/')}
           className="rounded-control bg-accent px-4 py-2 text-[13px] font-medium text-white hover:bg-accent-hover"
         >
-          Return to Command Center
+          Return home
         </button>
       </div>
     </div>
@@ -350,7 +353,7 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/local': withSuspense(<LocalWorkspacePage />),
   '/local/profile-changes': withSuspense(<GbpChangesPage />),
   '/reports/builder': withSuspense(<CustomReportsPage />),
-  '/projects/:id': withSuspense(<ProjectSettingsPage />),
+  '/settings': withSuspense(<ProjectSettingsPage />),
   '/dashboard/portfolio': withSuspense(<PortfolioPage />),
   '/dashboard/health': withSuspense(<HealthLanesPage />),
   '/dashboard/activity': withSuspense(<WorkspaceActivityPage />),
@@ -408,10 +411,43 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/admin': withSuspense(<AdminWorkspacePage />),
 };
 
-const protectedRoutes = ROUTE_REGISTRY.filter((r) => !r.public).map((entry) => ({
-  path: entry.path,
-  element: IMPLEMENTED_ROUTES[entry.path] ?? <NotFoundPage />,
-}));
+/** Section pages with their own sub-routes (`/seo/<section>`, ...). Logical paths. */
+const WILDCARD_ROUTES: { path: string; element: ReactNode }[] = [
+  { path: '/explore', element: withSuspense(<ExplorePage scope="project" />) },
+  { path: '/workspace/explore', element: withSuspense(<ExplorePage scope="workspace" />) },
+  { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
+  { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
+  { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
+  { path: '/cro/pages', element: withSuspense(<CroWorkspacePage initialTab="pages" />) },
+  { path: '/cro/*', element: withSuspense(<CroWorkspacePage />) },
+  { path: '/copywriting/*', element: withSuspense(<CopywritingWorkspacePage />) },
+  { path: '/competitors/*', element: withSuspense(<CompetitorsWorkspacePage />) },
+  { path: '/remediation/*', element: withSuspense(<RemediationWorkspacePage />) },
+  { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },
+  { path: '/oauth/consent', element: withSuspense(<OAuthConsentPage />) },
+  { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
+  { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
+  { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },
+  { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
+  { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },
+  { path: '/billing/invoices', element: withSuspense(<BillingWorkspacePage initialTab="invoices" />) },
+  { path: '/billing/*', element: withSuspense(<BillingWorkspacePage />) },
+  { path: '/admin/integrations', element: withSuspense(<AdminIntegrationsPage />) },
+  { path: '/account/security', element: withSuspense(<AccountSecurityPage />) },
+  { path: '/admin/*', element: withSuspense(<AdminWorkspacePage />) },
+];
+
+const pageRoutes = [
+  ...ROUTE_REGISTRY.filter((r) => !r.public).map((entry) => ({
+    path: entry.path,
+    element: IMPLEMENTED_ROUTES[entry.path] ?? <NotFoundPage />,
+  })),
+  { path: '/settings', element: IMPLEMENTED_ROUTES['/settings'] },
+  ...WILDCARD_ROUTES,
+];
+
+const projectPages = pageRoutes.filter((r) => isProjectScoped(r.path));
+const workspacePages = pageRoutes.filter((r) => !isProjectScoped(r.path));
 
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -428,28 +464,20 @@ export const router = createBrowserRouter([
     path: '/',
     element: <ProtectedShell />,
     children: [
-      { index: true, element: <Navigate to="/dashboard" replace /> },
-      ...protectedRoutes,
-      { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
-      { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
-      { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
-      { path: '/cro/pages', element: withSuspense(<CroWorkspacePage initialTab="pages" />) },
-      { path: '/cro/*', element: withSuspense(<CroWorkspacePage />) },
-      { path: '/copywriting/*', element: withSuspense(<CopywritingWorkspacePage />) },
-      { path: '/competitors/*', element: withSuspense(<CompetitorsWorkspacePage />) },
-      { path: '/remediation/*', element: withSuspense(<RemediationWorkspacePage />) },
-      { path: '/intelligence/*', element: withSuspense(<IntelligenceWorkspacePage />) },
-      { path: '/oauth/consent', element: withSuspense(<OAuthConsentPage />) },
-      { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
-      { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
-      { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },
-      { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
-      { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },
-      { path: '/billing/invoices', element: withSuspense(<BillingWorkspacePage initialTab="invoices" />) },
-      { path: '/billing/*', element: withSuspense(<BillingWorkspacePage />) },
-      { path: '/admin/integrations', element: withSuspense(<AdminIntegrationsPage />) },
-      { path: '/account/security', element: withSuspense(<AccountSecurityPage />) },
-      { path: '/admin/*', element: withSuspense(<AdminWorkspacePage />) },
+      { index: true, element: <HomeRedirect /> },
+      {
+        path: 'p/:projectId',
+        element: <ProjectScope />,
+        children: [
+          { index: true, element: <Navigate to={PROJECT_HOME.slice(1)} replace /> },
+          ...projectPages.map((r) => ({ path: r.path.slice(1), element: r.element })),
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+      // Old URLs without a project open in the active project.
+      ...projectPages.map((r) => ({ path: r.path, element: <LegacyProjectRedirect /> })),
+      { path: '/projects/:id', element: <ProjectSettingsRedirect /> },
+      ...workspacePages.filter((r) => r.path !== '/projects/:id'),
       { path: '*', element: <NotFoundPage /> },
     ],
   },

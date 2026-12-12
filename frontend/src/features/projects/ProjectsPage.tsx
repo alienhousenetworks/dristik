@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, Plus, Star, Trash2, X } from 'lucide-react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
@@ -417,7 +418,8 @@ function ActivitySection({ projectId }: { projectId: string }) {
 }
 
 export function ProjectSettingsPage() {
-  const { id } = useParams<{ id: string }>();
+  const params = useParams<{ id?: string; projectId?: string }>();
+  const id = params.projectId ?? params.id;
   const { data: project, isLoading, error, refetch } = useProject(id);
   if (isLoading) return <LoadingSkeleton rows={6} />;
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} />;

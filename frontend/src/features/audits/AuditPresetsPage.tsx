@@ -1,5 +1,5 @@
 import { Info } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 
 const CLIENT_PRESETS = [

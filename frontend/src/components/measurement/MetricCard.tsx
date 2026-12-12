@@ -1,5 +1,5 @@
 import { AlertTriangle, Clock, Info, Link2, Plug } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
 import {
   PROVIDER_LABEL,

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { Play, RefreshCw, Settings2 } from 'lucide-react';
 import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { PageHeader } from '@/components/shell/PageHeader';

@@ -164,7 +164,7 @@ def _latest_analysis(org_id: str, project: Dict[str, Any]) -> Optional[str]:
     from app.workspace.connections import audits_for_hosts
 
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5) if str(a.get("status")).lower() == "completed"), None)
+    latest = next((a for a in audits_for_hosts(org_id, hosts, limit=5, project_id=project.get("project_id")) if str(a.get("status")).lower() == "completed"), None)
     return latest["analysis_id"] if latest else None
 
 

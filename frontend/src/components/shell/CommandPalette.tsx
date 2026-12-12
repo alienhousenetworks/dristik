@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Search } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
+import { toProjectPath } from '@/app/projectScope';
+import { useActiveProject } from '@/stores/projectStore';
 import { NAV_GROUPS } from './navigation';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -10,6 +12,7 @@ export function CommandPalette({ isStaff }: { isStaff: boolean }) {
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const [query, setQuery] = useState('');
   const navigate = useNavigate();
+  const { project } = useActiveProject();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -23,11 +26,11 @@ export function CommandPalette({ isStaff }: { isStaff: boolean }) {
   }, [open, setOpen]);
 
   const routes = useMemo(() => {
-    const all = NAV_GROUPS.filter((g) => !g.staffOnly || isStaff).flatMap((g) =>
+    const all = NAV_GROUPS.filter((g) => (!g.staffOnly || isStaff) && (g.scope === 'workspace' || project)).flatMap((g) =>
       g.items.map((item) => ({
-        group: g.label,
+        group: g.scope === 'project' && project ? `${project.name} · ${g.label}` : g.label,
         label: item.label,
-        to: item.to,
+        to: g.scope === 'project' ? toProjectPath(item.to, project?.project_id) : item.to,
       })),
     );
     const q = query.trim().toLowerCase();
@@ -38,7 +41,7 @@ export function CommandPalette({ isStaff }: { isStaff: boolean }) {
         r.group.toLowerCase().includes(q) ||
         r.to.toLowerCase().includes(q),
     );
-  }, [isStaff, query]);
+  }, [isStaff, query, project]);
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>

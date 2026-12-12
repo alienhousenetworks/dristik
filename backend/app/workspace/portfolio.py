@@ -26,7 +26,7 @@ def client_row(org_id: str, project: Dict[str, Any]) -> Dict[str, Any]:
     from app.workspace.connections import audits_for_hosts
     from app.workspace.monitoring import get_monitor_store
 
-    audits = audits_for_hosts(org_id, _hosts(project), limit=10)
+    audits = audits_for_hosts(org_id, _hosts(project), limit=10, project_id=project.get("project_id"))
     latest = next((a for a in audits if str(a.get("status")).lower() == "completed"), None)
     running = next((a for a in audits if str(a.get("status")).lower() in ACTIVE_AUDIT), None)
     alerts = get_monitor_store().list(org_id, project["project_id"], include_acknowledged=False, limit=200)

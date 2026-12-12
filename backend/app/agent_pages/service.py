@@ -189,7 +189,7 @@ SEVERITY_WEIGHT = {"critical": 10, "high": 6, "medium": 3, "low": 1, "info": 0}
 def _latest_audit(org: str, project: Dict[str, Any]) -> Optional[str]:
     from app.workspace.connections import audits_for_hosts
 
-    done = [r for r in audits_for_hosts(org, sorted(own_hosts(project)), limit=10) if str(r.get("status") or "").lower() == "completed"]
+    done = [r for r in audits_for_hosts(org, sorted(own_hosts(project)), limit=10, project_id=project.get("project_id")) if str(r.get("status") or "").lower() == "completed"]
     return done[0]["analysis_id"] if done else None
 
 

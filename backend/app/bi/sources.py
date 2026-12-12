@@ -330,7 +330,7 @@ def technical_issues(org: str, project: Dict[str, Any], start: str, end: str, **
     from app.workspace.connections import audits_for_hosts
 
     hosts = [project["primary_domain"]] + [d.get("hostname") for d in project.get("domains") or [] if d.get("hostname")]
-    audits = [a for a in audits_for_hosts(org, list(dict.fromkeys(hosts)), limit=50)
+    audits = [a for a in audits_for_hosts(org, list(dict.fromkeys(hosts)), limit=50, project_id=project.get("project_id"))
               if str(a.get("status") or "").lower() == "completed" and str(a.get("completed_at") or "") < end]
     if not audits:
         return _out([], reason="No completed site audit before the end of this period.")

@@ -82,14 +82,22 @@ def _authority_connection(org_id: str, provider_key: str) -> Optional[Dict[str, 
     }
 
 
-def audits_for_hosts(org_id: str, hostnames: List[str], limit: int = 20) -> List[Dict[str, Any]]:
-    """Light audit rows (newest first) of this organization for the given hostnames."""
+def audits_for_hosts(
+    org_id: str, hostnames: List[str], limit: int = 20, *, project_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """Light audit rows (newest first) of this organization for the given hostnames.
+
+    With ``project_id``, audits linked to that project are returned together with unlinked
+    legacy audits of the hostnames; audits linked to another project are excluded.
+    """
     from app.orchestration.orchestrator import orchestrator
 
-    if not hostnames:
+    if not hostnames and not project_id:
         return []
     try:
-        return orchestrator.repository.list_run_summaries(org_id, domains=hostnames, limit=limit)
+        return orchestrator.repository.list_run_summaries(
+            org_id, domains=hostnames, limit=limit, project_id=project_id
+        )
     except Exception:
         logger.warning("Audit lookup failed for %s", org_id, exc_info=True)
         return []

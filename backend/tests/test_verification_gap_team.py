@@ -161,7 +161,8 @@ async def test_failure_isolation_in_agent_pool():
     summary = await pool.execute_all(bb, active_pillars={"seo"})
     assert summary["errors"] >= 1
     assert summary["results"]["seo.crawl.v3"]["status"] == "error"
-    assert summary["results"]["seo.html.v3"]["status"] in ("completed", "partial", "unavailable")
+    # Agents that depend on the crashed one are skipped (not run on missing input); the rest still run.
+    assert summary["results"]["seo.html.v3"]["status"] in ("completed", "partial", "unavailable", "skipped_dependency")
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { api } from '@/api/client';
 import { CROExperimentsPanel } from '@/features/remediation/CROExperimentsPanel';
 import { PageHeader } from '@/components/shell/PageHeader';

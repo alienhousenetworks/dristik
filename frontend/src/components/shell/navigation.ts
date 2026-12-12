@@ -3,6 +3,7 @@ import {
   Building2,
   ClipboardCheck,
   FileSearch,
+  FolderKanban,
   Globe,
   LayoutDashboard,
   MessageSquareQuote,
@@ -30,6 +31,8 @@ export interface NavGroup {
   label: string;
   icon: LucideIcon;
   entry: string;
+  /** `project`: pages of the active project (`/p/:projectId/...`); `workspace`: organization-wide. */
+  scope: 'project' | 'workspace';
   staffOnly?: boolean;
   items: NavItem[];
 }
@@ -40,23 +43,25 @@ const sectionItems = (sections: { label: string; path: string }[]): NavItem[] =>
 export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'overview',
-    label: 'Command Center',
+    label: 'Project Overview',
     icon: LayoutDashboard,
     entry: '/dashboard',
+    scope: 'project',
     items: [
-      { label: 'Overview', to: '/dashboard' },
-      { label: 'Projects', to: '/projects' },
+      { label: 'Command Center', to: '/dashboard' },
       { label: 'Alerts & Monitoring', to: '/dashboard/alerts' },
-      { label: 'Portfolio', to: '/dashboard/portfolio' },
       { label: 'Health Lanes', to: '/dashboard/health' },
       { label: 'Priorities', to: '/dashboard/priorities' },
       { label: 'Score Trends', to: '/dashboard/score-trends' },
       { label: 'Outcomes', to: '/dashboard/outcomes' },
       { label: 'Activity', to: '/dashboard/activity' },
+      { label: 'More capabilities', to: '/explore' },
+      { label: 'Project Settings', to: '/settings' },
     ],
   },
   {
     id: 'audits',
+    scope: 'project',
     label: 'Audits',
     icon: ClipboardCheck,
     entry: '/audits',
@@ -71,6 +76,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'seo',
+    scope: 'project',
     label: 'SEO Intelligence',
     icon: Search,
     entry: '/seo',
@@ -78,6 +84,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'geo',
+    scope: 'project',
     label: 'GEO AI Visibility',
     icon: Globe,
     entry: '/geo',
@@ -85,6 +92,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'aeo',
+    scope: 'project',
     label: 'AEO Answerability',
     icon: MessageSquareQuote,
     entry: '/aeo',
@@ -92,6 +100,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'cro',
+    scope: 'project',
     label: 'CRO & Conversion',
     icon: TrendingUp,
     entry: '/cro',
@@ -99,6 +108,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'copywriting',
+    scope: 'project',
     label: 'Copywriting',
     icon: PenLine,
     entry: '/copywriting',
@@ -106,6 +116,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'findings',
+    scope: 'project',
     label: 'Findings & Agents',
     icon: FileSearch,
     entry: '/findings',
@@ -123,6 +134,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'reports',
+    scope: 'project',
     label: 'Reports & 5 PDFs',
     icon: BookOpen,
     entry: '/reports',
@@ -135,6 +147,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'action',
+    scope: 'project',
     label: 'Action & Monitoring',
     icon: Wrench,
     entry: '/remediation',
@@ -147,7 +160,19 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    id: 'workspace',
+    scope: 'workspace',
+    label: 'Workspace',
+    icon: FolderKanban,
+    entry: '/projects',
+    items: [
+      { label: 'All Projects', to: '/projects' },
+      { label: 'Portfolio', to: '/dashboard/portfolio' },
+    ],
+  },
+  {
     id: 'integrations',
+    scope: 'workspace',
     label: 'Integrations & Tools',
     icon: Plug,
     entry: '/integrations',
@@ -158,11 +183,13 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Usage & Credits', to: '/integrations/usage' },
       { label: 'AI Cost, Executions & Evidence', to: '/platform' },
       { label: 'Diagnostic Tools', to: '/tools' },
+      { label: 'Workspace capabilities', to: '/workspace/explore' },
       { label: 'Scoring Rubric', to: '/rubric' },
     ],
   },
   {
     id: 'settings',
+    scope: 'workspace',
     label: 'Organisation & Billing',
     icon: Building2,
     entry: '/organisation',

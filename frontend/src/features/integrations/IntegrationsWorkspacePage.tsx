@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { NavLink, useNavigate } from '@/lib/projectRouting';
 import { KeyRound, LogIn, Search, Sparkles } from 'lucide-react';
 import {
   integrationsApi,

@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Check, ChevronDown, FolderKanban, Globe2, Loader2, Plus, Search, Settings2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
+import { switchProjectUrl, toProjectPath, PROJECT_HOME } from '@/app/projectScope';
 import { cn } from '@/lib/cn';
 import { useMarketCatalogue, useUniversalSearch, type SearchResult } from '@/features/projects/api';
 import { useActiveProject, useProjectStore } from '@/stores/projectStore';
 
 export function ProjectSwitcher() {
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
   const { project, projects, isLoading } = useActiveProject();
-  const setActive = useProjectStore((s) => s.setActiveProject);
 
   return (
     <DropdownMenu.Root>
@@ -41,7 +43,7 @@ export function ProjectSwitcher() {
             projects.map((p) => (
               <DropdownMenu.Item
                 key={p.project_id}
-                onSelect={() => setActive(p.project_id)}
+                onSelect={() => navigate(switchProjectUrl(`${pathname}${search}`, p.project_id))}
                 className="flex cursor-pointer items-center justify-between gap-2 rounded-control px-2 py-1.5 text-[13px] text-ink-primary outline-none data-[highlighted]:bg-elevated"
               >
                 <span className="min-w-0">
@@ -64,7 +66,7 @@ export function ProjectSwitcher() {
           </DropdownMenu.Item>
           {project ? (
             <DropdownMenu.Item
-              onSelect={() => navigate(`/projects/${project.project_id}`)}
+              onSelect={() => navigate(toProjectPath('/settings', project.project_id))}
               className="flex cursor-pointer items-center gap-2 rounded-control px-2 py-1.5 text-[13px] text-ink-primary outline-none data-[highlighted]:bg-elevated"
             >
               <Settings2 className="h-3.5 w-3.5" /> Project settings
@@ -149,8 +151,7 @@ export function UniversalSearch() {
 
   const go = (r: SearchResult) => {
     if (r.type === 'project' && r.project_id) {
-      useProjectStore.getState().setActiveProject(r.project_id);
-      navigate('/dashboard');
+      navigate(toProjectPath(PROJECT_HOME, r.project_id));
     } else {
       navigate(r.route);
     }

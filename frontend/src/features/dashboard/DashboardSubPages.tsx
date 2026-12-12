@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link } from '@/lib/projectRouting';
 import { api } from '@/api/client';
 import type { MeasurementStatus } from '@/api/types';
 import { PageHeader } from '@/components/shell/PageHeader';

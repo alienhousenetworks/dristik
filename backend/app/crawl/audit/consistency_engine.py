@@ -35,6 +35,29 @@ from app.domain.models import (
 logger = logging.getLogger("dristik.audit.consistency_engine")
 
 
+def _evidence_refs_for_urls(report: ExecutiveReport, urls: List[str], limit: int = 5) -> List[str]:
+    """Return real evidence_ledger IDs matching the given affected URLs (one per URL up to limit)."""
+    ledger = getattr(report, "evidence_ledger", None)
+    if not isinstance(ledger, dict) or not ledger:
+        return []
+    targets = {str(u).strip().rstrip("/") for u in (urls or []) if u}
+    if not targets:
+        return []
+    refs: List[str] = []
+    seen_urls: set[str] = set()
+    for ev_id, item in ledger.items():
+        if not ev_id:
+            continue
+        item_url = item.get("url") if isinstance(item, dict) else getattr(item, "url", None)
+        norm = str(item_url or "").strip().rstrip("/")
+        if norm and norm in targets and norm not in seen_urls:
+            refs.append(str(ev_id))
+            seen_urls.add(norm)
+            if len(refs) >= limit:
+                break
+    return refs
+
+
 class CrossChapterConsistencyEngine:
     """
     Detects and reconciles contradictions across the 20 audit chapters.
@@ -375,6 +398,7 @@ class CrossChapterConsistencyEngine:
             )
             if total_missing_alt > 0 and not has_alt_finding:
                 alt_urls = [str(getattr(p, "url", "")) for p in pages_list if getattr(p, "images_without_alt", 0) > 0]
+                alt_ev_refs = _evidence_refs_for_urls(report, alt_urls[:5])
                 reconciled_findings.append(Finding(
                     finding_id="find_missing_image_alt",
                     category=Category.ON_PAGE_SEO,
@@ -384,6 +408,8 @@ class CrossChapterConsistencyEngine:
                     description=f"{total_missing_alt} informative images across evaluated pages lack descriptive alt text, hindering search engine understanding and accessibility (WCAG 2.2 AA). Purely decorative images with alt=\"\" were excluded.",
                     recommendation="Add concise, descriptive alt attributes to all informative images across primary templates. Keep alt=\"\" on decorative elements.",
                     affected_urls=alt_urls[:5],
+                    evidence_refs=alt_ev_refs,
+                    evidence_ids=list(alt_ev_refs),
                     rule_id="canonical_issue::missing_image_alt",
                     recommended_solution="Update <img> elements to declare concise descriptive alt text describing the visual subject.",
                     acceptance_criteria="All informative <img> elements have descriptive alt text; decorative images declare alt=\"\"."
@@ -546,13 +572,17 @@ class CrossChapterConsistencyEngine:
             if len(dup_descs) > 0 and not has_dup_desc_finding:
                 # Add explicit duplicate meta description quality finding
                 dup_urls = [item.url for item in dup_descs] if hasattr(dup_descs[0], "url") else []
+                affected_dup_urls = dup_urls or [p.url for p in (report.page_reports or [])]
+                dup_ev_refs = _evidence_refs_for_urls(report, affected_dup_urls)
                 new_f = Finding(
                     finding_id="F-ONPAGE-DUP-DESC",
                     title="Duplicate Meta Descriptions Across Audited URLs",
                     category=Category.ON_PAGE_SEO,
                     severity=Severity.MEDIUM,
                     priority=6,
-                    affected_urls=dup_urls or [p.url for p in (report.page_reports or [])],
+                    affected_urls=affected_dup_urls,
+                    evidence_refs=dup_ev_refs,
+                    evidence_ids=list(dup_ev_refs),
                     raw_observation=f"Identical meta description string repeated across {len(dup_descs)} pages.",
                     difference_observed_expected="Duplicate description observed; unique, page-specific value proposition expected.",
                     technical_explanation="CMS template repeats sitewide fallback meta description without per-page editorial overrides.",

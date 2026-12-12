@@ -47,7 +47,7 @@ def compare(org_id: str, project: Dict[str, Any], baseline_id: str, current_id: 
     from app.workspace.store import ProjectNotFound
 
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    rows = {r["analysis_id"]: r for r in audits_for_hosts(org_id, hosts, limit=200)}
+    rows = {r["analysis_id"]: r for r in audits_for_hosts(org_id, hosts, limit=200, project_id=project.get("project_id"))}
     for aid in (baseline_id, current_id):
         row = rows.get(aid)
         if not row:

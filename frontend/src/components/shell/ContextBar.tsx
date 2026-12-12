@@ -8,6 +8,8 @@ import { useUiStore } from '@/stores/uiStore';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { formatAuditDateTime } from '@/lib/exactReason';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { toLogicalPath } from '@/app/projectScope';
+import { useActiveProject, useUrlProjectId } from '@/stores/projectStore';
 
 interface WorkspaceItem {
   id?: string;
@@ -43,7 +45,9 @@ export function ContextBar() {
   const { pathname } = useLocation();
   const context = useUiStore((s) => s.context);
   const setContext = useUiStore((s) => s.setContext);
-  const activeEngine = resolveActiveEngine(pathname);
+  const activeEngine = resolveActiveEngine(toLogicalPath(pathname));
+  const onProjectPage = Boolean(useUrlProjectId());
+  const { project } = useActiveProject();
   const { audit } = useActiveAudit(null, 50);
 
   const workspacesQuery = useQuery({
@@ -107,7 +111,15 @@ export function ContextBar() {
           </span>
         )}
 
-        {audit ? (
+        {onProjectPage && project ? (
+          <>
+            <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+            <span className="text-[11px] text-ink-muted">Project:</span>
+            <span className="font-medium text-ink-primary">{project.name}</span>
+            <span className="font-mono text-[11px] text-ink-muted">{project.primary_domain}</span>
+          </>
+        ) : null}
+        {onProjectPage && audit ? (
           <>
             <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
             <span className="font-medium text-ink-primary break-all">{audit.website_url || audit.domain}</span>

@@ -105,7 +105,9 @@ def _workspace_snapshot(analysis_id: str, report: Any) -> Optional[Dict[str, Any
 
 
 def _book_cache_path(analysis_id: str, book_key: str) -> Path:
-    safe_id = re.sub(r"[^a-zA-Z0-9_.-]", "", str(analysis_id or "")) or "unknown"
+    # Audit ids are [A-Za-z0-9_-]; dropping everything else (including dots) keeps ids such as
+    # ".." from resolving outside the runs root.
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(analysis_id or "")) or "unknown"
     safe_key = re.sub(r"[^a-z0-9_-]", "", str(book_key or "").lower()) or "book"
     return _RUNS_ROOT / safe_id / "books" / f"{safe_key}.{BOOK_TEMPLATE_VERSION}.pdf"
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { useNavigate } from '@/lib/projectRouting';
 import { X } from 'lucide-react';
 import { EmptyState, LoadingSkeleton } from '@/components/states/DataStates';
 import { PageHeader } from '@/components/shell/PageHeader';

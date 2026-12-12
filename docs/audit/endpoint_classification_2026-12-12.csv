@@ -1,0 +1,1244 @@
+method,path,tag,frontend_uses,first_frontend_file,expected_external,classification,reason
+GET,/api/v1/integrations-center/overview,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/connections,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/integrations-center/connections/{cid},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+PATCH,/api/v1/integrations-center/connections/{cid},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/connections/oauth/start,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/oauth/callback,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/integrations-center/connections/credentials,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/connections/{cid}/verify,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/connections/{cid}/sync,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/connections/{cid}/refresh,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/connections/{cid}/disconnect,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/runs,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/records/{entity},enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/integrations-center/attribution,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/slack/{cid}/channels,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/integrations-center/subscriptions,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/subscriptions,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+PATCH,/api/v1/integrations-center/subscriptions/{sid},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+DELETE,/api/v1/integrations-center/subscriptions/{sid},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/subscriptions/{sid}/test,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/deliveries,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/alerts,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/monday/{cid}/boards,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/tasks,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/tasks,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+PATCH,/api/v1/integrations-center/tasks/{link_id},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/api-keys,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/api-keys,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+DELETE,/api/v1/integrations-center/api-keys/{token_id},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/oauth-clients,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+POST,/api/v1/integrations-center/oauth-clients,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+DELETE,/api/v1/integrations-center/oauth-clients/{client_id},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/connected-clients,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+DELETE,/api/v1/integrations-center/connected-clients/{family_id},enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/security-log,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/export-log,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/mcp,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/usage,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/integrations-center/bi,enterprise-integrations,yes,features/integrations-center/api.ts,,USED,Frontend calls it (features/integrations-center/api.ts)
+GET,/api/v1/integrations-center/bi/looker-connector/{name},enterprise-integrations,yes,features/integrations-center/Views.tsx,,USED,Frontend calls it (features/integrations-center/Views.tsx)
+POST,/api/v1/oauth2/register,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/oauth2/authorize,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/oauth2/consent,enterprise-integrations,yes,features/integrations-center/OAuthConsentPage.tsx,,USED,Frontend calls it (features/integrations-center/OAuthConsentPage.tsx)
+POST,/api/v1/oauth2/consent,enterprise-integrations,yes,features/integrations-center/OAuthConsentPage.tsx,,USED,Frontend calls it (features/integrations-center/OAuthConsentPage.tsx)
+POST,/api/v1/oauth2/token,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/oauth2/revoke,enterprise-integrations,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/bi-feeds/v1/whoami,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/projects,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/datasets,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/datasets/{key}/schema,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/bi-feeds/v1/projects/{project_id}/datasets/{key}/rows,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/bi-feeds/v1/odata/{project_id}/,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/odata/{project_id},enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/odata/{project_id}/$metadata,enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/bi-feeds/v1/odata/{project_id}/{entity_set},enterprise-integrations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/platform/ai-usage,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/ai-usage/calls,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/budgets,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+PUT,/api/v1/platform/budgets,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+DELETE,/api/v1/platform/budgets/{budget_id},platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/executions,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/executions/{source}/{eid},platform,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/platform/executions/{source}/{eid}/cancel,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+POST,/api/v1/platform/executions/{source}/{eid}/retry,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/evidence/classes,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/evidence/{kind},platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/evidence/{kind}/trace,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/data-health,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+POST,/api/v1/platform/data-health/run,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/platform/canonical-url,platform,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/platform/entities,platform,yes,features/platform/api.ts,,USED,Frontend calls it (features/platform/api.ts)
+GET,/api/v1/analyses,Analyses,yes,features/audits/NewAuditWizardPage.tsx,,USED,Frontend calls it (features/audits/NewAuditWizardPage.tsx)
+POST,/api/v1/analyses,Analyses,yes,features/audits/NewAuditWizardPage.tsx,,USED,Frontend calls it (features/audits/NewAuditWizardPage.tsx)
+DELETE,/api/v1/analyses/{analysis_id},Analyses,yes,features/audits/AuditOverviewPage.tsx,,USED,Frontend calls it (features/audits/AuditOverviewPage.tsx)
+GET,/api/v1/analyses/{analysis_id},Analyses,yes,features/audits/AuditOverviewPage.tsx,,USED,Frontend calls it (features/audits/AuditOverviewPage.tsx)
+GET,/api/v1/analyses/calibration,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/analyses/{analysis_id}/usage,Analyses,yes,features/audits/AuditUsagePanel.tsx,,USED,Frontend calls it (features/audits/AuditUsagePanel.tsx)
+GET,/api/v1/analyses/{analysis_id}/report,Analyses,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/analyses/{analysis_id}/manifest,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/snapshots/{snapshot_id},Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/findings,Analyses,yes,features/aeo/useAeoWorkspaceData.ts,,USED,Frontend calls it (features/aeo/useAeoWorkspaceData.ts)
+GET,/api/v1/analyses/{analysis_id}/twin,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/intent-graph,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/remediation,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/timeline,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/patch-pack/zip,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/patch-pack/files,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/patch-pack/notion,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/analyses/{analysis_id}/simulate-ai-search,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/analyses/{analysis_id}/dynamic-sandbox,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/ki-graph,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/analyses/{analysis_id}/re-query,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/analyses/{analysis_id}/competitor-bakeoff,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/whatsapp-summary,Analyses,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/analyses/{analysis_id}/evidence-graph,Analyses,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/analyses/{analysis_id}/evidence-explorer,Analyses,yes,features/findings-evidence/EvidenceLibraryPage.tsx,,USED,Frontend calls it (features/findings-evidence/EvidenceLibraryPage.tsx)
+GET,/api/v1/analyses/{analysis_id}/score-explanation,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/score-diff,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/analyses/{analysis_id}/publication-gate,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/analyses/{analysis_id}/publication-override,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/adjudication,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/analyses/{analysis_id}/adjudication,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/checkpoints,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/graph,Analyses,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/analyses/{analysis_id}/pause,Analyses,yes,features/live-audit/LiveAuditStudioPage.tsx,,USED,Frontend calls it (features/live-audit/LiveAuditStudioPage.tsx)
+POST,/api/v1/analyses/{analysis_id}/stop,Analyses,yes,features/live-audit/LiveAuditStudioPage.tsx,,USED,Frontend calls it (features/live-audit/LiveAuditStudioPage.tsx)
+POST,/api/v1/analyses/{analysis_id}/resume,Analyses,yes,features/live-audit/LiveAuditStudioPage.tsx,,USED,Frontend calls it (features/live-audit/LiveAuditStudioPage.tsx)
+GET,/api/v1/analyses/{analysis_id}/run-all/quote,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: skipped
+POST,/api/v1/analyses/{analysis_id}/run-all,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/analyses/{analysis_id}/nodes/{node_id}/run,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/analyses/{analysis_id}/sections/{section_id}/run,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/analyses/{analysis_id}/pillars/{pillar_key}/run,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/agent-workforce,Analyses,yes,features/agents/AgentsWorkforcePage.tsx,,USED,Frontend calls it (features/agents/AgentsWorkforcePage.tsx)
+GET,/api/v1/analyses/{analysis_id}/visual_intelligence,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/evidence,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{base_analysis_id}/compare/{target_analysis_id},Analyses,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+POST,/api/v1/analyses/{analysis_id}/findings/{finding_id}/assign,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/analyses/{analysis_id}/findings/{finding_id}/retest-history,Analyses,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/audits/{analysis_id},Enterprise Audit Contract,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/audits/{analysis_id}/coverage,Enterprise Audit Contract,yes,api/enterpriseAudit.ts,,USED,Frontend calls it (api/enterpriseAudit.ts)
+GET,/api/v1/audits/{analysis_id}/evidence,Enterprise Audit Contract,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/audits/{analysis_id}/findings,Enterprise Audit Contract,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/audits/{analysis_id}/scorecard,Enterprise Audit Contract,yes,api/enterpriseAudit.ts,,USED,Frontend calls it (api/enterpriseAudit.ts)
+GET,/api/v1/audits/{analysis_id}/comparison,Enterprise Audit Contract,yes,features/audits/AuditCompareAndAgentsPages.tsx,,USED,Frontend calls it (features/audits/AuditCompareAndAgentsPages.tsx)
+POST,/api/v1/audits/{analysis_id}/reports,Enterprise Audit Contract,yes,features/deliverables/DeliverablesWorkspacePage.tsx,,USED,Frontend calls it (features/deliverables/DeliverablesWorkspacePage.tsx)
+GET,/api/v1/findings/{finding_id},Enterprise Audit Contract,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/findings/{finding_id}/assign,Enterprise Audit Contract,yes,components/drawers/FindingDetailContent.tsx,,USED,Frontend calls it (components/drawers/FindingDetailContent.tsx)
+POST,/api/v1/findings/{finding_id}/retest,Enterprise Audit Contract,yes,components/drawers/FindingDetailContent.tsx,,USED,Frontend calls it (components/drawers/FindingDetailContent.tsx)
+GET,/api/v1/reports/{analysis_id}/validation,Enterprise Audit Contract,yes,api/enterpriseAudit.ts,,USED,Frontend calls it (api/enterpriseAudit.ts)
+GET,/api/v1/audits/{analysis_id}/root-causes,Enterprise Audit Contract,yes,app/router.tsx,,USED,Frontend calls it (app/router.tsx)
+GET,/api/v1/audits/{analysis_id}/assurance,Enterprise Audit Contract,yes,app/router.tsx,,USED,Frontend calls it (app/router.tsx)
+POST,/api/v1/deep-crawls,Deep Crawls,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/deep-crawls/{job_id},Deep Crawls,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/deep-crawls/{job_id}/cancel,Deep Crawls,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/public/grade,Public Grader,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/public/grade,Public Grader,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/public/grade/{domain_slug},Public Grader,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/public/grader/runs,Public Grader,yes,features/auth-public/PublicGraderPage.tsx,,USED,Frontend calls it (features/auth-public/PublicGraderPage.tsx)
+GET,/api/v1/public/grader/runs/{grade_id},Public Grader,yes,features/auth-public/PublicGraderPage.tsx,,USED,Frontend calls it (features/auth-public/PublicGraderPage.tsx)
+POST,/api/v1/recurring-audits,Recurring Audits,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/recurring-audits,Recurring Audits,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+DELETE,/api/v1/recurring-audits/{schedule_id},Recurring Audits,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/analyses/{analysis_id}/stream,Streaming,yes,features/live-audit/hooks/useLiveAuditSession.ts,yes,USED,Frontend calls it (features/live-audit/hooks/useLiveAuditSession.ts)
+GET,/api/v1/analyses/{analysis_id}/visuals,Visual Intelligence & Events,yes,features/live-audit/hooks/useLiveAuditSession.ts,,USED,Frontend calls it (features/live-audit/hooks/useLiveAuditSession.ts)
+GET,/api/v1/analyses/{analysis_id}/visuals/{page_hash},Visual Intelligence & Events,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/visuals/{page_hash}/{capture_id},Visual Intelligence & Events,yes,features/live-audit/hooks/useLiveAuditSession.ts,,USED,Frontend calls it (features/live-audit/hooks/useLiveAuditSession.ts)
+GET,/api/v1/analyses/{analysis_id}/visuals/{page_hash}/{capture_id}/assets/{asset_path},Visual Intelligence & Events,yes,features/live-audit/components/LiveWebsiteInspector.tsx,,USED,Frontend calls it (features/live-audit/components/LiveWebsiteInspector.tsx)
+GET,/api/v1/analyses/{analysis_id}/events,Visual Intelligence & Events,yes,features/live-audit/hooks/useLiveAuditSession.ts,,USED,Frontend calls it (features/live-audit/hooks/useLiveAuditSession.ts)
+GET,/api/v1/analyses/{analysis_id}/pages/render,Visual Intelligence & Events,yes,features/live-audit/components/LiveWebsiteInspector.tsx,,USED,Frontend calls it (features/live-audit/components/LiveWebsiteInspector.tsx)
+GET,/api/v1/analyses/{analysis_id}/behavior,Visitor Behaviour & Heatmaps,yes,features/cro/BehaviorHeatmapPanel.tsx,,USED,Frontend calls it (features/cro/BehaviorHeatmapPanel.tsx)
+POST,/api/v1/analyses/{analysis_id}/behavior/refresh,Visitor Behaviour & Heatmaps,yes,features/cro/BehaviorHeatmapPanel.tsx,,USED,Frontend calls it (features/cro/BehaviorHeatmapPanel.tsx)
+GET,/api/v1/analyses/{analysis_id}/behavior/heatmap,Visitor Behaviour & Heatmaps,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/commercial/engines,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/measurement/assess,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/workflow,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/integrity/seal,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/integrity/verify,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/remediation/policy,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/outcomes/flywheel,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/economics/margin,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/commercial/economics/verified-remediations,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/commercial/plans/hypotheses,Commercial product,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/payments/config,Payments & Pricing,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/payments/tiers,Payments & Pricing,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/payments/quote,Payments & Pricing,yes,features/audits/NewAuditWizardPage.tsx,,USED,Frontend calls it (features/audits/NewAuditWizardPage.tsx)
+GET,/api/v1/payments/credits/balance,Payments & Pricing,yes,features/audits/NewAuditWizardPage.tsx,,USED,Frontend calls it (features/audits/NewAuditWizardPage.tsx)
+POST,/api/v1/payments/credits/admin-grant,Payments & Pricing,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/payments/plans,Payments & Pricing,yes,features/billing/BillingWorkspacePage.tsx,,USED,Frontend calls it (features/billing/BillingWorkspacePage.tsx)
+POST,/api/v1/payments/create-order,Payments & Pricing,yes,features/billing/BillingWorkspacePage.tsx,,USED,Frontend calls it (features/billing/BillingWorkspacePage.tsx)
+POST,/api/v1/payments/verify-payment,Payments & Pricing,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/payments/invoice,Payments & Pricing,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/payments/webhooks/razorpay,Payments & Pricing,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/auth/signup,Auth,yes,features/auth-public/useAuth.ts,,USED,Frontend calls it (features/auth-public/useAuth.ts)
+POST,/api/v1/auth/login,Auth,yes,features/auth-public/useAuth.ts,,USED,Frontend calls it (features/auth-public/useAuth.ts)
+POST,/api/v1/auth/logout,Auth,yes,features/auth-public/useAuth.ts,,USED,Frontend calls it (features/auth-public/useAuth.ts)
+GET,/api/v1/auth/me,Auth,yes,features/auth-public/useAuth.ts,,USED,Frontend calls it (features/auth-public/useAuth.ts)
+POST,/api/v1/auth/refresh,Auth,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/auth/forgot-password,Auth,yes,features/auth-public/ForgotPasswordPage.tsx,,USED,Frontend calls it (features/auth-public/ForgotPasswordPage.tsx)
+POST,/api/v1/auth/reset-password,Auth,yes,features/auth-public/ResetPasswordPage.tsx,,USED,Frontend calls it (features/auth-public/ResetPasswordPage.tsx)
+POST,/api/v1/auth/delete-account,Auth,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/auth/providers,Auth,yes,features/auth-public/SsoButtons.tsx,,USED,Frontend calls it (features/auth-public/SsoButtons.tsx)
+GET,/api/v1/auth/oauth/{provider}/authorize,Auth,yes,features/auth-public/SsoButtons.tsx,,USED,Frontend calls it (features/auth-public/SsoButtons.tsx)
+GET,/api/v1/auth/oauth/{provider}/link,Auth,yes,features/account/AccountSecurityPage.tsx,,USED,Frontend calls it (features/account/AccountSecurityPage.tsx)
+GET,/api/v1/auth/sign-in-methods,Auth,yes,features/account/AccountSecurityPage.tsx,,USED,Frontend calls it (features/account/AccountSecurityPage.tsx)
+POST,/api/v1/auth/oauth/{provider}/unlink,Auth,yes,features/account/AccountSecurityPage.tsx,,USED,Frontend calls it (features/account/AccountSecurityPage.tsx)
+GET,/api/v1/auth/oauth/{provider}/callback,Auth,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/orgs/me,Organizations,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/orgs/me/members,Organizations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PATCH,/api/v1/orgs/me/members/{user_id},Organizations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/orgs/me/members/{user_id},Organizations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/orgs,Organizations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 403
+GET,/api/v1/auth/api-keys,Enterprise API Keys,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/auth/api-keys,Enterprise API Keys,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/auth/api-keys/{key_id},Enterprise API Keys,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/contact,Contact,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/contact,Contact,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 403
+GET,/api/v1/system/overview,System,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/system/organizations,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/system/organizations/{org_id},System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+DELETE,/api/v1/system/organizations/{org_id},System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+PATCH,/api/v1/system/organizations/{org_id}/plan,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+PATCH,/api/v1/system/organizations/{org_id}/active,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/users/{user_id}/deactivate,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/users/{user_id}/restore,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/users/{user_id}/password,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/system/plans,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/maintenance/expire-sessions,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/maintenance/cleanup,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+GET,/api/v1/system/scheduler/status,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/system/scheduler/trigger,System,no,,,REAL_ADMIN,Working staff/admin capability with no screen
+POST,/api/v1/radar/subscriptions,Radar & Monthly Pulse,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/radar/subscriptions,Radar & Monthly Pulse,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/radar/subscriptions/{subscription_id},Radar & Monthly Pulse,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/radar/subscriptions/{subscription_id}/pulse,Radar & Monthly Pulse,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/radar/subscriptions/{subscription_id}/latest-diff,Radar & Monthly Pulse,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/connectors/oauth/providers,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/oauth/{provider}/authorize,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/oauth/callback,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/webhooks/whatsapp/{integration_id},Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/webhooks/whatsapp/{integration_id},Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/webhooks/slack/{integration_id},Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/webhooks/github,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/webhooks/stripe,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/webhooks/telegram/{integration_id},Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/audit-events,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/connectors/registry,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/connectors,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/connectors/connect,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PUT,/api/v1/connectors/{integration_id}/credentials,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connectors/{integration_id}/refresh,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connectors/{integration_id}/reconnect,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connectors/{integration_id}/revoke,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/connectors/{integration_id}/health,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/{integration_id}/discover,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/connectors/{integration_id}/resources/{resource},Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/connectors/{integration_id}/actions,Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/connectors/{integration_id},Platform Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/connectors/wordpress/download-plugin,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/google/oauth/status,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/google/oauth/authorize,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/google_analytics/oauth/authorize,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connectors/google/oauth/callback,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/connectors/google/oauth/quick-connect,Platform Connectors,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/connect/connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/capabilities,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/capabilities,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/tasks,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/tasks,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/tasks/{task_id}/execute-audit,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/tasks/{task_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/tasks/{task_id}/messages,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/tasks/{task_id}/artifacts,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/artifacts/{artifact_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/ai-connections/validate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-connections/validate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/ai-connections/{connection_id}/rotate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-connections/{connection_id}/rotate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/ai-connections/{connection_id}/revoke,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-connections/{connection_id}/revoke,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/ai-connections/{connection_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/connect/ai-connections/{connection_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/ai-connections/cleanup-revoked,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/connect/ai-connections/cleanup-revoked,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/ai-connections/{connection_id}/test-message,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-connections/{connection_id}/test-message,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/ai-connections/{connection_id}/activity,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/ai-connections/{connection_id}/activity,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/mcp,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/mcp,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/mcp/sse,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/ai-onboarding/kit,AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connect/ai-onboarding/prompt,AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connect/ai-onboarding/response,AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/connect/ai-onboarding/submissions,AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/connect/ai-onboarding/submissions/{submission_id},AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/connect/ai-onboarding/handshake/{connection_id},AI Connection Onboarding,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/connect/chat,Dristik Connect Chat,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/connect/providers,Universal AI Connect Providers,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/providers,Universal AI Connect Providers,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/connect/providers/{provider_id}/invoke,Universal AI Connect Providers,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/external-authority/providers,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/external-authority/coverage,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/external-authority/health,External Authority,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/external-authority/oauth/start,External Authority,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/external-authority/oauth/callback,External Authority,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/external-authority/connect,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/external-authority/disconnect,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/external-authority/properties,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/external-authority/properties/select,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PUT,/api/v1/external-authority/brand,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/external-authority/brand,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+PUT,/api/v1/external-authority/competitors,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/external-authority/competitors,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+PUT,/api/v1/external-authority/local-business,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/external-authority/local-business,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/external-authority/sync,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/external-authority/jobs,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/external-authority/jobs/{job_id},External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/external-authority/report,External Authority,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/external-authority/findings,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/external-authority/snapshots,External Authority,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/remediation/patches/{analysis_id},Remediation & Universal Patches,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/remediation/patches/{patch_id}/approve,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/patches/{patch_id}/reject,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/patches/{patch_id}/assign,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/findings/{analysis_id}/{finding_id}/assign,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/remediation/findings/{analysis_id}/{finding_id}/retest-history,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/remediation/addons,Remediation & Universal Patches,yes,features/billing/BillingWorkspacePage.tsx,,USED,Frontend calls it (features/billing/BillingWorkspacePage.tsx)
+POST,/api/v1/remediation/patches/{patch_id}/preview,Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+POST,/api/v1/remediation/patches/{patch_id}/apply,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/patches/{patch_id}/rollback,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/sprints,Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+GET,/api/v1/remediation/sprints/{analysis_id},Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+POST,/api/v1/remediation/sprints/{sprint_id}/deploy,Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+GET,/api/v1/remediation/growth-board/{analysis_id},Remediation & Universal Patches,yes,features/remediation/MonthlyGrowthBoard.tsx,,USED,Frontend calls it (features/remediation/MonthlyGrowthBoard.tsx)
+POST,/api/v1/remediation/outcomes/{job_id}/run,Remediation & Universal Patches,yes,features/remediation/MonthlyGrowthBoard.tsx,,USED,Frontend calls it (features/remediation/MonthlyGrowthBoard.tsx)
+POST,/api/v1/remediation/patches/{patch_id}/verify,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/verify-finding,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/verify-all/{analysis_id},Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+POST,/api/v1/remediation/roi-estimate,Remediation & Universal Patches,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/remediation/download-pack/{analysis_id},Remediation & Universal Patches,yes,features/remediation/RemediationWorkspacePage.tsx,,USED,Frontend calls it (features/remediation/RemediationWorkspacePage.tsx)
+GET,/api/v1/content-studio/{analysis_id},Content & AEO Production Studio,yes,features/content/ContentOptimizerPage.tsx,,USED,Frontend calls it (features/content/ContentOptimizerPage.tsx)
+POST,/api/v1/content-studio/{analysis_id}/calendar,Content & AEO Production Studio,yes,features/remediation/ContentStudioPanel.tsx,,USED,Frontend calls it (features/remediation/ContentStudioPanel.tsx)
+POST,/api/v1/content-studio/{analysis_id}/items,Content & AEO Production Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/content-studio/{analysis_id}/from-aeo-question,Content & AEO Production Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/content-studio/items/{item_id}/draft,Content & AEO Production Studio,yes,features/remediation/ContentStudioPanel.tsx,,USED,Frontend calls it (features/remediation/ContentStudioPanel.tsx)
+POST,/api/v1/content-studio/items/{item_id}/approve,Content & AEO Production Studio,yes,features/remediation/ContentStudioPanel.tsx,,USED,Frontend calls it (features/remediation/ContentStudioPanel.tsx)
+POST,/api/v1/content-studio/analyze,Content & AEO Production Studio,yes,features/content/ContentOptimizerPage.tsx,,USED,Frontend calls it (features/content/ContentOptimizerPage.tsx)
+PATCH,/api/v1/content-studio/items/{item_id}/schedule,Content & AEO Production Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/content-studio/items/{item_id}/repurpose,Content & AEO Production Studio,yes,features/remediation/RepurposePanel.tsx,,USED,Frontend calls it (features/remediation/RepurposePanel.tsx)
+GET,/api/v1/content-studio/project/{project_id}/decay,Content & AEO Production Studio,yes,features/content/ContentOptimizerPage.tsx,,USED,Frontend calls it (features/content/ContentOptimizerPage.tsx)
+POST,/api/v1/content-studio/items/{item_id}/publish,Content & AEO Production Studio,yes,features/remediation/ContentStudioPanel.tsx,,USED,Frontend calls it (features/remediation/ContentStudioPanel.tsx)
+GET,/api/v1/cro-experiments/{analysis_id},CRO Experimentation,yes,features/remediation/CROExperimentsPanel.tsx,,USED,Frontend calls it (features/remediation/CROExperimentsPanel.tsx)
+POST,/api/v1/cro-experiments/{analysis_id},CRO Experimentation,yes,features/remediation/CROExperimentsPanel.tsx,,USED,Frontend calls it (features/remediation/CROExperimentsPanel.tsx)
+POST,/api/v1/cro-experiments/{exp_id}/launch,CRO Experimentation,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro-experiments/{exp_id}/evaluate,CRO Experimentation,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro-experiments/{exp_id}/measure,CRO Experimentation,yes,features/remediation/CROExperimentsPanel.tsx,,USED,Frontend calls it (features/remediation/CROExperimentsPanel.tsx)
+POST,/api/v1/cro-experiments/{exp_id}/promote,CRO Experimentation,yes,features/remediation/CROExperimentsPanel.tsx,,USED,Frontend calls it (features/remediation/CROExperimentsPanel.tsx)
+GET,/api/v1/authority-growth/{analysis_id},Off-Page Authority & AI Citation Campaigns,yes,features/remediation/AuthorityCampaignsPanel.tsx,,USED,Frontend calls it (features/remediation/AuthorityCampaignsPanel.tsx)
+POST,/api/v1/authority-growth/{analysis_id}/seed,Off-Page Authority & AI Citation Campaigns,yes,features/remediation/AuthorityCampaignsPanel.tsx,,USED,Frontend calls it (features/remediation/AuthorityCampaignsPanel.tsx)
+POST,/api/v1/authority-growth/{analysis_id}/targets,Off-Page Authority & AI Citation Campaigns,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/authority-growth/targets/{campaign_id}/pitch,Off-Page Authority & AI Citation Campaigns,yes,features/remediation/AuthorityCampaignsPanel.tsx,,USED,Frontend calls it (features/remediation/AuthorityCampaignsPanel.tsx)
+POST,/api/v1/authority-growth/targets/{campaign_id}/status,Off-Page Authority & AI Citation Campaigns,yes,features/remediation/AuthorityCampaignsPanel.tsx,,USED,Frontend calls it (features/remediation/AuthorityCampaignsPanel.tsx)
+GET,/api/v1/authority-growth/{analysis_id}/export.csv,Off-Page Authority & AI Citation Campaigns,yes,features/remediation/AuthorityCampaignsPanel.tsx,,USED,Frontend calls it (features/remediation/AuthorityCampaignsPanel.tsx)
+GET,/api/v1/agency-desk/queue,Managed Agency Fulfillment Desk,yes,features/remediation/AgencyDeskPanel.tsx,,USED,Frontend calls it (features/remediation/AgencyDeskPanel.tsx)
+POST,/api/v1/agency-desk/{analysis_id}/packets,Managed Agency Fulfillment Desk,yes,features/remediation/AgencyDeskPanel.tsx,,USED,Frontend calls it (features/remediation/AgencyDeskPanel.tsx)
+POST,/api/v1/agency-desk/packets/{packet_id}/revoke,Managed Agency Fulfillment Desk,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/agency-desk/portal/{share_token},Managed Agency Fulfillment Desk,yes,features/remediation/ClientApprovalPortalPage.tsx,,USED,Frontend calls it (features/remediation/ClientApprovalPortalPage.tsx)
+POST,/api/v1/agency-desk/portal/{share_token}/decide,Managed Agency Fulfillment Desk,yes,features/remediation/ClientApprovalPortalPage.tsx,,USED,Frontend calls it (features/remediation/ClientApprovalPortalPage.tsx)
+GET,/api/v1/intelligence/competitors,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+POST,/api/v1/intelligence/competitors/reject,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/intelligence/competitors/report,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+POST,/api/v1/intelligence/competitors/benchmark,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/intelligence/competitors/suggestions,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/intelligence/search-console,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/intelligence/ai-citations,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/intelligence/geo-benchmark,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/intelligence/lead-gen,Strategic Commercial Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/intelligence/agency,Strategic Commercial Intelligence,yes,features/organisation/ClientPortfolioPage.tsx,,USED,Frontend calls it (features/organisation/ClientPortfolioPage.tsx)
+POST,/api/v1/intelligence/agency/clients,Strategic Commercial Intelligence,yes,features/organisation/ClientPortfolioPage.tsx,,USED,Frontend calls it (features/organisation/ClientPortfolioPage.tsx)
+DELETE,/api/v1/intelligence/agency/clients/{client_id},Strategic Commercial Intelligence,yes,features/organisation/ClientPortfolioPage.tsx,,USED,Frontend calls it (features/organisation/ClientPortfolioPage.tsx)
+POST,/api/v1/intelligence/agency/clients/{client_id}/restore,Strategic Commercial Intelligence,yes,features/organisation/ClientPortfolioPage.tsx,,USED,Frontend calls it (features/organisation/ClientPortfolioPage.tsx)
+POST,/api/v1/outcomes/schedule,Outcome Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/outcomes/due,Outcome Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/outcomes/run,Outcome Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/outcomes/{analysis_id},Outcome Tracking,yes,features/dashboard/DashboardSubPages.tsx,,USED,Frontend calls it (features/dashboard/DashboardSubPages.tsx)
+GET,/api/v1/outcomes/benchmark/table,Outcome Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/geo-pipeline/run,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo-pipeline/trends,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/geo-pipeline/snapshots/{snapshot_id},GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/geo-pipeline/tracked-domains,GEO/AEO Pipeline,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/geo-pipeline/citation-gap,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/fanout-cluster,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/share-of-model,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/crawler-logs/analyze,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/controlled-retrieval,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/simulate-rag,GEO/AEO Pipeline,no,,,DEAD,Deprecated alias of /geo-pipeline/controlled-retrieval (marked deprecated=True in code).
+POST,/api/v1/geo-pipeline/sentiment-audit,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/offpage-network,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/detect-displacements,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/verify-attribution,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/remediation-pack,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/access-diagnostics,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/draft-lint,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/demand-mine,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/manual-samples/import,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/verification/declarative-check,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/sro/analyze,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/sro/bulk,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo-pipeline/rank-signal/catalog,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/geo-pipeline/rank-signal/run,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/battlecards,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo-pipeline/persona-fanout,GEO/AEO Pipeline,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo-analytics,GEO KPI Analytics,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/intelligence/keywords,Keyword Intelligence & SERP Tracking,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/intelligence/keywords,Keyword Intelligence & SERP Tracking,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+DELETE,/api/v1/intelligence/keywords/{keyword_id},Keyword Intelligence & SERP Tracking,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/intelligence/keywords/{keyword_id}/history,Keyword Intelligence & SERP Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/intelligence/keywords/{keyword_id}/competitors,Keyword Intelligence & SERP Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/intelligence/keywords/sync,Keyword Intelligence & SERP Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/intelligence/keywords/movement-summary,Keyword Intelligence & SERP Tracking,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+POST,/api/v1/intelligence/keywords/gap,Keyword Intelligence & SERP Tracking,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/continuous-intelligence/entitlement,Continuous Website Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/continuous-intelligence/profiles,Continuous Website Intelligence,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/continuous-intelligence/profiles,Continuous Website Intelligence,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/continuous-intelligence/profiles/{profile_id},Continuous Website Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+PATCH,/api/v1/continuous-intelligence/profiles/{profile_id}/schedule,Continuous Website Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/continuous-intelligence/profiles/{profile_id}/run,Continuous Website Intelligence,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/continuous-intelligence/runs,Continuous Website Intelligence,yes,features/intelligence/IntelligenceWorkspacePage.tsx,,USED,Frontend calls it (features/intelligence/IntelligenceWorkspacePage.tsx)
+GET,/api/v1/continuous-intelligence/runs/{run_id},Continuous Website Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: skipped
+GET,/api/v1/meta/scoring-rubric,Platform Meta & Governance,yes,features/tools/RubricPage.tsx,,USED,Frontend calls it (features/tools/RubricPage.tsx)
+GET,/api/v1/integrations/status,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/gsc/performance,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/ga4/performance,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/integrations/gsc/connect,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/integrations/ga4/connect,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/keywords,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/backlinks,First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/telemetry/{domain},First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/crux/{domain},First-Party Analytics & External Connectors,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/integrations/catalog,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/connections,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+POST,/api/v1/integrations/connections,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/connections/{integration_id},Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+DELETE,/api/v1/integrations/connections/{integration_id},Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+POST,/api/v1/integrations/connections/{integration_id}/test,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+PUT,/api/v1/integrations/connections/{integration_id}/credentials,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/oauth/{provider}/start,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/usage,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/usage/budgets,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+PUT,/api/v1/integrations/usage/budgets,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+DELETE,/api/v1/integrations/usage/budgets/{budget_id},Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/usage/ledger,Integration Hub,yes,features/integrations/UsagePanel.tsx,,USED,Frontend calls it (features/integrations/UsagePanel.tsx)
+GET,/api/v1/integrations/admin/platform,Integration Hub,yes,features/admin/AdminIntegrationsPage.tsx,,USED,Frontend calls it (features/admin/AdminIntegrationsPage.tsx)
+POST,/api/v1/integrations/admin/platform/{provider}/probe,Integration Hub,yes,features/admin/AdminIntegrationsPage.tsx,,USED,Frontend calls it (features/admin/AdminIntegrationsPage.tsx)
+GET,/api/v1/integrations/connections/{integration_id}/data,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+POST,/api/v1/integrations/indexnow/generate-key,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/github-app/start,Integration Hub,yes,api/integrations.ts,,USED,Frontend calls it (api/integrations.ts)
+GET,/api/v1/integrations/performance/status,Real Performance Data,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/integrations/performance/google-search,Real Performance Data,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/integrations/performance/crux,Real Performance Data,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/integrations/performance/pagespeed,Real Performance Data,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/workspaces,Enterprise Workspaces,yes,components/shell/ContextBar.tsx,,USED,Frontend calls it (components/shell/ContextBar.tsx)
+POST,/api/v1/workspaces,Enterprise Workspaces,yes,components/shell/ContextBar.tsx,,USED,Frontend calls it (components/shell/ContextBar.tsx)
+GET,/api/v1/workspaces/{workspace_id}/domains,Enterprise Workspaces,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/workspaces/{workspace_id}/domains,Enterprise Workspaces,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/workspaces/{workspace_id}/domains/{domain_id}/history,Enterprise Workspaces,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/workspaces/{workspace_id}/domains/{domain_id}/diff,Enterprise Workspaces,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/intelligence/ai-citations/query-bank,Live AI Citations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/intelligence/ai-citations/live,Live AI Citations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/intelligence/ai-citations/dynamic-sandbox-100,Live AI Citations,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/github/create-pr,Developer Sync Engine,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/jira/create-issue,Developer Sync Engine,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/remediation/linear/create-issue,Developer Sync Engine,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/reports/{analysis_id}/executive-deck,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/deck.pptx,Executive Reports,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/reports/{analysis_id}/deck-manifest,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/seo/enterprise,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/seo-report,Executive Reports,yes,features/seo/SeoWorkspacePage.tsx,,USED,Frontend calls it (features/seo/SeoWorkspacePage.tsx)
+GET,/api/v1/reports/{analysis_id}/deliverables,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/issue-register,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/issue-register/issues/{issue_id},Executive Reports,yes,features/findings-evidence/issueRegister.tsx,,USED,Frontend calls it (features/findings-evidence/issueRegister.tsx)
+GET,/api/v1/reports/{analysis_id}/export/issue-register.csv,Executive Reports,yes,features/findings-evidence/FindingsEvidenceSubPages.tsx,,USED,Frontend calls it (features/findings-evidence/FindingsEvidenceSubPages.tsx)
+GET,/api/v1/reports/{analysis_id}/export/urls.csv,Executive Reports,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/reports/{analysis_id}/export/remediation-tracker.csv,Executive Reports,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/reports/{analysis_id}/geo-report,Executive Reports,yes,features/geo/GeoWorkspacePage.tsx,,USED,Frontend calls it (features/geo/GeoWorkspacePage.tsx)
+GET,/api/v1/reports/{analysis_id}/export/geo-remediation-tracker.csv,Executive Reports,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/reports/{analysis_id}/aeo-report,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/cro-report,Executive Reports,yes,features/cro/CroExtendedSections.tsx,,USED,Frontend calls it (features/cro/CroExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/export/aeo-remediation-tracker.csv,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/export/aeo-question-dataset.csv,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/export/aeo-live-benchmark.csv,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/export/aeo-brand-facts.csv,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/export/aeo-evidence-ledger.csv,Executive Reports,yes,features/aeo/AeoExtendedSections.tsx,,USED,Frontend calls it (features/aeo/AeoExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/sections/{section_key}/pdf,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/sections/{section_key}/pptx,Executive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/reports/{analysis_id}/audit-book,Executive Reports,yes,features/cro/CroExtendedSections.tsx,,USED,Frontend calls it (features/cro/CroExtendedSections.tsx)
+GET,/api/v1/reports/{analysis_id}/books,Executive Reports,yes,features/deliverables/FiveBooksPanel.tsx,,USED,Frontend calls it (features/deliverables/FiveBooksPanel.tsx)
+GET,/api/v1/analyses/{analysis_id}/reports/catalog,Progressive Reports,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/json,Progressive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/pdf,Progressive Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/analyses/{analysis_id}/phases/{phase_id}/pdf,Progressive Reports,yes,features/deliverables/DeliverablesWorkspacePage.tsx,,USED,Frontend calls it (features/deliverables/DeliverablesWorkspacePage.tsx)
+GET,/api/v1/reports/{analysis_id}/aeo-analytics,AEO Intelligence,yes,features/aeo/useAeoWorkspaceData.ts,,USED,Frontend calls it (features/aeo/useAeoWorkspaceData.ts)
+GET,/api/v1/reports/{analysis_id}/aeo-intelligence,AEO Intelligence,yes,features/aeo/useAeoWorkspaceData.ts,,USED,Frontend calls it (features/aeo/useAeoWorkspaceData.ts)
+GET,/api/v1/reports/{analysis_id}/aeo-analytics/history,AEO Intelligence,yes,features/aeo/useAeoWorkspaceData.ts,,USED,Frontend calls it (features/aeo/useAeoWorkspaceData.ts)
+GET,/api/v1/audit-logs,Enterprise Audit Logs,yes,features/dashboard/DashboardSubPages.tsx,,USED,Frontend calls it (features/dashboard/DashboardSubPages.tsx)
+GET,/api/v1/tenancy/white-label,Agency White-Labeling,yes,features/organisation/WhiteLabelForm.tsx,,USED,Frontend calls it (features/organisation/WhiteLabelForm.tsx)
+PUT,/api/v1/tenancy/white-label,Agency White-Labeling,yes,features/organisation/WhiteLabelForm.tsx,,USED,Frontend calls it (features/organisation/WhiteLabelForm.tsx)
+POST,/api/v1/tenancy/white-label/verify-dns,Agency White-Labeling,yes,features/organisation/WhiteLabelForm.tsx,,USED,Frontend calls it (features/organisation/WhiteLabelForm.tsx)
+POST,/api/v1/analyses/{analysis_id}/copilot,Audit Copilot,yes,features/copilot/AuditCopilotPage.tsx,,USED,Frontend calls it (features/copilot/AuditCopilotPage.tsx)
+POST,/api/v1/tools/ai-crawler-checker,SEO & AI Search Tools,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/tools/llms-txt-validator,SEO & AI Search Tools,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/tools/llms-txt-generator,SEO & AI Search Tools,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/tools/grounded-content-draft,SEO & AI Search Tools,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/tools/ai-visibility-gap,SEO & AI Search Tools,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/tools/weekly-checkin,SEO & AI Search Tools,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/seo/connectors,SEO Connectors,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/seo/connectors/{provider_id},SEO Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/seo/connectors/{provider_id}/connect,SEO Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/connectors/{provider_id}/disconnect,SEO Connectors,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/audits,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/audits/{audit_id}/events,SEO Unified API,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/seo/audits/{audit_id},SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/seo/audits/{audit_id}/progress,SEO Unified API,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/seo/audits/{audit_id}/urls,SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/seo/audits/{audit_id}/findings,SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+PATCH,/api/v1/seo/findings/{finding_id},SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/audits/{audit_id}/scores,SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/api/v1/seo/audits/{audit_id}/evidence,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/seo/audits/{audit_id}/agents,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/seo/audits/{audit_id}/tasks,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/seo/audits/{audit_id}/recommendations,SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+POST,/api/v1/seo/findings/{finding_id}/tasks,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PATCH,/api/v1/seo/tasks/{task_id},SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/tasks/{task_id}/verify,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/audits/{audit_id}/history,SEO Unified API,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+POST,/api/v1/seo/audits/{audit_id}/reports,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/reports/{report_id},SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/seo/indexnow/submit,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/drift/compare,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/content-brief/generate,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/audits/{audit_id}/monthly-report,SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/monthly-reports/{report_id},SEO Unified API,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/cro/audits,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/audits,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/audits/{audit_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/progress,CRO Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/cro/audits/{audit_id}/cancel,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/audits/{audit_id}/resume,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/audits/{audit_id}/pages,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/journeys,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/goals,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/audiences,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/elements,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/ctas,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/forms,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/findings,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/scores,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/evidence,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/recommendations,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/funnels,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/analytics,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/remediation,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/audits/{audit_id}/reports,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/cro/business-profiles/create,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/business-profiles/{profile_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+PUT,/api/v1/cro/business-profiles/{profile_id}/update,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/goals/create,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/goals/{goal_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/cro/goals/{goal_id}/validate,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/browser-tests/create,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/browser-tests/{test_id}/results,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/browser-tests/{test_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/analytics/connectors,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/analytics/events,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/analytics/funnels,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/analytics/segments,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/cro/analytics/attribution,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/cro/experiments/create,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/experiments,CRO Enterprise Intelligence,yes,features/cro/croSections.ts,,USED,Frontend calls it (features/cro/croSections.ts)
+GET,/api/v1/cro/experiments/{experiment_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/cro/experiments/{experiment_id}/variants,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/experiments/{experiment_id}/approve,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/experiments/{experiment_id}/start,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/experiments/{experiment_id}/stop,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/experiments/{experiment_id}/results,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/experiments/{experiment_id}/results,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/remediation/packs,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/cro/remediation/tasks,CRO Enterprise Intelligence,yes,features/cro/useCroWorkspaceData.ts,,USED,Frontend calls it (features/cro/useCroWorkspaceData.ts)
+GET,/api/v1/cro/remediation/tasks/{task_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/cro/remediation/tasks/{task_id}/approve,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/remediation/tasks/{task_id}/deploy,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/remediation/tasks/{task_id}/verify,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/cro/monitoring/schedules,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/monitoring/schedules,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/cro/monitoring/alerts,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/cro/monitoring/history,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/cro/reports/create,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/reports/{report_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/cro/reports/{report_id}/download,CRO Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/cro/test-authorizations,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/test-authorizations,CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+DELETE,/api/v1/cro/test-authorizations/{authorization_id},CRO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/cro/artifacts/{content_hash},CRO Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/geo/audits,GEO Enterprise Intelligence,yes,features/geo/GeoWorkspacePage.tsx,,USED,Frontend calls it (features/geo/GeoWorkspacePage.tsx)
+GET,/api/v1/geo/audits,GEO Enterprise Intelligence,yes,features/geo/GeoWorkspacePage.tsx,,USED,Frontend calls it (features/geo/GeoWorkspacePage.tsx)
+GET,/api/v1/geo/audits/{audit_id},GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/bundle,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+POST,/api/v1/geo/audits/{audit_id}/cancel,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/audits/{audit_id}/progress,GEO Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/geo/audits/{audit_id}/platforms,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/prompts,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/responses,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/visibility,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/citations,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/entities,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/sources,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/competitors,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/findings,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/scores,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/geo/audits/{audit_id}/evidence,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/recommendations,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/audits/{audit_id}/remediation,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/geo/audits/{audit_id}/reports,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/geo/prompts/generate,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/prompts/validate,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/prompts/approve,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/prompts/versions,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/geo/prompts/run,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/platforms/available,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/platforms/capabilities,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/platforms/connections,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/geo/platforms/connections,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/geo/platforms/connections/{platform_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/platforms/test,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/entities/approve,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/findings/{finding_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/geo/findings/{finding_id}/tasks,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/remediation/packs,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/remediation/tasks,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/remediation/tasks/{task_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+PATCH,/api/v1/geo/remediation/tasks/{task_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/remediation/tasks/{task_id}/approve,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/remediation/tasks/{task_id}/deploy,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/remediation/tasks/{task_id}/verify,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/geo/experiments/create,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/experiments,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/geo/experiments/{experiment_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/geo/experiments/{experiment_id}/results,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/experiments/{experiment_id}/results,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/geo/monitoring/schedules,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+POST,/api/v1/geo/monitoring/schedules,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/monitoring/alerts,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+GET,/api/v1/geo/monitoring/history,GEO Enterprise Intelligence,yes,features/geo/useGeoWorkspaceData.ts,,USED,Frontend calls it (features/geo/useGeoWorkspaceData.ts)
+POST,/api/v1/geo/reports/generate,GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/geo/reports/{report_id},GEO Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/geo/reports/{report_id}/download,GEO Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/enterprise/sdk/dristik-events.js,Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/enterprise/ingest/events,Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/enterprise/ai-referrals/{domain},Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/enterprise/backlinks/{backlink_id}/disavow-review,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/enterprise/attribution/{domain},Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/enterprise/reconciliation/evaluate,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/enterprise/cro/behavioral-agents/{domain},Enterprise Intelligence,yes,features/cro/CroWorkspacePage.tsx,,USED,Frontend calls it (features/cro/CroWorkspacePage.tsx)
+GET,/api/v1/enterprise/cro/heatmaps/{domain},Enterprise Intelligence,yes,features/cro/CroWorkspacePage.tsx,,USED,Frontend calls it (features/cro/CroWorkspacePage.tsx)
+POST,/api/v1/enterprise/experiments/{experiment_id}/authorize-rollout,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/enterprise/history/compare,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+GET,/api/v1/enterprise/privacy/dsar/{subject_id}/export,Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+DELETE,/api/v1/enterprise/privacy/dsar/{subject_id},Enterprise Intelligence,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/enterprise/ops/connectors-health,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/enterprise/ops/metrics,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/enterprise/ops/dlq/{dlq_id}/replay,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/enterprise/readiness-34,Enterprise Intelligence,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/analytics/collect,analytics,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/analytics/health,analytics,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/analytics/sdk/dristik-events.js,analytics,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/analytics/sdk/snippet,analytics,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/analytics/platform-capabilities,analytics,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/projects/markets/catalogue,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/projects/{project_id},Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+PATCH,/api/v1/projects/{project_id},Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects/{project_id}/archive,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/restore,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/default,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/domains,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+DELETE,/api/v1/projects/{project_id}/domains/{domain_id},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/competitors,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/markets,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/markets/{market_id}/default,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+DELETE,/api/v1/projects/{project_id}/markets/{market_id},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/brand,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/events,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/layout,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/layout,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/onboarding,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/dashboard,Projects,yes,components/shell/ProjectBar.tsx,,USED,Frontend calls it (components/shell/ProjectBar.tsx)
+GET,/api/v1/projects/{project_id}/trend,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/search-performance,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects/{project_id}/search-performance/sync,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/properties/{provider},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/competitive/choice-share,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/competitive/battlecards,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/competitive/suggestions,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/competitive/suggestions/reject,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/site-keys,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/site-keys,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+DELETE,/api/v1/projects/{project_id}/site-keys/{site_key},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/ai-traffic,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/projects/{project_id}/alerts,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/alerts/evaluate,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/alerts/{alert_id}/acknowledge,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/monitoring,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/monitoring,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/monitoring/test-webhook,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/history/compare,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/geo/pages,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/ai-crawlers,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/ai-crawlers/logs,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+DELETE,/api/v1/projects/{project_id}/ai-crawlers/logs/{upload_id},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/keywords/overview,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/keywords/magic,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/keywords,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/keywords,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PATCH,/api/v1/projects/{project_id}/keywords,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/keywords/gap,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/keywords/strategy,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/rankings,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+PUT,/api/v1/projects/{project_id}/rankings/settings,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/rankings/check,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/warehouse/stats,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/warehouse/keywords,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/warehouse/keywords/lookup,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/warehouse/rankings,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/warehouse/links,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/warehouse/link-intersect,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/projects/{project_id}/warehouse/ads,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+GET,/api/v1/projects/{project_id}/backlinks/history,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/backlinks/verify,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/backlinks/summary,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/backlinks/list,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/backlinks/referring-domains,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/backlinks/anchors,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/backlinks/gap,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/backlinks/audit,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/backlinks/decisions,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/backlinks/disavow.txt,Projects,yes,features/backlink-research/BacklinkResearchPage.tsx,,USED,Frontend calls it (features/backlink-research/BacklinkResearchPage.tsx)
+GET,/api/v1/projects/{project_id}/seo/domain-overview,Projects,yes,features/seo/DomainOverviewPage.tsx,,USED,Frontend calls it (features/seo/DomainOverviewPage.tsx)
+GET,/api/v1/projects/{project_id}/seo/organic-research,Projects,yes,features/seo/DomainOverviewPage.tsx,,USED,Frontend calls it (features/seo/DomainOverviewPage.tsx)
+GET,/api/v1/projects/{project_id}/seo/competitor-traffic,Projects,yes,features/seo/DomainOverviewPage.tsx,,USED,Frontend calls it (features/seo/DomainOverviewPage.tsx)
+POST,/api/v1/projects/{project_id}/seo/on-page-check,Projects,yes,features/seo/DomainOverviewPage.tsx,,USED,Frontend calls it (features/seo/DomainOverviewPage.tsx)
+GET,/api/v1/projects/{project_id}/keywords/strategies,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/keywords/strategies,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/geo/prompts,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+POST,/api/v1/projects/{project_id}/geo/prompts,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+DELETE,/api/v1/projects/{project_id}/geo/prompts/{prompt_id},Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+POST,/api/v1/projects/{project_id}/geo/prompts/test,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+GET,/api/v1/projects/{project_id}/geo/narrative-drivers,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+GET,/api/v1/projects/{project_id}/geo/brand-facts,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+POST,/api/v1/projects/{project_id}/geo/brand-facts,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+DELETE,/api/v1/projects/{project_id}/geo/brand-facts/{fact_id},Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+GET,/api/v1/projects/{project_id}/geo/shopping-visibility,Projects,yes,features/geo/GeoPromptLabPage.tsx,,USED,Frontend calls it (features/geo/GeoPromptLabPage.tsx)
+GET,/api/v1/projects/{project_id}/local/overview,Projects,yes,features/local/LocalWorkspacePage.tsx,,USED,Frontend calls it (features/local/LocalWorkspacePage.tsx)
+POST,/api/v1/projects/{project_id}/local/geogrid,Projects,yes,features/local/LocalWorkspacePage.tsx,,USED,Frontend calls it (features/local/LocalWorkspacePage.tsx)
+GET,/api/v1/projects/{project_id}/reports/custom,Projects,yes,features/reports/CustomReportsPage.tsx,,USED,Frontend calls it (features/reports/CustomReportsPage.tsx)
+POST,/api/v1/projects/{project_id}/reports/custom,Projects,yes,features/reports/CustomReportsPage.tsx,,USED,Frontend calls it (features/reports/CustomReportsPage.tsx)
+POST,/api/v1/projects/{project_id}/reports/custom/{report_id}/run,Projects,yes,features/reports/CustomReportsPage.tsx,,USED,Frontend calls it (features/reports/CustomReportsPage.tsx)
+GET,/api/v1/projects/{project_id}/reports/custom/{report_id}/pdf,Projects,yes,features/reports/CustomReportsPage.tsx,,USED,Frontend calls it (features/reports/CustomReportsPage.tsx)
+GET,/api/v1/projects/{project_id}/ai-search,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects/{project_id}/ai-search/ai-mode,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/content/topics,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/projects/{project_id}/youtube/channel,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PUT,/api/v1/projects/{project_id}/youtube/channel,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/youtube/keyword,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/youtube/video-audit,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/gbp/locations,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/gbp/changes,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/gbp/changes,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+PATCH,/api/v1/projects/{project_id}/gbp/changes/{change_id},Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/gbp/changes/{change_id}/submit,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/gbp/changes/{change_id}/approve,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/gbp/changes/{change_id}/reject,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/gbp/changes/{change_id}/publish,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/gbp/changes/{change_id}/rollback,Projects,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/pr/prospects,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects/{project_id}/pr/prospects/discover,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+POST,/api/v1/projects/{project_id}/pr/prospects/add,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/media,Projects,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/projects/{project_id}/media/check,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/engines,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/settings,AI Visibility,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+PUT,/api/v1/projects/{project_id}/ai-visibility/settings,AI Visibility,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/prompts,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/prompts,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+PATCH,/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id},AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+DELETE,/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id},AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id},AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/prompts/bulk-enable,AI Visibility,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/prompts/suggestions,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/prompts/import,AI Visibility,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-visibility/run,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/runs,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/overview,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/engine-comparison,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/competitors,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/prompt-performance,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/trends,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/compare,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/citations,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/observations,AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/observations/{observation_id},AI Visibility,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/overview,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/citations/records,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/citations/history,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/citations/timeline,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/citations/retrieval,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/domains,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain},AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+PUT,/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/classification,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/classification,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/confirm,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/review,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/sources/classify,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/events,AI Visibility: Sources,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/ownership,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/sources/ownership,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+DELETE,/api/v1/projects/{project_id}/ai-visibility/sources/ownership/{domain},AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/competitors,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/sources/editorial-opportunities,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/ai-visibility/opportunities,AI Visibility: Sources,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/opportunities/refresh,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id},AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}/send-to-studio,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}/status,AI Visibility: Sources,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/registry,AI Visibility: Geography,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/capabilities,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/locations,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/countries,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/cities,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/prompts/{prompt_id},AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/rankings,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/citation-history,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/execution,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/geo/opportunities,AI Visibility: Geography,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+POST,/api/v1/projects/{project_id}/ai-visibility/geo/opportunities/send-to-studio,AI Visibility: Geography,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/meta,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/dashboard,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/trends,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/heatmap,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/competitors,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/engines,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/narratives,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+GET,/api/v1/projects/{project_id}/ai-visibility/perception/evidence,AI Visibility: Perception,yes,features/ai-visibility/api.ts,,USED,Frontend calls it (features/ai-visibility/api.ts)
+PUT,/api/v1/projects/{project_id}/ai-visibility/perception/claims/{claim_id}/review,AI Visibility: Perception,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/ai-visibility/perception/claims/{claim_id}/review,AI Visibility: Perception,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-visibility/perception/rules,AI Visibility: Perception,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/ai-visibility/perception/rules/{rule_id},AI Visibility: Perception,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PUT,/api/v1/projects/{project_id}/ai-visibility/perception/narratives/status,AI Visibility: Perception,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/overview,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/profile,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+PUT,/api/v1/projects/{project_id}/brand-vault/profile,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/profile/approve,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/documents,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/documents,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/documents/url,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/documents/{doc_id},Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+DELETE,/api/v1/projects/{project_id}/brand-vault/documents/{doc_id},Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/products,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/claims,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/claims,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+PATCH,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id},Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/evidence,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/approve,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/reject,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/retire,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/verify,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/history,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/review,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/factcheck/run,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/factcheck,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/factcheck/results,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/brand-vault/alerts/{kind},Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+PUT,/api/v1/projects/{project_id}/brand-vault/alerts/status,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/check-text,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/impersonation,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+POST,/api/v1/projects/{project_id}/brand-vault/impersonation/discover,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/impersonation/candidates,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/brand-vault/impersonation/check,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+PUT,/api/v1/projects/{project_id}/brand-vault/impersonation/{candidate_id}/review,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/brand-vault/knowledge,Brand Knowledge Vault,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/brand-vault/access-log,Brand Knowledge Vault,yes,features/brand-vault/api.ts,,USED,Frontend calls it (features/brand-vault/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/meta,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/conversations,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+POST,/api/v1/projects/{project_id}/journeys/conversations,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/conversations/suggestions,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/conversations/{cid},Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+PATCH,/api/v1/projects/{project_id}/journeys/conversations/{cid},Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+DELETE,/api/v1/projects/{project_id}/journeys/conversations/{cid},Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+POST,/api/v1/projects/{project_id}/journeys/conversations/{cid}/run,Conversation Explorer & Query Fanout,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/journeys/fanout/parents,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/fanout/graph,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+POST,/api/v1/projects/{project_id}/journeys/fanout/collect,Conversation Explorer & Query Fanout,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/projects/{project_id}/journeys/fanout/track,Conversation Explorer & Query Fanout,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/projects/{project_id}/journeys/fanout/competitors,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/demand,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+POST,/api/v1/projects/{project_id}/journeys/demand/refresh,Conversation Explorer & Query Fanout,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/journeys/opportunities,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+GET,/api/v1/projects/{project_id}/journeys/topics,Conversation Explorer & Query Fanout,yes,features/journeys/api.ts,,USED,Frontend calls it (features/journeys/api.ts)
+PUT,/api/v1/projects/{project_id}/journeys/opportunities/status,Conversation Explorer & Query Fanout,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/journeys/opportunities/send-to-studio,Conversation Explorer & Query Fanout,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/meta,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/overview,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/settings,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+PUT,/api/v1/projects/{project_id}/shopping/settings,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/catalog/connections,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/catalog/sources,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+POST,/api/v1/projects/{project_id}/shopping/catalog/sources,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+PATCH,/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id}/sync,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/catalog/products,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/catalog/products/{product_key},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/shopping/catalog/syncs,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/catalog/changes,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/catalog/duplicates,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/shopping/catalog/page-checks,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/prompts,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+POST,/api/v1/projects/{project_id}/shopping/prompts,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+PATCH,/api/v1/projects/{project_id}/shopping/prompts/{prompt_id},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/shopping/prompts/{prompt_id},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/shopping/run,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/runs,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: skipped
+GET,/api/v1/projects/{project_id}/shopping/observations,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/observations/{obs_id},AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/matches,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+POST,/api/v1/projects/{project_id}/shopping/matches/rematch,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/shopping/matches/{row_id},AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/sku-visibility,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/products/compare,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/merchants,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/competitors,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/health,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/shopping/amazon/listings,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+POST,/api/v1/projects/{project_id}/shopping/amazon/listings,AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+POST,/api/v1/projects/{project_id}/shopping/amazon/listings/import,AI Shopping,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/shopping/amazon/listings/{listing_id},AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+DELETE,/api/v1/projects/{project_id}/shopping/amazon/listings/{listing_id},AI Shopping,yes,features/shopping/api.ts,,USED,Frontend calls it (features/shopping/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/meta,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/overview,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/settings,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+PUT,/api/v1/projects/{project_id}/agent-pages/settings,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/candidates,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/pages,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+POST,/api/v1/projects/{project_id}/agent-pages/pages,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/pages/{page_id},Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+PATCH,/api/v1/projects/{project_id}/agent-pages/pages/{page_id},Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+DELETE,/api/v1/projects/{project_id}/agent-pages/pages/{page_id},Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/performance,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/compile,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/compile,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/check,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/rollback,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/withdraw,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/verify,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/invalidate,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/agent-pages/cache-health,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/bot-access,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/versions/{version_id},Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/preview,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/agent-pages/versions/{a}/diff/{b},Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+POST,/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/approve,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/reject,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/publish,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/agent-pages/review,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/tokens,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/delivery,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/deployments,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/events,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+POST,/api/v1/projects/{project_id}/agent-pages/simulate,Agent Pages,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/agent-pages/edge/script,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+GET,/api/v1/projects/{project_id}/agent-pages/edge/keys,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+POST,/api/v1/projects/{project_id}/agent-pages/edge/keys,Agent Pages,yes,features/agent-pages/api.ts,,USED,Frontend calls it (features/agent-pages/api.ts)
+DELETE,/api/v1/projects/{project_id}/agent-pages/edge/keys/{key_id},Agent Pages,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/axp/edge/resolve,Agent Pages Edge,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/axp/edge/page/{version_id},Agent Pages Edge,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/axp/edge/serve,Agent Pages Edge,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/projects/{project_id}/ai-files/meta,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/overview,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/settings,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+PUT,/api/v1/projects/{project_id}/ai-files/settings,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/integrations,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/policy,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+POST,/api/v1/projects/{project_id}/ai-files/policy/preview,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+POST,/api/v1/projects/{project_id}/ai-files/releases,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/releases,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/releases/{release_id},AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/releases/{release_id}/files/{name},AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/ai-files/releases/{a}/diff/{b},AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+POST,/api/v1/projects/{project_id}/ai-files/releases/{release_id}/approve,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-files/releases/{release_id}/reject,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-files/releases/{release_id}/publish,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-files/releases/{release_id}/rollback,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-files/deployments,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/projects/{project_id}/ai-files/deploy/{target}/instructions,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+POST,/api/v1/projects/{project_id}/ai-files/deploy/{target}/redeploy,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-files/keys,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/ai-files/keys/{key_id},AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/ai-files/webhook-secret,AI Files,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+POST,/api/v1/projects/{project_id}/ai-files/validate,AI Files,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/ai-files/validations,AI Files,yes,features/ai-files/api.ts,,USED,Frontend calls it (features/ai-files/api.ts)
+GET,/api/v1/ai-files/serve/{name},AI Files Serve,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/projects/{project_id}/readiness/meta,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/overview,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+POST,/api/v1/projects/{project_id}/readiness/grade,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/readiness/grades,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/pages,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/grades/{grade_id},AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/grades/{grade_id}/evidence,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/grades/{grade_id}/source,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/projects/{project_id}/readiness/grades/{grade_id}/reproduce,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/readiness/bulk,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/bulk,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/bulk/{batch_id},AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+POST,/api/v1/projects/{project_id}/readiness/drafts,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/readiness/citation,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+POST,/api/v1/projects/{project_id}/readiness/citation/assess,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/readiness/citation/assessments,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: skipped
+GET,/api/v1/projects/{project_id}/readiness/citation/assessments/{assessment_id},AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/citation/cited,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 400
+POST,/api/v1/projects/{project_id}/readiness/compare,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/compare,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/compare/{comparison_id},AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/model,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+POST,/api/v1/projects/{project_id}/readiness/model/train,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/readiness/trends,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/queue,AI Readiness,yes,features/readiness/api.ts,,USED,Frontend calls it (features/readiness/api.ts)
+GET,/api/v1/projects/{project_id}/readiness/queue/export.csv,AI Readiness,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/projects/{project_id}/readiness/queue/{rec_id},AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+PATCH,/api/v1/projects/{project_id}/readiness/queue/{rec_id},AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/readiness/queue/{rec_id}/recheck,AI Readiness,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows/meta,Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+GET,/api/v1/projects/{project_id}/workflows/templates,Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+DELETE,/api/v1/projects/{project_id}/workflows/templates/{template_id},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/workflows/validate,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows,Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+POST,/api/v1/projects/{project_id}/workflows,Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+GET,/api/v1/projects/{project_id}/workflows/{workflow_id},Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+PUT,/api/v1/projects/{project_id}/workflows/{workflow_id},Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/validate,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/publish,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/status,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/versions/{version}/restore,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows/{workflow_id}/versions/{version},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 422
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/save-as-template,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows/{workflow_id}/signing-secret,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/workflows/{workflow_id}/audit,Workflows,yes,features/workflows/api.ts,,USED,Frontend calls it (features/workflows/api.ts)
+POST,/api/v1/projects/{project_id}/workflows/{workflow_id}/runs,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows-runs,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/workflows-runs/{run_id},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/projects/{project_id}/workflows-runs/{run_id}/{action},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows-artifacts/{artifact_id},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/workflows-approvals,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/workflows-approvals/{approval_id},Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows-inbox,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/workflows-costs,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/workflows-events,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/workflows-events/detect,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/workflows-events/test,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/workflows-audit,Workflows,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/studio/meta,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/studio/content,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/studio/content,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/studio/content/{content_id},GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+PUT,/api/v1/projects/{project_id}/studio/content/{content_id},GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/studio/content/{content_id}/research,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/studio/content/{content_id}/generate,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/studio/content/{content_id}/gates,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/studio/content/{content_id}/transition,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/studio/content/{content_id}/diff,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/studio/content/{content_id}/preview,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/studio/content/{content_id}/publish,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/studio/content/{content_id}/performance,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/studio/review-queue,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/studio/publishes,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/studio/publishes/{publish_id}/verify,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/studio/publishes/{publish_id}/rollback,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/studio/publishes/{publish_id}/cancel,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/studio/dashboard,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/studio/audit,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/outreach/meta,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/outreach/discover,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/outreach/prospects,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id},GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/inspect,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/decide,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/contacts,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/draft,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/response,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/verify,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/history,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+PUT,/api/v1/projects/{project_id}/outreach/messages/{message_id},GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/messages/{message_id}/decide,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/outreach/messages/{message_id}/send,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/outreach/approvals,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/projects/{project_id}/outreach/campaigns,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/outreach/campaigns,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+POST,/api/v1/projects/{project_id}/outreach/campaigns/{campaign_id}/close,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/outreach/authorisation,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+POST,/api/v1/projects/{project_id}/outreach/authorisation,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/outreach/authorisation,GEO Content Studio,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/outreach/results,GEO Content Studio,yes,features/geo-studio/api.ts,,USED,Frontend calls it (features/geo-studio/api.ts)
+GET,/api/v1/agency/overview,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+PUT,/api/v1/agency/mode,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+PUT,/api/v1/agency/caps,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/agency/branding,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+PUT,/api/v1/agency/branding,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/agency/pitches,Agency Pitch Workspaces,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+POST,/api/v1/agency/pitches,Agency Pitch Workspaces,yes,app/registry.ts,,USED,Frontend calls it (app/registry.ts)
+GET,/api/v1/agency/pitches/{pitch_id},Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+PUT,/api/v1/agency/pitches/{pitch_id}/prompts,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/jobs,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/jobs/{job_id}/cancel,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/expire,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/convert,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/agency/pitches/{pitch_id}/report-preview,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/reports,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/agency/pitches/{pitch_id}/reports/{report_id},Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/revoke,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+POST,/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/rotate,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/pdf,Agency Pitch Workspaces,yes,features/agency-pitch/AgencyViews.tsx,,USED,Frontend calls it (features/agency-pitch/AgencyViews.tsx)
+GET,/api/v1/agency/conversions,Agency Pitch Workspaces,yes,features/agency-pitch/api.ts,,USED,Frontend calls it (features/agency-pitch/api.ts)
+GET,/api/v1/public/pitch-reports/{token},Agency Pitch Workspaces,yes,features/agency-pitch/PublicPitchReportPage.tsx,,USED,Frontend calls it (features/agency-pitch/PublicPitchReportPage.tsx)
+GET,/api/v1/public/pitch-reports/{token}/html,Agency Pitch Workspaces,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/public/pitch-reports/{token}/pdf,Agency Pitch Workspaces,yes,features/agency-pitch/PublicPitchReportPage.tsx,,USED,Frontend calls it (features/agency-pitch/PublicPitchReportPage.tsx)
+GET,/api/v1/bi/catalog,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/bi/settings,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+PUT,/api/v1/bi/settings,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/coverage,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/query,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/drill,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/dimension-values,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/sessions,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/sessions,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/sessions/{session_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+DELETE,/api/v1/projects/{project_id}/bi/sessions/{session_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/sessions/{session_id}/ask,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/queries,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/queries,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+DELETE,/api/v1/projects/{project_id}/bi/queries/{query_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/reports,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/reports,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/reports/{report_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+PUT,/api/v1/projects/{project_id}/bi/reports/{report_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+DELETE,/api/v1/projects/{project_id}/bi/reports/{report_id},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/reports/{report_id}/run,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/reports/{report_id}/share,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/shares,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/shares/{share_id}/revoke,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+POST,/api/v1/projects/{project_id}/bi/exports,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/exports,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/exports/{export_id}/download,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/bi/history,BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/public/bi-reports/{token},BI Explorer,yes,features/bi/api.ts,,USED,Frontend calls it (features/bi/api.ts)
+GET,/api/v1/projects/{project_id}/reports/modules,Module Reports,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 200
+GET,/api/v1/projects/{project_id}/reports/modules/{module},Module Reports,yes,components/reports/ModuleReportButton.tsx,,USED,Frontend calls it (components/reports/ModuleReportButton.tsx)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/meta,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/settings,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+PUT,/api/v1/projects/{project_id}/crawler-telemetry/settings,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/summary,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/bots,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/verification,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/timeline,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/urls,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/urls/detail,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/errors,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/performance,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/events,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/events/{event_id},AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/sources,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+POST,/api/v1/projects/{project_id}/crawler-telemetry/sources,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+PATCH,/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id},AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+DELETE,/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id},AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/rotate,AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/upload,AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/pull,AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/projects/{project_id}/crawler-telemetry/batches,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+GET,/api/v1/projects/{project_id}/crawler-telemetry/batches/{batch_id},AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/projects/{project_id}/crawler-telemetry/alerts,AI Crawler Telemetry,yes,features/crawler-telemetry/api.ts,,USED,Frontend calls it (features/crawler-telemetry/api.ts)
+POST,/api/v1/projects/{project_id}/crawler-telemetry/alerts/evaluate,AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/projects/{project_id}/crawler-telemetry/alerts/{alert_id}/{action},AI Crawler Telemetry,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/telemetry/ingest/{source_id},AI Crawler Telemetry Ingestion,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/telemetry/ingest/{source_id},AI Crawler Telemetry Ingestion,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/telemetry/firehose/{source_id},AI Crawler Telemetry Ingestion,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/search,Projects,yes,features/projects/api.ts,,USED,Frontend calls it (features/projects/api.ts)
+GET,/api/v1/scim/v2/ServiceProviderConfig,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/scim/v2/ResourceTypes,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/scim/v2/Users,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/scim/v2/Users,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/scim/v2/Users/{user_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+PUT,/api/v1/scim/v2/Users/{user_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+PATCH,/api/v1/scim/v2/Users/{user_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/scim/v2/Users/{user_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/scim/v2/Groups,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/scim/v2/Groups,SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/scim/v2/Groups/{group_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+PATCH,/api/v1/scim/v2/Groups/{group_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/api/v1/scim/v2/Groups/{group_id},SCIM 2.0 provisioning,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/api/v1/orgs/scim,SCIM 2.0 provisioning,yes,features/organisation/ScimPanel.tsx,yes,USED,Frontend calls it (features/organisation/ScimPanel.tsx)
+POST,/api/v1/orgs/scim/tokens,SCIM 2.0 provisioning,yes,features/organisation/ScimPanel.tsx,yes,USED,Frontend calls it (features/organisation/ScimPanel.tsx)
+DELETE,/api/v1/orgs/scim/tokens/{token_id},SCIM 2.0 provisioning,yes,features/organisation/ScimPanel.tsx,yes,USED,Frontend calls it (features/organisation/ScimPanel.tsx)
+GET,/connect/connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/capabilities,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/capabilities,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/tasks,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/tasks,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/tasks/{task_id}/execute-audit,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/tasks/{task_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/tasks/{task_id}/messages,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/tasks/{task_id}/artifacts,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/artifacts/{artifact_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/ai-connections,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/ai-connections/validate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/ai-connections/validate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/ai-connections/{connection_id}/rotate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/ai-connections/{connection_id}/rotate,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/ai-connections/{connection_id}/revoke,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/ai-connections/{connection_id}/revoke,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/ai-connections/{connection_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/connect/ai-connections/{connection_id},Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/ai-connections/cleanup-revoked,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+DELETE,/connect/ai-connections/cleanup-revoked,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/ai-connections/{connection_id}/test-message,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/connect/ai-connections/{connection_id}/test-message,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/ai-connections/{connection_id}/activity,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/connect/ai-connections/{connection_id}/activity,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/mcp,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/mcp,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/mcp/sse,Universal AI Connect,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/.well-known/oauth-authorization-server,oauth-metadata,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/.well-known/oauth-protected-resource/api/v1/mcp,oauth-metadata,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/.well-known/oauth-protected-resource,oauth-metadata,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+POST,/api/v1/seo/orchestrator/audits,SEO Orchestrator,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/orchestrator/audits/{audit_id}/events,SEO Orchestrator,no,,,MACHINE,"Called by systems or browsers directly (callback, webhook, export/download, progress/event feed)"
+GET,/api/v1/seo/orchestrator/audits/{audit_id}/status,SEO Orchestrator,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+POST,/api/v1/seo/orchestrator/audits/{audit_id}/cancel,SEO Orchestrator,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+POST,/api/v1/seo/orchestrator/audits/{audit_id}/resume,SEO Orchestrator,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: not GET
+GET,/api/v1/seo/orchestrator/reports/{audit_id}/internal-link-graph,SEO Orchestrator,no,,,REAL_NO_SCREEN,Working code with no screen; smoke-tested status: 404
+GET,/api/v1/seo/orchestrator/audits/{audit_id}/link-graph,SEO Orchestrator,yes,features/seo/useSeoWorkspaceData.ts,,USED,Frontend calls it (features/seo/useSeoWorkspaceData.ts)
+GET,/health,Health,yes,features/shopping/api.ts,yes,USED,Frontend calls it (features/shopping/api.ts)
+GET,/,Root,no,,yes,MACHINE,"External/system integration (MCP, OAuth metadata, SCIM, CDN edge, ingestion, SDK)"
+GET,/llms.txt,Agent Discovery,yes,features/ai-files/GeneratorViews.tsx,yes,USED,Frontend calls it (features/ai-files/GeneratorViews.tsx)
+GET,/llms-full.txt,Agent Discovery,yes,features/ai-files/GeneratorViews.tsx,yes,USED,Frontend calls it (features/ai-files/GeneratorViews.tsx)

@@ -168,6 +168,8 @@ def coerce_report_findings(value: Any) -> List[Any]:
         items = value
     else:
         items = [value]
+    # Blank producer strings carry no observation: drop them rather than invent a placeholder finding.
+    items = [item for item in items if not (isinstance(item, str) and not item.strip())]
     return [coerce_report_finding(item, index) for index, item in enumerate(items)]
 
 

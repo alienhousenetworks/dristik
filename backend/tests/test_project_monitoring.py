@@ -39,7 +39,7 @@ def env(tmp_path, monkeypatch):
                                      {"rule_id": "R2", "title": "No sitemap", "severity": "medium", "category": "seo"}]},
         },
     }
-    fake_audits = lambda org, hosts, limit=10: state["audits"]  # noqa: E731
+    fake_audits = lambda org, hosts, limit=10, **_: state["audits"]  # noqa: E731
     monkeypatch.setattr(competitive, "audits_for_hosts", fake_audits)
     monkeypatch.setattr(history, "audits_for_hosts", fake_audits)
     monkeypatch.setattr(connections, "audits_for_hosts", fake_audits)

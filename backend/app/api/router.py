@@ -174,9 +174,12 @@ _PREFIXED_ROUTERS = (
 
 
 def mount_http(app: FastAPI) -> None:
-    for prefix in ("/api/v1", "/api"):
-        for router in _PREFIXED_ROUTERS:
-            app.include_router(router, prefix=prefix)
+    for router in _PREFIXED_ROUTERS:
+        app.include_router(router, prefix="/api/v1")
+    # Unversioned alias kept for existing API-key clients; hidden so the published schema,
+    # generated clients and docs list each operation once, under /api/v1.
+    for router in _PREFIXED_ROUTERS:
+        app.include_router(router, prefix="/api", include_in_schema=False)
     # Also mount universal_connect_router at root so /mcp and /connect are directly accessible
     app.include_router(universal_connect_router)
     app.include_router(ig_root_router)  # RFC 8414 / RFC 9728 metadata must live at the origin root

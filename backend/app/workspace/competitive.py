@@ -81,7 +81,7 @@ def benchmarks(org_id: str, project: Dict[str, Any], count: int = 1) -> Tuple[Li
     """Up to ``count`` ``(audit_row, geo_benchmark_report)`` pairs with live answers, newest first,
     plus the completed audit rows that were scanned."""
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
-    rows = [r for r in audits_for_hosts(org_id, hosts, limit=MAX_AUDITS_SCANNED)
+    rows = [r for r in audits_for_hosts(org_id, hosts, limit=MAX_AUDITS_SCANNED, project_id=project.get("project_id"))
             if str(r.get("status") or "").lower() == "completed"]
     found: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     for row in rows:

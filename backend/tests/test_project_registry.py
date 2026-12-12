@@ -245,7 +245,7 @@ def test_dashboard_reads_completed_audit_and_snapshots(monkeypatch):
     audit = {"analysis_id": "run_x", "status": "completed", "score_overall": 71.26, "score_ai_visibility": None,
              "page_count": 12, "completed_at": kpis.measured("x", 1, observed_at="2026-12-05T00:00:00+00:00",
                                                              provider="p").observed_at}
-    monkeypatch.setattr(kpis, "audits_for_hosts", lambda org, hosts, limit=20: [audit])
+    monkeypatch.setattr(kpis, "audits_for_hosts", lambda org, hosts, limit=20, **_: [audit])
     snaps = {
         "google_search_console": {"snapshot_id": "snap_g", "data_state": "MEASURED", "collected_at": kpis.measured(
             "x", 1, observed_at="2026-12-06T00:00:00+00:00", provider="p").observed_at,

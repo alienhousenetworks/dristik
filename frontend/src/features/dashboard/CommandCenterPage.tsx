@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Activity, ArrowRight, Plus, Radio } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ScoreRing } from '@/components/trust/ScoreRing';
 import { AiStatusBanner, IntegrityStrip } from '@/components/trust/IntegrityStrip';

@@ -194,6 +194,7 @@ class AnalysisOrchestrator:
         workspace_id: Optional[str] = None,
         audit_tier: str = "basic",
         credits_charged: int = 0,
+        project_id: Optional[str] = None,
     ) -> AnalysisRun:
         if not org_id or not isinstance(org_id, str) or not org_id.strip():
             raise ValueError("Tenant org_id is required and cannot be empty.")
@@ -219,6 +220,7 @@ class AnalysisOrchestrator:
             analysis_id=analysis_id,
             org_id=clean_org,
             workspace_id=clean_ws,
+            project_id=project_id,
             website_url=website_url,
             status=AnalysisStage.QUEUED,
             progress_percentage=0,

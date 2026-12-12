@@ -54,7 +54,7 @@ def _passages(analysis_id: str, brand: str) -> Dict[str, Any]:
 def page_view(org_id: str, project: Dict[str, Any]) -> Dict[str, Any]:
     hosts = [d["hostname"] for d in project.get("domains") or []] or [project["primary_domain"]]
     brand = (project.get("brand") or {}).get("brand_name") or ""
-    completed = [r for r in audits_for_hosts(org_id, hosts, limit=10) if str(r.get("status") or "").lower() == "completed"]
+    completed = [r for r in audits_for_hosts(org_id, hosts, limit=10, project_id=project.get("project_id")) if str(r.get("status") or "").lower() == "completed"]
     if not completed:
         return {"status": MeasurementStatus.NOT_MEASURED.value, "reason": "No completed audit yet.",
                 "action": {"type": "start_audit", "url": f"https://{project['primary_domain']}"}, "pages": []}
