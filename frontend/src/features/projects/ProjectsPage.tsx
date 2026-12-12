@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Plus, Star, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRight, Plus, Star, Trash2, X } from 'lucide-react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Link } from '@/lib/projectRouting';
+import { Link, useNavigate } from '@/lib/projectRouting';
+import { PROJECT_HOME, toProjectPath } from '@/app/projectScope';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
@@ -50,6 +51,7 @@ function MutationError({ error }: { error: unknown }) {
 }
 
 export function ProjectsListPage() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [showArchived, setShowArchived] = useState(false);
   const { data, isLoading, error, refetch } = useProjects(showArchived);
@@ -123,7 +125,14 @@ export function ProjectsListPage() {
                     <div className="inline-flex gap-1.5">
                       {p.status === 'ACTIVE' ? (
                         <>
-                          <button type="button" className={ghostBtn} onClick={() => setActive(p.project_id)}>
+                          <button
+                            type="button"
+                            className={ghostBtn}
+                            onClick={() => {
+                              setActive(p.project_id);
+                              navigate(toProjectPath(PROJECT_HOME, p.project_id));
+                            }}
+                          >
                             Open
                           </button>
                           {!p.is_default ? (
@@ -419,23 +428,54 @@ function ActivitySection({ projectId }: { projectId: string }) {
 
 export function ProjectSettingsPage() {
   const params = useParams<{ id?: string; projectId?: string }>();
+  const [searchParams] = useSearchParams();
+  const isSetup = searchParams.get('setup') === '1';
   const id = params.projectId ?? params.id;
   const { data: project, isLoading, error, refetch } = useProject(id);
   if (isLoading) return <LoadingSkeleton rows={6} />;
   if (error) return <ErrorState error={error} onRetry={() => void refetch()} />;
   if (!project) return null;
+  const dashboardPath = toProjectPath(PROJECT_HOME, project.project_id);
   return (
     <div className="space-y-5">
       <PageHeader
         title={project.name}
         description={`${project.primary_domain} · ${project.status === 'ACTIVE' ? 'active' : 'archived'} project`}
-        actions={<Link to="/projects" className={ghostBtn}>All projects</Link>}
+        actions={
+          <>
+            <Link to="/projects" className={ghostBtn}>All projects</Link>
+            <Link to={dashboardPath} className={cn(primaryBtn, 'inline-flex items-center gap-1.5')}>
+              {isSetup ? 'Next: Go to Dashboard' : 'Go to Dashboard'}
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </>
+        }
       />
+      {isSetup ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-accent/30 bg-accent/5 px-4 py-3 text-[13px] text-ink-primary">
+          <span>
+            <strong>Step 2 of 2:</strong> Fill in your brand profile, competitors, markets, and domains below, then continue to the dashboard to run audits, view detailed reports, fixes, trends, and analysis.
+          </span>
+          <Link to={dashboardPath} className={cn(primaryBtn, 'inline-flex items-center gap-1.5 shrink-0')}>
+            Next: Go to Dashboard
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+      ) : null}
       <GeneralSection project={project} />
       <BrandSection project={project} />
       <CompetitorsSection project={project} />
       <MarketsSection project={project} />
       <DomainsSection project={project} />
+      <div className="flex items-center justify-between rounded-card border border-line-subtle bg-surface px-5 py-4">
+        <div className="text-[13px] text-ink-secondary">
+          Ready to run audits, inspect detailed reports, track fixes, trends, and analysis?
+        </div>
+        <Link to={dashboardPath} className={cn(primaryBtn, 'inline-flex items-center gap-1.5 px-4 py-2 text-[13px]')}>
+          {isSetup ? 'Next: Go to Dashboard' : 'Go to Dashboard'}
+          <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
       <ActivitySection projectId={project.project_id} />
     </div>
   );
