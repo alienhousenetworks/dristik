@@ -82,6 +82,7 @@ from app.api.routes.enterprise_integrations import root_router as ig_root_router
 from app.api.routes.enterprise_integrations import router as ig_router
 from app.api.routes.data_platform import router as data_platform_router
 from app.api.routes.workspace.module_reports import router as module_reports_router
+from app.api.routes.workspace.ask_ai import router as ask_ai_router
 from app.api.routes.workspace.crawler_telemetry import ingest_router as crawler_ingest_router
 from app.api.routes.workspace.crawler_telemetry import root_router as crawler_root_router
 from app.api.routes.workspace.crawler_telemetry import router as crawler_telemetry_router
@@ -166,6 +167,7 @@ _PREFIXED_ROUTERS = (
     agency_pitch_router,
     bi_router,
     module_reports_router,
+    ask_ai_router,
     crawler_telemetry_router,
     crawler_ingest_router,
     workspace_search_router,

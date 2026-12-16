@@ -35,6 +35,7 @@ const AiFilesPage = lazy(() => import('@/features/ai-files/AiFilesPage').then((m
 const ContentStudioPage = lazy(() => import('@/features/geo-studio/ContentStudioPage').then((m) => ({ default: m.ContentStudioPage })));
 const AgencyPitchPage = lazy(() => import('@/features/agency-pitch/AgencyPitchPage').then((m) => ({ default: m.AgencyPitchPage })));
 const BiPage = lazy(() => import('@/features/bi/BiPage').then((m) => ({ default: m.BiPage })));
+const AskAiPage = lazy(() => import('@/features/ask-ai/AskAiPage').then((m) => ({ default: m.AskAiPage })));
 const IntegrationsCenterPage = lazy(() => import('@/features/integrations-center/IntegrationsCenterPage').then((m) => ({ default: m.IntegrationsCenterPage })));
 const PlatformPage = lazy(() => import('@/features/platform/PlatformPage').then((m) => ({ default: m.PlatformPage })));
 const OAuthConsentPage = lazy(() => import('@/features/integrations-center/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })));
@@ -347,6 +348,7 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/content/geo-studio': withSuspense(<ContentStudioPage />),
   '/agency/pitches': withSuspense(<AgencyPitchPage />),
   '/bi': withSuspense(<BiPage />),
+  '/ask-ai': withSuspense(<AskAiPage />),
   '/integrations/center': withSuspense(<IntegrationsCenterPage />),
   '/platform': withSuspense(<PlatformPage />),
   '/geo/media-monitoring': withSuspense(<MediaMonitoringPage />),

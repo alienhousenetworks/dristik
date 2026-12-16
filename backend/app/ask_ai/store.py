@@ -1,0 +1,313 @@
+"""Tenant- and project-scoped SQLite persistence for Ask AI sessions, messages, and versioned artifacts."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_PATHS: set[str] = set()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+def _db_path() -> str:
+    from app.workspace.store import get_registry
+
+    return str(get_registry().db_path)
+
+
+def _conn() -> sqlite3.Connection:
+    path = _db_path()
+    conn = sqlite3.connect(path, timeout=15)
+    conn.row_factory = sqlite3.Row
+    if path not in _INITIALIZED_PATHS:
+        with _INIT_LOCK:
+            if path not in _INITIALIZED_PATHS:
+                _init_schema(conn)
+                _INITIALIZED_PATHS.add(path)
+    return conn
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS ask_ai_sessions (
+            session_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ask_ai_sessions_scope
+            ON ask_ai_sessions(org_id, project_id, user_id, updated_at);
+
+        CREATE TABLE IF NOT EXISTS ask_ai_messages (
+            message_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ask_ai_messages_session
+            ON ask_ai_messages(session_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS ask_ai_artifacts (
+            artifact_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 1,
+            spec_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ask_ai_artifacts_scope
+            ON ask_ai_artifacts(org_id, project_id, updated_at);
+
+        CREATE TABLE IF NOT EXISTS ask_ai_artifact_versions (
+            version_id TEXT PRIMARY KEY,
+            artifact_id TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            spec_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+    conn.commit()
+
+
+def create_session(org_id: str, project_id: str, user_id: str, title: str = "New Ask AI session") -> Dict[str, Any]:
+    sid = _new_id("ais")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_sessions (session_id, org_id, project_id, user_id, title, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (sid, org_id, project_id, user_id, (title or "New Ask AI session")[:120], now, now),
+        )
+        conn.commit()
+    return {
+        "session_id": sid,
+        "org_id": org_id,
+        "project_id": project_id,
+        "user_id": user_id,
+        "title": (title or "New Ask AI session")[:120],
+        "created_at": now,
+        "updated_at": now,
+        "messages": [],
+    }
+
+
+def list_sessions(org_id: str, project_id: str, user_id: str) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT s.session_id, s.title, s.created_at, s.updated_at, "
+            "(SELECT COUNT(*) FROM ask_ai_messages m WHERE m.session_id = s.session_id) AS message_count "
+            "FROM ask_ai_sessions s WHERE s.org_id = ? AND s.project_id = ? AND s.user_id = ? "
+            "ORDER BY s.updated_at DESC LIMIT 50",
+            (org_id, project_id, user_id),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_session(org_id: str, project_id: str, user_id: str, session_id: str) -> Optional[Dict[str, Any]]:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM ask_ai_sessions WHERE session_id = ? AND org_id = ? AND project_id = ? AND user_id = ?",
+            (session_id, org_id, project_id, user_id),
+        ).fetchone()
+        if not row:
+            return None
+        msgs = conn.execute(
+            "SELECT message_id, role, content, payload_json, created_at FROM ask_ai_messages "
+            "WHERE session_id = ? AND org_id = ? AND project_id = ? ORDER BY created_at ASC",
+            (session_id, org_id, project_id),
+        ).fetchall()
+    out = dict(row)
+    out["messages"] = [
+        {
+            "message_id": m["message_id"],
+            "role": m["role"],
+            "content": m["content"],
+            "payload": json.loads(m["payload_json"]) if m["payload_json"] else {},
+            "created_at": m["created_at"],
+        }
+        for m in msgs
+    ]
+    return out
+
+
+def delete_session(org_id: str, project_id: str, user_id: str, session_id: str) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM ask_ai_sessions WHERE session_id = ? AND org_id = ? AND project_id = ? AND user_id = ?",
+            (session_id, org_id, project_id, user_id),
+        )
+        if cur.rowcount == 0:
+            return False
+        conn.execute(
+            "DELETE FROM ask_ai_messages WHERE session_id = ? AND org_id = ? AND project_id = ?",
+            (session_id, org_id, project_id),
+        )
+        conn.commit()
+    return True
+
+
+def append_message(
+    org_id: str,
+    project_id: str,
+    session_id: str,
+    role: str,
+    content: str,
+    payload: Optional[Dict[str, Any]] = None,
+) -> str:
+    mid = _new_id("aim")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_messages (message_id, session_id, org_id, project_id, role, content, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (mid, session_id, org_id, project_id, role, content, json.dumps(payload or {}, default=str), now),
+        )
+        conn.execute(
+            "UPDATE ask_ai_sessions SET updated_at = ? WHERE session_id = ? AND org_id = ?",
+            (now, session_id, org_id),
+        )
+        conn.commit()
+    return mid
+
+
+def save_artifact(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    spec: Dict[str, Any],
+    artifact_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    now = _now()
+    with _conn() as conn:
+        existing = None
+        if artifact_id:
+            existing = conn.execute(
+                "SELECT * FROM ask_ai_artifacts WHERE artifact_id = ? AND org_id = ? AND project_id = ?",
+                (artifact_id, org_id, project_id),
+            ).fetchone()
+        if existing:
+            aid = existing["artifact_id"]
+            version = int(existing["version"]) + 1
+            spec_copy = dict(spec)
+            spec_copy["artifact_id"] = aid
+            spec_copy["version"] = version
+            title = str(spec_copy.get("title") or existing["title"])[:160]
+            art_type = str(spec_copy.get("type") or existing["type"])
+            spec_json = json.dumps(spec_copy, default=str)
+            conn.execute(
+                "UPDATE ask_ai_artifacts SET title = ?, type = ?, version = ?, spec_json = ?, updated_at = ? "
+                "WHERE artifact_id = ? AND org_id = ? AND project_id = ?",
+                (title, art_type, version, spec_json, now, aid, org_id, project_id),
+            )
+        else:
+            aid = _new_id("art")
+            version = 1
+            spec_copy = dict(spec)
+            spec_copy["artifact_id"] = aid
+            spec_copy["version"] = version
+            title = str(spec_copy.get("title") or "Untitled Dashboard")[:160]
+            art_type = str(spec_copy.get("type") or "dashboard")
+            spec_json = json.dumps(spec_copy, default=str)
+            conn.execute(
+                "INSERT INTO ask_ai_artifacts (artifact_id, org_id, project_id, user_id, type, title, version, spec_json, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (aid, org_id, project_id, user_id, art_type, title, version, spec_json, now, now),
+            )
+        conn.execute(
+            "INSERT INTO ask_ai_artifact_versions (version_id, artifact_id, org_id, project_id, version, spec_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (_new_id("arv"), aid, org_id, project_id, version, spec_json, now),
+        )
+        conn.commit()
+    return {
+        "artifact_id": aid,
+        "type": art_type,
+        "title": title,
+        "version": version,
+        "spec": spec_copy,
+        "updated_at": now,
+    }
+
+
+def list_artifacts(org_id: str, project_id: str) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT artifact_id, type, title, version, spec_json, created_at, updated_at "
+            "FROM ask_ai_artifacts WHERE org_id = ? AND project_id = ? ORDER BY updated_at DESC LIMIT 50",
+            (org_id, project_id),
+        ).fetchall()
+    return [
+        {
+            "artifact_id": r["artifact_id"],
+            "type": r["type"],
+            "title": r["title"],
+            "version": r["version"],
+            "spec": json.loads(r["spec_json"]),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_artifact(org_id: str, project_id: str, artifact_id: str) -> Optional[Dict[str, Any]]:
+    with _conn() as conn:
+        r = conn.execute(
+            "SELECT artifact_id, type, title, version, spec_json, created_at, updated_at "
+            "FROM ask_ai_artifacts WHERE artifact_id = ? AND org_id = ? AND project_id = ?",
+            (artifact_id, org_id, project_id),
+        ).fetchone()
+    if not r:
+        return None
+    return {
+        "artifact_id": r["artifact_id"],
+        "type": r["type"],
+        "title": r["title"],
+        "version": r["version"],
+        "spec": json.loads(r["spec_json"]),
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def delete_artifact(org_id: str, project_id: str, artifact_id: str) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM ask_ai_artifacts WHERE artifact_id = ? AND org_id = ? AND project_id = ?",
+            (artifact_id, org_id, project_id),
+        )
+        if cur.rowcount == 0:
+            return False
+        conn.execute(
+            "DELETE FROM ask_ai_artifact_versions WHERE artifact_id = ? AND org_id = ? AND project_id = ?",
+            (artifact_id, org_id, project_id),
+        )
+        conn.commit()
+    return True

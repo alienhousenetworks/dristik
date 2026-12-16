@@ -49,6 +49,7 @@ export const NAV_GROUPS: NavGroup[] = [
     scope: 'project',
     items: [
       { label: 'Command Center', to: '/dashboard' },
+      { label: 'Ask AI', to: '/ask-ai' },
       { label: 'Alerts & Monitoring', to: '/dashboard/alerts' },
       { label: 'Health Lanes', to: '/dashboard/health' },
       { label: 'Priorities', to: '/dashboard/priorities' },

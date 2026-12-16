@@ -1,4 +1,4 @@
-import { Command, Contrast, LogOut, Moon, Rows3, Sun } from 'lucide-react';
+import { Command, Contrast, LogOut, Moon, Rows3, Sparkles, Sun } from 'lucide-react';
 import type { ThemeMode, UserIdentity } from '@/api/types';
 import { Link } from '@/lib/projectRouting';
 import { useUiStore } from '@/stores/uiStore';
@@ -47,6 +47,13 @@ export function TopBar({
       </div>
 
       <div className="flex items-center gap-2">
+        <Link
+          to="/ask-ai"
+          className="inline-flex items-center gap-1.5 rounded-control bg-accent px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Ask AI</span>
+        </Link>
         <button
           type="button"
           onClick={() => setDensity(density === 'comfortable' ? 'compact' : 'comfortable')}
