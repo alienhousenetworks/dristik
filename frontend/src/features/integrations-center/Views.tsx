@@ -13,11 +13,11 @@ type Ov = UseQueryResult<Overview>;
 type Go = (v: string, extra?: Record<string, string>) => void;
 
 export function StatusPill({ status }: { status: string }) {
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_TONE[status] ?? 'bg-slate-100 text-slate-700'}`}>{status.replace('_', ' ')}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_TONE[status] ?? 'bg-elevated text-ink-secondary'}`}>{status.replace('_', ' ')}</span>;
 }
 
 function Err({ e }: { e: unknown }) {
-  return e ? <div role="alert" className="text-[11px] text-red-700">{errText(e)}</div> : null;
+  return e ? <div role="alert" className="text-[11px] text-status-failed">{errText(e)}</div> : null;
 }
 
 function Code({ children }: { children: ReactNode }) {
@@ -26,7 +26,7 @@ function Code({ children }: { children: ReactNode }) {
 
 function Secret({ label, value }: { label: string; value: string }) {
   return (
-    <div role="status" className="space-y-1 rounded-card border border-amber-300 bg-amber-50 p-2 text-[12px]">
+    <div role="status" className="space-y-1 rounded-card border border-status-degraded bg-status-degraded-bg p-2 text-[12px]">
       <div className="font-medium">{label} — copy it now; it is shown only once.</div>
       <div className="flex items-center gap-2"><Code>{value}</Code>
         <button type="button" className={btn} onClick={() => void navigator.clipboard?.writeText(value)}>Copy</button></div>
@@ -45,7 +45,7 @@ export function ConnectionsView({ ov, go }: { ov: Ov; go: Go }) {
   return (
     <div className="space-y-4">
       {!d.credentials_encryption.ready && (
-        <div role="alert" className="rounded-card border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">
+        <div role="alert" className="rounded-card border border-status-failed bg-status-failed-bg px-3 py-2 text-[12px] text-status-failed">
           Credentials cannot be stored: {d.credentials_encryption.reason}</div>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -130,17 +130,17 @@ function ConnectionRow({ c, go }: { c: Connection; go: Go }) {
         <span>Last success: {when(c.last_success_at)}</span><span>Last sync: {when(c.last_sync_at)}</span>
         {c.next_sync_at && live && <span>Next sync: {when(c.next_sync_at)}</span>}
         {c.token_expires_at && <span>Token expires: {when(c.token_expires_at)}</span>}
-        {c.consecutive_failures > 0 && <span className="text-red-700">{c.consecutive_failures} failed attempt(s)</span>}
+        {c.consecutive_failures > 0 && <span className="text-status-failed">{c.consecutive_failures} failed attempt(s)</span>}
       </div>
       {(c.checks ?? []).length > 0 && (
         <ul className="mt-1 flex flex-wrap gap-x-3 text-[11px]">
-          {(c.checks ?? []).map((k) => <li key={k.check} title={k.detail} className={k.passed ? 'text-emerald-700' : k.required ? 'text-red-700' : 'text-amber-700'}>
+          {(c.checks ?? []).map((k) => <li key={k.check} title={k.detail} className={k.passed ? 'text-status-ok' : k.required ? 'text-status-failed' : 'text-status-degraded'}>
             {k.passed ? '✓' : '✗'} {k.check}{!k.required && ' (optional)'}</li>)}
         </ul>
       )}
       <Err e={verify.error || sync.error || refresh.error || disconnect.error} />
       {confirm && (
-        <div role="dialog" aria-label="Confirm disconnect" className="mt-2 space-y-1 rounded-card border border-red-200 bg-red-50 p-2">
+        <div role="dialog" aria-label="Confirm disconnect" className="mt-2 space-y-1 rounded-card border border-status-failed bg-status-failed-bg p-2">
           <div>Disconnecting revokes Dristik's access at {c.provider_label}, deletes the stored credentials and stops syncing.</div>
           <label className="flex items-center gap-1"><input type="checkbox" checked={purge} onChange={(e) => setPurge(e.target.checked)} />
             Also delete data already synchronised from this connection</label>
@@ -202,7 +202,7 @@ function ProviderSetup({ p, ov, pid }: { p: Provider; ov: Overview; pid?: string
               <div className="font-medium">Sign in with {p.label} (OAuth 2.0)</div>
               {p.oauth_configured
                 ? <button type="button" className={primary} disabled={start.isPending} onClick={begin}>{reconnect ? 'Reconnect' : 'Sign in'} with {p.label}</button>
-                : <div className="text-amber-800">Sign-in is not configured on this server. An administrator must create a {p.label} app with the redirect URI
+                : <div className="text-status-degraded">Sign-in is not configured on this server. An administrator must create a {p.label} app with the redirect URI
                   {' '}<Code>{ov.oauth_redirect_uri}</Code> and set {p.oauth_env.map((e) => <Code key={e}>{e}</Code>)}.</div>}
               {p.oauth_configured && <div className="text-ink-muted">Redirect URI registered with {p.label}: <Code>{ov.oauth_redirect_uri}</Code></div>}
               <Err e={start.error} />
@@ -298,7 +298,7 @@ export function SyncView({ ov, focus }: { ov: Ov; focus: string | null }) {
             <tbody>{runs.data.runs.map((r) => (
               <tr key={r.run_id}>
                 <Td>{when(r.started_at)}</Td><Td>{conns.find((x) => x.connection_id === r.connection_id)?.provider_label ?? r.connection_id}</Td><Td>{r.kind}</Td>
-                <Td>{r.trigger}</Td><Td><span className={r.status === 'failed' ? 'text-red-700' : r.status === 'succeeded' ? 'text-emerald-700' : ''}>{r.status}</span>
+                <Td>{r.trigger}</Td><Td><span className={r.status === 'failed' ? 'text-status-failed' : r.status === 'succeeded' ? 'text-status-ok' : ''}>{r.status}</span>
                   {r.attempt > 1 && ` (attempt ${r.attempt})`}</Td>
                 <Td>{r.records_stored ?? '—'}{r.by_entity && <div className="text-ink-muted">{Object.entries(r.by_entity).map(([k, v]) => `${k}: ${v}`).join(', ')}</div>}</Td>
                 <Td>{r.error}{r.rate_limited ? ' Rate-limited by the provider.' : ''}{r.retry_at && ` Retry ${when(r.retry_at)}.`}</Td>
@@ -362,7 +362,7 @@ export function AlertsView({ ov, pid }: { ov: Ov; pid?: string }) {
           <table className="w-full text-[11px]"><thead><tr><Th>Queued</Th><Th>Channel</Th><Th>Kind</Th><Th>Status</Th><Th>Attempts</Th><Th>Error</Th></tr></thead>
             <tbody>{deliveries.data.deliveries.map((d) => (
               <tr key={d.delivery_id}><Td>{when(d.created_at)}</Td><Td>#{d.channel_name ?? d.target}</Td><Td>{d.kind}</Td>
-                <Td className={d.status === 'failed' ? 'text-red-700' : ''}>{d.status}{d.status === 'delivered' && ` ${when(d.delivered_at)}`}</Td><Td>{d.attempts}</Td><Td>{d.error}</Td></tr>
+                <Td className={d.status === 'failed' ? 'text-status-failed' : ''}>{d.status}{d.status === 'delivered' && ` ${when(d.delivered_at)}`}</Td><Td>{d.attempts}</Td><Td>{d.error}</Td></tr>
             ))}</tbody></table>
         )}
       </Card>
@@ -447,7 +447,7 @@ function TaskForm({ pid, conns, source, onDone }: { pid: string; conns: Connecti
         </div>
         <input aria-label="Task title" className={input} maxLength={255} value={title} onChange={(e) => setTitle(e.target.value)} />
         {b && Object.entries(b.mapping).some(([, v]) => v === null) && (
-          <div className="text-[11px] text-amber-800">This board has no {Object.entries(b.mapping).filter(([, v]) => v === null).map(([k]) => k).join(', ')} column; those values will not be set.</div>
+          <div className="text-[11px] text-status-degraded">This board has no {Object.entries(b.mapping).filter(([, v]) => v === null).map(([k]) => k).join(', ')} column; those values will not be set.</div>
         )}
         <div className="flex gap-2"><button type="submit" className={primary} disabled={!board || create.isPending}>Create task</button>
           <button type="button" className={btn} onClick={onDone}>Close</button></div>
@@ -522,7 +522,7 @@ export function BiView({ pid }: { pid?: string }) {
               <table className="w-full text-[11px]"><thead><tr><Th>Channel</Th><Th>Leads</Th><Th>Won deals</Th><Th>Revenue</Th></tr></thead>
                 <tbody>{attr.data.by_channel.map((r) => <tr key={r.channel}><Td>{r.channel}</Td><Td>{r.leads}</Td><Td>{r.won_deals}</Td>
                   <Td>{r.revenue.toLocaleString()}</Td></tr>)}</tbody></table>
-              {attr.data.notes.map((n) => <div key={n} className="text-[11px] text-amber-800">{n}</div>)}
+              {attr.data.notes.map((n) => <div key={n} className="text-[11px] text-status-degraded">{n}</div>)}
             </div>
           )}
         </Card>
@@ -532,7 +532,7 @@ export function BiView({ pid }: { pid?: string }) {
           <table className="w-full text-[11px]"><thead><tr><Th>When</Th><Th>Credential</Th><Th>Client</Th><Th>Protocol</Th><Th>Dataset</Th><Th>Status</Th><Th>Rows</Th><Th>Error</Th></tr></thead>
             <tbody>{log.data.exports.map((x) => (
               <tr key={x.log_id}><Td>{when(x.created_at)}</Td><Td>{x.token_name ?? 'Signed-in user'} {x.token_prefix && <span className="text-ink-muted">{x.token_prefix}…</span>}</Td>
-                <Td>{x.client}</Td><Td>{x.protocol}</Td><Td>{x.dataset}</Td><Td className={x.status >= 400 ? 'text-red-700' : ''}>{x.status}</Td><Td>{x.rows}</Td><Td>{x.error}</Td></tr>
+                <Td>{x.client}</Td><Td>{x.protocol}</Td><Td>{x.dataset}</Td><Td className={x.status >= 400 ? 'text-status-failed' : ''}>{x.status}</Td><Td>{x.rows}</Td><Td>{x.error}</Td></tr>
             ))}</tbody></table>
         )}
       </Card>
@@ -686,7 +686,7 @@ export function SecurityView() {
         <table className="w-full text-[11px]"><thead><tr><Th>When</Th><Th>Category</Th><Th>Action</Th><Th>Actor</Th><Th>Subject</Th><Th>Outcome</Th><Th>IP</Th></tr></thead>
           <tbody>{log.data.events.map((e) => (
             <tr key={e.event_id}><Td>{when(e.created_at)}</Td><Td>{e.category}</Td><Td>{e.action}</Td><Td>{e.actor}</Td><Td>{e.subject}</Td>
-              <Td className={e.outcome !== 'ok' ? 'text-red-700' : ''}>{e.outcome}</Td><Td>{e.ip}</Td></tr>
+              <Td className={e.outcome !== 'ok' ? 'text-status-failed' : ''}>{e.outcome}</Td><Td>{e.ip}</Td></tr>
           ))}</tbody></table>
       )}
     </Card>

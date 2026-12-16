@@ -23,7 +23,7 @@ const pct = (v: number | null | undefined) => (v === null || v === undefined ? '
 function NotMeasuredPanel({ status, reason, action }: { status: string; reason: string | null; action?: ChoiceSharePayload['action'] }) {
   const link = actionLink(action ?? null);
   return (
-    <div className="surface-hatched rounded-card border border-line-subtle p-5">
+    <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-5">
       <div className="flex items-center gap-2">
         <MeasurementBadge status={status as MeasurementStatus} />
       </div>
@@ -45,7 +45,7 @@ function ChoiceShare({ data }: { data: ChoiceSharePayload }) {
     <div className="space-y-4">
       <div className="overflow-hidden rounded-card border border-line-subtle bg-surface">
         <table className="w-full text-[13px]">
-          <thead className="bg-elevated text-left text-[11px] uppercase tracking-wide text-ink-muted">
+          <thead className="bg-elevated text-left text-[12px] text-ink-muted">
             <tr>
               <th className="px-4 py-2 font-medium">Brand</th>
               <th className="px-4 py-2 font-medium">Choice share</th>
@@ -60,7 +60,7 @@ function ChoiceShare({ data }: { data: ChoiceSharePayload }) {
                 <td className="px-4 py-2.5">
                   <div className="font-medium text-ink-primary">
                     {r.name}
-                    {r.is_self ? <span className="ml-1.5 text-[10px] font-semibold uppercase text-accent">You</span> : null}
+                    {r.is_self ? <span className="ml-1.5 text-[12px] font-medium text-accent">You</span> : null}
                   </div>
                   <div className="text-[11px] text-ink-muted">{r.hostname}</div>
                 </td>
@@ -149,7 +149,7 @@ function BattlecardView({ card }: { card: Battlecard }) {
       <p className="mt-2 text-[12px] text-ink-secondary">{card.summary}</p>
       {card.winning_prompts.length ? (
         <div className="mt-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Questions where they appear and you do not</div>
+          <div className="text-[12px] font-medium text-ink-muted">Questions where they appear and you do not</div>
           <ul className="mt-1 space-y-0.5 text-[12px] text-ink-primary">
             {card.winning_prompts.map((p) => (
               <li key={p}>• {p}</li>

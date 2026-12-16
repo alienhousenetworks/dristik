@@ -23,7 +23,7 @@ function PagesTable({ data }: { data: GeoPagesPayload }) {
   if (data.status !== 'DERIVED') {
     const link = actionLink(data.action ?? null);
     return (
-      <div className="surface-hatched rounded-card border border-line-subtle p-5">
+      <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-5">
         <MeasurementBadge status={data.status as MeasurementStatus} />
         <p className="mt-2 text-[13px] text-ink-secondary">{data.reason}</p>
         {link ? <Link to={link.to} className="mt-1 inline-block text-[12px] text-accent">{link.label} →</Link> : null}
@@ -50,7 +50,7 @@ function PagesTable({ data }: { data: GeoPagesPayload }) {
         </div>
       </div>
       <table className="w-full text-[13px]">
-        <thead className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
+        <thead className="text-left text-[12px] text-ink-muted">
           <tr>
             <th className="px-4 py-2 font-medium">Page</th>
             <th className="px-4 py-2 text-right font-medium">AI citations</th>
@@ -180,7 +180,7 @@ function CrawlerSection({ projectId }: { projectId: string }) {
       {upload.error ? <ErrorState error={upload.error} /> : null}
       {upload.data?.duplicate ? <p className="text-[12px] text-ink-muted">That file was already uploaded.</p> : null}
       {logs.isLoading ? <LoadingSkeleton rows={2} /> : null}
-      {logs.data && logs.data.uploads.length === 0 ? <p className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">{logs.data.reason}</p> : null}
+      {logs.data && logs.data.uploads.length === 0 ? <p className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">{logs.data.reason}</p> : null}
       {logs.data?.uploads.map((u) => (
         <UploadSummary key={u.upload_id} upload={u} onDelete={() => remove.mutate(u.upload_id)} />
       ))}

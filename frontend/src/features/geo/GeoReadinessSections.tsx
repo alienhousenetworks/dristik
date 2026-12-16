@@ -355,7 +355,7 @@ export function KnowledgeGraphSection({ section, data }: GeoSectionProps) {
               <div className="space-y-3">
                 {Object.entries(byRelation).map(([rel, targets]) => (
                   <div key={rel}>
-                    <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{rel.replace(/_/g, ' ')}</div>
+                    <div className="font-mono text-[11px] uppercase text-ink-muted">{rel.replace(/_/g, ' ')}</div>
                     <div className="mt-1 flex flex-wrap gap-1.5">
                       {targets.map((t) => (
                         <Pill key={t}>{t}</Pill>

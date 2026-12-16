@@ -78,7 +78,7 @@ export function ExecutionTerminalDock({
       aria-label="Execution Terminal"
       className={cn(
         'flex flex-col rounded-card border border-line-subtle bg-surface',
-        fullscreen && 'fixed inset-4 z-50 shadow-2xl',
+        fullscreen && 'fixed inset-4 z-50 shadow-popover',
       )}
     >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
@@ -86,7 +86,7 @@ export function ExecutionTerminalDock({
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-primary"
+            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-primary"
           >
             <Terminal className="h-3.5 w-3.5 text-accent" />
             Execution Terminal

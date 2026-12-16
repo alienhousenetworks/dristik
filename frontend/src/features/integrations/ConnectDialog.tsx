@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, KeyRound, LogIn, Sparkles, X } from 'lucide-react';
+import { ExternalLink, KeyRound, LogIn, Server, X } from 'lucide-react';
 import { api, ApiError } from '@/api/client';
 import {
   DATA_PULL_PROVIDERS,
@@ -21,7 +21,7 @@ const MODE_LABEL: Record<ConnectionMode, string> = {
   builtin: 'Dristik key',
 };
 
-const MODE_ICON: Record<ConnectionMode, typeof LogIn> = { oauth: LogIn, byok: KeyRound, builtin: Sparkles };
+const MODE_ICON: Record<ConnectionMode, typeof LogIn> = { oauth: LogIn, byok: KeyRound, builtin: Server };
 
 function errorText(err: unknown): string | null {
   if (!err) return null;
@@ -169,7 +169,7 @@ export function ConnectDialog({
     <>
       <Dialog.Root open={open} onOpenChange={(o) => (!o ? onClose() : undefined)}>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[2px]" />
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/35" />
           <Dialog.Content
             aria-describedby="connect-desc"
             className="fixed right-0 top-0 z-50 flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-line-subtle bg-surface p-6 shadow-[var(--shadow-popover)]"

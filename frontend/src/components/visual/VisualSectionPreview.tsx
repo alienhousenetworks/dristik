@@ -1,4 +1,4 @@
-import { Eye, Sparkles } from 'lucide-react';
+import { Eye, PenLine } from 'lucide-react';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 
@@ -61,7 +61,7 @@ export function VisualSectionPreview({
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div className="rounded-control border border-line-subtle bg-elevated p-3">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                <span className="text-[12px] font-medium text-ink-muted">
                   Current Copy (Original)
                 </span>
                 <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
@@ -72,9 +72,9 @@ export function VisualSectionPreview({
             </div>
             <div className="rounded-control border border-accent/30 bg-accent-soft/40 p-3">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-accent">
-                  <Sparkles className="h-3 w-3" />
-                  Suggested Rewrite (Not Published)
+                <span className="inline-flex items-center gap-1 text-[12px] font-medium text-accent">
+                  <PenLine className="h-3 w-3" />
+                  Suggested rewrite (not published)
                 </span>
                 <ProvenanceBadge epistemicClass="RECOMMENDATION" />
               </div>

@@ -42,7 +42,7 @@ export function TopicFinderPage() {
       {q.isLoading ? <LoadingSkeleton rows={6} /> : null}
       {q.error ? <ErrorState error={q.error} /> : null}
       {blocked ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4">
           <MeasurementBadge status={d.status as MeasurementStatus} />
           <p className="mt-1 text-[13px] text-ink-secondary">{d.reason}</p>
           {link ? <Link to={link.to} className="text-[12px] text-accent">{link.label} →</Link> : null}

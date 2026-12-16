@@ -57,7 +57,7 @@ export function AdminWorkspacePage() {
           .filter(([, v]) => v === null || typeof v !== 'object')
           .map(([key, val]) => (
             <div key={key} className="rounded-card border border-line-subtle bg-surface p-4">
-              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{key}</div>
+              <div className="font-mono text-[11px] uppercase text-ink-muted">{key}</div>
               <div className="mt-1 font-mono text-[18px] font-semibold text-ink-primary">
                 {val === null || val === undefined ? '—' : String(val)}
               </div>

@@ -100,7 +100,7 @@ export function PolicyView({ pid, goTo }: FViewProps) {
               <thead><tr><Th>Crawler</Th><Th>Purpose</Th><Th>What it controls</Th><Th>Policy</Th></tr></thead>
               {Object.entries(byOperator).map(([op, list]) => (
                 <tbody key={op}>
-                  <tr><td colSpan={4} className="pt-3 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{op}</td></tr>
+                  <tr><td colSpan={4} className="pt-3 text-[12px] font-medium capitalize text-ink-muted">{op}</td></tr>
                   {list.map((c) => <CrawlerRow key={c.token} c={c} entry={draft.crawlers[c.token] ?? { mode: 'inherit' }} modes={meta.data!.modes} onChange={(e) => setEntry(c.token, e)} />)}
                 </tbody>
               ))}

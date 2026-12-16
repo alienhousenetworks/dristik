@@ -55,13 +55,13 @@ export function LiveEvidenceInspector({
               <div className="space-y-2 rounded-control border border-line-subtle bg-elevated p-3 text-[12px]">
                 {selected.observed_value ? (
                   <div>
-                    <div className="text-[10px] font-semibold uppercase text-ink-muted">Observed</div>
+                    <div className="text-[12px] font-medium text-ink-muted">Observed</div>
                     <div className="mt-0.5 text-ink-primary">{selected.observed_value}</div>
                   </div>
                 ) : null}
                 {selected.expected_condition ? (
                   <div>
-                    <div className="text-[10px] font-semibold uppercase text-ink-muted">Expected</div>
+                    <div className="text-[12px] font-medium text-ink-muted">Expected</div>
                     <div className="mt-0.5 text-ink-secondary">{selected.expected_condition}</div>
                   </div>
                 ) : null}
@@ -70,7 +70,7 @@ export function LiveEvidenceInspector({
 
             {selected.recommended_solution ? (
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                <div className="text-[12px] font-medium text-ink-muted">
                   Recommended Correction
                 </div>
                 <p className="mt-1 text-[12px] text-ink-secondary">{selected.recommended_solution}</p>
@@ -84,7 +84,7 @@ export function LiveEvidenceInspector({
             ) : null}
 
             <div className="border-t border-line-subtle pt-3">
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <div className="mb-2 text-[12px] font-medium text-ink-muted">
                 Findings in Run
               </div>
               <ul className="space-y-1">

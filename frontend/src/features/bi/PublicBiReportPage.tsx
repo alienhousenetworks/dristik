@@ -36,7 +36,7 @@ export function PublicBiReportPage() {
         <section key={i} className="space-y-2 rounded-card border border-line-subtle bg-surface p-4">
           <h2 className="text-[14px] font-semibold">{w.title}</h2>
           {w.note && <p className="text-[12px] text-ink-secondary">{w.note}</p>}
-          {w.error && <p className="text-[12px] text-red-700">{w.error}</p>}
+          {w.error && <p className="text-[12px] text-status-failed">{w.error}</p>}
           {w.result && <ResultDetails res={w.result} />}
         </section>
       ))}

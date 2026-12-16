@@ -36,7 +36,7 @@ export function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
       <div className="w-full max-w-sm rounded-card border border-line-subtle bg-surface p-7">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent text-[14px] font-bold text-white">
+          <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent text-[14px] font-semibold text-white">
             D
           </span>
           <div>

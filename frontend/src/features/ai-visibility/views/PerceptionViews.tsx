@@ -19,7 +19,7 @@ function Loading({ q }: { q: { isLoading: boolean; error: unknown } }) {
   return null;
 }
 function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn('py-2 pr-3 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted', className)}>{children}</th>;
+  return <th className={cn('py-2 pr-3 text-left text-[12px] font-medium text-ink-muted', className)}>{children}</th>;
 }
 function Td({ children, className }: { children?: ReactNode; className?: string }) {
   return <td className={cn('py-1.5 pr-3 align-top', className)}>{children}</td>;
@@ -166,7 +166,7 @@ interface PanelState { title: string; claim_ids: string[] }
 function PassagesPanel({ pid, filters, state, onClose, openEvidence }: { pid: string; filters: ViewProps['filters']; state: PanelState | null; onClose: () => void; openEvidence: (id: string) => void }) {
   if (!state) return null;
   return (
-    <div role="dialog" aria-label={`Passages: ${state.title}`} className="fixed inset-y-0 right-0 z-40 w-full max-w-xl overflow-y-auto border-l border-line-subtle bg-surface p-4 shadow-lg">
+    <div role="dialog" aria-label={`Passages: ${state.title}`} className="fixed inset-y-0 right-0 z-40 w-full max-w-xl overflow-y-auto border-l border-line-subtle bg-surface p-4 shadow-drawer">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="text-[14px] font-semibold">Passages behind: {state.title}</h2>
         <button type="button" aria-label="Close passages" className={btn} onClick={onClose}><X className="h-3.5 w-3.5" /></button>
@@ -461,7 +461,7 @@ export function NarrativeAlertsView({ pid, filters, openEvidence }: ViewProps) {
         <label className="text-[12px]"><input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show acknowledged and dismissed</label>
       </div>
       {shown.length ? shown.map((a) => (
-        <Card key={a.key} title={<span>{a.title} <span className="ml-1 text-[11px] font-normal uppercase text-ink-muted">{SEVERITY_TEXT[a.severity]}{a.status !== 'open' ? ` · ${a.status}` : ''}</span></span>}
+        <Card key={a.key} title={<span>{a.title} <span className="ml-1 text-[12px] font-normal text-ink-muted">{SEVERITY_TEXT[a.severity]}{a.status !== 'open' ? ` · ${a.status}` : ''}</span></span>}
           actions={<span className="flex gap-1">
             {a.status === 'open' ? <>
               <button type="button" className={btn} onClick={() => setStatus.mutate({ key: a.key, status: 'acknowledged' })}>Acknowledge</button>

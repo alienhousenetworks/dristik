@@ -8,7 +8,7 @@ import {
   Cpu,
   Loader2,
   Radio,
-  Sparkles,
+  CornerDownRight,
   XCircle,
 } from 'lucide-react';
 import { useLiveAuditStore } from '@/stores/liveAuditStore';
@@ -140,7 +140,7 @@ export function LLMCallInspector() {
         {/* LEFT: 01 · PROMPT IN */}
         <div className="flex min-h-0 flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-line-subtle/70 bg-canvas/50 px-3 py-2">
-            <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-ink-secondary">
+            <span className="font-mono text-[10.5px] font-semibold uppercase text-ink-secondary">
               01 · Prompt In
             </span>
             <CopyButton text={`${activeCall.systemPrompt}\n\n${activeCall.userPrompt}`} />
@@ -184,9 +184,9 @@ export function LLMCallInspector() {
         {/* RIGHT: 02 · MODEL OUT */}
         <div className="flex min-h-0 flex-col overflow-hidden">
           <div className="flex items-center justify-between border-b border-line-subtle/70 bg-canvas/50 px-3 py-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-ink-secondary">
-              <Sparkles className="h-3 w-3 text-accent" />
-              02 · Model Out
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase text-ink-secondary">
+              <CornerDownRight className="h-3 w-3 text-accent" />
+              02 · Model out
             </span>
             <CopyButton text={formattedOutput || activeCall.thinking || ''} />
           </div>
@@ -238,7 +238,7 @@ export function LLMCallInspector() {
       {/* Bottom Call History Strip */}
       <div className="border-t border-line-subtle bg-elevated/40 px-3 py-2">
         <div className="flex items-center gap-2 overflow-x-auto">
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+          <span className="shrink-0 font-mono text-[10px] uppercase text-ink-muted">
             History ({llmCallOrder.length})
           </span>
           {llmCallOrder.map((cid) => {

@@ -131,7 +131,7 @@ function LiveAiPanel({ run }: { run: GraderRun }) {
             )}
           </p>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded border border-line-subtle px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">
+        <span className="inline-flex shrink-0 items-center gap-1 rounded border border-line-subtle px-2 py-0.5 text-[12px] font-medium text-ink-secondary">
           {ai.poll ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           {AI_STATUS_TEXT[ai.status] ?? ai.status}
         </span>
@@ -270,7 +270,7 @@ function GraderResult({ run }: { run: GraderRun }) {
             {t.top_findings.map((f) => (
               <li key={f.evidence_id}>
                 <div className="text-[13px] font-medium text-ink-primary">
-                  <span className="mr-2 text-[10px] font-semibold uppercase text-ink-muted">{f.severity}</span>
+                  <span className="mr-2 text-[12px] font-medium capitalize text-ink-muted">{f.severity}</span>
                   {f.title}
                 </div>
                 <p className="text-[12px] text-ink-secondary">{f.description}</p>
@@ -337,7 +337,7 @@ export function PublicGraderPage() {
       <div className="mx-auto max-w-3xl space-y-6">
         <div className="flex items-center justify-between">
           <Link to="/grader" className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent text-[14px] font-bold text-white">D</span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-accent text-[14px] font-semibold text-white">D</span>
             <span className="text-[16px] font-semibold text-ink-primary">Dristik AI Visibility Grader</span>
           </Link>
           <Link to="/login" className="text-[13px] font-medium text-accent hover:underline">

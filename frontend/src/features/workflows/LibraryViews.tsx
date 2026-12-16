@@ -126,7 +126,7 @@ export function TemplatesView({ pid, goTo, focus }: WViewProps) {
           <input className={input} placeholder="Template name" aria-label="Template name" value={name} onChange={(e) => setName(e.target.value)} />
           <textarea className={input} rows={3} placeholder="What it does" aria-label="Template description" value={description} onChange={(e) => setDescription(e.target.value)} />
           <button type="button" className={primary} disabled={!from || save.isPending} onClick={() => save.mutate()}>Save template</button>
-          {save.isSuccess && <p role="status" className="text-emerald-600">Saved. Everyone in your organisation can use it.</p>}
+          {save.isSuccess && <p role="status" className="text-status-ok">Saved. Everyone in your organisation can use it.</p>}
           <MutationError error={save.error} />
         </div>
       </Card>

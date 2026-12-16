@@ -119,7 +119,7 @@ export const actions = {
 };
 
 export const STATUS_TONE: Record<string, string> = {
-  OPERATIONAL: 'bg-emerald-100 text-emerald-800', DEGRADED: 'bg-amber-100 text-amber-800', FAILED: 'bg-red-100 text-red-800', UNMEASURED: 'bg-slate-200 text-slate-700',
-  AUTHENTICATING: 'bg-sky-100 text-sky-800', VALIDATING: 'bg-sky-100 text-sky-800', CONFIGURED: 'bg-sky-100 text-sky-800', DISCONNECTED: 'bg-slate-100 text-slate-600',
-  NOT_CONFIGURED: 'bg-slate-100 text-slate-600',
+  OPERATIONAL: 'bg-status-ok-bg text-status-ok', DEGRADED: 'bg-status-degraded-bg text-status-degraded', FAILED: 'bg-status-failed-bg text-status-failed', UNMEASURED: 'bg-elevated text-ink-secondary',
+  AUTHENTICATING: 'bg-status-info-bg text-status-info', VALIDATING: 'bg-status-info-bg text-status-info', CONFIGURED: 'bg-status-info-bg text-status-info', DISCONNECTED: 'bg-elevated text-ink-secondary',
+  NOT_CONFIGURED: 'bg-elevated text-ink-secondary',
 };

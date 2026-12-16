@@ -303,7 +303,7 @@ function ResultSummary({ r }: { r: CroExperimentResult }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-3">
-        <span className={cn('text-[18px] font-semibold uppercase', DECISION_STYLE[r.decision] ?? 'text-ink-primary')}>{r.decision.replace(/_/g, ' ')}</span>
+        <span className={cn('text-[18px] font-medium', DECISION_STYLE[r.decision] ?? 'text-ink-primary')}>{r.decision.replace(/_/g, ' ')}</span>
         <span className="text-[13px] text-ink-secondary">{r.decision_rationale}</span>
       </div>
       <dl className="grid gap-3 text-[13px] sm:grid-cols-4">
@@ -411,7 +411,7 @@ export function CroExperimentDetailPage() {
           <ul className="divide-y divide-line-subtle text-[13px]">
             {e.variants.map((v) => (
               <li key={v.variant_id} className="flex items-center justify-between gap-3 py-2">
-                <span><span className="font-medium text-ink-primary">{v.name}</span>{v.is_control ? <span className="ml-2 rounded border border-line-subtle px-1 text-[10px] uppercase text-ink-muted">control</span> : null}
+                <span><span className="font-medium text-ink-primary">{v.name}</span>{v.is_control ? <span className="ml-2 rounded border border-line-subtle px-1 text-[12px] text-ink-muted">Control</span> : null}
                   {v.description ? <span className="block text-[12px] text-ink-secondary">{v.description}</span> : null}</span>
                 <span className="font-mono text-[12px]">{v.traffic_allocation_pct}%</span>
               </li>

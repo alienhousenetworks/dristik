@@ -2,10 +2,10 @@ import { cn } from '@/lib/cn';
 import type { Branding, EvidenceClass, Section } from './api';
 
 const CLS: Record<EvidenceClass, { text: string; tone: string }> = {
-  MEASURED: { text: 'Measured', tone: 'bg-emerald-500/15 text-emerald-700' },
-  DERIVED: { text: 'Derived', tone: 'bg-sky-500/15 text-sky-700' },
-  ESTIMATED: { text: 'Estimated', tone: 'bg-amber-500/15 text-amber-700' },
-  NOT_MEASURED: { text: 'Not available', tone: 'bg-slate-500/10 text-ink-muted' },
+  MEASURED: { text: 'Measured', tone: 'bg-status-ok-bg text-status-ok' },
+  DERIVED: { text: 'Derived', tone: 'bg-status-info-bg text-status-info' },
+  ESTIMATED: { text: 'Estimated', tone: 'bg-status-degraded-bg text-status-degraded' },
+  NOT_MEASURED: { text: 'Not available', tone: 'bg-elevated text-ink-muted' },
 };
 
 export function EvidenceBadge({ value }: { value: EvidenceClass }) {

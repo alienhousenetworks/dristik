@@ -129,7 +129,7 @@ export function EvidenceView({ pid, focus, goTo }: RViewProps) {
       <Card title="Main content as extracted (first 400 blocks)">
         <ol className="max-h-96 space-y-1 overflow-auto text-[12px]">
           {e.extraction.blocks.map((b, i) => (
-            <li key={i} className={b.type === 'heading' ? 'font-semibold' : ''}><span className="mr-1 text-[10px] uppercase text-ink-muted">{b.type === 'heading' ? `h${b.level}` : b.type}</span>{b.text}</li>
+            <li key={i} className={b.type === 'heading' ? 'font-semibold' : ''}><span className="mr-1 text-[12px] text-ink-muted">{b.type ==='heading' ? `h${b.level}` : b.type}</span>{b.text}</li>
           ))}
         </ol>
       </Card>

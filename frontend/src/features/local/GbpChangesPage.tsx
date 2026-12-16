@@ -119,7 +119,7 @@ export function GbpChangesPage() {
       <PageHeader title="Business Profile changes" description="Draft posts, description edits and review replies; nothing is published to Google until a manager approves it. Every publish is read back and can be rolled back." />
       {locs.isLoading ? <LoadingSkeleton rows={2} /> : null}
       {notConnected ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
           Google Business Profile is not connected. <Link to="/integrations" className="text-accent">Connect it in Integrations →</Link>
         </div>
       ) : locs.error ? <ErrorState error={locs.error} /> : null}

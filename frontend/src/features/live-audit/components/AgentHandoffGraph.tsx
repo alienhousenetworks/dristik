@@ -63,7 +63,7 @@ export function AgentHandoffGraph({
           data: {
             label: (
               <div className="text-left font-mono">
-                <div className="text-[9px] font-semibold uppercase" style={{ color: st.text }}>
+                <div className="text-[12px] font-medium" style={{ color: st.text }}>
                   {st.label} · {pillar}
                 </div>
                 <div className="mt-0.5 truncate text-[11px] font-semibold text-slate-100">
@@ -114,14 +114,14 @@ export function AgentHandoffGraph({
 
   if (nodes.length === 0) {
     return (
-      <div className="flex h-[380px] items-center justify-center bg-[#0B0F17] font-mono text-[12px] text-slate-500">
+      <div className="flex h-[380px] items-center justify-center bg-terminal font-mono text-[12px] text-slate-500">
         $ waiting for specialist agent handoffs...
       </div>
     );
   }
 
   return (
-    <div className="h-[420px] w-full bg-[#0B0F17]">
+    <div className="h-[420px] w-full bg-terminal">
       <ReactFlowProvider>
         <ReactFlow
           nodes={nodes}

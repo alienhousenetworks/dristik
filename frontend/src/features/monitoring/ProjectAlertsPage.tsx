@@ -37,7 +37,7 @@ function AlertRow({ alert, onAck, busy }: { alert: ProjectAlert; onAck: () => vo
     <li className={cn('flex items-start justify-between gap-3 px-4 py-3', alert.acknowledged_at && 'opacity-60')}>
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className={cn('text-[11px] font-semibold uppercase', SEVERITY_TONE[alert.severity] ?? 'text-ink-muted')}>{alert.severity}</span>
+          <span className={cn('text-[12px] font-medium', SEVERITY_TONE[alert.severity] ?? 'text-ink-muted')}>{alert.severity}</span>
           <span className="text-[13px] font-medium text-ink-primary">{alert.title}</span>
         </div>
         <p className="mt-0.5 text-[12px] text-ink-secondary">{alert.detail}</p>

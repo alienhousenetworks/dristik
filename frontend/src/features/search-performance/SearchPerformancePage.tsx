@@ -308,7 +308,7 @@ function Opportunities({ data }: { data: SearchPerformancePayload }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="rounded border border-line-subtle px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                  <span className="rounded border border-line-subtle px-1.5 py-0.5 text-[12px] font-medium text-ink-muted">
                     {OPP_LABEL[o.type]}
                   </span>
                   <span className="truncate text-[13px] font-medium text-ink-primary">{o.title}</span>

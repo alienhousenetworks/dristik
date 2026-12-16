@@ -34,7 +34,7 @@ export function ProjectSwitcher() {
           sideOffset={6}
           className="z-50 min-w-[260px] rounded-card border border-line-subtle bg-surface p-1 shadow-[var(--shadow-popover)]"
         >
-          <DropdownMenu.Label className="px-2 py-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+          <DropdownMenu.Label className="px-2 py-1.5 text-[12px] font-medium text-ink-muted">
             Projects
           </DropdownMenu.Label>
           {projects.length === 0 ? (
@@ -222,7 +222,7 @@ export function UniversalSearch() {
                       i === cursor ? 'bg-elevated' : '',
                     )}
                   >
-                    <span className="w-16 shrink-0 rounded border border-line-subtle px-1 py-0.5 text-center text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                    <span className="w-16 shrink-0 rounded border border-line-subtle px-1 py-0.5 text-center text-[12px] font-medium text-ink-muted">
                       {TYPE_LABEL[r.type] ?? r.type}
                     </span>
                     <span className="min-w-0">

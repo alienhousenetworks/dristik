@@ -1,4 +1,4 @@
-import { Bot, Cpu, Layers, Search, ShieldCheck, Sparkles, TrendingUp, Users } from 'lucide-react';
+import { Bot, Cpu, Layers, Search, ShieldCheck, MessageSquareText, TrendingUp, Users } from 'lucide-react';
 import { useLiveAuditStore, type AgentLiveState, type LifecycleStatus } from '@/stores/liveAuditStore';
 import { cn } from '@/lib/cn';
 
@@ -24,7 +24,7 @@ function agentIcon(agent: AgentLiveState) {
   if (key.includes('orchestrator')) return Cpu;
   if (key.includes('seo')) return Search;
   if (key.includes('geo')) return Layers;
-  if (key.includes('aeo')) return Sparkles;
+  if (key.includes('aeo')) return MessageSquareText;
   if (key.includes('cro')) return TrendingUp;
   if (key.includes('verif')) return ShieldCheck;
   return Bot;
@@ -48,7 +48,7 @@ export function AgentManagerPanel() {
       <header className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <Users className="h-3.5 w-3.5 text-accent" />
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-primary">
+          <h2 className="text-[12px] font-medium text-ink-primary">
             Agent Manager
           </h2>
         </div>

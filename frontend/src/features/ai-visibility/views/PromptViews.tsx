@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Pause, Play, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { Pause, Play, Plus, ListPlus, Trash2, Upload, X } from 'lucide-react';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { relativeTime } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
@@ -274,7 +274,7 @@ export function PromptExplorerView({ pid, engineOrder, openEvidence }: ViewProps
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={primary} onClick={() => setPanel('create')}><Plus className="h-3.5 w-3.5" /> New prompt</button>
-        <button type="button" className={btn} onClick={() => setPanel('suggest')}><Sparkles className="h-3.5 w-3.5" /> Suggest from brand profile</button>
+        <button type="button" className={btn} onClick={() => setPanel('suggest')}><ListPlus className="h-3.5 w-3.5" /> Suggest from brand profile</button>
         <button type="button" className={btn} onClick={() => setPanel('import')}><Upload className="h-3.5 w-3.5" /> Import</button>
         <input aria-label="Search prompts" placeholder="Search prompts or tags" value={search} onChange={(e) => setSearch(e.target.value)} className={cn(input, 'ml-auto w-56')} />
         <select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)} className={input}>
@@ -297,7 +297,7 @@ export function PromptExplorerView({ pid, engineOrder, openEvidence }: ViewProps
         {prompts.length ? (
           <div className="overflow-x-auto">
             <table className="w-full text-[12px]">
-              <thead><tr className="border-b border-line-subtle text-left text-[11px] uppercase tracking-wide text-ink-muted">
+              <thead><tr className="border-b border-line-subtle text-left text-[12px] text-ink-muted">
                 <th className="py-2 pr-3">Prompt</th><th className="py-2 pr-3">Category</th><th className="py-2 pr-3">Priority</th><th className="py-2 pr-3">Schedule</th><th className="py-2 pr-3">Engines · Locations</th><th className="py-2 pr-3">Last run</th><th className="py-2 pr-3" />
               </tr></thead>
               <tbody>
@@ -354,7 +354,7 @@ export function PromptPerformanceView({ pid, filters, openEvidence }: ViewProps)
       </select>}>
       <div className="overflow-x-auto">
         <table className="w-full text-[12px]">
-          <thead><tr className="border-b border-line-subtle text-left text-[11px] uppercase tracking-wide text-ink-muted">
+          <thead><tr className="border-b border-line-subtle text-left text-[12px] text-ink-muted">
             <th className="py-2 pr-3">Prompt</th><th className="py-2 pr-3">Mention rate</th><th className="py-2 pr-3">Momentum</th><th className="py-2 pr-3">SoV</th><th className="py-2 pr-3">Cited</th><th className="py-2 pr-3">Avg. pos.</th>
             {engines.map((e) => <th key={e} className="py-2 pr-3">{e}</th>)}<th className="py-2 pr-3">Top competitors</th>
           </tr></thead>

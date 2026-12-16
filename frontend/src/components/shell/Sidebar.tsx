@@ -14,7 +14,7 @@ function isActive(logicalPath: string, to: string): boolean {
 function SectionLabel({ children, collapsed }: { children: string; collapsed: boolean }) {
   if (collapsed) return <li aria-hidden className="mx-2 my-2 h-px bg-line-subtle" />;
   return (
-    <li className="px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-ink-muted">{children}</li>
+    <li className="px-2.5 pb-1 pt-3 text-[12px] font-medium text-ink-muted">{children}</li>
   );
 }
 
@@ -89,15 +89,12 @@ function NavGroupItem({
                   to={href(item.to)}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center justify-between rounded-[7px] px-2.5 py-1.5 text-[13px] transition-colors duration-micro',
+                    'flex items-center justify-between rounded-control px-2.5 py-1.5 text-[13px] transition-colors duration-micro',
                     active
                       ? 'bg-accent-soft font-medium text-accent'
                       : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary',
                   )}
                 >
-                  {active ? (
-                    <span aria-hidden="true" className="absolute bottom-1.5 left-0 top-1.5 w-[2.5px] rounded-full bg-accent" />
-                  ) : null}
                   <span className="truncate">{item.label}</span>
                   {item.badge ? (
                     <span className="ml-2 rounded border border-line-subtle px-1 text-[10px] text-ink-muted">{item.badge}</span>
@@ -139,14 +136,11 @@ export function Sidebar({ isStaff }: { isStaff: boolean }) {
           aria-label="Dristik home"
           className={cn('flex items-center gap-2 text-ink-primary', collapsed && 'mx-auto')}
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-accent text-[13px] font-bold text-white">
+          <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-accent text-[13px] font-semibold text-white">
             D
           </span>
           {!collapsed ? (
-            <div className="leading-tight">
-              <div className="text-[14px] font-semibold tracking-tight">DRISTIK</div>
-              <div className="text-[10px] font-medium uppercase tracking-wider text-ink-muted">Enterprise Intelligence</div>
-            </div>
+            <span className="text-[15px] font-semibold">Dristik</span>
           ) : null}
         </Link>
         {!collapsed ? (

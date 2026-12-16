@@ -90,7 +90,7 @@ function pct(v: number | null | undefined): string {
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="rounded-card border border-line-subtle bg-surface p-3">
-      <div className="text-[11px] uppercase tracking-wide text-ink-muted">{label}</div>
+      <div className="text-[12px] text-ink-muted">{label}</div>
       <div className="mt-0.5 text-[20px] font-semibold tabular-nums text-ink-primary">{value}</div>
       {hint ? <div className="text-[11px] text-ink-muted">{hint}</div> : null}
     </div>
@@ -111,7 +111,7 @@ function FindingsList({ items }: { items: CroFinding[] }) {
             aria-expanded={open === f.finding_id}
             onClick={() => setOpen(open === f.finding_id ? null : f.finding_id)}
           >
-            <span className={cn('mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase', SEVERITY_STYLE[f.severity])}>
+            <span className={cn('mt-0.5 shrink-0 rounded border px-1.5 py-0.5 text-[12px] font-medium', SEVERITY_STYLE[f.severity])}>
               {f.severity}
             </span>
             <span className="min-w-0 flex-1">

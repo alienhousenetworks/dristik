@@ -35,7 +35,7 @@ export function FindingDrawer({
   return (
     <Dialog.Root open={Boolean(finding)} onOpenChange={(open) => (!open ? onClose() : undefined)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px]" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25" />
         <Dialog.Content
           aria-describedby={undefined}
           className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[760px] flex-col border-l border-line-subtle bg-canvas shadow-[var(--shadow-drawer)] sm:rounded-l-drawer"

@@ -80,7 +80,7 @@ const isCode = (t: string) => t.trimStart().startsWith('<') || /^[{[]/.test(t.tr
 function Part({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-1 gap-1 border-b border-line-subtle py-2.5 last:border-b-0 sm:grid-cols-[132px_1fr] sm:gap-3">
-      <div className="font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">{label}</div>
+      <div className="font-mono text-[10px] font-semibold uppercase text-ink-muted">{label}</div>
       <div className="min-w-0 text-[13px] text-ink-primary">{children}</div>
     </div>
   );
@@ -135,10 +135,10 @@ export function EvidenceDrilldown({ view }: { view: EvidenceView }) {
   const broken = view.triage === 'broken';
   return (
     <section
-      className={`rounded-card border border-line-subtle border-l-4 bg-surface p-4 ${broken ? 'border-l-[var(--sev-critical,#b91c1c)]' : 'border-l-[var(--sev-medium,#b45309)]'}`}
+      className="rounded-card border border-line-subtle bg-surface p-4"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-ink-muted">
-        <span className={`font-semibold uppercase ${broken ? 'text-[var(--sev-critical,#b91c1c)]' : 'text-[var(--sev-medium,#b45309)]'}`}>
+        <span className={`font-medium ${broken ? 'text-[var(--sev-critical,#b91c1c)]' : 'text-[var(--sev-medium,#b45309)]'}`}>
           {broken ? '● Broken' : '▲ At risk'}
         </span>
         <span className="font-semibold text-ink-primary">{view.display_id}</span>
@@ -236,14 +236,15 @@ export function EvidenceDrilldown({ view }: { view: EvidenceView }) {
           ) : null}
           {view.patch ? (
             view.patch.withheld_reason ? (
-              <p className="mt-2 text-[12px] italic text-ink-muted">Code patch withheld: {view.patch.withheld_reason}</p>
+              <p className="mt-2 text-[12px] text-ink-muted">Code patch withheld: {view.patch.withheld_reason}</p>
             ) : (
               <div className="mt-2 space-y-1.5">
                 <div className="font-mono text-[10.5px] text-ink-muted">{view.patch.target || 'Implementation patch'}</div>
                 {view.patch.before ? (
-                  <pre className="overflow-x-auto rounded border-l-2 border-[var(--sev-critical,#b91c1c)] bg-elevated p-2.5 font-mono text-[11px]">{view.patch.before}</pre>
+                  <><div className="text-[12px] text-status-failed">Before</div><pre className="overflow-x-auto rounded border border-line-subtle bg-elevated p-2.5 font-mono text-[11px]">{view.patch.before}</pre></>
                 ) : null}
-                <pre className="overflow-x-auto rounded border-l-2 border-[var(--sev-low,#15803d)] bg-elevated p-2.5 font-mono text-[11px]">{view.patch.after}</pre>
+                <div className="text-[12px] text-status-ok">After</div>
+                <pre className="overflow-x-auto rounded border border-line-subtle bg-elevated p-2.5 font-mono text-[11px]">{view.patch.after}</pre>
                 {view.patch.explanation ? <p className="text-[12px] text-ink-secondary">{view.patch.explanation}</p> : null}
               </div>
             )

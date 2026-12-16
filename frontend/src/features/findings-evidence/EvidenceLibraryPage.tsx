@@ -71,7 +71,7 @@ export function EvidenceLibraryPage() {
         <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-line-subtle bg-elevated text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <tr className="border-b border-line-subtle bg-elevated text-[12px] font-medium text-ink-muted">
                 <th className="px-[var(--cell-px)] py-2.5">Evidence ID</th>
                 <th className="px-[var(--cell-px)] py-2.5">Source / Class</th>
                 <th className="px-[var(--cell-px)] py-2.5">URL</th>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, Globe2, Mail, Sparkles } from 'lucide-react';
+import { CheckCircle2, Download, Globe2, Mail, ListPlus } from 'lucide-react';
 import { api, API_BASE } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 
@@ -94,8 +94,8 @@ export function AuthorityCampaignsPanel({ auditId }: { auditId: string | null })
             onClick={() => seedMutation.mutate()}
             className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            {seedMutation.isPending ? 'Seeding…' : 'Seed Targets from Audit'}
+            <ListPlus className="h-3.5 w-3.5" />
+            {seedMutation.isPending ? 'Seeding…' : 'Seed targets from audit'}
           </button>
           <a
             href={`${API_BASE}/authority-growth/${auditId}/export.csv`}

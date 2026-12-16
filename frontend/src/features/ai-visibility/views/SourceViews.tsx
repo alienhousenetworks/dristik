@@ -47,7 +47,7 @@ function Loading({ q }: { q: { isLoading: boolean; error: unknown } }) {
 }
 
 function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn('py-2 pr-3 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted', className)}>{children}</th>;
+  return <th className={cn('py-2 pr-3 text-left text-[12px] font-medium text-ink-muted', className)}>{children}</th>;
 }
 
 function Td({ children, className }: { children?: ReactNode; className?: string }) {
@@ -704,7 +704,7 @@ function OpportunityCard({ pid, o, rank, openEvidence }: { pid: string; o: Oppor
           </div>
           <h3 className="font-semibold">Recommendations</h3>
           <ol className="list-decimal space-y-1 pl-5">
-            {a.recommendations.map((r, i) => <li key={i}><span className="text-[11px] uppercase text-ink-muted">{r.priority}</span> {r.text}</li>)}
+            {a.recommendations.map((r, i) => <li key={i}><span className="text-[12px] capitalize text-ink-muted">{r.priority}</span> {r.text}</li>)}
           </ol>
         </div>
       )}

@@ -3,20 +3,20 @@ import { cn } from '@/lib/cn';
 import { errText, label, type Finding, type Gate, type GateStatus } from './api';
 
 const TONE: Record<string, string> = {
-  pass: 'bg-emerald-500/15 text-emerald-700', supported: 'bg-emerald-500/15 text-emerald-700', live: 'bg-emerald-500/15 text-emerald-700',
-  verified: 'bg-emerald-500/15 text-emerald-700', APPROVED: 'bg-emerald-500/15 text-emerald-700', PUBLISHED: 'bg-emerald-500/15 text-emerald-700',
-  SENT: 'bg-sky-500/15 text-sky-700', RESPONDED: 'bg-sky-500/15 text-sky-700', QUALIFIED: 'bg-sky-500/15 text-sky-700', IN_REVIEW: 'bg-sky-500/15 text-sky-700',
-  AWAITING_APPROVAL: 'bg-amber-500/15 text-amber-700', CHANGES_REQUESTED: 'bg-amber-500/15 text-amber-700', warn: 'bg-amber-500/15 text-amber-700',
-  needs_verification: 'bg-amber-500/15 text-amber-700', scheduled: 'bg-amber-500/15 text-amber-700', pending_merge: 'bg-amber-500/15 text-amber-700',
-  draft_created: 'bg-amber-500/15 text-amber-700', pending: 'bg-slate-500/10 text-ink-secondary', not_run: 'bg-slate-500/10 text-ink-muted',
-  DRAFT: 'bg-slate-500/10 text-ink-secondary', DRAFTED: 'bg-slate-500/10 text-ink-secondary', DISCOVERED: 'bg-slate-500/10 text-ink-secondary',
-  fail: 'bg-red-500/15 text-red-700', unsupported: 'bg-red-500/15 text-red-700', failed: 'bg-red-500/15 text-red-700', blocked: 'bg-red-500/15 text-red-700',
-  REJECTED: 'bg-red-500/15 text-red-700', PUBLISH_FAILED: 'bg-red-500/15 text-red-700', ARCHIVED: 'bg-slate-500/10 text-ink-muted', CLOSED: 'bg-slate-500/10 text-ink-muted',
+  pass: 'bg-status-ok-bg text-status-ok', supported: 'bg-status-ok-bg text-status-ok', live: 'bg-status-ok-bg text-status-ok',
+  verified: 'bg-status-ok-bg text-status-ok', APPROVED: 'bg-status-ok-bg text-status-ok', PUBLISHED: 'bg-status-ok-bg text-status-ok',
+  SENT: 'bg-status-info-bg text-status-info', RESPONDED: 'bg-status-info-bg text-status-info', QUALIFIED: 'bg-status-info-bg text-status-info', IN_REVIEW: 'bg-status-info-bg text-status-info',
+  AWAITING_APPROVAL: 'bg-status-degraded-bg text-status-degraded', CHANGES_REQUESTED: 'bg-status-degraded-bg text-status-degraded', warn: 'bg-status-degraded-bg text-status-degraded',
+  needs_verification: 'bg-status-degraded-bg text-status-degraded', scheduled: 'bg-status-degraded-bg text-status-degraded', pending_merge: 'bg-status-degraded-bg text-status-degraded',
+  draft_created: 'bg-status-degraded-bg text-status-degraded', pending: 'bg-elevated text-ink-secondary', not_run: 'bg-elevated text-ink-muted',
+  DRAFT: 'bg-elevated text-ink-secondary', DRAFTED: 'bg-elevated text-ink-secondary', DISCOVERED: 'bg-elevated text-ink-secondary',
+  fail: 'bg-status-failed-bg text-status-failed', unsupported: 'bg-status-failed-bg text-status-failed', failed: 'bg-status-failed-bg text-status-failed', blocked: 'bg-status-failed-bg text-status-failed',
+  REJECTED: 'bg-status-failed-bg text-status-failed', PUBLISH_FAILED: 'bg-status-failed-bg text-status-failed', ARCHIVED: 'bg-elevated text-ink-muted', CLOSED: 'bg-elevated text-ink-muted',
 };
 
 export function Badge({ value, text }: { value: string | null | undefined; text?: string }) {
   if (!value) return <span className="text-ink-muted">—</span>;
-  return <span className={cn('inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold', TONE[value] ?? 'bg-slate-500/10 text-ink-secondary')}>{text ?? label(value)}</span>;
+  return <span className={cn('inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold', TONE[value] ?? 'bg-elevated text-ink-secondary')}>{text ?? label(value)}</span>;
 }
 
 export function Err({ error }: { error: unknown }) {
@@ -58,7 +58,7 @@ export function GateCard({ title, gate, hard, children }: { title: string; gate:
 
 export function Score({ v }: { v: number | null | undefined }) {
   if (v === null || v === undefined) return <span className="text-ink-muted" title="Not measured">n/m</span>;
-  const tone = v >= 70 ? 'text-emerald-700' : v >= 45 ? 'text-amber-700' : 'text-red-700';
+  const tone = v >= 70 ? 'text-status-ok' : v >= 45 ? 'text-status-degraded' : 'text-status-failed';
   return <span className={cn('font-semibold tabular-nums', tone)}>{Math.round(v)}</span>;
 }
 
@@ -68,7 +68,7 @@ export function GateDots({ summary, order }: { summary: Record<string, GateStatu
     <span className="inline-flex gap-0.5" aria-label="Gate results">
       {order.map((k) => {
         const s = summary[k] ?? 'not_run';
-        const c = s === 'pass' ? 'bg-emerald-500' : s === 'warn' ? 'bg-amber-500' : s === 'fail' ? 'bg-red-500' : 'bg-slate-300';
+        const c = s === 'pass' ? 'bg-status-ok' : s === 'warn' ? 'bg-status-degraded' : s === 'fail' ? 'bg-status-failed' : 'bg-line-strong';
         return <span key={k} title={`${label(k)}: ${s}`} className={cn('h-2 w-2 rounded-full', c)} />;
       })}
     </span>

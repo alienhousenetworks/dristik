@@ -11,7 +11,7 @@ export function Loading({ q }: { q: { isLoading: boolean; error: unknown } }) {
   return null;
 }
 export function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn('py-2 pr-3 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted', className)}>{children}</th>;
+  return <th className={cn('py-2 pr-3 text-left text-[12px] font-medium text-ink-muted', className)}>{children}</th>;
 }
 export function Td({ children, className }: { children?: ReactNode; className?: string }) {
   return <td className={cn('py-1.5 pr-3 align-top', className)}>{children}</td>;
@@ -35,7 +35,7 @@ export function Card({ title, actions, children, className }: { title?: ReactNod
 export function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
     <div className="rounded-card border border-line-subtle bg-surface p-3">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">{label}</div>
+      <div className="text-[12px] font-medium text-ink-muted">{label}</div>
       <div className="mt-1 text-[20px] font-semibold text-ink-primary">{value}</div>
       {sub && <div className="mt-0.5 text-[11px] text-ink-secondary">{sub}</div>}
     </div>

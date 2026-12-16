@@ -307,7 +307,7 @@ function NotFoundPage() {
   return (
     <div className="mx-auto max-w-lg py-16">
       <div className="rounded-card border border-line-subtle bg-surface p-6 text-center space-y-3">
-        <div className="font-mono text-[12px] font-semibold uppercase tracking-wider text-ink-muted">404 Not Found</div>
+        <div className="font-mono text-[12px] font-semibold uppercase text-ink-muted">404 Not Found</div>
         <h2 className="text-[18px] font-semibold text-ink-primary">Page not found</h2>
         <p className="text-[13px] text-ink-secondary">The requested route does not exist in Dristik Enterprise.</p>
         <button

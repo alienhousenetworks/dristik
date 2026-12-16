@@ -223,7 +223,7 @@ export function FiveBooksPanel({
           aria-label={`Preview ${previewBook.title}`}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
         >
-          <div className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-card border border-line-subtle bg-surface shadow-2xl">
+          <div className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-card border border-line-subtle bg-surface shadow-popover">
             <div className="flex items-center justify-between gap-3 border-b border-line-subtle px-4 py-3">
               <div className="font-semibold text-[14px] text-ink-primary">{previewBook.title}</div>
               <div className="flex items-center gap-2">

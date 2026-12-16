@@ -1,50 +1,71 @@
 import type { Config } from 'tailwindcss';
 
+/**
+ * Theme colours are CSS variables (they switch per theme), so Tailwind cannot
+ * parse them to apply an opacity modifier. Without this, `bg-accent/10` and
+ * friends generate no CSS at all. color-mix keeps the modifier working.
+ */
+type ColorFn = (opts: { opacityValue?: string }) => string;
+function v(name: string): ColorFn {
+  return ({ opacityValue }) =>
+    opacityValue === undefined || opacityValue === '1' || opacityValue.startsWith('var(--tw-')
+      ? `var(${name})`
+      : `color-mix(in srgb, var(${name}) calc(${opacityValue} * 100%), transparent)`;
+}
+
 const config: Config = {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {
       colors: {
-        canvas: 'var(--bg-canvas)',
-        sidebar: 'var(--bg-sidebar)',
-        surface: 'var(--bg-surface)',
-        elevated: 'var(--bg-elevated)',
+        canvas: v('--bg-canvas'),
+        sidebar: v('--bg-sidebar'),
+        surface: v('--bg-surface'),
+        elevated: v('--bg-elevated'),
         ink: {
-          primary: 'var(--text-primary)',
-          secondary: 'var(--text-secondary)',
-          muted: 'var(--text-muted)',
+          primary: v('--text-primary'),
+          secondary: v('--text-secondary'),
+          muted: v('--text-muted'),
         },
         line: {
-          subtle: 'var(--border-subtle)',
-          strong: 'var(--border-strong)',
+          subtle: v('--border-subtle'),
+          strong: v('--border-strong'),
         },
         accent: {
-          DEFAULT: 'var(--accent-primary)',
-          hover: 'var(--accent-hover)',
-          soft: 'var(--accent-soft)',
+          DEFAULT: v('--accent-primary'),
+          hover: v('--accent-hover'),
+          soft: v('--accent-soft'),
         },
         severity: {
-          critical: 'var(--sev-critical)',
-          high: 'var(--sev-high)',
-          medium: 'var(--sev-medium)',
-          low: 'var(--sev-low)',
-          info: 'var(--sev-info)',
+          critical: v('--sev-critical'),
+          high: v('--sev-high'),
+          medium: v('--sev-medium'),
+          low: v('--sev-low'),
+          info: v('--sev-info'),
         },
         provenance: {
-          python: 'var(--prov-python)',
-          external: 'var(--prov-external)',
-          ai: 'var(--prov-ai)',
-          hypothesis: 'var(--prov-hypothesis)',
-          proposed: 'var(--prov-proposed)',
-          unmeasured: 'var(--prov-unmeasured)',
+          python: v('--prov-python'),
+          external: v('--prov-external'),
+          ai: v('--prov-ai'),
+          'ai-bg': v('--prov-ai-bg'),
+          'external-bg': v('--prov-external-bg'),
+          hypothesis: v('--prov-hypothesis'),
+          proposed: v('--prov-proposed'),
+          unmeasured: v('--prov-unmeasured'),
         },
         status: {
-          ok: 'var(--status-ok)',
-          degraded: 'var(--status-degraded)',
-          failed: 'var(--status-failed)',
-          unknown: 'var(--status-unknown)',
+          ok: v('--status-ok'),
+          degraded: v('--status-degraded'),
+          failed: v('--status-failed'),
+          unknown: v('--status-unknown'),
+          info: v('--status-info'),
+          'ok-bg': v('--status-ok-bg'),
+          'degraded-bg': v('--status-degraded-bg'),
+          'failed-bg': v('--status-failed-bg'),
+          'info-bg': v('--status-info-bg'),
         },
+        terminal: v('--bg-terminal'),
       },
       fontFamily: {
         sans: [
@@ -61,6 +82,14 @@ const config: Config = {
         card: '12px',
         control: '8px',
         drawer: '16px',
+      },
+      transitionTimingFunction: {
+        DEFAULT: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        out: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+      boxShadow: {
+        popover: 'var(--shadow-popover)',
+        drawer: 'var(--shadow-drawer)',
       },
       transitionDuration: {
         micro: '150ms',

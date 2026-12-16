@@ -51,7 +51,7 @@ export function GeoSectionHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase text-ink-muted">
           <span>Section {section.number} · {SYSTEM_LABEL[section.system]}</span>
           {section.system === 'readiness' ? (
             <AiSourceBadge kind="deterministic" />

@@ -5,7 +5,7 @@ import { API_BASE, api } from '@/api/client';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
 import { useProjectStore } from '@/stores/projectStore';
-import { ReportSection, SEVERITY_TONE, type ReportFinding, type ReportSectionData } from './ReportSection';
+import { ReportSection, SeverityLine, type ReportFinding, type ReportSectionData } from './ReportSection';
 
 interface CatalogEntry { widget_id: string; label: string; pillar: string }
 interface ReportDefinition {
@@ -96,7 +96,7 @@ export function CustomReportsPage() {
         </div>
         {pillars.map((pillar) => (
           <div key={pillar}>
-            <div className="mb-1 text-[11px] font-medium uppercase text-ink-muted">{pillar}</div>
+            <div className="mb-1 text-[12px] font-medium capitalize text-ink-muted">{pillar}</div>
             <div className="flex flex-wrap gap-2">
               {catalog.filter((w) => w.pillar === pillar).map((w) => {
                 const on = selected.includes(w.widget_id);
@@ -177,9 +177,9 @@ export function CustomReportsPage() {
                   <h3 className="mb-2 text-[14px] font-semibold text-ink-primary">Highlights</h3>
                   <ul className="space-y-1">
                     {run.highlights.map((h, i) => (
-                      <li key={i} className={cn('border-l-2 pl-2 text-[12px]', SEVERITY_TONE[h.severity])}>
+                      <SeverityLine key={i} severity={h.severity}>
                         <span className="text-ink-primary">{h.text}</span> <span className="text-ink-muted">({h.section})</span>
-                      </li>
+                      </SeverityLine>
                     ))}
                   </ul>
                 </section>

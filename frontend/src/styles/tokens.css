@@ -60,6 +60,11 @@
   --status-degraded: #B45309;
   --status-failed: #B42318;
   --status-unknown: #64748B;
+  --status-ok-bg: #ECFDF3;
+  --status-degraded-bg: #FFFAEB;
+  --status-failed-bg: #FEF3F2;
+  --status-info: #2563EB;
+  --status-info-bg: #EFF6FF;
 
   /* Categorical chart series (validated: CVD + normal-vision separation; fixed order, never cycled) */
   --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
@@ -71,6 +76,12 @@
 
   /* Focus Ring */
   --focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--accent-primary);
+
+  /* Log/terminal surface: intentionally dark in every theme */
+  --bg-terminal: #0B0F17;
+
+  /* Motion: one ease-out curve everywhere */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme='dark'] {
@@ -122,6 +133,11 @@
   --status-degraded: #FBBF24;
   --status-failed: #F97066;
   --status-unknown: #94A3B8;
+  --status-ok-bg: rgba(74, 222, 128, 0.14);
+  --status-degraded-bg: rgba(251, 191, 36, 0.14);
+  --status-failed-bg: rgba(249, 112, 102, 0.16);
+  --status-info: #60A5FA;
+  --status-info-bg: rgba(96, 165, 250, 0.16);
 
   /* Categorical chart series, stepped for the dark surface */
   --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
@@ -181,6 +197,11 @@
   --status-degraded: #FDE047;
   --status-failed: #FF8A80;
   --status-unknown: #E2E8F0;
+  --status-ok-bg: #052E16;
+  --status-degraded-bg: #332B00;
+  --status-failed-bg: #3B0A08;
+  --status-info: #82B1FF;
+  --status-info-bg: #0A1E42;
 
   --shadow-popover: 0 0 0 1px #FFFFFF;
   --shadow-drawer: -2px 0 0 #FFFFFF;

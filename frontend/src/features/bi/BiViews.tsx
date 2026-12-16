@@ -58,7 +58,7 @@ export function ExplorerView({ pid, setDraft, go }: BiProps) {
                 <div className="text-[11px] text-ink-muted">{d.group} · {d.evidence.toLowerCase()} · fresh within {d.freshness_hours >= 24 ? `${d.freshness_hours / 24} d` : `${d.freshness_hours} h`}
                   {d.sensitive ? ' · restricted by role' : ''}</div>
                 <p className="mt-1 text-[12px] text-ink-secondary">{d.description}</p>
-                {s?.reason && s.status !== 'MEASURED' && <p className="mt-1 text-[11px] text-amber-800">{s.reason}</p>}
+                {s?.reason && s.status !== 'MEASURED' && <p className="mt-1 text-[11px] text-status-degraded">{s.reason}</p>}
                 {s?.status === 'MEASURED' && <p className="mt-1 text-[11px] text-ink-muted">{s.rows_scanned ?? 0} rows{s.last_data_at ? ` · newest ${String(s.last_data_at).slice(0, 10)}` : ''}</p>}
                 <div className="mt-2 flex flex-wrap gap-1">
                   {d.metrics.slice(0, 4).map((m) => (
@@ -154,9 +154,9 @@ function AnswerCard({ a, pid, onAsk }: { a: Answer; pid: string; onAsk: (q: stri
       {a.intent === 'explain' && a.explanations && <ul className="list-disc pl-4 text-[12px]">{a.explanations.map((x, i) => <li key={i}>{x}</li>)}</ul>}
       {a.summary && <ul className="list-disc space-y-0.5 pl-4 text-[12px]">{a.summary.map((x, i) => <li key={i}><Rich text={x} /></li>)}</ul>}
       {a.evidence && a.evidence.length > 0 && (
-        <div><div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Evidence for the top result</div><Records records={a.evidence} /></div>
+        <div><div className="text-[12px] font-medium text-ink-muted">Evidence for the top result</div><Records records={a.evidence} /></div>
       )}
-      {rec && <div><div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Drill-down</div>{rec.note && <p className="text-[11px] text-ink-muted">{rec.note}</p>}<Records records={rec.records} /></div>}
+      {rec && <div><div className="text-[12px] font-medium text-ink-muted">Drill-down</div>{rec.note && <p className="text-[11px] text-ink-muted">{rec.note}</p>}<Records records={rec.records} /></div>}
       <Err error={d.error} />
       {a.suggestions && a.suggestions.length > 0 && (
         <div className="flex flex-wrap gap-1">{a.suggestions.map((s) => <button key={s} type="button" className={btn} onClick={() => onAsk(s)}>{s}</button>)}</div>
@@ -194,7 +194,7 @@ export function AnalystView({ pid, setDraft, go }: BiProps) {
             <li key={s.session_id} className="flex items-center gap-1">
               <button type="button" className={`flex-1 truncate text-left text-[12px] ${s.session_id === sid ? 'font-semibold text-accent' : 'text-ink-secondary hover:text-ink-primary'}`}
                 onClick={() => setSid(s.session_id)} title={s.title}><MessageSquare className="mr-1 inline h-3 w-3" />{s.title}</button>
-              <button type="button" aria-label={`Delete ${s.title}`} className="text-ink-muted hover:text-red-700"
+              <button type="button" aria-label={`Delete ${s.title}`} className="text-ink-muted hover:text-status-failed"
                 onClick={() => del.mutate(s.session_id, { onSuccess: () => { if (sid === s.session_id) setSid(null); } })}><Trash2 className="h-3 w-3" /></button>
             </li>
           ))}
@@ -395,11 +395,11 @@ export function BuilderView({ pid, draft, setDraft, widgets, setWidgets, go }: B
                 <Download className="inline h-3 w-3" /> {f.toUpperCase()}</button>
             ))}
           </div>}>
-          {saveQ.isSuccess && <p className="mb-2 text-[12px] text-emerald-700" role="status">Saved “{saveQ.data.title}”.</p>}
-          {exp.isSuccess && <p className="mb-2 text-[12px] text-emerald-700" role="status">Export ready — <a className={link} href={downloadUrl(pid, exp.data.export_id)}>download {exp.data.filename}</a>.</p>}
+          {saveQ.isSuccess && <p className="mb-2 text-[12px] text-status-ok" role="status">Saved “{saveQ.data.title}”.</p>}
+          {exp.isSuccess && <p className="mb-2 text-[12px] text-status-ok" role="status">Export ready — <a className={link} href={downloadUrl(pid, exp.data.export_id)}>download {exp.data.filename}</a>.</p>}
           <Err error={saveQ.error ?? exp.error} />
           <ResultDetails res={res} onRow={res.plan.dimensions.length ? (r) => drillM.mutate(r) : undefined} />
-          {rec && <div className="mt-3"><div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Drill-down records</div>
+          {rec && <div className="mt-3"><div className="text-[12px] font-medium text-ink-muted">Drill-down records</div>
             {rec.note && <p className="text-[11px] text-ink-muted">{rec.note}</p>}<Records records={rec.records} /></div>}
           <Err error={drillM.error} />
         </Card>
@@ -432,7 +432,7 @@ export function ChartBuilderView({ pid, draft, widgets, setWidgets }: BiProps) {
           {widgets.map((x, j) => (
             <li key={j} className="flex items-center gap-1">
               <button type="button" className={`flex-1 truncate text-left text-[12px] ${j === i ? 'font-semibold text-accent' : ''}`} onClick={() => setI(j)}>{j + 1}. {x.title}</button>
-              <button type="button" aria-label={`Remove ${x.title}`} className="text-ink-muted hover:text-red-700" onClick={() => { setWidgets(widgets.filter((_, k) => k !== j)); setI(0); }}><Trash2 className="h-3 w-3" /></button>
+              <button type="button" aria-label={`Remove ${x.title}`} className="text-ink-muted hover:text-status-failed" onClick={() => { setWidgets(widgets.filter((_, k) => k !== j)); setI(0); }}><Trash2 className="h-3 w-3" /></button>
             </li>
           ))}
         </ol>
@@ -450,7 +450,7 @@ export function ChartBuilderView({ pid, draft, widgets, setWidgets }: BiProps) {
           <textarea aria-label="Report description" className={input} rows={2} placeholder="Description (optional)" value={desc} onChange={(e) => setDesc(e.target.value)} />
           <button type="button" className={primary} disabled={!title.trim() || !widgets.length || save.isPending}
             onClick={() => save.mutate({ title, description: desc, widgets }, { onSuccess: () => { setWidgets([]); setTitle(''); setDesc(''); } })}>Save report</button>
-          {save.isSuccess && <p className="text-[12px] text-emerald-700" role="status">Report saved. Open it under Saved Reports.</p>}
+          {save.isSuccess && <p className="text-[12px] text-status-ok" role="status">Report saved. Open it under Saved Reports.</p>}
           <Err error={save.error} />
         </div>
       </Card>
@@ -524,13 +524,13 @@ export function ReportsView({ pid, setDraft, setWidgets, go }: BiProps) {
           <Err error={run.error} />
           {r && (
             <div className="space-y-5">
-              {r.summary.length > 0 && <div><div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Summary</div>
+              {r.summary.length > 0 && <div><div className="text-[12px] font-medium text-ink-muted">Summary</div>
                 <ul className="list-disc space-y-0.5 pl-4 text-[12px]">{r.summary.map((s, i) => <li key={i}><Rich text={s} /></li>)}</ul></div>}
               {r.widgets.map((w, i) => (
                 <div key={i} className="space-y-1">
                   <h3 className="text-[13px] font-semibold">{w.title}</h3>
                   {w.note && <p className="text-[12px] text-ink-secondary">{w.note}</p>}
-                  {w.error && <p className="text-[12px] text-red-700">{w.error}</p>}
+                  {w.error && <p className="text-[12px] text-status-failed">{w.error}</p>}
                   {w.result && <ResultDetails res={w.result} />}
                 </div>
               ))}
@@ -651,7 +651,7 @@ export function ExportsView({ pid }: BiProps) {
             <tbody>{exportsQ.data.map((x) => (
               <tr key={x.export_id} className="border-t border-line-subtle">
                 <Td className="font-medium">{x.title}<div className="text-[10px] text-ink-muted">{x.kind}</div></Td><Td>{x.format.toUpperCase()}</Td>
-                <Td><Pill value={x.status} />{x.error && <div className="text-[10px] text-red-700">{x.error}</div>}</Td>
+                <Td><Pill value={x.status} />{x.error && <div className="text-[10px] text-status-failed">{x.error}</div>}</Td>
                 <Td>{x.rows ?? '—'}</Td><Td>{x.size_bytes ? `${Math.max(1, Math.round(x.size_bytes / 1024))} KB` : '—'}</Td>
                 <Td>{x.created_by}<div className="text-[10px] text-ink-muted">{when(x.created_at)}</div></Td><Td>{when(x.expires_at)}</Td>
                 <Td>{x.status === 'ready' && <a className={link} href={downloadUrl(pid, x.export_id)}><Download className="inline h-3 w-3" /> Download</a>}</Td>
@@ -680,7 +680,7 @@ export function HistoryView({ pid, setDraft, go }: BiProps) {
             <tr key={x.log_id} className="border-t border-line-subtle">
               <Td className="whitespace-nowrap">{when(x.created_at)}</Td><Td>{x.user_id}</Td><Td>{x.source}</Td>
               <Td className="max-w-md">{x.question ?? (x.plan ? `${x.plan.metrics.map((m) => metricLabel(cat.data, m)).join(', ')}${x.plan.dimensions.length ? ` by ${x.plan.dimensions.join(', ')}` : ''}` : '—')}
-                {x.error && <div className="text-[10px] text-red-700">{x.error}</div>}</Td>
+                {x.error && <div className="text-[10px] text-status-failed">{x.error}</div>}</Td>
               <Td><Pill value={x.status} /></Td><Td>{x.rows ?? '—'}</Td><Td>{x.duration_ms !== null ? `${fmt(x.duration_ms)} ms` : '—'}</Td>
               <Td>{x.plan && <button type="button" className={btn} onClick={() => { setDraft(x.plan!); go('builder'); }}>Re-run</button>}</Td>
             </tr>))}

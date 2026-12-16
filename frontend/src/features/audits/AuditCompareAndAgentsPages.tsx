@@ -19,7 +19,7 @@ function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
           .filter(([, v]) => v === null || typeof v !== 'object')
           .map(([k, v]) => (
             <div key={k} className="rounded-card border border-line-subtle bg-surface p-3.5">
-              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{k}</div>
+              <div className="font-mono text-[11px] uppercase text-ink-muted">{k}</div>
               <div className="mt-1 font-mono text-[13px] font-medium text-ink-primary">
                 {v === null || v === undefined ? '—' : String(v)}
               </div>
@@ -30,14 +30,14 @@ function StructuredRecordGrid({ data }: { data: Record<string, unknown> }) {
         .filter(([, v]) => v !== null && typeof v === 'object')
         .map(([k, v]) => (
           <details key={k} open className="rounded-card border border-line-subtle bg-surface p-4">
-            <summary className="cursor-pointer font-mono text-[12px] font-semibold uppercase tracking-wider text-ink-secondary">
+            <summary className="cursor-pointer font-mono text-[12px] font-semibold uppercase text-ink-secondary">
               {k} {Array.isArray(v) ? `(${v.length})` : ''}
             </summary>
             {Array.isArray(v) && v.length > 0 && typeof v[0] === 'object' && v[0] !== null ? (
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-[12px]">
                   <thead>
-                    <tr className="border-b border-line-subtle text-[11px] uppercase text-ink-muted">
+                    <tr className="border-b border-line-subtle text-[12px] text-ink-muted">
                       {Object.keys(v[0] as Record<string, unknown>)
                         .slice(0, 6)
                         .map((col) => (

@@ -39,7 +39,7 @@ export function SeverityBadge({ severity, className }: { severity: Severity; cla
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide',
+        'inline-flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[12px] font-medium',
         cfg.classes,
         className,
       )}

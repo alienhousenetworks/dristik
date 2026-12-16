@@ -62,15 +62,15 @@ function OnboardingChecklist({ status }: { status: OnboardingStatus }) {
         </span>
       </div>
       <div className="mb-3 h-1.5 overflow-hidden rounded-full bg-elevated">
-        <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${status.percent}%` }} />
+        <div className="h-full rounded-full bg-accent transition-[width] duration-page" style={{ width: `${status.percent}%` }} />
       </div>
       <div className="grid gap-x-6 md:grid-cols-2">
         <div>
-          <div className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Core setup</div>
+          <div className="text-[12px] font-medium text-ink-muted">Core setup</div>
           <ul>{core.map((s) => <Row key={s.key} step={s} />)}</ul>
         </div>
         <div>
-          <div className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Data connections</div>
+          <div className="text-[12px] font-medium text-ink-muted">Data connections</div>
           <ul>{data.map((s) => <Row key={s.key} step={s} />)}</ul>
         </div>
       </div>
@@ -142,7 +142,7 @@ function TrendPanel({ projectId }: { projectId: string }) {
       ) : error ? (
         <ErrorState error={error} />
       ) : points.length === 0 ? (
-        <div className="surface-hatched flex h-[240px] flex-col items-center justify-center rounded-card border border-line-subtle px-6 text-center">
+        <div className="border-dashed bg-elevated flex h-[240px] flex-col items-center justify-center rounded-card border border-line-subtle px-6 text-center">
           <div className="text-[13px] font-medium text-ink-primary">
             {STATUS_LABEL[(current?.status as MeasurementStatus) ?? 'NOT_MEASURED'] ?? current?.status}
           </div>

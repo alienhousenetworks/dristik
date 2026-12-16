@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
 
@@ -40,10 +41,23 @@ export const STATUS_LABEL: Record<string, string> = {
   BUDGET_EXCEEDED: 'Budget reached', UNAVAILABLE: 'Unavailable',
 };
 const HAS_DATA = new Set(['MEASURED', 'OBSERVED', 'ESTIMATED', 'DERIVED', 'STALE']);
-export const SEVERITY_TONE: Record<ReportFinding['severity'], string> = {
-  good: 'border-status-ok text-status-ok', warn: 'border-status-degraded text-status-degraded',
-  bad: 'border-status-failed text-status-failed', info: 'border-line-subtle text-ink-secondary',
+const SEVERITY_DOT: Record<ReportFinding['severity'], string> = {
+  good: 'bg-status-ok', warn: 'bg-status-degraded', bad: 'bg-status-failed', info: 'bg-line-strong',
 };
+const SEVERITY_WORD: Record<ReportFinding['severity'], string> = {
+  good: 'Good', warn: 'Warning', bad: 'Problem', info: 'Note',
+};
+
+/** One finding line: a small severity dot (with a spoken label), then the text. */
+export function SeverityLine({ severity, children }: { severity: ReportFinding['severity']; children: ReactNode }) {
+  return (
+    <li className="flex gap-2 text-[12px]">
+      <span aria-hidden="true" className={cn('mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full', SEVERITY_DOT[severity])} />
+      <span className="sr-only">{SEVERITY_WORD[severity]}: </span>
+      <span className="min-w-0">{children}</span>
+    </li>
+  );
+}
 
 export function formatValue(v: unknown): string {
   if (v === null || v === undefined || v === '') return '—';
@@ -97,7 +111,7 @@ export function ReportSection({ section: s }: { section: ReportSectionData }) {
       ) : null}
       {s.findings.length ? (
         <ul className="space-y-1">
-          {s.findings.map((f, i) => <li key={i} className={cn('border-l-2 pl-2 text-[12px]', SEVERITY_TONE[f.severity])}><span className="text-ink-primary">{f.text}</span></li>)}
+          {s.findings.map((f, i) => <SeverityLine key={i} severity={f.severity}><span className="text-ink-primary">{f.text}</span></SeverityLine>)}
         </ul>
       ) : null}
       {s.tables.filter((t) => t.rows.length).map((t) => (
@@ -105,7 +119,7 @@ export function ReportSection({ section: s }: { section: ReportSectionData }) {
           <h4 className="mb-1 text-[12px] font-medium text-ink-primary">{t.title}</h4>
           <div className="overflow-x-auto">
             <table className="w-full text-[12px]">
-              <thead className="text-[11px] uppercase text-ink-muted">
+              <thead className="text-[12px] text-ink-muted">
                 <tr>{t.columns.map((c) => <th key={c.key} className={cn('px-2 py-1 font-medium', c.align === 'right' ? 'text-right' : 'text-left')}>{c.label}</th>)}</tr>
               </thead>
               <tbody>

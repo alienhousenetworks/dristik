@@ -8,22 +8,22 @@ import {
 type Go = (v: string, extra?: Record<string, string>) => void;
 
 const CLASS_TONE: Record<string, string> = {
-  RAW: 'bg-slate-100 text-slate-800', MEASURED: 'bg-emerald-100 text-emerald-800', DERIVED: 'bg-sky-100 text-sky-800',
-  ESTIMATED: 'bg-amber-100 text-amber-800', EXTERNAL: 'bg-violet-100 text-violet-800', CUSTOMER_SUPPLIED: 'bg-indigo-100 text-indigo-800',
+  RAW: 'bg-elevated text-ink-primary', MEASURED: 'bg-status-ok-bg text-status-ok', DERIVED: 'bg-status-info-bg text-status-info',
+  ESTIMATED: 'bg-status-degraded-bg text-status-degraded', EXTERNAL: 'bg-provenance-ai-bg text-provenance-ai', CUSTOMER_SUPPLIED: 'bg-provenance-external-bg text-provenance-external',
 };
 const STATUS_TONE: Record<string, string> = {
-  succeeded: 'bg-emerald-100 text-emerald-800', running: 'bg-sky-100 text-sky-800', queued: 'bg-slate-100 text-slate-700', waiting: 'bg-amber-100 text-amber-800',
-  partial: 'bg-amber-100 text-amber-800', failed: 'bg-red-100 text-red-800', cancelled: 'bg-slate-200 text-slate-700',
-  pass: 'bg-emerald-100 text-emerald-800', warn: 'bg-amber-100 text-amber-800', fail: 'bg-red-100 text-red-800', error: 'bg-red-100 text-red-800',
-  not_applicable: 'bg-slate-100 text-slate-600', ok: 'bg-emerald-100 text-emerald-800', warning: 'bg-amber-100 text-amber-800', exceeded: 'bg-red-100 text-red-800',
+  succeeded: 'bg-status-ok-bg text-status-ok', running: 'bg-status-info-bg text-status-info', queued: 'bg-elevated text-ink-secondary', waiting: 'bg-status-degraded-bg text-status-degraded',
+  partial: 'bg-status-degraded-bg text-status-degraded', failed: 'bg-status-failed-bg text-status-failed', cancelled: 'bg-elevated text-ink-secondary',
+  pass: 'bg-status-ok-bg text-status-ok', warn: 'bg-status-degraded-bg text-status-degraded', fail: 'bg-status-failed-bg text-status-failed', error: 'bg-status-failed-bg text-status-failed',
+  not_applicable: 'bg-elevated text-ink-secondary', ok: 'bg-status-ok-bg text-status-ok', warning: 'bg-status-degraded-bg text-status-degraded', exceeded: 'bg-status-failed-bg text-status-failed',
 };
 
 export function Pill({ v, text }: { v: string; text?: string }) {
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_TONE[v] ?? CLASS_TONE[v] ?? 'bg-slate-100 text-slate-700'}`}>{text ?? v.replace(/_/g, ' ')}</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATUS_TONE[v] ?? CLASS_TONE[v] ?? 'bg-elevated text-ink-secondary'}`}>{text ?? v.replace(/_/g, ' ')}</span>;
 }
 
 function Err({ e }: { e: unknown }) {
-  return e ? <div role="alert" className="text-[11px] text-red-700">{errText(e)}</div> : null;
+  return e ? <div role="alert" className="text-[11px] text-status-failed">{errText(e)}</div> : null;
 }
 
 const when = (s: string | null | undefined) => (s ? new Date(s).toLocaleString() : '—');
@@ -170,7 +170,7 @@ export function ExecutionsView({ go }: { go: Go }) {
           <Tile label="Dead letter" value={num(q.data.dead_letter)} sub="Failed with no retry left" />
         </div>
         {Object.entries(q.data.unavailable_sources).map(([s, why]) => (
-          <div key={s} role="alert" className="rounded-card border border-amber-200 bg-amber-50 px-3 py-2 text-[12px]">{s} executions could not be read: {why}</div>))}
+          <div key={s} role="alert" className="rounded-card border border-status-degraded bg-status-degraded-bg px-3 py-2 text-[12px]">{s} executions could not be read: {why}</div>))}
         <Err e={cancel.error ?? retry.error} />
         {q.data.items.length ? (
           <table className="w-full text-[12px]">
@@ -195,7 +195,7 @@ export function ExecutionsView({ go }: { go: Go }) {
                 open === k && (
                   <tr key={`${k}-d`}><td className="bg-elevated px-2 py-1.5" colSpan={8}>
                     <div className="space-y-1 text-[11px]">
-                      {x.error && <div className="text-red-700">Error: {x.error}</div>}
+                      {x.error && <div className="text-status-failed">Error: {x.error}</div>}
                       {x.detail && <div>{x.detail}</div>}
                       {x.next_retry_at && <div>Next retry: {when(x.next_retry_at)}</div>}
                       {x.counts && <div>{Object.entries(x.counts).map(([a, b]) => `${a}: ${b}`).join(' · ')}</div>}
@@ -223,9 +223,9 @@ export function EnvelopeCard({ env, onTrace }: { env: Envelope; onTrace: (kind: 
       actions={<span className="text-[11px] text-ink-muted">{env.kind}</span>}>
       <div className="space-y-3 text-[12px]">
         <div className="text-[11px] text-ink-muted">{env.classification_meaning}{env.presentable_as_measurement ? '' : ' Not presented as a measurement.'}</div>
-        {env.state === 'not_collected' && <div role="status" className="rounded-card border border-amber-200 bg-amber-50 px-3 py-2">Not collected: no value is shown, and this is not a negative result.</div>}
-        {env.synthetic && <div role="status" className="rounded-card border border-amber-200 bg-amber-50 px-3 py-2">Test or synthetic record — not real-world evidence.</div>}
-        {env.validation.length > 0 && <div role="alert" className="rounded-card border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+        {env.state === 'not_collected' && <div role="status" className="rounded-card border border-status-degraded bg-status-degraded-bg px-3 py-2">Not collected: no value is shown, and this is not a negative result.</div>}
+        {env.synthetic && <div role="status" className="rounded-card border border-status-degraded bg-status-degraded-bg px-3 py-2">Test or synthetic record — not real-world evidence.</div>}
+        {env.validation.length > 0 && <div role="alert" className="rounded-card border border-status-failed bg-status-failed-bg px-3 py-2 text-status-failed">
           Evidence rule violations: {env.validation.join(' ')}</div>}
         <dl className="grid grid-cols-[10rem_1fr] gap-x-3 gap-y-1">
           <Field k="Value" v={env.value} /><Field k="Source" v={env.source} /><Field k="Collected" v={env.collected_at ? when(env.collected_at) : null} />

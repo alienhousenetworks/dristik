@@ -27,13 +27,13 @@ export function OAuthConsentPage() {
     <main className="mx-auto max-w-lg space-y-4 p-6 text-[13px]">
       <h1 className="text-lg font-semibold">Allow access to Dristik?</h1>
       {q.isLoading && <div>Checking the request…</div>}
-      {q.error && <div role="alert" className="rounded-card border border-red-200 bg-red-50 p-3 text-red-800">This sign-in request cannot be completed: {errText(q.error)}</div>}
+      {q.error && <div role="alert" className="rounded-card border border-status-failed bg-status-failed-bg p-3 text-status-failed">This sign-in request cannot be completed: {errText(q.error)}</div>}
       {q.data && (
         <div className="space-y-3">
           <p><b>{q.data.client.name}</b> wants to read your organisation&apos;s Dristik data as <b>{q.data.account.email}</b> ({q.data.account.role}).
             After you approve, you will be returned to <b>{q.data.client.redirect_host}</b>.</p>
           {!q.data.client.registered_by_org && (
-            <p className="rounded-card border border-amber-200 bg-amber-50 p-2 text-[12px]">This client registered itself. Only continue if you started this sign-in from
+            <p className="rounded-card border border-status-degraded bg-status-degraded-bg p-2 text-[12px]">This client registered itself. Only continue if you started this sign-in from
               {' '}{q.data.client.name} just now.</p>
           )}
           <div>
@@ -54,7 +54,7 @@ export function OAuthConsentPage() {
             <button type="button" className={primary} disabled={decide.isPending || (!all && picked.length === 0)} onClick={() => decide.mutate(true)}>Allow</button>
             <button type="button" className={btn} disabled={decide.isPending} onClick={() => decide.mutate(false)}>Deny</button>
           </div>
-          {decide.error && <div role="alert" className="text-red-700">{errText(decide.error)}</div>}
+          {decide.error && <div role="alert" className="text-status-failed">{errText(decide.error)}</div>}
           <p className="text-[11px] text-ink-muted">You can revoke this access at any time in Integrations Center → MCP & Connected Clients.</p>
         </div>
       )}

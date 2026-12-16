@@ -71,7 +71,7 @@ export function FindingDetailPage() {
           <div className="grid grid-cols-1 gap-3">
             {ticketSections.map(([sectionKey, val]) => (
               <div key={sectionKey} className="rounded-control border border-line-subtle bg-elevated p-3">
-                <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                <div className="font-mono text-[11px] font-semibold uppercase text-ink-muted">
                   {sectionKey.replace(/_/g, ' ')}
                 </div>
                 <div className="mt-1 whitespace-pre-wrap text-[12px] text-ink-secondary">

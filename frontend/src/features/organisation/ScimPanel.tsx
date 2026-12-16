@@ -59,7 +59,7 @@ export function ScimPanel() {
           </div>
         ) : null}
         <div>
-          <div className="mb-1 text-[11px] font-medium uppercase text-ink-muted">Tokens</div>
+          <div className="mb-1 text-[12px] font-medium text-ink-muted">Tokens</div>
           {!d.tokens.length ? <p className="text-ink-muted">No tokens yet.</p> : (
             <ul className="space-y-1">
               {d.tokens.map((t) => (
@@ -84,7 +84,7 @@ export function ScimPanel() {
           <ul className="space-y-0.5">{d.groups.map((g) => <li key={g.id}><span className="font-medium text-ink-primary">{g.display_name}</span> <span className="text-ink-muted">→ {g.id}</span></li>)}</ul>
           <ul className="mt-3 list-disc space-y-1 pl-4 text-ink-muted">{d.notes.map((n) => <li key={n}>{n}</li>)}</ul>
         </div>
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[12px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[12px] text-ink-secondary">
           <span className="font-medium text-ink-primary">SAML single sign-on:</span> set it up in the panel above. Members provisioned here can then sign in through your identity provider.
         </div>
       </div>

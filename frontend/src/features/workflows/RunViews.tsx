@@ -82,7 +82,7 @@ export function InspectorView({ pid, focus, goTo }: WViewProps) {
       </div>
       <MutationError error={control.error} />
       {r.error && <p role="alert" className="text-[12px] text-severity-critical">{r.error}</p>}
-      {(r.pause_requested && r.status === 'running') ? <p className="text-[12px] text-amber-600">Pausing after the steps in progress finish…</p> : null}
+      {(r.pause_requested && r.status === 'running') ? <p className="text-[12px] text-status-degraded">Pausing after the steps in progress finish…</p> : null}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
         <Tile label="Steps done" value={`${r.progress.completed}/${r.progress.total}`} sub={r.progress.skipped ? `${r.progress.skipped} skipped` : undefined} />
         <Tile label="Duration" value={secs(r.progress.duration_s)} />

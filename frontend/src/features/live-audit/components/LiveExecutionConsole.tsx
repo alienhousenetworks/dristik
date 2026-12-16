@@ -206,7 +206,7 @@ export function LiveExecutionConsole({
       {/* Live Task Handoffs Strip */}
       {handoffs.length > 0 ? (
         <div className="border-b border-line-subtle bg-elevated/50 px-3 py-2">
-          <div className="mb-1 flex items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+          <div className="mb-1 flex items-center justify-between font-mono text-[10px] font-semibold uppercase text-ink-muted">
             <span>Live Task Handoffs</span>
             <span>{handoffs.length}</span>
           </div>
@@ -267,7 +267,7 @@ export function LiveExecutionConsole({
       {viewMode === 'graph' ? (
         <AgentHandoffGraph agents={agentList} feed={feed} />
       ) : (
-        <div className="flex-1 overflow-y-auto bg-[#0B0F17] p-3 font-mono text-[11.5px] leading-relaxed text-slate-200">
+        <div className="flex-1 overflow-y-auto bg-terminal p-3 font-mono text-[11.5px] leading-relaxed text-slate-200">
           {filteredFeed.length === 0 ? (
             <div className="py-12 text-center text-slate-500">
               $ waiting for execution stream events...

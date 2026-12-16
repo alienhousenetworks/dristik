@@ -50,7 +50,7 @@ export function MeasurementBadge({ status }: { status: MetricEnvelope['measureme
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+        'inline-flex items-center rounded border px-1.5 py-0.5 text-[12px] font-medium',
         STATUS_TONE[status] ?? 'border-line-subtle text-ink-muted',
       )}
     >

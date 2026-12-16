@@ -95,7 +95,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
           <ErrorState error={balanceQuery.error} onRetry={() => void balanceQuery.refetch()} />
         ) : (
           <div className="rounded-card border border-line-subtle bg-surface p-6">
-            <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-[12px] font-medium text-ink-muted">
               Available Audit Credits
             </div>
             <div className="mt-2 tabular-nums font-mono text-[32px] font-semibold text-ink-primary">

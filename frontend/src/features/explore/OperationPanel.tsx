@@ -112,7 +112,7 @@ export function OperationPanel({ op, ctx }: { op: Operation; ctx: WorkContext })
           <MethodBadge method={op.method} />
           <h2 className="text-[16px] font-semibold text-ink-primary">{op.summary}</h2>
           {op.danger ? (
-            <span className="rounded border border-[var(--sev-critical)]/40 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--sev-critical)]">
+            <span className="rounded border border-[var(--sev-critical)]/40 px-1.5 py-0.5 text-[12px] font-medium text-[var(--sev-critical)]">
               Changes data
             </span>
           ) : null}

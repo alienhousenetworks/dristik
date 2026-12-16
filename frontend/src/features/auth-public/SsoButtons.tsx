@@ -58,7 +58,7 @@ export function SsoButtons({ returnTo = '/dashboard', verb = 'Continue' }: { ret
           );
         })}
       </div>
-      <div className="mt-5 flex items-center gap-3 text-[11px] uppercase tracking-wide text-ink-muted">
+      <div className="mt-5 flex items-center gap-3 text-[12px] text-ink-muted">
         <span className="h-px flex-1 bg-line-subtle" />
         or use email
         <span className="h-px flex-1 bg-line-subtle" />

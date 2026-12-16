@@ -32,7 +32,7 @@ function Header({ section, provenance, note }: { section: CopySectionMeta; prove
   return (
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+        <div className="font-mono text-[11px] uppercase text-ink-muted">
           Section {section.number}
           {section.agent ? ` · ${section.agent}` : ''}
         </div>
@@ -72,7 +72,7 @@ function BeforeAfter({ label, current, suggested }: { label: string; current?: s
   return (
     <div className="rounded-control border border-line-subtle bg-elevated/40 p-3">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">{label}</span>
+        <span className="text-[12px] font-medium text-ink-muted">{label}</span>
         {suggested ? <CopyButton text={suggested} /> : null}
       </div>
       <div className="mt-1.5 grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -257,7 +257,7 @@ export function CopySectionRewrites({ section, page }: CopyViewProps) {
           />
           {(sec.addresses_findings ?? []).length > 0 ? (
             <div className="rounded-control border border-line-subtle bg-elevated/40 px-3 py-2">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Resolves findings</div>
+              <div className="text-[12px] font-medium text-ink-muted">Resolves findings</div>
               <ul className="mt-1 space-y-1">
                 {(sec.addresses_findings ?? []).map((id) => {
                   const f = titleById[id];
@@ -370,7 +370,7 @@ export function CopyConversion({ section, page }: CopyViewProps) {
           </div>
           {(sug.supporting_points ?? []).length > 0 ? (
             <div className="mt-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Supporting points</div>
+              <div className="text-[12px] font-medium text-ink-muted">Supporting points</div>
               <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12.5px] text-ink-primary">
                 {(sug.supporting_points ?? []).map((p) => (
                   <li key={p}>{p}</li>

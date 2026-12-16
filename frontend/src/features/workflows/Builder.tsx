@@ -153,7 +153,7 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
         <input className={`${input} max-w-xs text-[14px] font-medium`} aria-label="Workflow name" value={name} onChange={(e) => { setName(e.target.value); touch(); }} />
         <StatusBadge status={wf.status} />
         {wf.published_version && <span className="text-[11px] text-ink-muted">v{wf.published_version} live</span>}
-        {(dirty || wf.has_unpublished_changes) && <span className="text-[11px] text-amber-600">{dirty ? 'Unsaved changes' : 'Draft differs from the live version'}</span>}
+        {(dirty || wf.has_unpublished_changes) && <span className="text-[11px] text-status-degraded">{dirty ? 'Unsaved changes' : 'Draft differs from the live version'}</span>}
         <span className="flex-1" />
         <button type="button" className={btn} disabled={busy || !dirty} onClick={() => void save()}>Save draft</button>
         <button type="button" className={btn} disabled={busy} onClick={() => void doRun(true)}>Test run</button>
@@ -170,14 +170,14 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
           ))}
         </div>
       )}
-      {message && <p role="status" className="text-[12px] text-emerald-600">{message}</p>}
+      {message && <p role="status" className="text-[12px] text-status-ok">{message}</p>}
       {failure && <p role="alert" className="text-[12px] text-severity-critical">{errorText(failure)}</p>}
 
       <div className="grid gap-3 lg:grid-cols-[150px_1fr_340px]">
         <nav aria-label="Add a step" className="space-y-2">
           {grouped.map(([cat, types]) => (
             <div key={cat}>
-              <p className="mb-1 text-[10px] uppercase tracking-wide text-ink-muted">{CATEGORY_LABEL[cat]}</p>
+              <p className="mb-1 text-[12px] text-ink-muted">{CATEGORY_LABEL[cat]}</p>
               {types.map(([key, t]) => (
                 <button key={key} type="button" title={t.summary} onClick={() => add(key)}
                   className="mb-1 flex w-full items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-2 py-1 text-left text-[11px] hover:bg-elevated">
@@ -228,7 +228,7 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
                 </button>
               ))}
               {warns.map((p, i) => (
-                <p key={`w${i}`} className="text-amber-600">{p.node_id ? <b>{nodes.find((n) => n.id === p.node_id)?.data.g.name ?? p.node_id}: </b> : null}{p.message}</p>
+                <p key={`w${i}`} className="text-status-degraded">{p.node_id ? <b>{nodes.find((n) => n.id === p.node_id)?.data.g.name ?? p.node_id}: </b> : null}{p.message}</p>
               ))}
               {check && (
                 <p className="pt-1 text-ink-muted">

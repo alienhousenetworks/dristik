@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Eye, MinusCircle, Radio, Sparkles } from 'lucide-react';
+import { CheckCircle2, Eye, MinusCircle, Radio, CircleDashed } from 'lucide-react';
 import { relativeTime } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import { useEngines } from '@/features/ai-visibility/api';
@@ -10,7 +10,7 @@ import {
 } from './api';
 import type { JViewProps } from './JourneysPage';
 
-const CLASS_ICON = { PROVIDER_REPORTED: Radio, OBSERVED: Eye, MODEL_INFERRED: Sparkles } as const;
+const CLASS_ICON = { PROVIDER_REPORTED: Radio, OBSERVED: Eye, MODEL_INFERRED: CircleDashed } as const;
 /** Source class with icon and words; inferred is also shown in italics. Never colour alone. */
 export function ClassBadge({ c }: { c: SourceClass }) {
   const Icon = CLASS_ICON[c];

@@ -18,7 +18,7 @@ function Loading({ q }: { q: { isLoading: boolean; error: unknown } }) {
   return null;
 }
 function Th({ children, className }: { children?: ReactNode; className?: string }) {
-  return <th className={cn('py-2 pr-3 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted', className)}>{children}</th>;
+  return <th className={cn('py-2 pr-3 text-left text-[12px] font-medium text-ink-muted', className)}>{children}</th>;
 }
 function Td({ children, className }: { children?: ReactNode; className?: string }) {
   return <td className={cn('py-1.5 pr-3 align-top', className)}>{children}</td>;
@@ -441,7 +441,7 @@ export function GeoOpportunitiesView({ pid, filters, openEvidence }: ViewProps) 
           <div key={c.location_key} className="border-b border-line-subtle py-3 text-[12px] last:border-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong>{c.label}</strong>
-              <span className="text-[11px] uppercase text-ink-muted">{c.priority} priority</span>
+              <span className="text-[12px] capitalize text-ink-muted">{c.priority} priority</span>
             </div>
             <p className="text-ink-secondary">Why: {c.reasons.join('; ')}.</p>
             <ol className="mt-1 list-decimal space-y-0.5 pl-5">{c.recommendations.map((r, i) => <li key={i}>{r}</li>)}</ol>

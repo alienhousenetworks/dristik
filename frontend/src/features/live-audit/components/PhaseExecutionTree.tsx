@@ -67,7 +67,7 @@ export function PhaseExecutionTree({
       className="flex h-full min-h-[540px] flex-col overflow-hidden rounded-card border border-line-subtle bg-surface"
     >
       <div className="flex items-center justify-between border-b border-line-subtle bg-elevated/60 px-3.5 py-2.5">
-        <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
+        <span className="font-mono text-[11px] font-semibold uppercase text-ink-secondary">
           Phase Execution Tree
         </span>
         <span className="font-mono text-[10.5px] text-ink-muted">{phaseOrder.length} phases</span>
@@ -129,7 +129,7 @@ export function PhaseExecutionTree({
                 <div className="space-y-1.5 border-t border-line-subtle/60 px-3 py-2.5">
                   {phase.latestSummary ? (
                     <div className="rounded bg-surface/80 px-2.5 py-1.5 text-[11.5px] text-ink-secondary">
-                      <span className="mr-1.5 font-mono text-[10px] uppercase tracking-wide text-accent">
+                      <span className="mr-1.5 font-mono text-[10px] uppercase text-accent">
                         Live
                       </span>
                       {phase.latestSummary}

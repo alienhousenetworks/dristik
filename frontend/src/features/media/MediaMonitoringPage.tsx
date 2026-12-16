@@ -44,7 +44,7 @@ export function MediaMonitoringPage() {
       {check.data ? <p className="text-[12px] text-ink-secondary">{check.data.status === 'COMPLETED' || check.data.status === 'PARTIAL' ? `Found ${check.data.found} mentions, ${check.data.new} new.` : check.data.reason}</p> : null}
 
       {q.isLoading ? <LoadingSkeleton rows={5} /> : q.error ? <ErrorState error={q.error} /> : !s ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
           {d?.reason}{d?.action?.type === 'connect' ? <> <Link to="/integrations" className="text-accent">Connect DataForSEO →</Link></> : null}
         </div>
       ) : (
@@ -85,7 +85,7 @@ export function MediaMonitoringPage() {
           <div className="grid gap-4 lg:grid-cols-3">
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface lg:col-span-2">
               <table className="w-full text-[12px]">
-                <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="px-2 py-2 font-medium">Mention</th><th className="px-2 py-2 font-medium">Type</th><th className="px-2 py-2 font-medium">Sentiment</th><th className="px-2 py-2 font-medium">Published</th></tr></thead>
+                <thead className="text-left text-[12px] text-ink-muted"><tr><th className="px-2 py-2 font-medium">Mention</th><th className="px-2 py-2 font-medium">Type</th><th className="px-2 py-2 font-medium">Sentiment</th><th className="px-2 py-2 font-medium">Published</th></tr></thead>
                 <tbody>
                   {d.mentions.map((m) => (
                     <tr key={m.url} className="border-t border-line-subtle align-top">

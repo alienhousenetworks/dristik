@@ -28,7 +28,7 @@ const RISK_TONE: Record<string, string> = { high: 'text-status-failed', medium: 
 function Blocked({ status, reason, action }: { status: string; reason: string | null; action?: MetricAction | null }) {
   const link = actionLink(action ?? null);
   return (
-    <div className="surface-hatched rounded-card border border-line-subtle p-4">
+    <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4">
       <MeasurementBadge status={status as MeasurementStatus} />
       <p className="mt-1 text-[13px] text-ink-secondary">{reason}</p>
       {link ? <Link to={link.to} className="text-[12px] text-accent">{link.label} →</Link> : null}
@@ -68,7 +68,7 @@ function Overview({ projectId, domain }: { projectId: string; domain: string }) 
         {refs.data && refs.data.status !== 'ESTIMATED' ? <Blocked status={refs.data.status} reason={refs.data.reason} /> : null}
         {refs.data?.rows.length ? (
           <table className="w-full text-[12px]">
-            <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="px-2 py-1.5 font-medium">Domain</th><th className="px-2 py-1.5 text-right font-medium">Rank</th><th className="px-2 py-1.5 text-right font-medium">Links</th><th className="px-2 py-1.5 text-right font-medium">Spam score</th><th className="px-2 py-1.5 font-medium">First seen</th></tr></thead>
+            <thead className="text-left text-[12px] text-ink-muted"><tr><th className="px-2 py-1.5 font-medium">Domain</th><th className="px-2 py-1.5 text-right font-medium">Rank</th><th className="px-2 py-1.5 text-right font-medium">Links</th><th className="px-2 py-1.5 text-right font-medium">Spam score</th><th className="px-2 py-1.5 font-medium">First seen</th></tr></thead>
             <tbody>
               {refs.data.rows.slice(0, 50).map((r) => (
                 <tr key={r.domain} className="border-t border-line-subtle">
@@ -105,7 +105,7 @@ function Links({ projectId, domain }: { projectId: string; domain: string }) {
       {q.data?.status === 'ESTIMATED' ? (
         <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
           <table className="w-full text-[12px]">
-            <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="px-3 py-2 font-medium">Source page</th><th className="px-3 py-2 font-medium">Anchor → target</th><th className="px-3 py-2 text-right font-medium">Rank</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">First seen</th></tr></thead>
+            <thead className="text-left text-[12px] text-ink-muted"><tr><th className="px-3 py-2 font-medium">Source page</th><th className="px-3 py-2 font-medium">Anchor → target</th><th className="px-3 py-2 text-right font-medium">Rank</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">First seen</th></tr></thead>
             <tbody>
               {q.data.rows.map((r) => (
                 <tr key={`${r.url_from}-${r.url_to}`} className="border-t border-line-subtle align-top">
@@ -146,7 +146,7 @@ function Gap({ projectId, defaults }: { projectId: string; defaults: string[] })
           <p className="text-[12px] text-ink-secondary">{num(d.counts.prospects)} domains link to a competitor but not to you · {num(d.counts.linking_to_all_competitors)} link to every competitor · {num(d.counts.shared_with_you)} already link to you and a competitor.</p>
           <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
             <table className="w-full text-[12px]">
-              <thead className="text-left text-[11px] uppercase text-ink-muted">
+              <thead className="text-left text-[12px] text-ink-muted">
                 <tr><th className="px-3 py-2 font-medium">Prospect domain</th><th className="px-3 py-2 text-right font-medium">Rank</th><th className="px-3 py-2 text-right font-medium">Spam</th>{d.domains.slice(1).map((c) => <th key={c} className="px-3 py-2 text-right font-medium normal-case">{c}</th>)}</tr>
               </thead>
               <tbody>
@@ -221,7 +221,7 @@ function Audit({ projectId }: { projectId: string }) {
       {decide.error ? <ErrorState error={decide.error} /> : null}
       <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
         <table className="w-full text-[12px]">
-          <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="w-6 px-2 py-2" /><th className="px-2 py-2 font-medium">Domain</th><th className="px-2 py-2 font-medium">Risk</th><th className="px-2 py-2 font-medium">Why</th><th className="px-2 py-2 text-right font-medium">Links</th><th className="px-2 py-2 text-right font-medium">Spam</th><th className="px-2 py-2 font-medium">Decision</th></tr></thead>
+          <thead className="text-left text-[12px] text-ink-muted"><tr><th className="w-6 px-2 py-2" /><th className="px-2 py-2 font-medium">Domain</th><th className="px-2 py-2 font-medium">Risk</th><th className="px-2 py-2 font-medium">Why</th><th className="px-2 py-2 text-right font-medium">Links</th><th className="px-2 py-2 text-right font-medium">Spam</th><th className="px-2 py-2 font-medium">Decision</th></tr></thead>
           <tbody>
             {rows.slice(0, 500).map((r) => (
               <tr key={r.domain} className="border-t border-line-subtle align-top">

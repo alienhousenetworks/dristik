@@ -12,12 +12,12 @@ import { BrandFooter, BrandHeader, Legend, Sections } from './ReportView';
 export interface AViewProps { focus: string | null; open: (pitch: string | null, view?: string) => void }
 
 const STATUS_TONE: Record<string, string> = {
-  ACTIVE: 'bg-emerald-500/15 text-emerald-700', CONVERTED: 'bg-sky-500/15 text-sky-700', EXPIRED: 'bg-amber-500/15 text-amber-700',
-  PURGED: 'bg-slate-500/10 text-ink-muted', succeeded: 'bg-emerald-500/15 text-emerald-700', running: 'bg-sky-500/15 text-sky-700',
-  queued: 'bg-slate-500/10 text-ink-secondary', failed: 'bg-red-500/15 text-red-700', cancelled: 'bg-slate-500/10 text-ink-muted',
+  ACTIVE: 'bg-status-ok-bg text-status-ok', CONVERTED: 'bg-status-info-bg text-status-info', EXPIRED: 'bg-status-degraded-bg text-status-degraded',
+  PURGED: 'bg-elevated text-ink-muted', succeeded: 'bg-status-ok-bg text-status-ok', running: 'bg-status-info-bg text-status-info',
+  queued: 'bg-elevated text-ink-secondary', failed: 'bg-status-failed-bg text-status-failed', cancelled: 'bg-elevated text-ink-muted',
 };
 export function Status({ value }: { value: string }) {
-  return <span className={cn('inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold', STATUS_TONE[value] ?? 'bg-slate-500/10')}>{value.toLowerCase()}</span>;
+  return <span className={cn('inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold', STATUS_TONE[value] ?? 'bg-elevated')}>{value.toLowerCase()}</span>;
 }
 function Err({ e }: { e: unknown }) {
   return e ? <p role="alert" className="text-[12px] text-severity-critical">{errText(e)}</p> : null;
@@ -28,7 +28,7 @@ const money = (v: number | null | undefined) => (v === null || v === undefined ?
 function NeedsAgency({ ov }: { ov: Overview | undefined }) {
   if (!ov || ov.agency.mode === 'AGENCY') return null;
   return (
-    <p role="status" className="rounded border border-amber-300 bg-amber-50 p-2 text-[12px] text-amber-800">
+    <p role="status" className="rounded border border-status-degraded bg-status-degraded-bg p-2 text-[12px] text-status-degraded">
       This organisation is in STANDARD mode. An organisation admin can turn on agency mode under White-Label Settings to create pitch workspaces.
     </p>
   );
@@ -328,8 +328,8 @@ function UsageTable({ p }: { p: PitchDetail }) {
               <Td>{r.kind === 'setting' ? <span className="text-ink-muted">setting</span> : r.key === 'max_cost_usd' ? money(r.used) : r.used}</Td>
               <Td>{r.key === 'max_cost_usd' ? money(r.limit) : r.limit}</Td>
               <Td>{r.kind === 'consumable' && (
-                <div className="h-2 rounded bg-slate-200" role="progressbar" aria-label={`${r.label} used`} aria-valuenow={r.pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
-                  <div className={cn('h-2 rounded', (r.pct ?? 0) >= 90 ? 'bg-red-500' : (r.pct ?? 0) >= 70 ? 'bg-amber-500' : 'bg-emerald-500')} style={{ width: `${Math.min(100, r.pct ?? 0)}%` }} />
+                <div className="h-2 rounded bg-elevated" role="progressbar" aria-label={`${r.label} used`} aria-valuenow={r.pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                  <div className={cn('h-2 rounded', (r.pct ?? 0) >= 90 ? 'bg-status-failed' : (r.pct ?? 0) >= 70 ? 'bg-status-degraded' : 'bg-status-ok')} style={{ width: `${Math.min(100, r.pct ?? 0)}%` }} />
                 </div>
               )}</Td>
             </tr>
@@ -541,7 +541,7 @@ export function ConversionView(props: AViewProps) {
             </button>
           </div>
         )}
-        {pitch?.conversion && <p role="status" className="mt-2 text-[12px] text-emerald-700">Converted {date(pitch.conversion.at)}. Kept: {Object.entries(pitch.conversion.kept).map(([k, v]) => `${v} ${k.replace(/_/g, ' ')}`).join(', ')}.</p>}
+        {pitch?.conversion && <p role="status" className="mt-2 text-[12px] text-status-ok">Converted {date(pitch.conversion.at)}. Kept: {Object.entries(pitch.conversion.kept).map(([k, v]) => `${v} ${k.replace(/_/g, ' ')}`).join(', ')}.</p>}
       </Card>
       <Card title="Conversions">
         {!s.data?.conversions?.length ? <Empty>No conversions yet.</Empty> : (

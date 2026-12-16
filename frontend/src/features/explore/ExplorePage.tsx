@@ -149,7 +149,7 @@ export function ExplorePage({ scope }: { scope: 'project' | 'workspace' }) {
           <div className="max-h-[70vh] space-y-4 overflow-y-auto pr-1">
             {byTag.map(([tag, items]) => (
               <div key={tag}>
-                <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{tag}</h3>
+                <h3 className="mb-1 text-[12px] font-medium text-ink-muted">{tag}</h3>
                 <ul className="space-y-0.5">
                   {items.map((o) => (
                     <li key={o.id}>

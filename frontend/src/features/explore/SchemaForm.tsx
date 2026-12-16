@@ -295,7 +295,7 @@ export function BodyFields({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-muted">Request body</span>
+        <span className="text-[12px] font-medium text-ink-muted">Request body</span>
         {schema.properties ? (
           <button type="button" className="text-[11px] text-accent hover:underline" onClick={() => setAsJson((v) => !v)}>
             {asJson ? 'Edit as fields' : 'Edit as JSON'}

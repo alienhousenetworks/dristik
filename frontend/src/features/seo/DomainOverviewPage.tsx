@@ -136,7 +136,7 @@ export function DomainOverviewPage() {
 
   if (!activeProjectId) {
     return (
-      <div className="p-6 text-sm text-text-secondary">
+      <div className="p-6 text-sm text-ink-secondary">
         Select or create a project from the top project bar to inspect Domain Overview &amp; Organic Research.
       </div>
     );
@@ -146,10 +146,10 @@ export function DomainOverviewPage() {
     <div className="space-y-6 p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold text-text-primary flex items-center gap-2">
+          <h1 className="text-xl font-semibold text-ink-primary flex items-center gap-2">
             <Globe className="h-5 w-5 text-accent" /> Domain Overview &amp; Organic Research
           </h1>
-          <p className="text-xs text-text-secondary mt-1">
+          <p className="text-xs text-ink-secondary mt-1">
             Third-party search estimates (DataForSEO Labs) + live deterministic On-Page SEO Checker. Clearly separated from first-party GSC/GA4 data.
           </p>
         </div>
@@ -165,7 +165,7 @@ export function DomainOverviewPage() {
             value={domainInput}
             onChange={(e) => setDomainInput(e.target.value)}
             placeholder={project?.primary_domain || 'example.com'}
-            className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-text-primary w-64"
+            className="rounded-lg border border-line-subtle bg-surface px-3 py-1.5 text-sm text-ink-primary w-64"
           />
           <button
             type="submit"
@@ -176,7 +176,7 @@ export function DomainOverviewPage() {
         </form>
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
+      <div className="flex flex-wrap gap-2 border-b border-line-subtle pb-2">
         {([
           ['overview', 'Domain Overview'],
           ['organic', 'Organic Research'],
@@ -187,7 +187,7 @@ export function DomainOverviewPage() {
             key={id}
             onClick={() => setTab(id)}
             className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              tab === id ? 'bg-accent text-white' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
+              tab === id ? 'bg-accent text-white' : 'bg-elevated text-ink-secondary hover:text-ink-primary'
             }`}
           >
             {label}
@@ -197,55 +197,55 @@ export function DomainOverviewPage() {
 
       {tab === 'overview' && (
         <div className="space-y-4">
-          {overviewQ.isLoading && <div className="text-sm text-text-secondary">Loading domain overview…</div>}
+          {overviewQ.isLoading && <div className="text-sm text-ink-secondary">Loading domain overview…</div>}
           {overviewQ.data && (
             <>
               <div className="flex items-center gap-2">
                 <StatusBadge status={(overviewQ.data.meta?.status || 'NOT_MEASURED') as MeasurementStatus} />
-                <span className="text-xs text-text-secondary">
+                <span className="text-xs text-ink-secondary">
                   {overviewQ.data.meta?.reason || `Source: ${overviewQ.data.meta?.method || 'DataForSEO Labs'} (ESTIMATED_THIRD_PARTY)`}
                 </span>
               </div>
               {overviewQ.data.organic && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="rounded-xl border border-border bg-surface p-4">
-                    <div className="text-xs text-text-secondary">Est. Monthly Organic Traffic</div>
-                    <div className="text-2xl font-semibold text-text-primary mt-1">
+                  <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                    <div className="text-xs text-ink-secondary">Est. Monthly Organic Traffic</div>
+                    <div className="text-2xl font-semibold text-ink-primary mt-1">
                       {overviewQ.data.organic.estimated_traffic != null ? Math.round(overviewQ.data.organic.estimated_traffic).toLocaleString() : '—'}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-surface p-4">
-                    <div className="text-xs text-text-secondary">Organic Keywords</div>
-                    <div className="text-2xl font-semibold text-text-primary mt-1">
+                  <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                    <div className="text-xs text-ink-secondary">Organic Keywords</div>
+                    <div className="text-2xl font-semibold text-ink-primary mt-1">
                       {overviewQ.data.organic.keywords_count != null ? overviewQ.data.organic.keywords_count.toLocaleString() : '—'}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-surface p-4">
-                    <div className="text-xs text-text-secondary">Est. Traffic Value (USD)</div>
-                    <div className="text-2xl font-semibold text-text-primary mt-1">
+                  <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                    <div className="text-xs text-ink-secondary">Est. Traffic Value (USD)</div>
+                    <div className="text-2xl font-semibold text-ink-primary mt-1">
                       {overviewQ.data.organic.estimated_traffic_value_usd != null
                         ? `$${Math.round(overviewQ.data.organic.estimated_traffic_value_usd).toLocaleString()}`
                         : '—'}
                     </div>
                   </div>
-                  <div className="rounded-xl border border-border bg-surface p-4">
-                    <div className="text-xs text-text-secondary">Paid Keywords</div>
-                    <div className="text-2xl font-semibold text-text-primary mt-1">
+                  <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                    <div className="text-xs text-ink-secondary">Paid Keywords</div>
+                    <div className="text-2xl font-semibold text-ink-primary mt-1">
                       {overviewQ.data.paid?.keywords_count != null ? overviewQ.data.paid.keywords_count.toLocaleString() : '—'}
                     </div>
                   </div>
                 </div>
               )}
               {overviewQ.data.position_distribution && Object.keys(overviewQ.data.position_distribution).length > 0 && (
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <h2 className="text-sm font-medium text-text-primary mb-3 flex items-center gap-2">
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <h2 className="text-sm font-medium text-ink-primary mb-3 flex items-center gap-2">
                     <BarChart3 className="h-4 w-4 text-accent" /> Organic Position Distribution
                   </h2>
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-center">
                     {Object.entries(overviewQ.data.position_distribution).map(([bucket, val]) => (
-                      <div key={bucket} className="rounded-lg bg-surface-elevated p-3">
-                        <div className="text-[11px] uppercase text-text-secondary">{bucket.replace(/_/g, ' ')}</div>
-                        <div className="text-lg font-semibold text-text-primary mt-0.5">
+                      <div key={bucket} className="rounded-lg bg-elevated p-3">
+                        <div className="text-[12px] capitalize text-ink-secondary">{bucket.replace(/_/g, ' ')}</div>
+                        <div className="text-lg font-semibold text-ink-primary mt-0.5">
                           {typeof val === 'number' ? val.toLocaleString() : '—'}
                         </div>
                       </div>
@@ -268,41 +268,41 @@ export function DomainOverviewPage() {
                 setOrgSearch(e.target.value);
               }}
               placeholder="Filter ranking keywords…"
-              className="rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-text-primary w-64"
+              className="rounded-lg border border-line-subtle bg-surface px-3 py-1.5 text-sm text-ink-primary w-64"
             />
             {organicQ.data && (
-              <div className="flex items-center gap-2 text-xs text-text-secondary">
+              <div className="flex items-center gap-2 text-xs text-ink-secondary">
                 <span>Total: {(organicQ.data.total_count || 0).toLocaleString()}</span>
                 <button
                   disabled={orgOffset === 0}
                   onClick={() => setOrgOffset(Math.max(0, orgOffset - 50))}
-                  className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                  className="rounded border border-line-subtle px-2 py-1 disabled:opacity-40"
                 >
                   Prev
                 </button>
                 <button
                   disabled={(organicQ.data.keywords?.length || 0) < 50}
                   onClick={() => setOrgOffset(orgOffset + 50)}
-                  className="rounded border border-border px-2 py-1 disabled:opacity-40"
+                  className="rounded border border-line-subtle px-2 py-1 disabled:opacity-40"
                 >
                   Next
                 </button>
               </div>
             )}
           </div>
-          {organicQ.isLoading && <div className="text-sm text-text-secondary">Loading organic keywords…</div>}
+          {organicQ.isLoading && <div className="text-sm text-ink-secondary">Loading organic keywords…</div>}
           {organicQ.data && (
             <>
               {organicQ.data.meta?.status !== 'ESTIMATED' && (
-                <div className="rounded-lg border border-border bg-surface p-4 text-xs text-text-secondary flex items-center gap-2">
+                <div className="rounded-lg border border-line-subtle bg-surface p-4 text-xs text-ink-secondary flex items-center gap-2">
                   <StatusBadge status={(organicQ.data.meta?.status || 'NOT_MEASURED') as MeasurementStatus} />
                   <span>{organicQ.data.meta?.reason}</span>
                 </div>
               )}
               {organicQ.data.keywords?.length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+                <div className="overflow-x-auto rounded-xl border border-line-subtle bg-surface">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-border bg-surface-elevated text-text-secondary">
+                    <thead className="border-b border-line-subtle bg-elevated text-ink-secondary">
                       <tr>
                         <th className="px-3 py-2">Keyword</th>
                         <th className="px-3 py-2">Pos</th>
@@ -313,16 +313,16 @@ export function DomainOverviewPage() {
                         <th className="px-3 py-2">Ranking URL</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border">
+                    <tbody className="divide-y divide-line-subtle">
                       {organicQ.data.keywords.map((row, idx) => (
-                        <tr key={`${row.keyword}-${idx}`} className="hover:bg-surface-elevated/50">
-                          <td className="px-3 py-2 font-medium text-text-primary">{row.keyword}</td>
+                        <tr key={`${row.keyword}-${idx}`} className="hover:bg-elevated/50">
+                          <td className="px-3 py-2 font-medium text-ink-primary">{row.keyword}</td>
                           <td className="px-3 py-2">{row.position}</td>
                           <td className="px-3 py-2">{row.search_volume?.toLocaleString() ?? '—'}</td>
                           <td className="px-3 py-2">{row.etv != null ? Math.round(row.etv).toLocaleString() : '—'}</td>
                           <td className="px-3 py-2">{row.keyword_difficulty ?? '—'}</td>
                           <td className="px-3 py-2 capitalize">{row.intent ?? '—'}</td>
-                          <td className="px-3 py-2 max-w-xs truncate text-text-secondary">
+                          <td className="px-3 py-2 max-w-xs truncate text-ink-secondary">
                             {row.url ? (
                               <a href={row.url} target="_blank" rel="noreferrer" className="hover:underline inline-flex items-center gap-1">
                                 {row.url} <ExternalLink className="h-3 w-3" />
@@ -342,11 +342,11 @@ export function DomainOverviewPage() {
 
       {tab === 'competitors' && (
         <div className="space-y-4">
-          {compTrafficQ.isLoading && <div className="text-sm text-text-secondary">Loading competitor traffic estimates…</div>}
+          {compTrafficQ.isLoading && <div className="text-sm text-ink-secondary">Loading competitor traffic estimates…</div>}
           {compTrafficQ.data && (
-            <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+            <div className="overflow-x-auto rounded-xl border border-line-subtle bg-surface">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-surface-elevated text-text-secondary">
+                <thead className="border-b border-line-subtle bg-elevated text-ink-secondary">
                   <tr>
                     <th className="px-3 py-2">Domain</th>
                     <th className="px-3 py-2">Status</th>
@@ -356,10 +356,10 @@ export function DomainOverviewPage() {
                     <th className="px-3 py-2">Paid Keywords</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody className="divide-y divide-line-subtle">
                   {(compTrafficQ.data.domains || []).map((d) => (
                     <tr key={d.domain}>
-                      <td className="px-3 py-2 font-medium text-text-primary">{d.domain}</td>
+                      <td className="px-3 py-2 font-medium text-ink-primary">{d.domain}</td>
                       <td className="px-3 py-2"><StatusBadge status={(d.meta?.status || 'NOT_MEASURED') as MeasurementStatus} /></td>
                       <td className="px-3 py-2">{d.organic?.estimated_traffic != null ? Math.round(d.organic.estimated_traffic).toLocaleString() : '—'}</td>
                       <td className="px-3 py-2">{d.organic?.keywords_count != null ? d.organic.keywords_count.toLocaleString() : '—'}</td>
@@ -377,30 +377,30 @@ export function DomainOverviewPage() {
       {tab === 'on-page' && (
         <div className="space-y-4">
           <form
-            className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-surface p-4"
+            className="flex flex-wrap items-end gap-3 rounded-xl border border-line-subtle bg-surface p-4"
             onSubmit={(e) => {
               e.preventDefault();
               onPageMut.mutate();
             }}
           >
             <div className="flex-1 min-w-[240px]">
-              <label className="block text-xs text-text-secondary mb-1">Target URL</label>
+              <label className="block text-xs text-ink-secondary mb-1">Target URL</label>
               <input
                 value={onPageUrl}
                 onChange={(e) => setOnPageUrl(e.target.value)}
                 placeholder="https://example.com/page"
                 required
-                className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-1.5 text-sm text-text-primary"
+                className="w-full rounded-lg border border-line-subtle bg-elevated px-3 py-1.5 text-sm text-ink-primary"
               />
             </div>
             <div className="w-64">
-              <label className="block text-xs text-text-secondary mb-1">Target Keyword</label>
+              <label className="block text-xs text-ink-secondary mb-1">Target Keyword</label>
               <input
                 value={onPageKw}
                 onChange={(e) => setOnPageKw(e.target.value)}
                 placeholder="enterprise seo platform"
                 required
-                className="w-full rounded-lg border border-border bg-surface-elevated px-3 py-1.5 text-sm text-text-primary"
+                className="w-full rounded-lg border border-line-subtle bg-elevated px-3 py-1.5 text-sm text-ink-primary"
               />
             </div>
             <button
@@ -413,7 +413,7 @@ export function DomainOverviewPage() {
           </form>
 
           {onPageMut.isError && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-400">
+            <div className="rounded-lg border border-status-failed bg-status-failed-bg p-3 text-xs text-status-failed">
               {onPageMut.error instanceof ApiError && onPageMut.error.detail ? onPageMut.error.detail : 'On-page check failed.'}
             </div>
           )}
@@ -421,53 +421,53 @@ export function DomainOverviewPage() {
           {onPageMut.data && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <div className="text-xs text-text-secondary">On-Page Score</div>
-                  <div className="text-2xl font-semibold text-text-primary mt-1">{onPageMut.data.on_page_score}%</div>
-                  <div className="text-[11px] text-text-secondary">{onPageMut.data.passed_checks}/{onPageMut.data.total_checks} checks passed</div>
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <div className="text-xs text-ink-secondary">On-Page Score</div>
+                  <div className="text-2xl font-semibold text-ink-primary mt-1">{onPageMut.data.on_page_score}%</div>
+                  <div className="text-[11px] text-ink-secondary">{onPageMut.data.passed_checks}/{onPageMut.data.total_checks} checks passed</div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <div className="text-xs text-text-secondary">Word Count</div>
-                  <div className="text-2xl font-semibold text-text-primary mt-1">{onPageMut.data.signals?.word_count?.toLocaleString()}</div>
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <div className="text-xs text-ink-secondary">Word Count</div>
+                  <div className="text-2xl font-semibold text-ink-primary mt-1">{onPageMut.data.signals?.word_count?.toLocaleString()}</div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <div className="text-xs text-text-secondary">Keyword Density</div>
-                  <div className="text-2xl font-semibold text-text-primary mt-1">{onPageMut.data.signals?.keyword_density_pct}%</div>
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <div className="text-xs text-ink-secondary">Keyword Density</div>
+                  <div className="text-2xl font-semibold text-ink-primary mt-1">{onPageMut.data.signals?.keyword_density_pct}%</div>
                 </div>
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <div className="text-xs text-text-secondary">SERP Rank</div>
-                  <div className="text-2xl font-semibold text-text-primary mt-1">
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <div className="text-xs text-ink-secondary">SERP Rank</div>
+                  <div className="text-2xl font-semibold text-ink-primary mt-1">
                     {onPageMut.data.serp_benchmark?.current_rank ? `#${onPageMut.data.serp_benchmark.current_rank}` : '—'}
                   </div>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border bg-surface divide-y divide-border">
+              <div className="rounded-xl border border-line-subtle bg-surface divide-y divide-line-subtle">
                 {(onPageMut.data.checks || []).map((c) => (
                   <div key={c.id} className="p-3 flex items-start justify-between gap-4">
                     <div className="flex items-start gap-2.5">
                       {c.passed ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500 mt-0.5 shrink-0" />
+                        <CheckCircle2 className="h-4 w-4 text-status-ok mt-0.5 shrink-0" />
                       ) : (
-                        <AlertTriangle className="h-4 w-4 text-amber-500 mt-0.5 shrink-0" />
+                        <AlertTriangle className="h-4 w-4 text-status-degraded mt-0.5 shrink-0" />
                       )}
                       <div>
-                        <div className="text-xs font-medium text-text-primary">{c.title}</div>
-                        <div className="text-xs text-text-secondary">{c.detail}</div>
+                        <div className="text-xs font-medium text-ink-primary">{c.title}</div>
+                        <div className="text-xs text-ink-secondary">{c.detail}</div>
                       </div>
                     </div>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-surface-elevated text-text-secondary">{c.status}</span>
+                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-elevated text-ink-secondary">{c.status}</span>
                   </div>
                 ))}
               </div>
 
               {onPageMut.data.serp_benchmark?.missing_serp_terms?.length > 0 && (
-                <div className="rounded-xl border border-border bg-surface p-4">
-                  <h3 className="text-xs font-semibold text-text-primary mb-2">High-Frequency SERP Terms Missing from Page</h3>
+                <div className="rounded-xl border border-line-subtle bg-surface p-4">
+                  <h3 className="text-xs font-semibold text-ink-primary mb-2">High-Frequency SERP Terms Missing from Page</h3>
                   <div className="flex flex-wrap gap-2">
                     {onPageMut.data.serp_benchmark.missing_serp_terms.map((t) => (
-                      <span key={t.term} className="rounded-full border border-border bg-surface-elevated px-2.5 py-1 text-xs text-text-primary">
-                        {t.term} <span className="text-text-secondary">({t.serp_frequency}/10)</span>
+                      <span key={t.term} className="rounded-full border border-line-subtle bg-elevated px-2.5 py-1 text-xs text-ink-primary">
+                        {t.term} <span className="text-ink-secondary">({t.serp_frequency}/10)</span>
                       </span>
                     ))}
                   </div>

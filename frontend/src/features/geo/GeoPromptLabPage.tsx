@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Sparkles, Play, Plus, Trash2, ShieldCheck, ShoppingBag, MessageSquareText, ExternalLink } from 'lucide-react';
+import { Play, Plus, Trash2, ShieldCheck, ShoppingBag, MessageSquareText, ExternalLink } from 'lucide-react';
 import { api } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { MeasurementBadge as StatusBadge } from '@/components/measurement/MetricCard';
@@ -179,21 +179,20 @@ export function GeoPromptLabPage() {
   });
 
   if (!activeProjectId) {
-    return <div className="p-6 text-sm text-text-secondary">Select a project to use the GEO Prompt Lab &amp; AI Intelligence tools.</div>;
+    return <div className="p-6 text-sm text-ink-secondary">Select a project to use the GEO Prompt Lab &amp; AI Intelligence tools.</div>;
   }
 
   return (
     <div className="space-y-6 p-6">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-accent" /> GEO Prompt Lab, Narrative Drivers, Fact Graph &amp; Shopping
+        <h1 className="text-xl font-semibold text-ink-primary flex items-center gap-2"> GEO Prompt Lab, Narrative Drivers, Fact Graph &amp; Shopping
         </h1>
-        <p className="text-xs text-text-secondary mt-1">
+        <p className="text-xs text-ink-secondary mt-1">
           Test buyer prompts live across configured AI engines, inspect evidence-linked narratives, verify canonical brand facts, and monitor shopping visibility.
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
+      <div className="flex flex-wrap gap-2 border-b border-line-subtle pb-2">
         {([
           ['prompt-lab', 'Prompt Test Lab'],
           ['narratives', 'Narrative Drivers'],
@@ -204,7 +203,7 @@ export function GeoPromptLabPage() {
             key={id}
             onClick={() => setTab(id)}
             className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              tab === id ? 'bg-accent text-white' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
+              tab === id ? 'bg-accent text-white' : 'bg-elevated text-ink-secondary hover:text-ink-primary'
             }`}
           >
             {label}
@@ -214,18 +213,18 @@ export function GeoPromptLabPage() {
 
       {tab === 'prompt-lab' && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+          <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-3">
             <div className="flex flex-wrap gap-2">
               <input
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder="Ask a live buyer question (e.g., What is the best enterprise SEO platform for agencies?)"
-                className="flex-1 min-w-[260px] rounded-lg border border-border bg-surface-elevated px-3 py-2 text-sm text-text-primary"
+                className="flex-1 min-w-[260px] rounded-lg border border-line-subtle bg-elevated px-3 py-2 text-sm text-ink-primary"
               />
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="rounded-lg border border-border bg-surface-elevated px-3 py-2 text-xs text-text-primary"
+                className="rounded-lg border border-line-subtle bg-elevated px-3 py-2 text-xs text-ink-primary"
               >
                 <option value="commercial">Commercial</option>
                 <option value="comparison">Comparison</option>
@@ -244,37 +243,37 @@ export function GeoPromptLabPage() {
               <button
                 disabled={promptInput.trim().length < 4 || addPromptMut.isPending}
                 onClick={() => addPromptMut.mutate()}
-                className="rounded-lg border border-border bg-surface-elevated px-3 py-2 text-xs font-medium text-text-primary flex items-center gap-1.5 disabled:opacity-50"
+                className="rounded-lg border border-line-subtle bg-elevated px-3 py-2 text-xs font-medium text-ink-primary flex items-center gap-1.5 disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" /> Save Prompt
               </button>
             </div>
 
             {testPromptMut.data && (
-              <div className="space-y-3 pt-2 border-t border-border">
+              <div className="space-y-3 pt-2 border-t border-line-subtle">
                 <div className="flex items-center gap-2 text-xs">
                   <StatusBadge status={(testPromptMut.data.status || 'NOT_MEASURED') as MeasurementStatus} />
-                  <span className="text-text-secondary">{testPromptMut.data.reason || `Observed across ${(testPromptMut.data.results || []).length} engine(s)`}</span>
+                  <span className="text-ink-secondary">{testPromptMut.data.reason || `Observed across ${(testPromptMut.data.results || []).length} engine(s)`}</span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {(testPromptMut.data.results || []).map((r) => (
-                    <div key={r.run_id} className="rounded-lg border border-border bg-surface-elevated p-3 space-y-2">
+                    <div key={r.run_id} className="rounded-lg border border-line-subtle bg-elevated p-3 space-y-2">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-text-primary">{r.engine_name}</span>
-                        <span className="text-[11px] font-mono text-text-secondary">{r.testing_mode}</span>
+                        <span className="font-semibold text-ink-primary">{r.engine_name}</span>
+                        <span className="text-[11px] font-mono text-ink-secondary">{r.testing_mode}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5 text-[11px]">
-                        <span className={`px-2 py-0.5 rounded ${r.brand_mentioned ? 'bg-emerald-500/15 text-emerald-400' : 'bg-surface text-text-secondary'}`}>
+                        <span className={`px-2 py-0.5 rounded ${r.brand_mentioned ? 'bg-status-ok-bg text-status-ok' : 'bg-surface text-ink-secondary'}`}>
                           {r.brand_mentioned ? 'Brand Mentioned' : 'Not Mentioned'}
                         </span>
-                        <span className={`px-2 py-0.5 rounded ${r.brand_cited ? 'bg-emerald-500/15 text-emerald-400' : 'bg-surface text-text-secondary'}`}>
+                        <span className={`px-2 py-0.5 rounded ${r.brand_cited ? 'bg-status-ok-bg text-status-ok' : 'bg-surface text-ink-secondary'}`}>
                           {r.brand_cited ? 'Brand Cited' : 'Not Cited'}
                         </span>
                       </div>
                       {r.error ? (
-                        <div className="text-xs text-red-400">{r.error}</div>
+                        <div className="text-xs text-status-failed">{r.error}</div>
                       ) : (
-                        <p className="text-xs text-text-secondary whitespace-pre-wrap max-h-48 overflow-y-auto">{r.raw_content}</p>
+                        <p className="text-xs text-ink-secondary whitespace-pre-wrap max-h-48 overflow-y-auto">{r.raw_content}</p>
                       )}
                       {r.cited_urls && r.cited_urls.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -292,31 +291,31 @@ export function GeoPromptLabPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-border bg-surface p-4">
-            <h2 className="text-sm font-medium text-text-primary mb-3">Tracked Project Prompts</h2>
-            {promptsQ.isLoading && <div className="text-xs text-text-secondary">Loading prompts…</div>}
+          <div className="rounded-xl border border-line-subtle bg-surface p-4">
+            <h2 className="text-sm font-medium text-ink-primary mb-3">Tracked Project Prompts</h2>
+            {promptsQ.isLoading && <div className="text-xs text-ink-secondary">Loading prompts…</div>}
             {!promptsQ.isLoading && (promptsQ.data?.prompts || []).length === 0 && (
-              <div className="text-xs text-text-secondary">No tracked prompts yet. Add one above to monitor AI visibility over time.</div>
+              <div className="text-xs text-ink-secondary">No tracked prompts yet. Add one above to monitor AI visibility over time.</div>
             )}
-            <div className="divide-y divide-border">
+            <div className="divide-y divide-line-subtle">
               {(promptsQ.data?.prompts || []).map((p) => (
                 <div key={p.prompt_id} className="py-2.5 flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-medium text-text-primary">{p.prompt_text}</div>
-                    <div className="text-[11px] text-text-secondary">
+                    <div className="text-xs font-medium text-ink-primary">{p.prompt_text}</div>
+                    <div className="text-[11px] text-ink-secondary">
                       {p.category} · {p.market} · {p.tracking_frequency} · {(p.latest_runs || []).length} run(s)
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => testPromptMut.mutate({ prompt_text: p.prompt_text, prompt_id: p.prompt_id })}
-                      className="rounded border border-border px-2.5 py-1 text-xs text-text-primary hover:bg-surface-elevated"
+                      className="rounded border border-line-subtle px-2.5 py-1 text-xs text-ink-primary hover:bg-elevated"
                     >
                       Run Now
                     </button>
                     <button
                       onClick={() => delPromptMut.mutate(p.prompt_id)}
-                      className="rounded border border-border p-1 text-text-secondary hover:text-red-400"
+                      className="rounded border border-line-subtle p-1 text-ink-secondary hover:text-status-failed"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -330,31 +329,31 @@ export function GeoPromptLabPage() {
 
       {tab === 'narratives' && (
         <div className="space-y-4">
-          {narrativesQ.isLoading && <div className="text-xs text-text-secondary">Analyzing stored AI answers…</div>}
+          {narrativesQ.isLoading && <div className="text-xs text-ink-secondary">Analyzing stored AI answers…</div>}
           {narrativesQ.data && (
             <>
               <div className="flex items-center gap-2 text-xs">
                 <StatusBadge status={(narrativesQ.data.status || 'NOT_MEASURED') as MeasurementStatus} />
-                <span className="text-text-secondary">
+                <span className="text-ink-secondary">
                   {narrativesQ.data.reason || `Analyzed ${narrativesQ.data.answers_analyzed} stored AI answer(s).`}
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {(narrativesQ.data.themes || []).map((t) => (
-                  <div key={t.theme_id} className="rounded-xl border border-border bg-surface p-4 space-y-2">
+                  <div key={t.theme_id} className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-text-primary flex items-center gap-1.5">
+                      <span className="text-sm font-medium text-ink-primary flex items-center gap-1.5">
                         <MessageSquareText className="h-4 w-4 text-accent" /> {t.label}
                       </span>
-                      <span className="text-xs text-text-secondary">
+                      <span className="text-xs text-ink-secondary">
                         +{t.positive_count} / -{t.negative_count} / ~{t.neutral_count}
                       </span>
                     </div>
                     <div className="space-y-1.5">
                       {(t.evidence || []).slice(0, 3).map((ev, idx) => (
-                        <div key={idx} className="rounded-lg bg-surface-elevated p-2 text-xs">
-                          <div className="text-text-primary">“{ev.sentence}”</div>
-                          <div className="text-[11px] text-text-secondary mt-0.5">
+                        <div key={idx} className="rounded-lg bg-elevated p-2 text-xs">
+                          <div className="text-ink-primary">“{ev.sentence}”</div>
+                          <div className="text-[11px] text-ink-secondary mt-0.5">
                             {ev.engine} · {ev.polarity} · {ev.prompt}
                           </div>
                         </div>
@@ -371,7 +370,7 @@ export function GeoPromptLabPage() {
       {tab === 'brand-facts' && (
         <div className="space-y-4">
           <form
-            className="grid grid-cols-1 md:grid-cols-6 gap-2 rounded-xl border border-border bg-surface p-4"
+            className="grid grid-cols-1 md:grid-cols-6 gap-2 rounded-xl border border-line-subtle bg-surface p-4"
             onSubmit={(e) => {
               e.preventDefault();
               addFactMut.mutate();
@@ -380,7 +379,7 @@ export function GeoPromptLabPage() {
             <select
               value={factCategory}
               onChange={(e) => setFactCategory(e.target.value)}
-              className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-text-primary"
+              className="rounded-lg border border-line-subtle bg-elevated px-2.5 py-1.5 text-xs text-ink-primary"
             >
               <option value="pricing">Pricing</option>
               <option value="product">Product</option>
@@ -394,27 +393,27 @@ export function GeoPromptLabPage() {
               onChange={(e) => setFactSubject(e.target.value)}
               placeholder="Subject (e.g. Starter Plan)"
               required
-              className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-text-primary"
+              className="rounded-lg border border-line-subtle bg-elevated px-2.5 py-1.5 text-xs text-ink-primary"
             />
             <input
               value={factClaim}
               onChange={(e) => setFactClaim(e.target.value)}
               placeholder="Canonical claim"
               required
-              className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-text-primary"
+              className="rounded-lg border border-line-subtle bg-elevated px-2.5 py-1.5 text-xs text-ink-primary"
             />
             <input
               value={factExpected}
               onChange={(e) => setFactExpected(e.target.value)}
               placeholder="Expected value (e.g. $49/mo)"
               required
-              className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-text-primary"
+              className="rounded-lg border border-line-subtle bg-elevated px-2.5 py-1.5 text-xs text-ink-primary"
             />
             <input
               value={factDisallowed}
               onChange={(e) => setFactDisallowed(e.target.value)}
               placeholder="Outdated values (comma-sep)"
-              className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-text-primary"
+              className="rounded-lg border border-line-subtle bg-elevated px-2.5 py-1.5 text-xs text-ink-primary"
             />
             <button
               type="submit"
@@ -426,19 +425,19 @@ export function GeoPromptLabPage() {
           </form>
 
           {factsQ.data && (
-            <div className="rounded-xl border border-border bg-surface divide-y divide-border">
+            <div className="rounded-xl border border-line-subtle bg-surface divide-y divide-line-subtle">
               {(factsQ.data.verification?.results || []).length === 0 ? (
-                <div className="p-4 text-xs text-text-secondary">
+                <div className="p-4 text-xs text-ink-secondary">
                   {factsQ.data.verification?.reason || 'No canonical brand facts defined yet.'}
                 </div>
               ) : (
                 factsQ.data.verification.results.map((f) => (
                   <div key={f.fact_id} className="p-3 flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-xs font-medium text-text-primary">
+                      <div className="text-xs font-medium text-ink-primary">
                         [{f.category}] {f.subject} — Expected: <span className="text-accent">{f.expected_value}</span>
                       </div>
-                      <div className="text-[11px] text-text-secondary">
+                      <div className="text-[11px] text-ink-secondary">
                         Verified in {f.verified_in_count} answer(s) · Contradicted in {f.contradicted_in_count} answer(s)
                       </div>
                     </div>
@@ -446,17 +445,17 @@ export function GeoPromptLabPage() {
                       <span
                         className={`text-[11px] font-mono px-2 py-0.5 rounded ${
                           f.verdict === 'VERIFIED'
-                            ? 'bg-emerald-500/15 text-emerald-400'
+                            ? 'bg-status-ok-bg text-status-ok'
                             : f.verdict === 'CONTRADICTED'
-                            ? 'bg-red-500/15 text-red-400'
-                            : 'bg-surface-elevated text-text-secondary'
+                            ? 'bg-status-failed-bg text-status-failed'
+                            : 'bg-elevated text-ink-secondary'
                         }`}
                       >
                         {f.verdict}
                       </span>
                       <button
                         onClick={() => delFactMut.mutate(f.fact_id)}
-                        className="rounded border border-border p-1 text-text-secondary hover:text-red-400"
+                        className="rounded border border-line-subtle p-1 text-ink-secondary hover:text-status-failed"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -482,7 +481,7 @@ export function GeoPromptLabPage() {
               value={shoppingQuery}
               onChange={(e) => setShoppingQuery(e.target.value)}
               placeholder="Search Google Shopping product query (e.g. lab grown diamond ring)"
-              className="flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-text-primary"
+              className="flex-1 rounded-lg border border-line-subtle bg-surface px-3 py-1.5 text-sm text-ink-primary"
             />
             <button type="submit" className="rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-white flex items-center gap-1.5">
               <ShoppingBag className="h-3.5 w-3.5" /> Check Shopping
@@ -491,36 +490,36 @@ export function GeoPromptLabPage() {
 
           {shoppingQ.data && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
-                <h3 className="text-sm font-medium text-text-primary">AI Shopping Recommendations (Observed)</h3>
+              <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
+                <h3 className="text-sm font-medium text-ink-primary">AI Shopping Recommendations (Observed)</h3>
                 <div className="flex items-center gap-2 text-xs">
                   <StatusBadge status={(shoppingQ.data.ai_shopping?.status || 'NOT_MEASURED') as MeasurementStatus} />
-                  <span className="text-text-secondary">
+                  <span className="text-ink-secondary">
                     {shoppingQ.data.ai_shopping?.reason ||
                       `Brand shortlist rate: ${shoppingQ.data.ai_shopping?.brand_shortlist_rate_pct ?? '—'}% (${shoppingQ.data.ai_shopping?.answers_analyzed} answers)`}
                   </span>
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border bg-surface p-4 space-y-2">
-                <h3 className="text-sm font-medium text-text-primary">Google Shopping Merchant Leaderboard (ESTIMATED_THIRD_PARTY)</h3>
+              <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-2">
+                <h3 className="text-sm font-medium text-ink-primary">Google Shopping Merchant Leaderboard (ESTIMATED_THIRD_PARTY)</h3>
                 {!shoppingQ.data.google_shopping ? (
-                  <div className="text-xs text-text-secondary">Enter a product query above to inspect Google Shopping listings.</div>
+                  <div className="text-xs text-ink-secondary">Enter a product query above to inspect Google Shopping listings.</div>
                 ) : (
                   <>
                     <div className="flex items-center gap-2 text-xs">
                       <StatusBadge status={(shoppingQ.data.google_shopping.meta?.status || 'NOT_MEASURED') as MeasurementStatus} />
-                      <span className="text-text-secondary">
+                      <span className="text-ink-secondary">
                         {shoppingQ.data.google_shopping.meta?.reason ||
                           `Own brand share: ${shoppingQ.data.google_shopping.brand_share_pct}% (${shoppingQ.data.google_shopping.total_products} listings)`}
                       </span>
                     </div>
                     {(shoppingQ.data.google_shopping.merchant_leaderboard || []).length > 0 && (
-                      <div className="divide-y divide-border text-xs">
+                      <div className="divide-y divide-line-subtle text-xs">
                         {shoppingQ.data.google_shopping.merchant_leaderboard.map((m) => (
                           <div key={m.merchant} className="py-1.5 flex justify-between">
-                            <span className="text-text-primary">{m.merchant}</span>
-                            <span className="text-text-secondary">{m.listings} ({m.share_pct}%)</span>
+                            <span className="text-ink-primary">{m.merchant}</span>
+                            <span className="text-ink-secondary">{m.listings} ({m.share_pct}%)</span>
                           </div>
                         ))}
                       </div>

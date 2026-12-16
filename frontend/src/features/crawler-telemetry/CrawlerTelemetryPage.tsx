@@ -41,7 +41,7 @@ function EventDrawer({ pid, id, onClose }: { pid: string; id: string; onClose: (
   const row = (label: string, v: ReactNode) => <div className="grid grid-cols-[130px_1fr] gap-2 border-t border-line-subtle py-1"><span className="text-ink-secondary">{label}</span><span className="break-all">{v ?? '—'}</span></div>;
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose}>
-      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Source event" className="h-full w-full max-w-xl overflow-y-auto bg-surface p-4 text-[12px] shadow-xl outline-none" onClick={(ev) => ev.stopPropagation()}>
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Source event" className="h-full w-full max-w-xl overflow-y-auto bg-surface p-4 text-[12px] shadow-drawer outline-none" onClick={(ev) => ev.stopPropagation()}>
         <div className="mb-2 flex items-center justify-between"><h3 className="text-[14px] font-semibold">Source event</h3>
           <button type="button" onClick={onClose} aria-label="Close" className="rounded-control p-1 hover:bg-elevated"><X className="h-4 w-4" /></button></div>
         {!e ? <Loading q={q} /> : (

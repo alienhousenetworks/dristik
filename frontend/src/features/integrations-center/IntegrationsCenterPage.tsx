@@ -35,8 +35,8 @@ export function IntegrationsCenterPage() {
     <div className="space-y-4">
       <PageHeader title="Enterprise Integrations Center" actions={project ? <ModuleReportButton pid={project.project_id} module="attribution" /> : undefined}
         description="Connect analytics, CRM, collaboration and BI tools, and give AI assistants read-only access over MCP. A connection is marked operational only after Dristik has signed in, checked each permission it needs and read real data; credentials are encrypted per organisation and can be revoked at any time." />
-      {oauthError && <div role="alert" className="rounded-card border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-800">Sign-in did not complete: {oauthError}</div>}
-      {connected && <div role="status" className="rounded-card border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12px] text-emerald-800">
+      {oauthError && <div role="alert" className="rounded-card border border-status-failed bg-status-failed-bg px-3 py-2 text-[12px] text-status-failed">Sign-in did not complete: {oauthError}</div>}
+      {connected && <div role="status" className="rounded-card border border-status-ok bg-status-ok-bg px-3 py-2 text-[12px] text-status-ok">
         Signed in. Verification result: <b>{params.get('status')}</b>.</div>}
       <Tabs aria="Integrations Center screens" items={IG_VIEWS} value={view} onChange={(v) => go(v)} counts={{ connections: failing || undefined }} />
       {view === 'connections' && <ConnectionsView ov={ov} go={go} />}

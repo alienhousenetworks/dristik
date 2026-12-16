@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from '@/lib/projectRouting';
-import { ArrowDown, ArrowUp, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowUp, RefreshCw, Quote } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
@@ -89,7 +89,7 @@ export function PositionTrackingPage() {
         <EmptyState title="No tracked keywords" description={d.reason ?? ''} actionLabel="Open Keyword Research" onAction={() => navigate('/seo/keyword-research?tab=saved')} />
       ) : null}
       {d.status === 'NOT_MEASURED' ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
           <MeasurementBadge status="NOT_MEASURED" /> <span className="ml-1">{d.reason}</span>
         </div>
       ) : null}
@@ -114,7 +114,7 @@ export function PositionTrackingPage() {
               <div className="mt-0.5 text-[20px] font-semibold text-ink-primary">{s.distribution.top3} · {s.distribution.top10} · {s.distribution.not_ranking}</div>
             </div>
             <div className="rounded-card border border-line-subtle bg-surface p-3">
-              <div className="flex items-center gap-1 text-[11px] text-ink-muted"><Sparkles className="h-3 w-3" /> AI Overviews cited</div>
+              <div className="flex items-center gap-1 text-[11px] text-ink-muted"><Quote className="h-3 w-3" /> AI Overviews cited</div>
               <div className="mt-0.5 text-[20px] font-semibold text-ink-primary">{s.ai_overviews.cited} / {s.ai_overviews.present}</div>
               <div className="text-[11px] text-ink-muted">AI Overview shown on {s.ai_overviews.present} of {s.ai_overviews.of_checked} SERPs</div>
             </div>
@@ -138,7 +138,7 @@ export function PositionTrackingPage() {
 
           <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
             <table className="w-full text-[12px]">
-              <thead className="text-left text-[11px] uppercase text-ink-muted">
+              <thead className="text-left text-[12px] text-ink-muted">
                 <tr>
                   <th className="px-3 py-2 font-medium">Keyword</th>
                   <th className="px-3 py-2 text-right font-medium">Position</th>

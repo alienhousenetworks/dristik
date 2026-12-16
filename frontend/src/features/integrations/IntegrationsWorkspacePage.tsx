@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { NavLink, useNavigate } from '@/lib/projectRouting';
-import { KeyRound, LogIn, Search, Sparkles } from 'lucide-react';
+import { KeyRound, LogIn, Search, Server } from 'lucide-react';
 import {
   integrationsApi,
   type ConnectionMode,
@@ -39,7 +39,7 @@ const CATEGORY_LABEL: Record<ProviderCategory, string> = {
 const MODE_CHIP: Record<ConnectionMode, { label: string; Icon: typeof LogIn }> = {
   oauth: { label: 'Sign in', Icon: LogIn },
   byok: { label: 'Own key', Icon: KeyRound },
-  builtin: { label: 'Dristik key', Icon: Sparkles },
+  builtin: { label: 'Dristik key', Icon: Server },
 };
 
 export function tabFromPath(pathname: string): Tab {
@@ -262,7 +262,7 @@ export function IntegrationsWorkspacePage() {
             <div className="space-y-6">
               {grouped.map(([cat, items]) => (
                 <section key={cat}>
-                  <h2 className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-ink-muted">{CATEGORY_LABEL[cat]}</h2>
+                  <h2 className="mb-2 text-[13px] font-medium text-ink-muted">{CATEGORY_LABEL[cat]}</h2>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
                     {items.map((p) => (
                       <ProviderCard key={p.key} provider={p} onOpen={() => setOpenKey(p.key)} />

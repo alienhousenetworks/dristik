@@ -95,7 +95,7 @@ export function ProjectsListPage() {
       ) : (
         <div className="overflow-hidden rounded-card border border-line-subtle bg-surface">
           <table className="w-full text-[13px]">
-            <thead className="bg-elevated text-left text-[11px] uppercase tracking-wide text-ink-muted">
+            <thead className="bg-elevated text-left text-[12px] text-ink-muted">
               <tr>
                 <th className="px-4 py-2 font-medium">Project</th>
                 <th className="px-4 py-2 font-medium">Domains</th>

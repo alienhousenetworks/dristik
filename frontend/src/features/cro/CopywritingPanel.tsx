@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Check, AlertTriangle, Sparkles } from 'lucide-react';
+import { Copy, Check, AlertTriangle } from 'lucide-react';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { NotMeasured } from '@/components/trust/NotMeasured';
@@ -87,7 +87,7 @@ function CopyableBlock({ label, text }: { label: string; text?: string | null })
   return (
     <div className="rounded-control border border-line-subtle bg-elevated/60 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <span className="text-[12px] font-medium text-ink-muted">
           {label}
         </span>
         <button
@@ -190,8 +190,7 @@ export function CopywritingPanel({ pageReports }: { pageReports: PageReportPaylo
         <section className="space-y-3 rounded-card border border-[var(--prov-ai)]/30 bg-[var(--prov-ai-bg)]/40 p-5">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-[14px] font-semibold text-ink-primary">
-              <Sparkles className="h-4 w-4 text-[var(--prov-ai)]" />
-              <span>Copywriting Analysis</span>
+              <span>Copywriting analysis</span>
             </h3>
             <ProvenanceBadge epistemicClass="AI_INFERRED" />
           </div>
@@ -203,25 +202,25 @@ export function CopywritingPanel({ pageReports }: { pageReports: PageReportPaylo
           <dl className="grid grid-cols-1 gap-2 text-[12px] sm:grid-cols-2 lg:grid-cols-4">
             {cw?.voice ? (
               <div className="rounded bg-surface p-2.5">
-                <dt className="text-[10px] font-semibold uppercase text-ink-muted">Voice</dt>
+                <dt className="text-[12px] font-medium text-ink-muted">Voice</dt>
                 <dd className="mt-0.5 text-ink-primary">{cw.voice}</dd>
               </div>
             ) : null}
             {cw?.clarity ? (
               <div className="rounded bg-surface p-2.5">
-                <dt className="text-[10px] font-semibold uppercase text-ink-muted">Clarity</dt>
+                <dt className="text-[12px] font-medium text-ink-muted">Clarity</dt>
                 <dd className="mt-0.5 text-ink-primary">{cw.clarity}</dd>
               </div>
             ) : null}
             {cw?.persuasion ? (
               <div className="rounded bg-surface p-2.5">
-                <dt className="text-[10px] font-semibold uppercase text-ink-muted">Persuasion</dt>
+                <dt className="text-[12px] font-medium text-ink-muted">Persuasion</dt>
                 <dd className="mt-0.5 text-ink-primary">{cw.persuasion}</dd>
               </div>
             ) : null}
             {cw?.cta_quality ? (
               <div className="rounded bg-surface p-2.5">
-                <dt className="text-[10px] font-semibold uppercase text-ink-muted">CTA Quality</dt>
+                <dt className="text-[12px] font-medium text-ink-muted">CTA Quality</dt>
                 <dd className="mt-0.5 text-ink-primary">{cw.cta_quality}</dd>
               </div>
             ) : null}

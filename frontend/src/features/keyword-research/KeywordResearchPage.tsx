@@ -23,7 +23,7 @@ import {
 } from '@/features/projects/api';
 
 type Tab = 'overview' | 'magic' | 'gap' | 'strategy' | 'saved';
-const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', magic: 'Keyword Magic', gap: 'Keyword Gap', strategy: 'Strategy Builder', saved: 'Saved' };
+const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', magic: 'Keyword ideas', gap: 'Keyword Gap', strategy: 'Strategy Builder', saved: 'Saved' };
 const BUCKETS: { id: GapBucket; label: string; hint: string }[] = [
   { id: 'missing', label: 'Missing', hint: 'Every competitor ranks, you do not' },
   { id: 'weak', label: 'Weak', hint: 'You rank below every competitor' },
@@ -39,7 +39,7 @@ function ProviderNote({ meta }: { meta: ResearchMeta }) {
   if (meta.status !== 'ESTIMATED') {
     const link = actionLink(meta.action ?? null);
     return (
-      <div className="surface-hatched rounded-card border border-line-subtle p-4">
+      <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4">
         <MeasurementBadge status={meta.status as MeasurementStatus} />
         <p className="mt-1 text-[13px] text-ink-secondary">{meta.reason}</p>
         {link ? <Link to={link.to} className="text-[12px] text-accent">{link.label} →</Link> : null}
@@ -57,7 +57,7 @@ function ProviderNote({ meta }: { meta: ResearchMeta }) {
 function KeywordTable({ rows, selected, onToggle }: { rows: KeywordRow[]; selected?: Set<string>; onToggle?: (kw: string) => void }) {
   return (
     <table className="w-full text-[12px]">
-      <thead className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
+      <thead className="text-left text-[12px] text-ink-muted">
         <tr>
           {onToggle ? <th className="w-6 px-2 py-2" /> : null}
           <th className="px-2 py-2 font-medium">Keyword</th>
@@ -219,7 +219,7 @@ function MagicTab({ projectId, seed, country, onSave }: { projectId: string; see
 function Blocked({ status, reason, action }: { status: string; reason: string | null; action?: ResearchMeta['action'] }) {
   const link = actionLink(action ?? null);
   return (
-    <div className="surface-hatched rounded-card border border-line-subtle p-4">
+    <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4">
       <MeasurementBadge status={status as MeasurementStatus} />
       <p className="mt-1 text-[13px] text-ink-secondary">{reason}</p>
       {link ? <Link to={link.to} className="text-[12px] text-accent">{link.label} →</Link> : null}
@@ -260,7 +260,7 @@ function GapTab({ projectId, defaults, country, onSave }: { projectId: string; d
           </div>
           <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface p-2">
             <table className="w-full text-[12px]">
-              <thead className="text-left text-[11px] uppercase text-ink-muted">
+              <thead className="text-left text-[12px] text-ink-muted">
                 <tr>
                   <th className="px-2 py-2 font-medium">Keyword</th>
                   <th className="px-2 py-2 text-right font-medium">Volume</th>
@@ -353,11 +353,11 @@ function SavedTab({ projectId }: { projectId: string }) {
   if (q.isLoading) return <LoadingSkeleton rows={4} />;
   if (q.error) return <ErrorState error={q.error} />;
   const rows = q.data?.keywords ?? [];
-  if (!rows.length) return <p className="text-[13px] text-ink-secondary">No saved keywords yet. Save keywords from Overview or Magic.</p>;
+  if (!rows.length) return <p className="text-[13px] text-ink-secondary">No saved keywords yet. Save keywords from Overview or Keyword ideas.</p>;
   return (
     <div className="rounded-card border border-line-subtle bg-surface">
       <table className="w-full text-[12px]">
-        <thead className="text-left text-[11px] uppercase text-ink-muted">
+        <thead className="text-left text-[12px] text-ink-muted">
           <tr><th className="px-3 py-2 font-medium">Keyword</th><th className="px-3 py-2 font-medium">Market</th><th className="px-3 py-2 font-medium">Tags</th><th className="px-3 py-2 font-medium">Rank tracking</th><th className="px-3 py-2" /></tr>
         </thead>
         <tbody>

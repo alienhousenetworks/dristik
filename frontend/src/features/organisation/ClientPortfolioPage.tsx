@@ -93,7 +93,7 @@ export function ClientPortfolioPage() {
 
       <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
         <table className="w-full text-[12px]">
-          <thead className="text-left text-[11px] uppercase text-ink-muted">
+          <thead className="text-left text-[12px] text-ink-muted">
             <tr>
               <th className="px-3 py-2 font-medium">Client</th><th className="px-3 py-2 font-medium">Status</th>
               <th className="px-3 py-2 text-right font-medium">Site health</th><th className="px-3 py-2 text-right font-medium">AI visibility</th>

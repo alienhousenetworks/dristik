@@ -39,7 +39,7 @@ export function ScoreRing({ label, value, onExplain, className }: ScoreRingProps
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
+          <div className="text-[12px] font-medium text-ink-muted">
             {label}
           </div>
           {isMeasured ? (

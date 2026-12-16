@@ -212,7 +212,7 @@ export function PrioritiesMatrixPage() {
         <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-line-subtle bg-elevated text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <tr className="border-b border-line-subtle bg-elevated text-[12px] font-medium text-ink-muted">
                 <th className="px-[var(--cell-px)] py-2.5">Action</th>
                 <th className="px-[var(--cell-px)] py-2.5">Severity</th>
                 <th className="px-[var(--cell-px)] py-2.5">Impact</th>
@@ -288,7 +288,7 @@ export function ScoreTrendsPage() {
         <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
           <table className="w-full border-collapse text-left text-[13px]">
             <thead>
-              <tr className="border-b border-line-subtle bg-elevated text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <tr className="border-b border-line-subtle bg-elevated text-[12px] font-medium text-ink-muted">
                 <th className="px-[var(--cell-px)] py-2.5">Domain</th>
                 <th className="px-[var(--cell-px)] py-2.5">Completed At</th>
                 <th className="px-[var(--cell-px)] py-2.5">Overall</th>
@@ -422,7 +422,7 @@ export function OutcomesPage() {
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {entries.map(([key, val]) => (
             <div key={key} className="rounded-card border border-line-subtle bg-surface p-4">
-              <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">{key}</div>
+              <div className="font-mono text-[11px] uppercase text-ink-muted">{key}</div>
               <div className="mt-1 break-words text-[13px] font-medium text-ink-primary">
                 {val === null || val === undefined
                   ? '—'

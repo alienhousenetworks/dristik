@@ -14,7 +14,7 @@ const num = (v: number | null | undefined) => (v === null || v === undefined ? '
 function Blocked({ status, reason, action }: { status: string; reason: string | null; action?: MetricAction | null }) {
   const link = actionLink(action ?? null);
   return (
-    <div className="surface-hatched rounded-card border border-line-subtle p-4">
+    <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4">
       <MeasurementBadge status={status as MeasurementStatus} />
       <p className="mt-1 text-[13px] text-ink-secondary">{reason}</p>
       {link ? <Link to={link.to} className="text-[12px] text-accent">{link.label} →</Link> : null}
@@ -64,7 +64,7 @@ function KeywordTab({ projectId }: { projectId: string }) {
           </div>
           <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
             <table className="w-full text-[12px]">
-              <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="px-3 py-2 font-medium">#</th><th className="px-3 py-2 font-medium">Video</th><th className="px-3 py-2 font-medium">Channel</th><th className="px-3 py-2 text-right font-medium">Views</th><th className="px-3 py-2 font-medium">Published</th></tr></thead>
+              <thead className="text-left text-[12px] text-ink-muted"><tr><th className="px-3 py-2 font-medium">#</th><th className="px-3 py-2 font-medium">Video</th><th className="px-3 py-2 font-medium">Channel</th><th className="px-3 py-2 text-right font-medium">Views</th><th className="px-3 py-2 font-medium">Published</th></tr></thead>
               <tbody>
                 {d.videos.map((v) => (
                   <tr key={v.video_id ?? v.url} className={cn('border-t border-line-subtle', v.is_you && 'bg-status-ok/10')}>

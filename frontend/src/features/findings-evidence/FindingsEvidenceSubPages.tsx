@@ -196,7 +196,7 @@ export function EvidenceGraphPage() {
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
               <table className="w-full border-collapse text-left text-[12px]">
                 <thead>
-                  <tr className="border-b border-line-subtle bg-elevated text-[11px] uppercase text-ink-muted">
+                  <tr className="border-b border-line-subtle bg-elevated text-[12px] text-ink-muted">
                     <th className="px-3 py-2">Node ID</th>
                     <th className="px-3 py-2">Type</th>
                     <th className="px-3 py-2">Label / Summary</th>

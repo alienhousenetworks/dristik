@@ -18,7 +18,7 @@ export function RootCauseExplorerPage() {
   }
   if (isLoading) return <LoadingSkeleton />;
   if (error || !data) {
-    return <div className="p-6 text-[13px] text-red-600">Unable to load root-cause register for this audit.</div>;
+    return <div className="p-6 text-[13px] text-status-failed">Unable to load root-cause register for this audit.</div>;
   }
 
   return (
@@ -31,10 +31,10 @@ export function RootCauseExplorerPage() {
           </p>
         </div>
         <div className="flex gap-3 text-[12px]">
-          <span className="rounded-control border border-border-subtle px-3 py-1.5 font-mono">
+          <span className="rounded-control border border-line-subtle-subtle px-3 py-1.5 font-mono">
             {data.total_root_causes} Root Causes
           </span>
-          <span className="rounded-control border border-border-subtle px-3 py-1.5 font-mono">
+          <span className="rounded-control border border-line-subtle-subtle px-3 py-1.5 font-mono">
             {data.cross_pillar_count} Cross-Pillar
           </span>
         </div>
@@ -42,16 +42,16 @@ export function RootCauseExplorerPage() {
 
       <div className="space-y-4">
         {data.root_causes.map((rc) => (
-          <div key={rc.root_cause_id} className="rounded-card border border-border-subtle bg-surface-card p-5 space-y-3">
+          <div key={rc.root_cause_id} className="rounded-card border border-line-subtle-subtle bg-surface p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[11px] uppercase text-ink-muted">{rc.root_cause_id}</span>
-                <span className="rounded bg-surface-subtle px-2 py-0.5 text-[11px] font-semibold">{rc.severity}</span>
+                <span className="rounded bg-elevated px-2 py-0.5 text-[11px] font-semibold">{rc.severity}</span>
                 <span className="text-[11px] text-ink-muted">Confidence: {Math.round(rc.confidence * 100)}%</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {rc.impacted_pillars.map((p) => (
-                  <span key={p} className="rounded-full border border-border-subtle px-2 py-0.5 text-[11px] font-medium">
+                  <span key={p} className="rounded-full border border-line-subtle-subtle px-2 py-0.5 text-[11px] font-medium">
                     {p}
                   </span>
                 ))}
@@ -63,8 +63,8 @@ export function RootCauseExplorerPage() {
               Affected URLs ({rc.affected_urls.length}): {rc.affected_urls.slice(0, 5).join(', ') || 'Site-wide'}
             </div>
             {rc.impacts.length > 0 && (
-              <div className="border-t border-border-subtle pt-3 space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              <div className="border-t border-line-subtle-subtle pt-3 space-y-1.5">
+                <div className="text-[12px] font-medium text-ink-muted">
                   Pillar Impacts ({rc.impacts.length})
                 </div>
                 {rc.impacts.map((imp, idx) => (
@@ -77,7 +77,7 @@ export function RootCauseExplorerPage() {
               </div>
             )}
             {rc.recommendation && (
-              <div className="rounded bg-surface-subtle p-3 text-[12px] text-ink-primary">
+              <div className="rounded bg-elevated p-3 text-[12px] text-ink-primary">
                 <span className="font-semibold">Recommended Fix: </span>
                 {rc.recommendation}
               </div>

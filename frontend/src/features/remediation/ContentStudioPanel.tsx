@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, FileText, Rocket, Sparkles } from 'lucide-react';
+import { CheckCircle2, FileText, Rocket, CalendarPlus } from 'lucide-react';
 import { api } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { RepurposePanel } from './RepurposePanel';
@@ -105,8 +105,8 @@ export function ContentStudioPanel({
           onClick={() => seedCalendarMutation.mutate()}
           className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
         >
-          <Sparkles className="h-3.5 w-3.5" />
-          {seedCalendarMutation.isPending ? 'Generating…' : 'Generate Calendar from Audit'}
+          <CalendarPlus className="h-3.5 w-3.5" />
+          {seedCalendarMutation.isPending ? 'Generating…' : 'Generate calendar from audit'}
         </button>
       </div>
 
@@ -121,7 +121,7 @@ export function ContentStudioPanel({
       {items.length === 0 ? (
         <EmptyState
           title="No content calendar items yet"
-          description="Click 'Generate Calendar from Audit' to turn audited AEO/GEO/SEO gaps into publish-ready briefs."
+          description="Click 'Generate calendar from audit' to turn audited AEO/GEO/SEO gaps into publish-ready briefs."
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">

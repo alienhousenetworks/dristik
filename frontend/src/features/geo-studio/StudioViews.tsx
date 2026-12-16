@@ -103,9 +103,9 @@ function ResearchBlocks({ r }: { r: Research }) {
       <div className="grid gap-3 lg:grid-cols-2">
         <Card title="Search intent and questions">
           <p className="text-[12px]"><strong>{label(String(b.intent?.intent ?? ''))}</strong> <span className="text-ink-muted">— {String(b.intent?.method ?? '')}</span></p>
-          <h4 className="mt-2 text-[11px] font-semibold uppercase text-ink-muted">Related questions (People Also Ask)</h4>
+          <h4 className="mt-2 text-[12px] font-medium text-ink-muted">Related questions (People Also Ask)</h4>
           {questions.length ? <ul className="list-disc pl-5 text-[12px]">{questions.map((q) => <li key={q}>{q}</li>)}</ul> : <p className="text-[12px] text-ink-muted">{b.related_questions?.status === 'not_requested' ? 'Uses paid SERP data; tick “use paid research data”.' : 'None found.'}</p>}
-          <h4 className="mt-2 text-[11px] font-semibold uppercase text-ink-muted">Query fan-outs</h4>
+          <h4 className="mt-2 text-[12px] font-medium text-ink-muted">Query fan-outs</h4>
           {fan.length ? <ul className="list-disc pl-5 text-[12px]">{fan.map((q) => <li key={q}>{q}</li>)}</ul> : <p className="text-[12px] text-ink-muted">None found.</p>}
           <p className="mt-1 text-[11px] text-ink-muted">{String(b.fanouts?.method ?? '')}</p>
         </Card>
@@ -260,7 +260,7 @@ function Editor({ pid, c, meta }: { pid: string; c: ContentDetail; meta: StudioM
             <div className="mt-2">
               <p className="text-[12px]">v{a} → v{b2}: +{diff.data?.added ?? 0} / −{diff.data?.removed ?? 0} lines{diff.data?.schema_changed ? ' · structured data changed' : ''}</p>
               <pre className="max-h-80 overflow-auto rounded bg-elevated p-2 text-[11px]">{diff.data?.diff.map((l, i) => (
-                <div key={i} className={l.startsWith('+') ? 'text-emerald-700' : l.startsWith('-') ? 'text-red-700' : 'text-ink-secondary'}>{l}</div>))}</pre>
+                <div key={i} className={l.startsWith('+') ? 'text-status-ok' : l.startsWith('-') ? 'text-status-failed' : 'text-ink-secondary'}>{l}</div>))}</pre>
             </div>
           )}
         </Card>
@@ -275,7 +275,7 @@ function Editor({ pid, c, meta }: { pid: string; c: ContentDetail; meta: StudioM
             {(c.status === 'ARCHIVED' || c.status === 'REJECTED') && <button type="button" className={btn} onClick={() => tr.mutate({ id: c.content_id, action: 'restore' })}>Restore to draft</button>}
           </div>
           <Err error={tr.error} />
-          <h4 className="mt-3 text-[11px] font-semibold uppercase text-ink-muted">Review and approval history</h4>
+          <h4 className="mt-3 text-[12px] font-medium text-ink-muted">Review and approval history</h4>
           {!c.reviews.length ? <p className="text-[12px] text-ink-muted">None yet.</p> : (
             <ul className="space-y-1 text-[12px]">{c.reviews.map((r) => (
               <li key={r.review_id}><strong>{label(r.action)}</strong> by {r.actor} · v{r.version} · {when(r.at)}{r.note ? <div className="text-ink-secondary">“{r.note}”</div> : null}

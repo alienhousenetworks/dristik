@@ -261,7 +261,7 @@ export function DonutBreakdownChart({
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <span className="tabular-nums font-mono text-[20px] font-semibold text-ink-primary">{total}</span>
-          {centerLabel ? <span className="text-[10px] uppercase tracking-wider text-ink-muted">{centerLabel}</span> : null}
+          {centerLabel ? <span className="text-[12px] text-ink-muted">{centerLabel}</span> : null}
         </div>
       </div>
       <ul className="min-w-0 flex-1 space-y-1.5 text-[12px]">

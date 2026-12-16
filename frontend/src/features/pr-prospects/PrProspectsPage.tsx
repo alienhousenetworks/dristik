@@ -53,7 +53,7 @@ export function PrProspectsPage() {
       </div>
       {withLinks.error ? <ErrorState error={withLinks.error} /> : null}
       {!d.prospects.length ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
           <MeasurementBadge status={d.status as MeasurementStatus} /> <span className="ml-1">{d.reason}</span>
         </div>
       ) : (
@@ -68,7 +68,7 @@ export function PrProspectsPage() {
           {add.data ? <p className="text-[12px] text-status-ok">Added {add.data.created.length} to the campaign board{add.data.skipped.length ? ` (${add.data.skipped.length} already there)` : ''}.</p> : null}
           <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
             <table className="w-full text-[12px]">
-              <thead className="text-left text-[11px] uppercase text-ink-muted">
+              <thead className="text-left text-[12px] text-ink-muted">
                 <tr><th className="w-6 px-2 py-2" /><th className="px-2 py-2 font-medium">Site</th><th className="px-2 py-2 text-right font-medium">Score</th><th className="px-2 py-2 text-right font-medium">AI citations</th><th className="px-2 py-2 text-right font-medium">Competitors linked</th><th className="px-2 py-2 font-medium">Evidence</th></tr>
               </thead>
               <tbody>

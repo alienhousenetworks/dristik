@@ -52,7 +52,7 @@ export function CroSectionFrame({
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+          <div className="font-mono text-[11px] uppercase text-ink-muted">
             {section.number ? `Section ${section.number}` : 'Deliverables'} · {engineMode} ·{' '}
             {section.classification}
           </div>
@@ -115,7 +115,7 @@ export function CroCoreSections(props: CroCoreProps) {
             }}
           />
           <div className="rounded-card border border-line-subtle bg-surface p-5">
-            <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-[12px] font-medium text-ink-muted">
               Observed Behavioural Telemetry
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-2 font-mono text-[13px]">

@@ -58,7 +58,7 @@ export function ExecutionTracePanel({
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <Activity className="h-3.5 w-3.5 text-accent" />
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-primary">
+          <h2 className="text-[12px] font-medium text-ink-primary">
             Execution Trace
           </h2>
         </div>
@@ -122,7 +122,7 @@ export function ExecutionTracePanel({
             <>
               {/* Live Progress Summary */}
               <div className="rounded-control border border-accent/30 bg-accent-soft/40 p-3">
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
+                <p className="font-mono text-[10px] font-semibold uppercase text-accent">
                   Live Progress Summary
                 </p>
                 <p className="mt-1 text-[12px] leading-relaxed text-ink-primary">
@@ -197,7 +197,7 @@ export function ExecutionTracePanel({
 
               {/* Agent Inline Event Log */}
               <div className="rounded-control border border-line-subtle bg-canvas/70 p-2.5">
-                <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                <p className="mb-1.5 font-mono text-[10px] uppercase text-ink-muted">
                   Recent Agent Events ({agentEvents.length})
                 </p>
                 {agentEvents.length === 0 ? (
@@ -267,7 +267,7 @@ export function ExecutionTracePanel({
                         {tc.name}
                         {tc.operation ? ` · ${tc.operation}` : ''}
                       </span>
-                      <span className="text-[10px] uppercase text-ink-muted">
+                      <span className="text-[12px] text-ink-muted">
                         {tc.status}
                         {typeof tc.durationMs === 'number' ? ` · ${tc.durationMs}ms` : ''}
                       </span>

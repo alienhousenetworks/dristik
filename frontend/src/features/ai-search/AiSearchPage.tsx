@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Link, useNavigate } from '@/lib/projectRouting';
-import { Sparkles } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
@@ -72,7 +72,7 @@ export function AiSearchPage() {
       <PageHeader title="AI Overviews & AI Mode" description="Whether Google's AI answers show up for your tracked keywords, and whether they cite you or your competitors." />
       {d.status === 'NOT_CONFIGURED' ? <EmptyState title="No tracked keywords" description={d.reason ?? ''} actionLabel="Open Keyword Research" onAction={() => navigate('/seo/keyword-research?tab=saved')} /> : null}
       {d.status === 'NOT_MEASURED' ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-4 text-[13px] text-ink-secondary">
           <MeasurementBadge status="NOT_MEASURED" /> <span className="ml-1">{d.reason}</span>{' '}
           <Link to="/seo/position-tracking" className="text-accent">Open Position Tracking →</Link>
         </div>
@@ -105,7 +105,7 @@ export function AiSearchPage() {
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
               <table className="w-full text-[12px]">
-                <thead className="text-left text-[11px] uppercase text-ink-muted">
+                <thead className="text-left text-[12px] text-ink-muted">
                   <tr><th className="px-3 py-2 font-medium">Keyword</th><th className="px-3 py-2 font-medium">AI Overview</th><th className="px-3 py-2 font-medium">You</th><th className="px-3 py-2 text-right font-medium">Organic</th><th className="px-3 py-2 font-medium">Sources cited</th><th className="px-3 py-2 font-medium">Checked</th></tr>
                 </thead>
                 <tbody>
@@ -115,7 +115,7 @@ export function AiSearchPage() {
                       <Fragment key={key}>
                         <tr className={cn('border-t border-line-subtle', r.excerpt && 'cursor-pointer hover:bg-elevated')} onClick={() => r.excerpt && setOpen(open === key ? null : key)}>
                           <td className="px-3 py-1.5 text-ink-primary">{r.keyword} <span className="text-ink-muted">· {r.country}</span></td>
-                          <td className="px-3 py-1.5">{!r.checked ? <span className="text-ink-muted">not checked</span> : r.present ? <span className="inline-flex items-center gap-1"><Sparkles className="h-3 w-3 text-accent" /> shown</span> : <span className="text-ink-muted">none</span>}</td>
+                          <td className="px-3 py-1.5">{!r.checked ? <span className="text-ink-muted">not checked</span> : r.present ? <span className="inline-flex items-center gap-1"><Check className="h-3 w-3 text-accent" /> shown</span> : <span className="text-ink-muted">none</span>}</td>
                           <td className="px-3 py-1.5">{r.present ? (r.cited ? <span className="font-medium text-status-ok">cited</span> : r.mentioned ? <span className="text-status-degraded">named, not cited</span> : <span className="text-status-failed">not cited</span>) : '—'}</td>
                           <td className="px-3 py-1.5 text-right">{r.checked ? r.organic_position ?? '>100' : '—'}</td>
                           <td className="px-3 py-1.5"><Sources sources={r.sources} /></td>
@@ -149,12 +149,12 @@ export function AiSearchPage() {
               {check.isPending ? 'Checking…' : `Check tracked keywords (up to ${mode.max_per_check})`}
             </button>
           </div>
-          {check.data?.blocked ? <div className="surface-hatched rounded-card border border-line-subtle p-3 text-[12px]"><MeasurementBadge status={check.data.blocked.status as MeasurementStatus} /> {check.data.blocked.reason}</div> : null}
+          {check.data?.blocked ? <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-3 text-[12px]"><MeasurementBadge status={check.data.blocked.status as MeasurementStatus} /> {check.data.blocked.reason}</div> : null}
           {check.error ? <ErrorState error={check.error} /> : null}
           <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
               <table className="w-full text-[12px]">
-                <thead className="text-left text-[11px] uppercase text-ink-muted"><tr><th className="px-3 py-2 font-medium">Keyword</th><th className="px-3 py-2 font-medium">You</th><th className="px-3 py-2 font-medium">Competitors cited</th><th className="px-3 py-2 font-medium">Sources</th><th className="px-3 py-2 font-medium">Checked</th></tr></thead>
+                <thead className="text-left text-[12px] text-ink-muted"><tr><th className="px-3 py-2 font-medium">Keyword</th><th className="px-3 py-2 font-medium">You</th><th className="px-3 py-2 font-medium">Competitors cited</th><th className="px-3 py-2 font-medium">Sources</th><th className="px-3 py-2 font-medium">Checked</th></tr></thead>
                 <tbody>
                   {mode.rows.map((r) => (
                     <tr key={`${r.keyword}-${r.country}`} className="border-t border-line-subtle align-top" title={r.excerpt ?? undefined}>

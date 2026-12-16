@@ -44,7 +44,7 @@ export function AeoSectionFrame({
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+          <div className="font-mono text-[11px] uppercase text-ink-muted">
             {section.number ? `Section ${section.number}` : 'Deliverables'} · {engineMode}
           </div>
           <h2 className="text-[17px] font-semibold text-ink-primary">{section.label}</h2>
@@ -98,7 +98,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
             }}
           />
           <div className="rounded-card border border-line-subtle bg-surface p-5">
-            <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
+            <div className="text-[12px] font-medium text-ink-muted">
               Question Coverage
             </div>
             <dl className="mt-3 grid grid-cols-3 gap-2 font-mono text-[13px]">
@@ -355,7 +355,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                   <div className="grid grid-cols-1 divide-y divide-line-subtle lg:grid-cols-2 lg:divide-x lg:divide-y-0">
                     <div className="p-4">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-python)]">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase text-[var(--prov-python)]">
                           Semantic Extracted Answer (On-Page)
                         </span>
                         {typeof node?.factual_confidence === 'number' ? (
@@ -377,7 +377,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
 
                     <div className="p-4">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-python)]">
+                        <span className="font-mono text-[10.5px] font-semibold uppercase text-[var(--prov-python)]">
                           Crawled passage from your site (deterministic, not AI)
                         </span>
                         {typeof sb?.grounding_ratio === 'number' ? (
@@ -391,7 +391,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                       </div>
                       {sb?.answer_source === 'ai_main_brain' && sb.rag_answer ? (
                         <div className="mb-3 space-y-1">
-                          <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[var(--prov-ai)]">
+                          <span className="font-mono text-[10.5px] font-semibold uppercase text-[var(--prov-ai)]">
                             AI answer written by main brain (from crawled evidence only)
                           </span>
                           <p className="whitespace-pre-line rounded-control border border-[var(--prov-ai)]/30 bg-[var(--prov-ai-bg)] p-3 text-[12.5px] leading-relaxed text-ink-primary">
@@ -463,7 +463,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                     </div>
                     <AeoAiProvenance ev={s} />
                     {s.crawled_answer ? (
-                      <div className="font-mono text-[10.5px] uppercase tracking-wider text-ink-muted">
+                      <div className="font-mono text-[10.5px] uppercase text-ink-muted">
                         Crawled passage from your site (deterministic, not AI)
                       </div>
                     ) : null}
@@ -472,7 +472,7 @@ export function AeoCoreSections(props: AeoSectionsProps) {
                         {s.crawled_answer}
                       </p>
                     ) : (
-                      <p className="text-[12px] italic text-ink-muted">NOT GENERATED</p>
+                      <p className="text-[12px] text-ink-muted">Not generated</p>
                     )}
                     {s.gap_analysis ? (
                       <div className="text-[12px] text-ink-secondary">

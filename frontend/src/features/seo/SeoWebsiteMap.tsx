@@ -506,7 +506,7 @@ function WebsiteMapInner({ graph }: { graph: LinkGraphPayload }) {
 
         {/* C. Right-Side Inspection Panel */}
         <aside className="flex h-[540px] flex-col overflow-y-auto rounded-card border border-line-subtle bg-surface p-4 lg:col-span-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <div className="text-[12px] font-medium text-ink-muted">
             Page Inspection
           </div>
           {!selectedPage ? (
@@ -568,7 +568,7 @@ function WebsiteMapInner({ graph }: { graph: LinkGraphPayload }) {
               </a>
 
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                <div className="text-[12px] font-medium text-ink-muted">
                   Incoming Links ({incomingEdges.length})
                 </div>
                 {incomingEdges.length === 0 ? (
@@ -588,7 +588,7 @@ function WebsiteMapInner({ graph }: { graph: LinkGraphPayload }) {
               </div>
 
               <div>
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                <div className="text-[12px] font-medium text-ink-muted">
                   Outgoing Links ({outgoingEdges.length})
                 </div>
                 {outgoingEdges.length === 0 ? (
@@ -607,7 +607,7 @@ function WebsiteMapInner({ graph }: { graph: LinkGraphPayload }) {
 
               {opportunities.length > 0 ? (
                 <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                  <div className="text-[12px] font-medium text-ink-muted">
                     Linking Opportunities ({opportunities.length})
                   </div>
                   <ul className="mt-1.5 space-y-1.5 text-[11px]">

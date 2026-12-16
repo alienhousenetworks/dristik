@@ -283,7 +283,7 @@ export function ProductKnowledgeView({ pid, goTo }: BvViewProps) {
       <div className="grid gap-4 lg:grid-cols-2">
         {d.items.map((it) => (
           <Card key={it.name} title={<>{it.name} <span className="text-[11px] font-normal text-ink-muted">{it.type}</span></>}>
-            <h3 className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Approved facts</h3>
+            <h3 className="text-[12px] font-medium text-ink-muted">Approved facts</h3>
             <ul className="mt-1 space-y-1 text-[12px]">{it.approved_claims.map((c) => <li key={c.claim_id}>{c.statement} <ValidityText v={c.validity} /></li>)}</ul>
             {!it.approved_claims.length && <Empty>No approved facts. AI answers about this cannot be verified.</Empty>}
             {it.proposed_claims.length > 0 && <p className="mt-2 text-[12px]"><button type="button" className={link} onClick={() => goTo('review')}>{it.proposed_claims.length} proposed claims waiting for review</button></p>}
@@ -479,7 +479,7 @@ export function EvidenceReviewView({ pid }: BvViewProps) {
                 <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{c.subject}</span><span className="text-ink-muted">{CATEGORY_LABELS[c.category] ?? c.category} · from {c.source_type.replace('_', ' ')}</span></div>
                 <p className="mt-1">{c.statement}</p>
                 {c.replaces && <p className="mt-1 text-ink-secondary">Replaces approved v{c.replaces.version}: <span className="line-through">{c.replaces.statement}</span></p>}
-                <div className="mt-2"><span className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Evidence</span>{c.evidence.length ? <EvidenceList ev={c.evidence} /> : <p className="text-severity-medium">No evidence yet: add a source URL before approving.</p>}</div>
+                <div className="mt-2"><span className="text-[12px] font-medium text-ink-muted">Evidence</span>{c.evidence.length ? <EvidenceList ev={c.evidence} /> : <p className="text-severity-medium">No evidence yet: add a source URL before approving.</p>}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <input aria-label={`Evidence URL for ${c.subject}`} className={`${input} max-w-xs`} placeholder="https:// source" value={evUrl[c.claim_id] ?? ''} onChange={(e) => setEvUrl({ ...evUrl, [c.claim_id]: e.target.value })} />
                   <button type="button" className={btn} disabled={!evUrl[c.claim_id] || addEv.isPending} onClick={() => addEv.mutate({ id: c.claim_id, kind: 'url', url: evUrl[c.claim_id] }, { onSuccess: () => setEvUrl({ ...evUrl, [c.claim_id]: '' }) })}>Add evidence</button>

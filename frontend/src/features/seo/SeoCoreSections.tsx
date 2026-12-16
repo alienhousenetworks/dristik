@@ -130,7 +130,7 @@ export function SeoCoreSections(props: CoreSectionsProps) {
                 }}
               />
               <div className="rounded-card border border-line-subtle bg-surface p-5">
-                <div className="text-[12px] font-medium uppercase tracking-wider text-ink-muted">
+                <div className="text-[12px] font-medium text-ink-muted">
                   Crawl Summary
                 </div>
                 <dl className="mt-3 grid grid-cols-3 gap-2 font-mono text-[13px]">

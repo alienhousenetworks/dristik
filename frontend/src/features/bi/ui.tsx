@@ -25,14 +25,14 @@ export function fmt(v: unknown, unit = ''): string {
 export const when = (s: string | null | undefined) => (s ? new Date(s).toLocaleString() : '—');
 
 const STATUS_TONE: Record<string, string> = {
-  MEASURED: 'bg-emerald-500/15 text-emerald-700', NOT_CONNECTED: 'bg-amber-500/15 text-amber-700', NOT_CONFIGURED: 'bg-amber-500/15 text-amber-700',
-  NOT_MEASURED: 'bg-slate-500/10 text-ink-secondary', UNAVAILABLE: 'bg-red-500/15 text-red-700', RESTRICTED: 'bg-slate-500/10 text-ink-muted',
-  ESTIMATED: 'bg-amber-500/15 text-amber-700', DERIVED: 'bg-sky-500/15 text-sky-700', ready: 'bg-emerald-500/15 text-emerald-700',
-  failed: 'bg-red-500/15 text-red-700', ok: 'bg-emerald-500/15 text-emerald-700', invalid: 'bg-red-500/15 text-red-700', denied: 'bg-red-500/15 text-red-700',
-  clarify: 'bg-amber-500/15 text-amber-700', active: 'bg-emerald-500/15 text-emerald-700', inactive: 'bg-slate-500/10 text-ink-muted',
+  MEASURED: 'bg-status-ok-bg text-status-ok', NOT_CONNECTED: 'bg-status-degraded-bg text-status-degraded', NOT_CONFIGURED: 'bg-status-degraded-bg text-status-degraded',
+  NOT_MEASURED: 'bg-elevated text-ink-secondary', UNAVAILABLE: 'bg-status-failed-bg text-status-failed', RESTRICTED: 'bg-elevated text-ink-muted',
+  ESTIMATED: 'bg-status-degraded-bg text-status-degraded', DERIVED: 'bg-status-info-bg text-status-info', ready: 'bg-status-ok-bg text-status-ok',
+  failed: 'bg-status-failed-bg text-status-failed', ok: 'bg-status-ok-bg text-status-ok', invalid: 'bg-status-failed-bg text-status-failed', denied: 'bg-status-failed-bg text-status-failed',
+  clarify: 'bg-status-degraded-bg text-status-degraded', active: 'bg-status-ok-bg text-status-ok', inactive: 'bg-elevated text-ink-muted',
 };
 export function Pill({ value, text }: { value: string; text?: string }) {
-  return <span className={cn('inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold', STATUS_TONE[value] ?? 'bg-slate-500/10 text-ink-secondary')}>
+  return <span className={cn('inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-semibold', STATUS_TONE[value] ?? 'bg-elevated text-ink-secondary')}>
     {text ?? value.replace(/_/g, ' ').toLowerCase()}</span>;
 }
 
@@ -73,7 +73,7 @@ export function ChartView({ chart, rows, columns, totals, height = 280 }: { char
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4" data-testid="kpi">
         {metricCols.map((c) => (
           <div key={c.key} className="rounded-card border border-line-subtle p-3">
-            <div className="text-[11px] uppercase tracking-wide text-ink-muted">{c.label}</div>
+            <div className="text-[12px] text-ink-muted">{c.label}</div>
             <div className="mt-1 text-[22px] font-semibold text-ink-primary">{fmt(totals?.[c.key], c.unit)}</div>
             {totals?.[`${c.key}__change`] !== undefined && totals?.[`${c.key}__change`] !== null && (
               <div className="text-[11px] text-ink-secondary">{fmt(totals[`${c.key}__change`], c.unit === '%' ? 'pts' : c.unit)} vs {fmt(totals[`${c.key}__prev`], c.unit)}</div>
@@ -159,7 +159,7 @@ export function ResultTable({ columns, rows, onRow, max = 200 }: { columns: Colu
               {columns.map((c) => {
                 const v = r[c.key];
                 const tone = c.kind === 'change' && typeof v === 'number' && v !== 0
-                  ? ((v > 0) !== !!columns.find((m) => m.key === c.key.replace('__change', ''))?.lower_is_better ? 'text-emerald-700' : 'text-red-700') : '';
+                  ? ((v > 0) !== !!columns.find((m) => m.key === c.key.replace('__change', ''))?.lower_is_better ? 'text-status-ok' : 'text-status-failed') : '';
                 return <Td key={c.key} className={cn(c.kind !== 'dimension' && 'text-right tabular-nums', tone)}>{fmt(v, c.unit)}</Td>;
               })}
               {onRow && <Td><button type="button" className={btn} onClick={() => onRow(r)}>Evidence</button></Td>}
@@ -200,7 +200,7 @@ function Section({ title, children, open = false }: { title: string; children: R
   const [o, setO] = useState(open);
   return (
     <div className="border-t border-line-subtle pt-2">
-      <button type="button" className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted hover:text-ink-primary" aria-expanded={o} onClick={() => setO(!o)}>
+      <button type="button" className="text-[12px] font-medium text-ink-muted hover:text-ink-primary" aria-expanded={o} onClick={() => setO(!o)}>
         {o ? '▾' : '▸'} {title}
       </button>
       {o && <div className="mt-1.5">{children}</div>}
@@ -212,7 +212,7 @@ export function Warnings({ items }: { items?: string[] }) {
   if (!items?.length) return null;
   return (
     <ul className="space-y-1" aria-label="Missing-data warnings">
-      {items.map((w, i) => <li key={i} className="flex gap-1.5 text-[12px] text-amber-800"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{w}</li>)}
+      {items.map((w, i) => <li key={i} className="flex gap-1.5 text-[12px] text-status-degraded"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{w}</li>)}
     </ul>
   );
 }
@@ -272,7 +272,7 @@ export function ResultDetails({ res, onRow }: { res: Pick<QueryResult, 'interpre
         <span>Dates: {dr.start} to {dr.end}{dr.compare ? ` · compared with ${dr.compare.start} to ${dr.compare.end}` : ''}</span>
         {res.rows_total !== undefined && <span>{res.rows_total} row(s){res.truncated ? ' (truncated)' : ''}</span>}
         {res.validation && (
-          <span className={cn('inline-flex items-center gap-1', res.validation.passed ? 'text-emerald-700' : 'text-red-700')}>
+          <span className={cn('inline-flex items-center gap-1', res.validation.passed ? 'text-status-ok' : 'text-status-failed')}>
             {res.validation.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}Validation {res.validation.passed ? 'passed' : 'failed'}
           </span>
         )}
@@ -288,7 +288,7 @@ export function ResultDetails({ res, onRow }: { res: Pick<QueryResult, 'interpre
       <Section title="Sources"><Sources items={res.sources} /></Section>
       {res.references && <Section title="Source references"><ReferencesView items={res.references} /></Section>}
       {res.validation && <Section title="Validation checks">
-        <ul className="text-[12px]">{res.validation.checks.map((c, i) => <li key={i} className={c.passed ? 'text-ink-secondary' : 'text-red-700'}>{c.passed ? '✓' : '✗'} {c.check}{c.detail ? ` — ${c.detail}` : ''}</li>)}</ul>
+        <ul className="text-[12px]">{res.validation.checks.map((c, i) => <li key={i} className={c.passed ? 'text-ink-secondary' : 'text-status-failed'}>{c.passed ? '✓' : '✗'} {c.check}{c.detail ? ` — ${c.detail}` : ''}</li>)}</ul>
       </Section>}
     </div>
   );

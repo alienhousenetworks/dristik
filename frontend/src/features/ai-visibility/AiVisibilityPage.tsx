@@ -161,7 +161,7 @@ export function AiVisibilityPage() {
       <div className="space-y-1 border-b border-line-subtle pb-2">
         {([['AI visibility screens', VIEWS, ''], ['Citation and source intelligence screens', SOURCE_VIEWS, 'Sources'], ['Regional observation screens', GEO_VIEWS, 'Regions'], ['Perception screens', PERCEPTION_VIEWS, 'Perception']] as const).map(([label, items, heading]) => (
           <nav key={label} className="flex flex-wrap items-center gap-1" aria-label={label}>
-            {heading && <span className="mr-1 text-[11px] font-medium uppercase tracking-wide text-ink-muted">{heading}</span>}
+            {heading && <span className="mr-1 text-[12px] font-medium text-ink-muted">{heading}</span>}
             {items.map(([id, text]) => (
               <button key={id} type="button" onClick={() => setView(id)} aria-current={view === id ? 'page' : undefined}
                 className={cn('rounded-control px-3 py-1.5 text-[12px] font-medium', view === id ? 'bg-accent text-white' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary')}>

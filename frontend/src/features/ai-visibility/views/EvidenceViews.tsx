@@ -181,7 +181,7 @@ export function EvidenceView({ pid, filters, openEvidence }: ViewProps) {
         <>
           <div className="overflow-x-auto">
             <table className="w-full text-[12px]">
-              <thead><tr className="border-b border-line-subtle text-left text-[11px] uppercase tracking-wide text-ink-muted">
+              <thead><tr className="border-b border-line-subtle text-left text-[12px] text-ink-muted">
                 <th className="py-2 pr-3">When</th><th className="py-2 pr-3">Prompt</th><th className="py-2 pr-3">Engine</th><th className="py-2 pr-3">Location</th><th className="py-2 pr-3">Status</th><th className="py-2 pr-3">Mentioned</th><th className="py-2 pr-3">Cited</th><th className="py-2 pr-3">Excerpt</th>
               </tr></thead>
               <tbody>

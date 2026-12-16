@@ -32,7 +32,7 @@ export function KpiGrid({ stats }: { stats: KpiStat[] }) {
           key={s.label}
           className="rounded-card border border-line-subtle bg-surface px-4 py-3.5"
         >
-          <div className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+          <div className="text-[12px] font-medium text-ink-muted">
             {s.label}
           </div>
           <div className="mt-1.5 font-mono text-[20px] font-semibold tabular-nums text-ink-primary">
@@ -83,7 +83,7 @@ export function DataTableCard({
         <div className="mt-3 overflow-x-auto">
           <table className="w-full border-collapse text-left text-[12px]">
             <thead>
-              <tr className="border-b border-line-subtle text-[11px] uppercase tracking-wider text-ink-muted">
+              <tr className="border-b border-line-subtle text-[12px] text-ink-muted">
                 {columns.map((col) => (
                   <th key={col} className="py-2 pr-4 font-medium">
                     {col}
@@ -175,7 +175,7 @@ export function SeoSectionLayout({
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
-          <div className="font-mono text-[11px] uppercase tracking-wider text-ink-muted">
+          <div className="font-mono text-[11px] uppercase text-ink-muted">
             Section {section.number} · {engineMode}
           </div>
           <h2 className="text-[17px] font-semibold text-ink-primary">{section.label}</h2>

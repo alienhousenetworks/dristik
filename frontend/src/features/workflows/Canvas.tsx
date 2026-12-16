@@ -18,11 +18,11 @@ function StepCard({ data, selected }: NodeProps<StepNode>) {
   const ports = t?.ports ?? ['out'];
   return (
     <div className={cn('min-w-[170px] max-w-[220px] rounded-md border bg-surface px-3 py-2 text-left shadow-sm', selected ? 'ring-2 ring-accent' : '',
-      data.errors ? 'border-red-500' : 'border-line-subtle')} data-testid={`step-${data.g.id}`}>
+      data.errors ? 'border-status-failed' : 'border-line-subtle')} data-testid={`step-${data.g.id}`}>
       {!t?.start && <Handle type="target" position={Position.Left} />}
       <div className="flex items-center gap-1.5">
         <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: NODE_COLOR[t?.category ?? 'data'] }} />
-        <span className="text-[10px] uppercase tracking-wide text-ink-muted">{t?.label ?? data.g.type}</span>
+        <span className="text-[12px] text-ink-muted">{t?.label ?? data.g.type}</span>
       </div>
       <div className="mt-0.5 truncate text-[12px] font-medium">{data.g.name || data.g.id}</div>
       {data.run && (
@@ -33,8 +33,8 @@ function StepCard({ data, selected }: NodeProps<StepNode>) {
       )}
       {!data.run && (data.errors > 0 || data.warnings > 0) && (
         <div className="mt-1 text-[10px]">
-          {data.errors > 0 && <span className="text-red-600">{data.errors} problem{data.errors > 1 ? 's' : ''} </span>}
-          {data.warnings > 0 && <span className="text-amber-600">{data.warnings} warning{data.warnings > 1 ? 's' : ''}</span>}
+          {data.errors > 0 && <span className="text-status-failed">{data.errors} problem{data.errors > 1 ? 's' : ''} </span>}
+          {data.warnings > 0 && <span className="text-status-degraded">{data.warnings} warning{data.warnings > 1 ? 's' : ''}</span>}
         </div>
       )}
       {ports.map((p, i) => (

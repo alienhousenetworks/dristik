@@ -140,16 +140,16 @@ export function PipelineStageLadder({
       </ol>
 
       <div className="mt-2.5 flex items-center gap-3">
-        <span className="shrink-0 text-[11px] font-medium text-ink-secondary">Overall Progress</span>
+        <span className="shrink-0 text-[11px] font-medium text-ink-secondary">Overall progress</span>
         <div className="h-2 flex-1 overflow-hidden rounded-full bg-canvas">
           <div
             className={cn(
-              'h-full rounded-full transition-all duration-300',
+              'h-full rounded-full transition-[width] duration-page',
               isFailed
                 ? 'bg-[var(--sev-critical)]'
                 : isCompleted
                   ? 'bg-[var(--status-ok)]'
-                  : 'bg-gradient-to-r from-[var(--status-ok)] to-accent',
+                  : 'bg-accent',
             )}
             style={{ width: `${clampedProgress ?? (isCompleted ? 100 : 0)}%` }}
           />

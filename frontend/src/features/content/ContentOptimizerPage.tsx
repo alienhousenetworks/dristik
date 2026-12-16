@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { PenTool, CheckCircle2, AlertTriangle, TrendingDown, Sparkles } from 'lucide-react';
+import { PenTool, CheckCircle2, AlertTriangle, TrendingDown, Gauge } from 'lucide-react';
 import { api } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
@@ -74,15 +74,15 @@ export function ContentOptimizerPage() {
   return (
     <div className="space-y-6 p-6">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary flex items-center gap-2">
+        <h1 className="text-xl font-semibold text-ink-primary flex items-center gap-2">
           <PenTool className="h-5 w-5 text-accent" /> Content Intelligence &amp; Live Optimizer
         </h1>
-        <p className="text-xs text-text-secondary mt-1">
+        <p className="text-xs text-ink-secondary mt-1">
           Deterministic SEO, AI citability, and draft-linter fabrication checks + GSC/GA4 Content Decay detection (reusing existing Google connectors).
         </p>
       </div>
 
-      <div className="flex gap-2 border-b border-border pb-2">
+      <div className="flex gap-2 border-b border-line-subtle pb-2">
         {([
           ['optimizer', 'Live Content Optimizer'],
           ['decay', 'Content Decay (GSC + GA4)'],
@@ -91,7 +91,7 @@ export function ContentOptimizerPage() {
             key={id}
             onClick={() => setTab(id)}
             className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              tab === id ? 'bg-accent text-white' : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
+              tab === id ? 'bg-accent text-white' : 'bg-elevated text-ink-secondary hover:text-ink-primary'
             }`}
           >
             {label}
@@ -107,33 +107,33 @@ export function ContentOptimizerPage() {
                 value={targetQuery}
                 onChange={(e) => setTargetQuery(e.target.value)}
                 placeholder="Target keyword or buyer question…"
-                className="flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-text-primary"
+                className="flex-1 rounded-lg border border-line-subtle bg-surface px-3 py-1.5 text-sm text-ink-primary"
               />
               <button
                 onClick={() => analyzeMut.mutate()}
                 disabled={analyzeMut.isPending || !markdown.trim()}
                 className="rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-white flex items-center gap-1.5 disabled:opacity-50"
               >
-                <Sparkles className="h-3.5 w-3.5" /> {analyzeMut.isPending ? 'Scoring…' : 'Score Draft'}
+                <Gauge className="h-3.5 w-3.5" /> {analyzeMut.isPending ? 'Scoring…' : 'Score draft'}
               </button>
             </div>
             <textarea
               value={markdown}
               onChange={(e) => setMarkdown(e.target.value)}
               rows={18}
-              className="w-full rounded-xl border border-border bg-surface p-4 font-mono text-xs text-text-primary"
+              className="w-full rounded-xl border border-line-subtle bg-surface p-4 font-mono text-xs text-ink-primary"
             />
           </div>
 
-          <div className="rounded-xl border border-border bg-surface p-4 space-y-4">
-            <h2 className="text-sm font-medium text-text-primary">Deterministic Quality &amp; Citability</h2>
+          <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-4">
+            <h2 className="text-sm font-medium text-ink-primary">Deterministic Quality &amp; Citability</h2>
             {!analyzeMut.data ? (
-              <div className="text-xs text-text-secondary">Click “Score Draft” to run deterministic SEO, readability, and fabrication-risk checks.</div>
+              <div className="text-xs text-ink-secondary">Click “Score Draft” to run deterministic SEO, readability, and fabrication-risk checks.</div>
             ) : (
               <>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-3xl font-bold text-text-primary">{analyzeMut.data.score}%</span>
-                  <span className="text-xs text-text-secondary">
+                  <span className="text-3xl font-semibold tabular-nums text-ink-primary">{analyzeMut.data.score}%</span>
+                  <span className="text-xs text-ink-secondary">
                     {analyzeMut.data.word_count} words · {analyzeMut.data.avg_sentence_words} words/sent
                   </span>
                 </div>
@@ -141,19 +141,19 @@ export function ContentOptimizerPage() {
                   {(analyzeMut.data.checks || []).map((c) => (
                     <div key={c.id} className="flex items-center gap-2 text-xs">
                       {c.passed ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-status-ok shrink-0" />
                       ) : (
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                        <AlertTriangle className="h-3.5 w-3.5 text-status-degraded shrink-0" />
                       )}
-                      <span className={c.passed ? 'text-text-secondary' : 'text-text-primary font-medium'}>{c.label}</span>
+                      <span className={c.passed ? 'text-ink-secondary' : 'text-ink-primary font-medium'}>{c.label}</span>
                     </div>
                   ))}
                 </div>
                 {(analyzeMut.data.lint_issues || []).length > 0 && (
-                  <div className="border-t border-border pt-3 space-y-1">
-                    <div className="text-xs font-semibold text-amber-400">Draft Linter Warnings</div>
+                  <div className="border-t border-line-subtle pt-3 space-y-1">
+                    <div className="text-xs font-semibold text-status-degraded">Draft Linter Warnings</div>
                     {analyzeMut.data.lint_issues.map((iss, idx) => (
-                      <div key={idx} className="text-[11px] text-text-secondary">
+                      <div key={idx} className="text-[11px] text-ink-secondary">
                         [{iss.severity}] {iss.message}
                       </div>
                     ))}
@@ -168,21 +168,21 @@ export function ContentOptimizerPage() {
       {tab === 'decay' && (
         <div className="space-y-4">
           {!activeProjectId && (
-            <div className="text-xs text-text-secondary">Select a project from the top bar to inspect GSC+GA4 Content Decay.</div>
+            <div className="text-xs text-ink-secondary">Select a project from the top bar to inspect GSC+GA4 Content Decay.</div>
           )}
-          {decayQ.isLoading && <div className="text-xs text-text-secondary">Checking GSC+GA4 period deltas…</div>}
+          {decayQ.isLoading && <div className="text-xs text-ink-secondary">Checking GSC+GA4 period deltas…</div>}
           {decayQ.data && (
             <>
               <div className="flex items-center gap-2 text-xs">
                 <MeasurementBadge status={(decayQ.data.status || 'NOT_MEASURED') as MeasurementStatus} />
-                <span className="text-text-secondary">
+                <span className="text-ink-secondary">
                   {decayQ.data.reason || `${decayQ.data.decaying_count} decaying page(s) out of ${decayQ.data.pages_evaluated} evaluated`}
                 </span>
               </div>
               {(decayQ.data.decaying_pages || []).length > 0 && (
-                <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+                <div className="overflow-x-auto rounded-xl border border-line-subtle bg-surface">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-border bg-surface-elevated text-text-secondary">
+                    <thead className="border-b border-line-subtle bg-elevated text-ink-secondary">
                       <tr>
                         <th className="px-3 py-2">Page</th>
                         <th className="px-3 py-2">Clicks</th>
@@ -191,16 +191,16 @@ export function ContentOptimizerPage() {
                         <th className="px-3 py-2">Reason</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border">
+                    <tbody className="divide-y divide-line-subtle">
                       {decayQ.data.decaying_pages.map((p, idx) => (
                         <tr key={idx}>
-                          <td className="px-3 py-2 font-medium text-text-primary max-w-xs truncate">{p.url}</td>
+                          <td className="px-3 py-2 font-medium text-ink-primary max-w-xs truncate">{p.url}</td>
                           <td className="px-3 py-2">{p.clicks ?? '—'}</td>
                           <td className="px-3 py-2">{p.previous_clicks ?? '—'}</td>
-                          <td className="px-3 py-2 text-red-400 flex items-center gap-1">
+                          <td className="px-3 py-2 text-status-failed flex items-center gap-1">
                             <TrendingDown className="h-3.5 w-3.5" /> {p.clicks_change_pct}%
                           </td>
-                          <td className="px-3 py-2 text-text-secondary">{p.reason}</td>
+                          <td className="px-3 py-2 text-ink-secondary">{p.reason}</td>
                         </tr>
                       ))}
                     </tbody>

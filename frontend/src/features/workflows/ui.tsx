@@ -3,10 +3,10 @@ import { cn } from '@/lib/cn';
 import type { NodeStatus, RunStatus, WfStatus } from './api';
 
 const TONE: Record<string, string> = {
-  succeeded: 'bg-emerald-500/15 text-emerald-600', active: 'bg-emerald-500/15 text-emerald-600', approved: 'bg-emerald-500/15 text-emerald-600',
-  running: 'bg-sky-500/15 text-sky-600', queued: 'bg-sky-500/10 text-sky-600', retry_wait: 'bg-amber-500/15 text-amber-600',
-  waiting_approval: 'bg-violet-500/15 text-violet-600', pending: 'bg-elevated text-ink-muted', paused: 'bg-amber-500/15 text-amber-700',
-  failed: 'bg-red-500/15 text-red-600', rejected: 'bg-red-500/10 text-red-600', cancelled: 'bg-elevated text-ink-secondary',
+  succeeded: 'bg-status-ok-bg text-status-ok', active: 'bg-status-ok-bg text-status-ok', approved: 'bg-status-ok-bg text-status-ok',
+  running: 'bg-status-info-bg text-status-info', queued: 'bg-status-info-bg text-status-info', retry_wait: 'bg-status-degraded-bg text-status-degraded',
+  waiting_approval: 'bg-provenance-ai-bg text-provenance-ai', pending: 'bg-elevated text-ink-muted', paused: 'bg-status-degraded-bg text-status-degraded',
+  failed: 'bg-status-failed-bg text-status-failed', rejected: 'bg-status-failed-bg text-status-failed', cancelled: 'bg-elevated text-ink-secondary',
   skipped: 'bg-elevated text-ink-muted', draft: 'bg-elevated text-ink-secondary', archived: 'bg-elevated text-ink-muted', expired: 'bg-elevated text-ink-muted',
 };
 const LABEL: Record<string, string> = {

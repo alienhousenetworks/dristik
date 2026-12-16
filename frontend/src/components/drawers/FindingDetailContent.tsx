@@ -283,13 +283,13 @@ export function FindingDetailContent({ finding }: { finding: ForensicFinding }) 
       <Section index={3} title="Expected vs Actual" empty={!hasExpectedActual}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded bg-elevated p-2.5">
-            <div className="text-[10px] font-semibold uppercase text-ink-muted">Expected</div>
+            <div className="text-[12px] font-medium text-ink-muted">Expected</div>
             <div className="mt-1 text-[12px] text-ink-primary">
               {finding.expected_condition ?? 'Not provided'}
             </div>
           </div>
           <div className="rounded bg-elevated p-2.5">
-            <div className="text-[10px] font-semibold uppercase text-ink-muted">Observed / Diff</div>
+            <div className="text-[12px] font-medium text-ink-muted">Observed / Diff</div>
             <div className="mt-1 text-[12px] text-ink-primary">
               {finding.difference_observed_expected ??
                 (finding.observed_values ? JSON.stringify(finding.observed_values) : 'Not provided')}

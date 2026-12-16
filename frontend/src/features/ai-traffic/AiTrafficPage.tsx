@@ -147,7 +147,7 @@ function Dashboard({ data }: { data: AiTrafficPayload }) {
         <h3 className="border-b border-line-subtle px-4 py-2 text-[13px] font-semibold text-ink-primary">By AI assistant</h3>
         {data.by_platform?.length ? (
           <table className="w-full text-[13px]">
-            <thead className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
+            <thead className="text-left text-[12px] text-ink-muted">
               <tr>
                 <th className="px-4 py-2 font-medium">Assistant</th>
                 <th className="px-4 py-2 text-right font-medium">Sessions</th>
@@ -264,7 +264,7 @@ export function AiTrafficPage() {
       {traffic.isLoading ? <LoadingSkeleton rows={4} /> : null}
       {traffic.error ? <ErrorState error={traffic.error} /> : null}
       {data && data.status !== 'MEASURED' ? (
-        <div className="surface-hatched rounded-card border border-line-subtle p-5">
+        <div className="border-dashed bg-elevated rounded-card border border-line-subtle p-5">
           <MeasurementBadge status={data.status as MeasurementStatus} />
           <p className="mt-2 text-[13px] text-ink-secondary">{data.reason}</p>
           {data.status === 'NOT_MEASURED' ? <p className="mt-1 text-[11px] text-ink-muted">Checking for the first event every 15 seconds.</p> : null}

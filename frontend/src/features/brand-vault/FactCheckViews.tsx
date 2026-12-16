@@ -114,11 +114,11 @@ function AlertCard({ a, onStatus, busy }: { a: FactAlert; onStatus: (s: string, 
   const [open, setOpen] = useState(false);
   const sevTone = a.severity === 'critical' ? 'text-severity-critical' : a.severity === 'high' ? 'text-severity-high' : 'text-severity-medium';
   return (
-    <Card title={<span className="flex flex-wrap items-center gap-2"><span className={`text-[11px] font-semibold uppercase ${sevTone}`}>{a.severity}</span>{a.issue_label}<FactBadge status={a.status_type} /></span>}
+    <Card title={<span className="flex flex-wrap items-center gap-2"><span className={`text-[12px] font-medium ${sevTone}`}>{a.severity}</span>{a.issue_label}<FactBadge status={a.status_type} /></span>}
       actions={<select aria-label="Alert status" className={sel} value={a.status} disabled={busy} onChange={(e) => onStatus(e.target.value, '')}>{ALERT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select>}>
       <div className="grid gap-3 text-[12px] md:grid-cols-2">
-        <div><span className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">AI said</span><p>{a.ai_values.map((v) => v.raw).join(', ') || a.results[0]?.statement}</p></div>
-        <div><span className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">Approved fact</span><p>{a.claim ? `${a.claim.statement}${a.claim.status !== 'approved' ? ` (${a.claim.status} v${a.claim.version})` : ''}` : '—'}</p></div>
+        <div><span className="text-[12px] font-medium text-ink-muted">AI said</span><p>{a.ai_values.map((v) => v.raw).join(', ') || a.results[0]?.statement}</p></div>
+        <div><span className="text-[12px] font-medium text-ink-muted">Approved fact</span><p>{a.claim ? `${a.claim.statement}${a.claim.status !== 'approved' ? ` (${a.claim.status} v${a.claim.version})` : ''}` : '—'}</p></div>
       </div>
       <p className="mt-2 text-[12px] text-ink-secondary">{a.explanation}</p>
       <p className="mt-1 text-[11px] text-ink-muted">{a.answers} answers · {a.engines.map((e) => e.replace(/_/g, ' ')).join(', ')} · first seen {relativeTime(a.first_seen)}, last {relativeTime(a.last_seen)}</p>

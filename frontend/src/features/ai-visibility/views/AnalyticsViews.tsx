@@ -26,7 +26,7 @@ function Loading({ q }: { q: { isLoading: boolean; error: unknown } }) {
 }
 
 function Th({ children, className }: { children?: React.ReactNode; className?: string }) {
-  return <th className={cn('py-2 pr-3 text-left text-[11px] font-medium uppercase tracking-wide text-ink-muted', className)}>{children}</th>;
+  return <th className={cn('py-2 pr-3 text-left text-[12px] font-medium text-ink-muted', className)}>{children}</th>;
 }
 
 function ChangeList({ items, empty, onOpen }: { items: ChangeItem[]; empty: string; onOpen: (id: string) => void }) {

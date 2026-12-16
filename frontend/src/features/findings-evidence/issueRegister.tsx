@@ -229,7 +229,7 @@ function Card({ title, subtitle, actions, children }: { title: string; subtitle?
 export function TierBadge({ tier }: { tier: RegisterTier }) {
   if (tier === 'MINOR') {
     return (
-      <span className="inline-flex items-center rounded-[6px] border border-[var(--sev-info)]/30 bg-[var(--sev-info-bg)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--sev-info)]">
+      <span className="inline-flex items-center rounded-[6px] border border-[var(--sev-info)]/30 bg-[var(--sev-info-bg)] px-2 py-0.5 text-[12px] font-medium text-[var(--sev-info)]">
         Minor
       </span>
     );

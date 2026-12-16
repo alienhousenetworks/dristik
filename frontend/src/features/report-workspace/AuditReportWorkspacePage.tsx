@@ -226,7 +226,7 @@ export function AuditReportWorkspacePage() {
           ) : (
             <table className="mt-4 w-full border-collapse text-left text-[13px]">
               <thead>
-                <tr className="border-b border-line-subtle text-[11px] uppercase text-ink-muted">
+                <tr className="border-b border-line-subtle text-[12px] text-ink-muted">
                   <th className="py-2">Category</th>
                   <th className="py-2 text-right">Score</th>
                 </tr>
@@ -287,7 +287,7 @@ export function AuditReportWorkspacePage() {
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-line-subtle text-[11px] uppercase text-ink-muted">
+                    <tr className="border-b border-line-subtle text-[12px] text-ink-muted">
                       <th className="py-2 pr-3">Source</th>
                       <th className="py-2 pr-3">Status</th>
                       <th className="py-2 pr-3">Coverage</th>
