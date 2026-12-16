@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   MessageSquarePlus,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -15,7 +16,6 @@ import { useActiveProject } from '@/stores/projectStore';
 import {
   type ArtifactSpec,
   type AskAiChatResponse,
-  useAskAiAgents,
   useAskAiArtifacts,
   useAskAiChat,
   useAskAiSession,
@@ -25,6 +25,7 @@ import {
   useSaveAskAiArtifact,
 } from './api';
 import { DynamicArtifactCanvas } from './DynamicArtifactCanvas';
+import { AgentDelegationPanel, OperationsAndMonitoringPanel } from './AskAiOpsPanels';
 
 const STARTERS = [
   'Explain our latest audit in simple terms',
@@ -33,7 +34,7 @@ const STARTERS = [
   'Build a 30/60/90-day remediation plan for our top risks',
 ];
 
-type Mode = 'workspace' | 'artifacts' | 'agents';
+type Mode = 'workspace' | 'artifacts' | 'agents' | 'operations';
 
 export function AskAiPage() {
   const { project, isLoading: projectLoading } = useActiveProject();
@@ -52,7 +53,6 @@ export function AskAiPage() {
   const sessionsQuery = useAskAiSessions(pid);
   const sessionDetail = useAskAiSession(pid, sessionId);
   const artifactsQuery = useAskAiArtifacts(pid);
-  const agentsQuery = useAskAiAgents(mode === 'agents' ? pid : null);
 
   const chat = useAskAiChat(pid ?? '');
   const saveArtifact = useSaveAskAiArtifact(pid ?? '');
@@ -131,6 +131,7 @@ export function AskAiPage() {
                 ['workspace', 'Workspace', Sparkles],
                 ['artifacts', `Saved Artifacts (${artifactsQuery.data?.artifacts.length ?? 0})`, LayoutDashboard],
                 ['agents', 'Specialist Agents', Bot],
+                ['operations', 'Ops & Monitoring', ShieldCheck],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -393,28 +394,10 @@ export function AskAiPage() {
             </div>
           )}
         </div>
+      ) : mode === 'agents' ? (
+        <AgentDelegationPanel projectId={pid} />
       ) : (
-        <div className="rounded-card border border-line-subtle bg-surface p-4">
-          <h3 className="text-[14px] font-semibold text-ink-primary">
-            Discovered Specialist Agents ({agentsQuery.data?.count ?? 0})
-          </h3>
-          <p className="mt-0.5 text-[12px] text-ink-muted">
-            Live capability registry from Dristik&apos;s specialist agent workforce.
-          </p>
-          {agentsQuery.isLoading ? (
-            <LoadingSkeleton rows={4} />
-          ) : (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {(agentsQuery.data?.agents ?? []).slice(0, 36).map((a) => (
-                <div key={a.agent_id} className="rounded-control border border-line-subtle bg-elevated p-3">
-                  <div className="text-[12px] font-semibold text-ink-primary">{a.name}</div>
-                  <div className="font-mono text-[10px] text-ink-muted">{a.agent_id}</div>
-                  {a.pillar ? <div className="mt-1 text-[11px] text-accent">{a.pillar}</div> : null}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <OperationsAndMonitoringPanel projectId={pid} />
       )}
     </div>
   );

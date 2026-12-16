@@ -5,8 +5,15 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.ask_ai import context as ctx_mod
-from app.ask_ai import engine, store
-from app.ask_ai.schemas import AskAiChatRequest, AskAiChatResponse, SaveArtifactRequest
+from app.ask_ai import engine, operations, store
+from app.ask_ai.schemas import (
+    ApprovalCreateRequest,
+    AskAiChatRequest,
+    AskAiChatResponse,
+    ExecutionCreateRequest,
+    MonitoringRuleCreateRequest,
+    SaveArtifactRequest,
+)
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import require_permission
 from app.workspace.store import ProjectNotFound, get_registry
@@ -128,3 +135,110 @@ def list_agents(project_id: str, user: UserIdentity = Depends(_read)):
     _verify_project(user, project_id)
     agents = ctx_mod.discover_specialist_agents()
     return {"count": len(agents), "agents": agents}
+
+
+# ---- Phase 4: Multi-Agent Executions ----
+
+@router.get("/executions")
+def list_executions(project_id: str, user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    return {"executions": store.list_executions(user.org_id, project_id)}
+
+
+@router.post("/executions")
+def create_execution(project_id: str, body: ExecutionCreateRequest, user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    return operations.run_agent_delegation(
+        user.org_id,
+        project_id,
+        _uid(user),
+        goal=body.goal,
+        pillars=body.pillars,
+        max_agents=body.max_agents,
+    )
+
+
+@router.post("/executions/{execution_id}/cancel")
+def cancel_execution(project_id: str, execution_id: str, user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    if not store.cancel_execution(user.org_id, project_id, execution_id):
+        raise HTTPException(status_code=404, detail="Execution not found.")
+    return {"cancelled": True}
+
+
+# ---- Phase 5: Approval-Gated Operational Actions ----
+
+@router.get("/approvals")
+def list_approvals(project_id: str, user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    return {"approvals": store.list_approvals(user.org_id, project_id)}
+
+
+@router.post("/approvals")
+def create_approval(project_id: str, body: ApprovalCreateRequest, user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    return store.create_approval(
+        user.org_id,
+        project_id,
+        _uid(user),
+        action_type=body.action_type,
+        title=body.title,
+        description=body.description,
+        permission_level=body.permission_level,
+        payload=body.payload,
+    )
+
+
+@router.post("/approvals/{approval_id}/approve")
+def approve_action(project_id: str, approval_id: str, note: str = "", user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    rec = store.decide_approval(user.org_id, project_id, approval_id, "approved", _uid(user), note)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Approval not found.")
+    return rec
+
+
+@router.post("/approvals/{approval_id}/reject")
+def reject_action(project_id: str, approval_id: str, note: str = "", user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    rec = store.decide_approval(user.org_id, project_id, approval_id, "rejected", _uid(user), note)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Approval not found.")
+    return rec
+
+
+# ---- Phase 7: Continuous Monitoring & Proactive Insights ----
+
+@router.get("/insights")
+def get_proactive_insights(project_id: str, user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    return operations.evaluate_proactive_insights(user.org_id, project_id)
+
+
+@router.get("/monitoring")
+def list_monitoring(project_id: str, user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    return {"rules": store.list_monitoring_rules(user.org_id, project_id)}
+
+
+@router.post("/monitoring")
+def create_monitoring(project_id: str, body: MonitoringRuleCreateRequest, user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    return store.create_monitoring_rule(
+        user.org_id,
+        project_id,
+        _uid(user),
+        name=body.name,
+        metric=body.metric,
+        operator=body.operator,
+        threshold=body.threshold,
+        cadence=body.cadence,
+    )
+
+
+@router.delete("/monitoring/{rule_id}")
+def delete_monitoring(project_id: str, rule_id: str, user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    if not store.delete_monitoring_rule(user.org_id, project_id, rule_id):
+        raise HTTPException(status_code=404, detail="Monitoring rule not found.")
+    return {"deleted": True}

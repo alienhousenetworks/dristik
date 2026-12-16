@@ -91,6 +91,50 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             spec_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS ask_ai_executions (
+            execution_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            goal TEXT NOT NULL,
+            status TEXT NOT NULL,
+            agents_json TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_ai_approvals (
+            approval_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            action_type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL,
+            permission_level TEXT NOT NULL,
+            status TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            decision_note TEXT,
+            decided_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_ai_monitoring_rules (
+            rule_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            metric TEXT NOT NULL,
+            operator TEXT NOT NULL,
+            threshold REAL NOT NULL,
+            cadence TEXT NOT NULL,
+            enabled INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
         """
     )
     conn.commit()
@@ -311,3 +355,202 @@ def delete_artifact(org_id: str, project_id: str, artifact_id: str) -> bool:
         )
         conn.commit()
     return True
+
+
+# ---- Phase 4: Multi-Agent Executions ----
+
+def create_execution(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    goal: str,
+    agents: List[Dict[str, Any]],
+    result: Dict[str, Any],
+    status: str = "completed",
+) -> Dict[str, Any]:
+    eid = _new_id("aex")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_executions (execution_id, org_id, project_id, user_id, goal, status, agents_json, result_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (eid, org_id, project_id, user_id, goal[:2000], status, json.dumps(agents, default=str), json.dumps(result, default=str), now, now),
+        )
+        conn.commit()
+    return {
+        "execution_id": eid,
+        "goal": goal[:2000],
+        "status": status,
+        "agents": agents,
+        "result": result,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def list_executions(org_id: str, project_id: str) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ask_ai_executions WHERE org_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 30",
+            (org_id, project_id),
+        ).fetchall()
+    return [
+        {
+            "execution_id": r["execution_id"],
+            "goal": r["goal"],
+            "status": r["status"],
+            "agents": json.loads(r["agents_json"]),
+            "result": json.loads(r["result_json"]),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+def cancel_execution(org_id: str, project_id: str, execution_id: str) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE ask_ai_executions SET status = 'cancelled', updated_at = ? "
+            "WHERE execution_id = ? AND org_id = ? AND project_id = ?",
+            (_now(), execution_id, org_id, project_id),
+        )
+        conn.commit()
+    return cur.rowcount > 0
+
+
+# ---- Phase 5: Approval-Gated Operational Actions ----
+
+def create_approval(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    action_type: str,
+    title: str,
+    description: str,
+    permission_level: str,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    aid = _new_id("aap")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_approvals (approval_id, org_id, project_id, user_id, action_type, title, description, permission_level, status, payload_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+            (aid, org_id, project_id, user_id, action_type, title[:200], description[:1000], permission_level, json.dumps(payload, default=str), now, now),
+        )
+        conn.commit()
+    return {
+        "approval_id": aid,
+        "action_type": action_type,
+        "title": title[:200],
+        "description": description[:1000],
+        "permission_level": permission_level,
+        "status": "pending",
+        "payload": payload,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def list_approvals(org_id: str, project_id: str) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ask_ai_approvals WHERE org_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 50",
+            (org_id, project_id),
+        ).fetchall()
+    return [
+        {
+            "approval_id": r["approval_id"],
+            "action_type": r["action_type"],
+            "title": r["title"],
+            "description": r["description"],
+            "permission_level": r["permission_level"],
+            "status": r["status"],
+            "payload": json.loads(r["payload_json"]),
+            "decision_note": r["decision_note"],
+            "decided_by": r["decided_by"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+
+
+def decide_approval(org_id: str, project_id: str, approval_id: str, status: str, decided_by: str, note: str = "") -> Optional[Dict[str, Any]]:
+    now = _now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE ask_ai_approvals SET status = ?, decided_by = ?, decision_note = ?, updated_at = ? "
+            "WHERE approval_id = ? AND org_id = ? AND project_id = ?",
+            (status, decided_by, note[:500], now, approval_id, org_id, project_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+    items = [a for a in list_approvals(org_id, project_id) if a["approval_id"] == approval_id]
+    return items[0] if items else None
+
+
+# ---- Phase 7: Continuous Monitoring Rules ----
+
+def create_monitoring_rule(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    name: str,
+    metric: str,
+    operator: str,
+    threshold: float,
+    cadence: str,
+) -> Dict[str, Any]:
+    rid = _new_id("amr")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_monitoring_rules (rule_id, org_id, project_id, user_id, name, metric, operator, threshold, cadence, enabled, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+            (rid, org_id, project_id, user_id, name[:160], metric, operator, float(threshold), cadence, now),
+        )
+        conn.commit()
+    return {
+        "rule_id": rid,
+        "name": name[:160],
+        "metric": metric,
+        "operator": operator,
+        "threshold": float(threshold),
+        "cadence": cadence,
+        "enabled": True,
+        "created_at": now,
+    }
+
+
+def list_monitoring_rules(org_id: str, project_id: str) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM ask_ai_monitoring_rules WHERE org_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 50",
+            (org_id, project_id),
+        ).fetchall()
+    return [
+        {
+            "rule_id": r["rule_id"],
+            "name": r["name"],
+            "metric": r["metric"],
+            "operator": r["operator"],
+            "threshold": r["threshold"],
+            "cadence": r["cadence"],
+            "enabled": bool(r["enabled"]),
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def delete_monitoring_rule(org_id: str, project_id: str, rule_id: str) -> bool:
+    with _conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM ask_ai_monitoring_rules WHERE rule_id = ? AND org_id = ? AND project_id = ?",
+            (rule_id, org_id, project_id),
+        )
+        conn.commit()
+    return cur.rowcount > 0

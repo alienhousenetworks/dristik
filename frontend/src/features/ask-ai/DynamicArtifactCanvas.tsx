@@ -16,7 +16,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CheckCircle2, Download, HelpCircle, Maximize2, Minimize2, RefreshCw, Save, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Download, FileSpreadsheet, HelpCircle, Maximize2, Minimize2, Printer, RefreshCw, Save, ShieldAlert } from 'lucide-react';
 import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
 import type { ArtifactSpec, ChartWidget, MetricContract } from './api';
@@ -182,6 +182,23 @@ export function DynamicArtifactCanvas({
     URL.revokeObjectURL(url);
   };
 
+  const exportCsv = () => {
+    const rows: string[] = ['Section,Metric/Issue,Value/Severity,Detail'];
+    for (const k of artifact.kpis) {
+      rows.push(`KPI,"${k.label.replace(/"/g, '""')}","${k.value ?? 'NOT_MEASURED'}${k.unit}","${(k.explanation || '').replace(/"/g, '""')}"`);
+    }
+    for (const a of artifact.actions) {
+      rows.push(`Action,"${a.title.replace(/"/g, '""')}","${a.priority} (${a.impact})","${(a.plain_explanation || '').replace(/"/g, '""')}"`);
+    }
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const filteredTables = useMemo(() => {
     if (sevFilter === 'ALL') return artifact.tables;
     return artifact.tables.map((t) => ({
@@ -228,10 +245,24 @@ export function DynamicArtifactCanvas({
             ) : null}
             <button
               type="button"
+              onClick={exportCsv}
+              className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" /> CSV
+            </button>
+            <button
+              type="button"
               onClick={exportJson}
               className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-elevated"
             >
-              <Download className="h-3.5 w-3.5" /> Export
+              <Download className="h-3.5 w-3.5" /> JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle px-2.5 py-1.5 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              <Printer className="h-3.5 w-3.5" /> PDF
             </button>
             {onToggleExpand ? (
               <button

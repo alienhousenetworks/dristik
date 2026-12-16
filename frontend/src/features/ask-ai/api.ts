@@ -236,3 +236,110 @@ export function useAskAiAgents(projectId: string | null) {
     queryFn: () => api.get<{ count: number; agents: SpecialistAgentInfo[] }>(`/projects/${projectId}/ask-ai/agents`),
   });
 }
+
+export interface AgentExecutionRecord {
+  execution_id: string;
+  goal: string;
+  status: string;
+  agents: { agent_id: string; name: string; pillar: string; status: string; matched_findings_count: number; highlights: string[] }[];
+  result: { summary: string };
+  created_at: string;
+}
+
+export interface ApprovalRecord {
+  approval_id: string;
+  action_type: string;
+  title: string;
+  description: string;
+  permission_level: string;
+  status: 'pending' | 'approved' | 'rejected';
+  decision_note?: string | null;
+  decided_by?: string | null;
+  created_at: string;
+}
+
+export interface MonitoringRuleRecord {
+  rule_id: string;
+  name: string;
+  metric: string;
+  operator: string;
+  threshold: number;
+  cadence: string;
+  enabled: boolean;
+}
+
+export interface ProactiveAlert {
+  id: string;
+  severity: 'high' | 'medium' | 'info';
+  title: string;
+  detail: string;
+  recommended_action: string;
+}
+
+export function useAskAiExecutions(projectId: string | null) {
+  return useQuery({
+    queryKey: ['ask-ai', 'executions', projectId],
+    enabled: Boolean(projectId),
+    queryFn: () => api.get<{ executions: AgentExecutionRecord[] }>(`/projects/${projectId}/ask-ai/executions`),
+  });
+}
+
+export function useRunAgentDelegation(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { goal: string; pillars?: string[]; max_agents?: number }) =>
+      api.post<AgentExecutionRecord>(`/projects/${projectId}/ask-ai/executions`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'executions', projectId] }),
+  });
+}
+
+export function useAskAiApprovals(projectId: string | null) {
+  return useQuery({
+    queryKey: ['ask-ai', 'approvals', projectId],
+    enabled: Boolean(projectId),
+    queryFn: () => api.get<{ approvals: ApprovalRecord[] }>(`/projects/${projectId}/ask-ai/approvals`),
+  });
+}
+
+export function useCreateApproval(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { action_type: string; title: string; description?: string; permission_level?: string }) =>
+      api.post<ApprovalRecord>(`/projects/${projectId}/ask-ai/approvals`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'approvals', projectId] }),
+  });
+}
+
+export function useDecideApproval(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: 'approve' | 'reject' }) =>
+      api.post<ApprovalRecord>(`/projects/${projectId}/ask-ai/approvals/${id}/${decision}`, {}),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'approvals', projectId] }),
+  });
+}
+
+export function useAskAiInsights(projectId: string | null) {
+  return useQuery({
+    queryKey: ['ask-ai', 'insights', projectId],
+    enabled: Boolean(projectId),
+    queryFn: () => api.get<{ captured_at: string; alerts: ProactiveAlert[]; rules: MonitoringRuleRecord[] }>(`/projects/${projectId}/ask-ai/insights`),
+  });
+}
+
+export function useCreateMonitoringRule(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { name: string; metric: string; operator: string; threshold: number; cadence: string }) =>
+      api.post<MonitoringRuleRecord>(`/projects/${projectId}/ask-ai/monitoring`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'insights', projectId] }),
+  });
+}
+
+export function useDeleteMonitoringRule(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ruleId: string) => api.delete<{ deleted: boolean }>(`/projects/${projectId}/ask-ai/monitoring/${ruleId}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'insights', projectId] }),
+  });
+}
