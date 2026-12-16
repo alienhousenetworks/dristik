@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { CitedPages } from './CitedPages';
 import { Card, Empty, Loading, MutationError, Td, Th, Tile, btn, input, link, primary, sel } from '@/features/brand-vault/ui';
 import {
   fmt, useAssessment, useCitation, useComparison, useComparisons, useModel, useRMutation,
@@ -25,6 +26,7 @@ const promptBody = (rows: PromptRow[], text: string, url: string) => {
 // ------------------------------------------------------------------------------ Citation Readiness Dashboard
 export function CitationView({ pid, domain, focus, goTo }: RViewProps) {
   const q = useCitation(pid);
+  const [openCited, setOpenCited] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
   const assess = useRMutation<Record<string, unknown>, Assessment>(pid, 'post', () => '/citation/assess');
@@ -55,7 +57,8 @@ export function CitationView({ pid, domain, focus, goTo }: RViewProps) {
               <thead><tr><Th>Prompt</Th><Th>Readiness (best page)</Th><Th>Actual citations (90 days)</Th><Th>Citation likelihood</Th><Th /></tr></thead>
               <tbody>
                 {d.prompts.map((r) => (
-                  <tr key={r.prompt_id ?? r.prompt_text} className="border-t border-line-subtle">
+                  <Fragment key={r.prompt_id ?? r.prompt_text}>
+                  <tr className="border-t border-line-subtle">
                     <Td>{r.prompt_text}{!r.tracked && <span className="ml-1 text-ink-muted">(not tracked)</span>}</Td>
                     <Td>{r.readiness ? <><Score value={r.readiness.score} kind="citation" /><div className="text-[11px] text-ink-muted">{shortUrl(r.readiness.url)}</div></> : '—'}</Td>
                     <Td>{r.actual.runs ? `${r.actual.runs_citing_you} of ${r.actual.runs} answers` : 'No observed answers'}</Td>
@@ -66,9 +69,14 @@ export function CitationView({ pid, domain, focus, goTo }: RViewProps) {
                       <button type="button" className={btn} disabled={assess.isPending}
                         onClick={() => assess.mutate(r.prompt_id ? { prompt_id: r.prompt_id } : { prompt_text: r.prompt_text }, { onSuccess: (a) => goTo('citation', a.assessment_id) })}>
                         {r.readiness ? 'Re-assess' : 'Assess'}</button>{' '}
-                      <button type="button" className={btn} onClick={() => goTo('compare', null, r.prompt_text)}>Compare</button>
+                      <button type="button" className={btn} onClick={() => goTo('compare', null, r.prompt_text)}>Compare</button>{' '}
+                      <button type="button" className={link} aria-expanded={openCited === (r.prompt_id ?? r.prompt_text)} onClick={() => setOpenCited(openCited === (r.prompt_id ?? r.prompt_text) ? null : (r.prompt_id ?? r.prompt_text))}>Cited pages</button>
                     </Td>
                   </tr>
+                  {openCited === (r.prompt_id ?? r.prompt_text) ? (
+                    <tr><td colSpan={5} className="bg-elevated/40 px-3 py-2"><CitedPages pid={pid} promptId={r.prompt_id} promptText={r.prompt_text} /></td></tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

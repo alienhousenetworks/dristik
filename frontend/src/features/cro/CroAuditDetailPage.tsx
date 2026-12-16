@@ -1,3 +1,4 @@
+import { CroOperationsPanel } from './CroOperationsPanel';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -72,6 +73,7 @@ const TABS = [
   { id: 'analytics', label: 'Analytics' },
   { id: 'remediation', label: 'Remediation' },
   { id: 'reports', label: 'Reports' },
+  { id: 'operations', label: 'Set up and operate' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -274,7 +276,11 @@ export function CroAuditDetailPage() {
         ))}
       </div>
       <div role="tabpanel">
-        <TabContent key={tab} auditId={auditId} tab={tab} />
+        {tab === 'operations' ? (
+          <CroOperationsPanel auditId={auditId} domain={a.domain} targetUrl={a.target_url} />
+        ) : (
+          <TabContent key={tab} auditId={auditId} tab={tab} />
+        )}
       </div>
 
       <ConfirmDialog

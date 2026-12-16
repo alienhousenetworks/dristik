@@ -8,6 +8,7 @@ import { MeasurementBadge, actionLink } from '@/components/measurement/MetricCar
 import { relativeTime, type MeasurementStatus } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
+import { SavedStrategies } from './SavedStrategies';
 import {
   useKeywordMagic,
   useKeywordOverview,
@@ -16,6 +17,7 @@ import {
   useUpdateKeywords,
   useKeywordGap,
   useKeywordStrategy,
+  type StrategyPayload,
   type GapBucket,
   type KeywordMagicInput,
   type KeywordRow,
@@ -298,8 +300,12 @@ function StrategyTab({ projectId, seed, country }: { projectId: string; seed: st
   const [seeds, setSeeds] = useState(seed);
   const [useSaved, setUseSaved] = useState(false);
   const build = useKeywordStrategy(projectId);
-  const run = (save: boolean) => build.mutate({ seeds: seeds.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5), use_saved: useSaved, country: country ?? undefined, save_as_tags: save });
-  const d = build.data;
+  const [opened, setOpened] = useState<StrategyPayload | null>(null);
+  const run = (save: boolean) => {
+    setOpened(null);
+    build.mutate({ seeds: seeds.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5), use_saved: useSaved, country: country ?? undefined, save_as_tags: save });
+  };
+  const d = opened ?? build.data;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2 text-[12px]">
@@ -311,6 +317,7 @@ function StrategyTab({ projectId, seed, country }: { projectId: string; seed: st
           {build.isPending ? 'Building…' : 'Build strategy'}
         </button>
       </div>
+      <SavedStrategies projectId={projectId} current={d} onOpen={setOpened} />
       {build.error ? <ErrorState error={build.error} /> : null}
       {d && d.status !== 'ESTIMATED' ? <Blocked status={d.status} reason={d.reason} action={d.action} /> : null}
       {d && d.status === 'ESTIMATED' ? (

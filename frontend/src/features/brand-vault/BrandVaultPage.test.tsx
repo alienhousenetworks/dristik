@@ -70,10 +70,10 @@ function renderAt(view: string) {
   );
 }
 
-test('overview shows the approved version, all 11 screens, and does not count unverifiable as errors', async () => {
+test('overview shows the approved version, all 12 screens, and does not count unverifiable as errors', async () => {
   renderAt('overview');
   expect((await screen.findAllByText('v3')).length).toBe(2); // tile and the access log
-  expect(within(screen.getByRole('navigation', { name: 'Brand vault screens' })).getAllByRole('button')).toHaveLength(11);
+  expect(within(screen.getByRole('navigation', { name: 'Brand vault screens' })).getAllByRole('button')).toHaveLength(12);
   expect(screen.getByText(/It is not counted as an error/)).toBeInTheDocument();
   expect(screen.getByText('content studio')).toBeInTheDocument();
 });

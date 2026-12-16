@@ -38,6 +38,11 @@ import {
 } from './GeoReadinessSections';
 import { GeoSectionCharts } from './GeoSectionCharts';
 import { GeoAiStatusPanel } from './GeoAiStatusPanel';
+import { GeoExperimentsSection } from './GeoExperimentsSection';
+import { GeoPromptSuitePanel } from './GeoPromptSuitePanel';
+import { GeoCancelAudit, GeoReportsPanel } from './GeoReportsPanel';
+import { GeoTrackingPanel } from './GeoTrackingPanel';
+import { GeoPlatformConnectionsPanel } from './GeoPlatformConnectionsPanel';
 
 const SECTION_COMPONENTS: Record<Exclude<GeoSectionId, 'history'>, (p: GeoSectionProps) => JSX.Element> = {
   overview: OverviewSection,
@@ -58,6 +63,7 @@ const SECTION_COMPONENTS: Record<Exclude<GeoSectionId, 'history'>, (p: GeoSectio
   'platform-comparison': PlatformComparisonSection,
   recommendations: RecommendationsSection,
   changes: ChangesSection,
+  experiments: GeoExperimentsSection,
 };
 
 const normalizeDomain = (d?: string | null) =>
@@ -208,6 +214,7 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
             }}
           />
           {launchGeo.error ? <ErrorState error={launchGeo.error} /> : null}
+          {activeSectionId === 'platforms' ? <GeoPlatformConnectionsPanel /> : null}
         </div>
       ) : (
         <>
@@ -215,6 +222,7 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-control border border-line-subtle bg-elevated/50 px-4 py-2 font-mono text-[11.5px] text-ink-secondary">
             <span className="text-ink-primary">{selectedAudit.brand_name || selectedAudit.domain}</span>
             <span>status: {selectedAudit.status ?? '—'}</span>
+            <GeoCancelAudit audit={selectedAudit} onDone={() => void queryClient.invalidateQueries({ queryKey: ['geo'] })} />
             <span>mode: {selectedAudit.mode ?? '—'}</span>
             <span>
               prompts: {selectedAudit.prompts_succeeded ?? 0}/{selectedAudit.prompts_planned ?? 0}
@@ -231,9 +239,17 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
           <GeoSectionCharts sectionId={activeSectionId} data={data} />
 
           {activeSectionId === 'history' ? (
-            <HistorySection section={activeSection} data={data} audit={selectedAudit} onSelectAudit={selectAudit} />
+            <>
+              <HistorySection section={activeSection} data={data} audit={selectedAudit} onSelectAudit={selectAudit} />
+              <GeoReportsPanel audit={selectedAudit} />
+            </>
           ) : SectionBody ? (
-            <SectionBody section={activeSection} data={data} audit={selectedAudit} />
+            <>
+              <SectionBody section={activeSection} data={data} audit={selectedAudit} />
+              {activeSectionId === 'prompts' ? <GeoPromptSuitePanel audit={selectedAudit} /> : null}
+              {activeSectionId === 'platforms' ? <GeoPlatformConnectionsPanel /> : null}
+              {activeSectionId === 'changes' && domain ? <GeoTrackingPanel domain={domain} brand={selectedAudit.brand_name ?? null} /> : null}
+            </>
           ) : null}
         </>
       )}

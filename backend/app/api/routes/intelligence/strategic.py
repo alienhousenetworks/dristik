@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.identity.access import require_analysis
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, get_current_user_optional, require_permission
+from app.identity.deps import get_current_user, require_permission
 
 from app.intelligence.competitive.discovery import competitor_discovery_engine, CompetitorBenchmarkMatrix
 from app.intelligence.competitive.resolution.rejection_store import rejection_store
@@ -49,7 +49,7 @@ async def get_competitor_benchmark(
     analysis_id: Optional[str] = None,
     website_url: Optional[str] = None,
     competitor_urls: Optional[List[str]] = Query(None),
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Automated Competitor Discovery & 7-Vector Benchmark Matrix.
@@ -69,7 +69,7 @@ async def get_competitor_benchmark(
     if not url:
         raise HTTPException(status_code=400, detail="Either website_url or a valid analysis_id is required.")
 
-    rejected = rejection_store.get_rejected_domains(url)
+    rejected = rejection_store.get_rejected_domains(url, org_id=user.org_id)
 
     return await competitor_discovery_engine.discover_and_benchmark(
         bp,
@@ -85,7 +85,7 @@ def record_competitor_rejection(
     user: UserIdentity = Depends(get_current_user),
 ):
     """Stores rejected competitor domain so it is permanently excluded from future suggestions."""
-    rejection_store.record_rejection(req.target_domain, req.rejected_domain)
+    rejection_store.record_rejection(req.target_domain, req.rejected_domain, org_id=user.org_id)
     return {
         "status": "ok",
         "target_domain": req.target_domain,
@@ -93,12 +93,33 @@ def record_competitor_rejection(
         "message": f"Recorded rejection of {req.rejected_domain} for {req.target_domain}"
     }
 
+@router.get("/competitors/rejections")
+def list_competitor_rejections(
+    domain: str = Query(..., description="Target domain"),
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Competitors this organisation has excluded for a site."""
+    return {"domain": domain, "rejected": rejection_store.get_rejected_domains(domain, org_id=user.org_id)}
+
+
+@router.delete("/competitors/rejections")
+def undo_competitor_rejection(
+    domain: str = Query(..., description="Target domain"),
+    rejected_domain: str = Query(..., description="Competitor to allow again"),
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Allow a previously rejected competitor to be suggested again."""
+    if not rejection_store.remove_rejection(domain, rejected_domain, org_id=user.org_id):
+        raise HTTPException(status_code=404, detail="That competitor is not rejected for this site.")
+    return {"domain": domain, "restored": rejected_domain}
+
+
 @router.get("/competitors/report", response_model=DristikCompetitiveReport)
 async def get_unified_competitive_report(
     analysis_id: Optional[str] = None,
     domain: Optional[str] = None,
     competitors: Optional[List[str]] = Query(None),
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Returns the evidence-backed Dristik Competitive Intelligence Report.
@@ -132,7 +153,7 @@ async def get_unified_competitive_report(
     # If competitors not supplied and business_profile has none, auto-discover direct peers
     active_competitors = competitors
     if not active_competitors and (not bp or not getattr(bp, "competitors", None)):
-        rejected = rejection_store.get_rejected_domains(resolved_domain)
+        rejected = rejection_store.get_rejected_domains(resolved_domain, org_id=user.org_id)
         disc = await competitor_discovery_engine.discover_and_benchmark(
             business_profile=bp,
             website_url=resolved_domain,
@@ -200,7 +221,7 @@ async def get_competitor_suggestions(
         if run and run.report:
             bp = run.report.business_profile
 
-    rejected = rejection_store.get_rejected_domains(clean)
+    rejected = rejection_store.get_rejected_domains(clean, org_id=user.org_id)
     disc = await competitor_discovery_engine.discover_and_benchmark(
         business_profile=bp,
         website_url=clean,
@@ -243,7 +264,7 @@ async def get_search_console_attribution(
     response: Response,
     domain: Optional[str] = None,
     analysis_id: Optional[str] = None,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Google Search Console & Analytics Attribution Report.
@@ -270,7 +291,7 @@ async def get_real_ai_citations(
     biz_name: Optional[str] = None,
     niche: Optional[str] = None,
     analysis_id: Optional[str] = None,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Hero Real AI Citation Tracker.
@@ -307,7 +328,7 @@ async def run_live_geo_benchmark(
     locale: str = "en-US",
     mode: str = "concise",
     analysis_id: Optional[str] = None,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Live AI Retrieval Benchmark (Layer 2).
@@ -344,7 +365,7 @@ def get_commercial_opportunities(
     biz_name: Optional[str] = None,
     niche: Optional[str] = None,
     analysis_id: Optional[str] = None,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: Optional[UserIdentity] = Depends(get_current_user),
 ):
     """
     Commercial Lead-Generation Void Detector & 1-Click Landing Page Generator.

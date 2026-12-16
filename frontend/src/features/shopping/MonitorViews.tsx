@@ -1,3 +1,4 @@
+import { MonitorRuns, SourceSettings } from './ShoppingExtras';
 import { useRef, useState } from 'react';
 import { CheckCircle2, EyeOff, HelpCircle } from 'lucide-react';
 import { relativeTime } from '@/components/measurement/types';
@@ -241,6 +242,7 @@ export function CatalogueView({ pid }: SViewProps) {
                     <button type="button" className={btn} disabled={sync.isPending} onClick={() => fileRef.current?.click()}>Upload CSV</button>
                   </> : <button type="button" className={btn} disabled={sync.isPending} onClick={() => sync.mutate({ id: s.source_id })}>Sync now</button>}
                   <button type="button" className={btn} onClick={() => { if (window.confirm(`Remove ${s.name}? Its products are marked removed.`)) del.mutate(s.source_id); }}>Remove</button>
+                  <SourceSettings pid={pid} source={s} />
                 </div></Td>
               </tr>
             ))}</tbody>
@@ -306,6 +308,7 @@ export function HistoryView({ pid, focus, goTo }: SViewProps) {
   const d = useObservation(pid, focus);
   return (
     <div className="space-y-4">
+      <MonitorRuns pid={pid} />
       <select aria-label="Surface" className={sel} value={surface} onChange={(e) => setSurface(e.target.value)}>
         <option value="">All surfaces</option>{meta.data?.surfaces.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
       </select>

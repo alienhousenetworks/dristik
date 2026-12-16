@@ -1410,9 +1410,11 @@ export function useGbpAction(projectId: string) {
     mutationFn: (a: { kind: 'create'; body: { kind: GbpKind; location: string; payload: Record<string, unknown> } }
       | { kind: 'submit' | 'publish' | 'rollback'; id: string }
       | { kind: 'approve'; id: string; acknowledge_self_approval: boolean }
-      | { kind: 'reject'; id: string; reason: string }) => {
+      | { kind: 'reject'; id: string; reason: string }
+      | { kind: 'edit'; id: string; payload: Record<string, unknown> }) => {
       const base = `/projects/${projectId}/gbp/changes`;
       if (a.kind === 'create') return api.post<GbpChange>(base, a.body);
+      if (a.kind === 'edit') return api.patch<GbpChange>(`${base}/${a.id}`, { payload: a.payload });
       if (a.kind === 'approve') return api.post<GbpChange>(`${base}/${a.id}/approve`, { acknowledge_self_approval: a.acknowledge_self_approval });
       if (a.kind === 'reject') return api.post<GbpChange>(`${base}/${a.id}/reject`, { reason: a.reason });
       return api.post<GbpChange>(`${base}/${a.id}/${a.kind}`, {});

@@ -159,15 +159,24 @@ async def test_fail_closed_unconfigured_engines():
 
 def test_geo_benchmark_api_endpoint():
     """Tests the /api/v1/intelligence/geo-benchmark FastAPI endpoint."""
+    from app.identity.authorizer import UserIdentity
+    from app.identity.deps import get_current_user
+
     client = TestClient(app)
     mock_adapter = MockSuccessAdapter(api_key="mock-key")
+    params = {"domain": "alienhouse.ai", "biz_name": "AlienHouse Networks", "mode": "concise"}
 
     with patch("app.intelligence.geo.benchmark_runner.get_available_adapters", return_value=[mock_adapter]):
-        resp = client.get("/api/v1/intelligence/geo-benchmark", params={
-            "domain": "alienhouse.ai",
-            "biz_name": "AlienHouse Networks",
-            "mode": "concise"
-        })
+        # Paid live queries: anonymous callers are refused.
+        assert client.get("/api/v1/intelligence/geo-benchmark", params=params).status_code == 401
+
+        app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+            id="u1", user_id="u1", email="tester@example.com", org_id="org_test", role="admin"
+        )
+        try:
+            resp = client.get("/api/v1/intelligence/geo-benchmark", params=params)
+        finally:
+            app.dependency_overrides.pop(get_current_user, None)
         assert resp.status_code == 200
         data = resp.json()
         assert "benchmark_id" in data

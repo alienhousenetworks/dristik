@@ -190,3 +190,40 @@ def test_90_day_horizon_flags_seasonality():
         horizon_days=90,
     ).records[0]
     assert "seasonal_traffic_window_possible" in rec.confounds
+
+
+def _api(runs, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.routes.intelligence import outcomes as mod
+    from app.identity.authorizer import UserIdentity
+    from app.identity.deps import get_current_user
+    from app.domain.commercial import store as store_mod
+
+    user = UserIdentity(id="u1", user_id="u1", email="a@example.com", org_id="org1", role="admin")
+    monkeypatch.setattr(mod, "require_analysis", lambda aid, u, **kw: runs[aid])
+    monkeypatch.setattr(mod, "get_outcome_store", lambda: store_mod.OutcomeStore(str(tmp_path / "o.db")))
+    app = FastAPI()
+    app.include_router(mod.router, prefix="/api/v1")
+    app.dependency_overrides[get_current_user] = lambda: user
+    return TestClient(app)
+
+
+def test_run_outcome_against_a_later_audit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    finding = _finding("find_001", "robots.txt was not found at the domain root.")
+    base = SimpleNamespace(analysis_id="a1", website_url="https://example.com", report=SimpleNamespace(findings=[finding], crawl_manifest=_manifest(robots_txt_found=False)))
+    later = SimpleNamespace(analysis_id="a2", website_url="https://www.example.com/", report=SimpleNamespace(findings=[], crawl_manifest=_manifest(robots_txt_found=True)))
+    other = SimpleNamespace(analysis_id="a3", website_url="https://other.com", report=SimpleNamespace(findings=[], crawl_manifest=_manifest()))
+    client = _api({"a1": base, "a2": later, "a3": other}, tmp_path, monkeypatch)
+
+    res = client.post("/api/v1/outcomes/run", json={"analysis_id": "a1", "current_analysis_id": "a2", "horizon_days": 30})
+    assert res.status_code == 200, res.text
+    rec = res.json()["records"][0]
+    assert rec["finding_id"] == "find_001"
+    assert rec["evidence_condition_resolved"] is True
+
+    assert client.post("/api/v1/outcomes/run", json={"analysis_id": "a1", "current_analysis_id": "a3"}).status_code == 400
+    assert client.post("/api/v1/outcomes/run", json={"analysis_id": "a1", "current_analysis_id": "a1"}).status_code == 400
+    assert client.post("/api/v1/outcomes/run", json={"analysis_id": "a1"}).status_code == 400

@@ -137,10 +137,10 @@ function renderAt(el: React.ReactElement, url: string) {
 
 beforeEach(() => { current = detail; post.mockReset(); post.mockImplementation(async () => ({})); });
 
-test('studio has eight screens and shows the research the writer used', async () => {
+test('studio has nine screens and shows the research the writer used', async () => {
   renderAt(<ContentStudioPage />, '/content/geo-studio?view=research&content=cnt_1');
   const nav = screen.getByRole('navigation', { name: 'Content Studio screens' });
-  expect(within(nav).getAllByRole('button')).toHaveLength(8);
+  expect(within(nav).getAllByRole('button')).toHaveLength(9);
   expect(await screen.findByText('Citable sources the writer may use (1)')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Download GEO content & outreach report as PDF' })).toBeInTheDocument();
   expect(screen.getAllByText('CRM migration guide').length).toBeGreaterThan(0);

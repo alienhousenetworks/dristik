@@ -12,6 +12,7 @@ import {
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { UsagePanel } from './UsagePanel';
+import { AiConnectionsPanel } from './AiConnectionsPanel';
 import { ConnectDialog } from './ConnectDialog';
 import { StatusBadge } from './StatusBadge';
 
@@ -207,7 +208,10 @@ export function IntegrationsWorkspacePage() {
       </nav>
 
       {tab === 'mcp' ? (
-        <McpPanel />
+        <div className="space-y-4">
+          <McpPanel />
+          <AiConnectionsPanel />
+        </div>
       ) : tab === 'usage' ? (
         <UsagePanel />
       ) : catalogQuery.isLoading ? (

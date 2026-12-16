@@ -1,14 +1,17 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, Radio, Trash2 } from 'lucide-react';
+import { DeepCrawlsPanel } from './DeepCrawlsPanel';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ConfirmDialog } from '@/components/states/ConfirmDialog';
 import { useActiveAudit } from '@/lib/useActiveAudit';
+import { CompetitorsPanel } from './CompetitorsPanel';
+import { AddCrawlProfile, AddRadarSubscription, ProfileScheduleToggle, RadarLatestChanges } from './RadarExtras';
 import { AuthorityCampaignsPanel } from '@/features/remediation/AuthorityCampaignsPanel';
 
-type IntelTab = 'overview' | 'schedules' | 'radar' | 'authority' | 'deep-crawls';
+type IntelTab = 'overview' | 'schedules' | 'radar' | 'authority' | 'deep-crawls' | 'competitors';
 
 /** GET /recurring-audits -> { schedules } (app/monitoring/recurring_audits.py). */
 interface RecurringAudit {
@@ -75,8 +78,9 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
   const [domainInput, setDomainInput] = useState('');
   const [cadence, setCadence] = useState('weekly');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [openDiff, setOpenDiff] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const { auditId: activeAuditId } = useActiveAudit(null, 20);
+  const { auditId: activeAuditId, audit: activeAudit } = useActiveAudit(null, 20);
 
   const schedulesQuery = useQuery({
     queryKey: ['intelligence', 'recurring-audits'],
@@ -161,6 +165,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
             ['radar', 'Signal Radar'],
             ['authority', 'External Authority'],
             ['deep-crawls', 'Deep Crawls'],
+            ['competitors', 'Competitors'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -330,6 +335,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
 
       {tab === 'radar' && (
         <div className="space-y-4">
+          <AddRadarSubscription />
           {radarQuery.isLoading ? (
             <LoadingSkeleton rows={4} />
           ) : radarQuery.error ? (
@@ -344,7 +350,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
               {radarSubs.map((sub) => {
                 const sid = sub.subscription_id;
                 return (
-                  <div key={sid} className="p-4 flex items-center justify-between gap-4">
+                  <div key={sid} className="p-4 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="text-sm font-medium text-ink-primary flex items-center gap-2">
                         <Radio className="h-4 w-4 text-accent" /> {sub.domain || sub.target_url}
@@ -355,12 +361,24 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
                     </div>
                     <button
                       type="button"
+                      onClick={() => setOpenDiff(openDiff === sid ? null : sid)}
+                      className="ml-auto text-xs text-accent hover:underline"
+                    >
+                      {openDiff === sid ? 'Hide changes' : 'Latest changes'}
+                    </button>
+                    <button
+                      type="button"
                       disabled={pulseRadar.isPending}
                       onClick={() => pulseRadar.mutate(sid)}
                       className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs font-medium text-ink-primary hover:bg-accent-soft hover:text-accent flex items-center gap-1.5"
                     >
                       <Play className="h-3.5 w-3.5" /> Run Pulse
                     </button>
+                    {openDiff === sid ? (
+                      <div className="w-full border-t border-line-subtle pt-3">
+                        <RadarLatestChanges subscriptionId={sid} />
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -384,16 +402,21 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
         </div>
       )}
 
+      {tab === 'competitors' && <CompetitorsPanel analysisId={activeAuditId} domain={activeAudit?.domain ?? null} />}
+
       {tab === 'deep-crawls' && (
         <div className="space-y-4">
+          <DeepCrawlsPanel />
+          <h2 className="pt-2 text-[14px] font-semibold text-ink-primary">Monthly crawl profiles</h2>
+          <AddCrawlProfile defaultUrl={activeAudit?.domain ? `https://${activeAudit.domain}` : undefined} onDone={() => void profilesQuery.refetch()} />
           {profilesQuery.isLoading ? (
             <LoadingSkeleton rows={4} />
           ) : profilesQuery.error ? (
             <ErrorState error={profilesQuery.error} onRetry={() => void profilesQuery.refetch()} />
           ) : profiles.length === 0 ? (
             <EmptyState
-              title="No Continuous Deep Crawl profiles"
-              description="Configure a continuous intelligence profile via /continuous-intelligence/profiles to run scheduled deep crawls."
+              title="No monthly crawls yet"
+              description="Add a site above and Dristik will deep-crawl it once a month."
             />
           ) : (
             <div className="rounded-card border border-line-subtle bg-surface divide-y divide-line-subtle">
@@ -406,6 +429,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
                       <div className="text-xs text-ink-secondary mt-0.5">
                         Schedule: {p.schedule_enabled ? 'Monthly' : 'Paused'} · Up to {p.max_pages} pages · Last scheduled: {p.last_scheduled_month ?? '—'}
                       </div>
+                      <ProfileScheduleToggle profileId={pid} enabled={p.schedule_enabled} />
                     </div>
                     <button
                       type="button"

@@ -4,6 +4,7 @@ import { CheckCircle2, FileText, Rocket, CalendarPlus } from 'lucide-react';
 import { api } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { RepurposePanel } from './RepurposePanel';
+import { AddContentItem, ScheduleContentItem } from './ContentStudioExtras';
 
 interface ContentItem {
   item_id: string;
@@ -17,6 +18,8 @@ interface ContentItem {
   schema_jsonld?: string | null;
   published_url?: string | null;
   indexnow_status?: string | null;
+  scheduled_for?: string | null;
+  assignee?: string | null;
   credits_charged?: number;
 }
 
@@ -118,6 +121,16 @@ export function ContentStudioPanel({
 
       {publishMutation.error ? <ErrorState error={publishMutation.error} /> : null}
 
+      {auditId ? (
+        <AddContentItem
+          auditId={auditId}
+          onDone={(m) => {
+            setBanner(m);
+            invalidate();
+          }}
+        />
+      ) : null}
+
       {items.length === 0 ? (
         <EmptyState
           title="No content calendar items yet"
@@ -154,6 +167,9 @@ export function ContentStudioPanel({
                     <p className="font-mono text-[11px] text-ink-muted">
                       Query: {active.target_query} · Status: {active.status}
                     </p>
+                  </div>
+                  <div className="w-full">
+                    <ScheduleContentItem key={active.item_id} itemId={active.item_id} scheduledFor={active.scheduled_for} assignee={active.assignee} onDone={invalidate} />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     <button

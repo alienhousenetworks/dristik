@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, CheckCircle2, Copy, Send } from 'lucide-react';
 import { api } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { RevokePacket } from './SmallActions';
 
 interface ApprovalPacket {
   packet_id: string;
+  revoked_at?: string | null;
   share_token: string;
   analysis_id: string;
   title: string;
@@ -131,6 +133,7 @@ export function AgencyDeskPanel({ auditId }: { auditId: string | null }) {
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  {!pkt.revoked_at ? <RevokePacket packetId={pkt.packet_id} onDone={() => void queueQuery.refetch()} /> : <span className="text-[11px] text-ink-muted">Link revoked</span>}
                   <button
                     type="button"
                     onClick={() => {

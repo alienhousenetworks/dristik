@@ -8,6 +8,7 @@ import { nodeTypes, toFlowEdge, type StepNode } from './Canvas';
 import { NodeForm } from './NodeForm';
 import type { WViewProps } from './WorkflowsPage';
 import { NODE_COLOR, StatusBadge } from './ui';
+import { WorkflowVersions } from './WorkflowExtras';
 
 const CATEGORY_ORDER = ['start', 'data', 'analysis', 'ai', 'logic', 'output'];
 const CATEGORY_LABEL: Record<string, string> = { start: 'Start', data: 'Data', analysis: 'Analysis', ai: 'AI', logic: 'Logic', output: 'Output' };
@@ -25,9 +26,12 @@ export function BuilderView(props: WViewProps) {
   if (!props.focus) return <Empty>Open a workflow from the Workflow Gallery, or create one from a template.</Empty>;
   if (!meta.data || !wf.data?.graph) return <Loading q={meta.isLoading ? meta : wf} />;
   return (
-    <ReactFlowProvider>
-      <Editor key={wf.data.workflow_id} {...props} meta={meta.data} wf={wf.data} />
-    </ReactFlowProvider>
+    <div className="space-y-4">
+      <ReactFlowProvider>
+        <Editor key={wf.data.workflow_id} {...props} meta={meta.data} wf={wf.data} />
+      </ReactFlowProvider>
+      <WorkflowVersions pid={props.pid} wf={wf.data} />
+    </div>
   );
 }
 

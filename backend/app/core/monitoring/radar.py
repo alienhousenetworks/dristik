@@ -580,7 +580,7 @@ class RadarService:
         )
         if alert_sev in ("HIGH", "CRITICAL"):
             try:
-                from app.notifications.dispatcher import notify
+                from app.core.notifications import notify
                 diff.notification = notify(
                     event="radar_regression",
                     subject=f"Dristik radar {alert_sev} for {sub.domain}",

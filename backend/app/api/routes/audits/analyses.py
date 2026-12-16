@@ -923,6 +923,11 @@ async def simulate_ai_search(
         run.report.dynamic_sandbox_evaluations = blackboard.dynamic_sandbox_evaluations
     if blackboard.ai_search_evaluations:
         run.report.ai_search_matrix = blackboard.ai_search_evaluations
+    try:
+        # Keep the refreshed simulation: without this it is lost on the next restart.
+        orchestrator.repository.save_run(run)
+    except Exception:  # the answer is still returned; saving is best effort
+        pass
 
     return {
         "status": sim_res.get("status", "AVAILABLE"),
@@ -1372,6 +1377,11 @@ async def run_competitor_bakeoff(
     )
     
     run.report.competitor_bakeoff = bakeoff_result
+    try:
+        # Keep the result with the audit so it survives a reload and reaches the report.
+        orchestrator.repository.save_run(run)
+    except Exception:
+        pass
     return bakeoff_result
 
 @router.get("/{analysis_id}/whatsapp-summary")

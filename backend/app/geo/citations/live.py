@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user_optional
+from app.identity.deps import get_current_user
 
 router = APIRouter(prefix="/intelligence/ai-citations", tags=["Live AI Citations"])
 
@@ -577,7 +577,7 @@ def get_live_ai_citation_engine() -> LiveAICitationEngine:
 @router.post("/query-bank")
 def evaluate_query_bank_endpoint(
     req: QueryBankRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional)
+    user: Optional[UserIdentity] = Depends(get_current_user)
 ):
     """
     Evaluates a matrix of queries across live answer engines and calculates Share of Voice.
@@ -596,7 +596,7 @@ def get_live_citations_endpoint(
     domain: str,
     query: str,
     engine: str = "perplexity",
-    user: Optional[UserIdentity] = Depends(get_current_user_optional)
+    user: Optional[UserIdentity] = Depends(get_current_user)
 ):
     """
     Evaluates a single query against a live answer engine.
@@ -627,7 +627,7 @@ class Dynamic100SandboxRequest(BaseModel):
 @router.post("/dynamic-sandbox-100")
 async def evaluate_dynamic_sandbox_100(
     req: Dynamic100SandboxRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional)
+    user: Optional[UserIdentity] = Depends(get_current_user)
 ):
     """
     Dynamically generates 100 bespoke business questions from scratch across 10 facets

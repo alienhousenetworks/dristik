@@ -467,3 +467,27 @@ def test_probe_customer_hosts_are_ssrf_checked():
         "site_url": "http://example.com", "username": "u", "app_password": "p",
     }))
     assert result.ok is False and result.code == probes.INVALID_INPUT
+
+
+def test_authority_keys_reach_the_backlink_pipeline_and_leave_with_the_connection(monkeypatch):
+    """A key connected in Integrations must be the one the backlink report uses, and go when removed."""
+    from app.connectors.authority.providers.backlinks import AhrefsProvider
+    from app.connectors.authority.service import get_service
+
+    monkeypatch.setattr(settings, "EXTERNAL_INTEGRATION_ENCRYPTION_KEY", "unit-test-external-key")
+    client = TestClient(_app(), base_url="https://testserver")
+    owner = _signup(client, "authority")
+    with patch.object(probes, "run_probe", _probe_ok), \
+            patch.object(AhrefsProvider, "_probe_key", lambda self, transport, api_key: None):
+        res = client.post("/api/v1/integrations/connections", json={
+            "provider": "ahrefs", "mode": "byok", "values": {"api_key": "ahrefs-pipeline-key"},
+        })
+    assert res.status_code == 200, res.text
+    assert res.json()["backlink_pipeline"]["status"] == "CONNECTED", res.text
+    assert "ahrefs-pipeline-key" not in res.text
+    store = get_service().store
+    assert any(c["provider"] == "ahrefs" and c["status"] == "CONNECTED" for c in store.public_connections(owner["org_id"]))
+
+    cid = res.json()["connection"]["id"]
+    assert client.delete(f"/api/v1/integrations/connections/{cid}").status_code == 200
+    assert store.load_secret(owner["org_id"], "ahrefs") is None

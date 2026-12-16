@@ -13,6 +13,7 @@ Enforces:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Response, status
@@ -830,6 +831,17 @@ async def test_platform_connection(
             "message": "No credentials configured for this platform.",
         }
     raw = await ad.execute_prompt(EnginePromptRequest(prompt=req.prompt, max_tokens=64))
+    # A test of the organisation's own stored key is the verification of that connection:
+    # record it, so the connection list stops reporting a working key as unverified.
+    store = get_geo_store()
+    stored = {c.platform_id: c for c in store.list_provider_connections(_tenant(user))}.get(ad.engine_id)
+    if stored is not None:
+        stored.connected = bool(raw.is_live)
+        stored.auth_status = "VERIFIED" if raw.is_live else "AUTH_FAILED"
+        stored.last_error = None if raw.is_live else (raw.error or "Provider call failed.")
+        if raw.is_live:
+            stored.last_successful_sync = datetime.now(timezone.utc).isoformat()
+        store.save_provider_connection(stored)
     return {
         "platform_id": ad.engine_id,
         "connected": raw.is_live,

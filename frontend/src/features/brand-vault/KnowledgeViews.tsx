@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { EditClaim } from './BrandToolsView';
 import { relativeTime } from '@/components/measurement/types';
 import {
   CATEGORY_LABELS, useAccessLog, useBvMutation, useClaimHistory, useClaims, useDocument, useDocuments, useOverview, useProducts,
@@ -312,6 +314,7 @@ export function ClaimsRegistryView({ pid, goTo }: BvViewProps) {
   const [status, setStatus] = useState<string>('approved');
   const [category, setCategory] = useState('');
   const q = useClaims(pid, status || undefined, category || undefined);
+  const qcClaims = useQueryClient();
   const [form, setForm] = useState<ClaimForm | null>(null);
   const create = useBvMutation<Record<string, unknown>, BrandClaim>(pid, 'post', () => '/claims');
   const act = useBvMutation<{ id: string; action: 'retire' | 'verify'; note: string }>(pid, 'post', (b) => `/claims/${b.id}/${b.action}`, (b) => ({ note: b.note }));
@@ -372,6 +375,7 @@ export function ClaimsRegistryView({ pid, goTo }: BvViewProps) {
                   <Td>
                     <div className="flex flex-col gap-1">
                       <button type="button" className={btn} onClick={() => goTo('history', c.claim_id)}>History</button>
+                      <EditClaim pid={pid} claim={c} onDone={() => void qcClaims.invalidateQueries({ queryKey: ['brand-vault'] })} />
                       {c.status === 'approved' && <>
                         <button type="button" className={btn} disabled={act.isPending} onClick={() => act.mutate({ id: c.claim_id, action: 'verify', note: '' })}>Mark verified</button>
                         <button type="button" className={btn} disabled={act.isPending} onClick={() => { const note = window.prompt('Why is this claim no longer true?'); if (note) act.mutate({ id: c.claim_id, action: 'retire', note }); }}>Retire</button>

@@ -11,6 +11,7 @@ import { NotMeasured } from '@/components/trust/NotMeasured';
 import { extractHonestScoreCards, type ReportSummaryPayload } from '@/features/dashboard/api';
 import { CopywritingPanel, type PageReportPayload } from '@/features/cro/CopywritingPanel';
 import { FiveBooksPanel } from '@/features/deliverables/FiveBooksPanel';
+import { SectionReportsPanel } from '@/features/deliverables/SectionReportsPanel';
 import {
   DonutBreakdownChart,
   HorizontalScoreBarChart,
@@ -196,7 +197,12 @@ export function AuditReportWorkspacePage() {
         </div>
       ) : null}
 
-      {tab === 'pdfs' ? <FiveBooksPanel auditId={id ?? null} showExtras /> : null}
+      {tab === 'pdfs' ? (
+        <div className="space-y-4">
+          <FiveBooksPanel auditId={id ?? null} showExtras />
+          {id ? <SectionReportsPanel auditId={id} /> : null}
+        </div>
+      ) : null}
 
       {tab === 'scorecard' ? (
         <section className="space-y-6 rounded-card border border-line-subtle bg-surface p-6">

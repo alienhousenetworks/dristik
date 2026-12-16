@@ -107,6 +107,18 @@ class SerpTrackingEngine:
         has_dataforseo = bool(_login and _password)
         self._billing_org = project_id
         has_serpapi = bool(settings.SERPAPI_KEY)
+        if not (has_dataforseo or has_serpapi):
+            # No rank source: writing a snapshot now would record every keyword as "not ranking"
+            # and overwrite real positions. Record nothing and say why.
+            return {
+                "synced_count": 0,
+                "failed_count": 0,
+                "date": today,
+                "status": "NOT_CONFIGURED",
+                "has_live_credentials": False,
+                "message": "No rank data provider is connected. Connect DataForSEO in Integrations to track positions.",
+            }
+        failed: List[str] = []
 
         synced_count = 0
         updated_keywords: List[TrackedKeyword] = []
@@ -123,6 +135,7 @@ class SerpTrackingEngine:
             has_snippet = False
             has_local = False
             comp_records: List[Dict[str, Any]] = []
+            pos_info: Optional[Dict[str, Any]] = None
 
             if has_dataforseo:
                 pos_info = self._query_dataforseo_serp(kw_text, clean_target, competitors)
@@ -145,6 +158,11 @@ class SerpTrackingEngine:
                     has_local = "local_pack" in serp_features
                     comp_records = pos_info.get("competitors", [])
 
+            if not pos_info:
+                # The provider call failed for this keyword; keep its last known position.
+                failed.append(kw_text)
+                continue
+
             # Compute rank delta: e.g. was 35, now 18 -> delta = +17
             delta = 0
             if prev_pos is not None and position is not None:
@@ -166,7 +184,7 @@ class SerpTrackingEngine:
                 "has_featured_snippet": has_snippet,
                 "has_local_pack": has_local,
                 "snapshot_date": today,
-                "raw_serp_ref": "live_serp_provider" if (has_dataforseo or has_serpapi) else "unconfigured_provider",
+                "raw_serp_ref": "live_serp_provider",
             })
 
             # Record competitor positions
@@ -186,9 +204,12 @@ class SerpTrackingEngine:
 
         return {
             "synced_count": synced_count,
+            "failed_count": len(failed),
+            "failed_keywords": failed[:50],
+            "status": "SYNCED" if not failed else ("FAILED" if synced_count == 0 else "PARTIAL"),
             "date": today,
             "summary": summary.model_dump(),
-            "has_live_credentials": has_dataforseo or has_serpapi,
+            "has_live_credentials": True,
         }
 
     def calculate_movement_summary(self, keywords: List[TrackedKeyword]) -> KeywordMovementSummary:

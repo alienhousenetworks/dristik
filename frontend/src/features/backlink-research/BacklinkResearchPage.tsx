@@ -19,9 +19,10 @@ import {
   useReferringDomains,
 } from '@/features/projects/api';
 import type { MetricAction } from '@/components/measurement/types';
+import { BacklinkAnchors, BacklinkHistory } from './BacklinkHistory';
 
-type Tab = 'overview' | 'links' | 'gap' | 'audit';
-const TABS: Record<Tab, string> = { overview: 'Overview', links: 'Backlinks', gap: 'Backlink Gap', audit: 'Audit' };
+type Tab = 'overview' | 'links' | 'anchors' | 'history' | 'gap' | 'audit';
+const TABS: Record<Tab, string> = { overview: 'Overview', links: 'Backlinks', anchors: 'Anchor text', history: 'Changes', gap: 'Backlink Gap', audit: 'Audit' };
 const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString());
 const RISK_TONE: Record<string, string> = { high: 'text-status-failed', medium: 'text-status-degraded', low: 'text-ink-secondary', info: 'text-ink-muted', none: 'text-ink-muted' };
 
@@ -256,7 +257,7 @@ export function BacklinkResearchPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Backlinks" actions={<ModuleReportButton pid={project.project_id} module="backlinks" />} description="Link inventory, competitor gap and audit from the DataForSEO link index — third-party estimates." />
-      {tab === 'overview' || tab === 'links' ? (
+      {tab === 'overview' || tab === 'links' || tab === 'anchors' || tab === 'history' ? (
         <form className="flex gap-2 text-[12px]" onSubmit={(e) => { e.preventDefault(); set({ domain: draft.trim() }); }}>
           <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`${project.primary_domain} (or any domain)`} aria-label="Domain" className="flex-1 rounded-control border border-line-subtle bg-surface px-3 py-1.5" />
           <button type="submit" className="rounded-control bg-accent px-4 font-medium text-white hover:bg-accent-hover">Analyse</button>
@@ -269,6 +270,8 @@ export function BacklinkResearchPage() {
       </div>
       {tab === 'overview' ? <Overview projectId={project.project_id} domain={domain} /> : null}
       {tab === 'links' ? <Links projectId={project.project_id} domain={domain} /> : null}
+      {tab === 'anchors' ? <BacklinkAnchors projectId={project.project_id} domain={domain} /> : null}
+      {tab === 'history' ? <BacklinkHistory projectId={project.project_id} domain={domain} /> : null}
       {tab === 'gap' ? <Gap projectId={project.project_id} defaults={project.competitors.map((c) => c.hostname).slice(0, 4)} /> : null}
       {tab === 'audit' ? <Audit projectId={project.project_id} /> : null}
     </div>

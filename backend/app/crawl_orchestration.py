@@ -198,6 +198,19 @@ class DeepCrawlStore:
             if cur.rowcount != 1:
                 raise KeyError("active crawl job not found for organization")
 
+    def list_jobs(self, org_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """The organization's crawls, newest first, each with the same progress counts as get_job."""
+        with self._connect() as db:
+            ids = [r["job_id"] for r in db.execute(
+                "SELECT job_id FROM deep_crawl_jobs WHERE org_id=? ORDER BY created_at DESC LIMIT ?",
+                (org_id, max(1, min(int(limit), 200))),
+            )]
+        out = []
+        for jid in ids:
+            job = self.get_job(jid, org_id)
+            out.append(job)
+        return out
+
     def get_job(self, job_id: str, org_id: str) -> dict[str, Any]:
         with self._connect() as db:
             job = db.execute("SELECT * FROM deep_crawl_jobs WHERE job_id=? AND org_id=?", (job_id, org_id)).fetchone()
@@ -218,5 +231,5 @@ class DeepCrawlStore:
                 "remaining": remaining, "in_progress": counts.get("IN_PROGRESS", 0),
                 "completion_percent": round((terminal / eligible) * 100, 1) if eligible else 0.0,
                 "partial": bool(remaining or counts.get("FAILED", 0) or job["status"] not in {"COMPLETED"}),
-                "cancel_requested": bool(job["cancel_requested"]), "updated_at": job["updated_at"],
+                "cancel_requested": bool(job["cancel_requested"]), "created_at": job["created_at"], "updated_at": job["updated_at"],
             }

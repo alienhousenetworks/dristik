@@ -64,8 +64,13 @@ function NewChange({ projectId, locations }: { projectId: string; locations: { l
   );
 }
 
+function textKey(c: GbpChange): 'summary' | 'description' | 'comment' {
+  return c.kind === 'post' ? 'summary' : c.kind === 'description' ? 'description' : 'comment';
+}
+
 function ChangeRow({ change, projectId }: { change: GbpChange; projectId: string }) {
   const act = useGbpAction(projectId);
+  const [editing, setEditing] = useState<string | null>(null);
   const [ack, setAck] = useState(false);
   const [reason, setReason] = useState('');
   const c = change;
@@ -75,7 +80,24 @@ function ChangeRow({ change, projectId }: { change: GbpChange; projectId: string
         <span className="font-medium text-ink-primary">{KIND_LABEL[c.kind]} <span className="font-normal text-ink-muted">· {c.location} · {relativeTime(c.created_at)}</span></span>
         <span className={cn('font-medium capitalize', STATUS_TONE[c.status])}>{c.status.replace('_', ' ')}</span>
       </div>
-      <p className="mt-1 whitespace-pre-line text-ink-secondary">{summary(c)}</p>
+      {editing !== null ? (
+        <div className="mt-1 space-y-1">
+          <textarea aria-label="Edit text" className="h-24 w-full rounded-control border border-line-subtle bg-surface p-2" value={editing} onChange={(e) => setEditing(e.target.value)} />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="rounded-control bg-accent px-2 py-1 font-medium text-white disabled:opacity-50"
+              disabled={act.isPending || !editing.trim()}
+              onClick={() => act.mutate({ kind: 'edit', id: c.change_id, payload: { ...(c.payload as Record<string, unknown>), [textKey(c)]: editing } }, { onSuccess: () => setEditing(null) })}
+            >
+              Save
+            </button>
+            <button type="button" className="px-2 py-1 text-ink-secondary hover:underline" onClick={() => setEditing(null)}>Cancel</button>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-1 whitespace-pre-line text-ink-secondary">{summary(c)}</p>
+      )}
       {c.rejected_reason ? <p className="mt-1 text-status-failed">Rejected: {c.rejected_reason}</p> : null}
       {c.error ? <p className="mt-1 text-status-failed">{c.error}</p> : null}
       {c.status === 'published' || c.status === 'rolled_back' ? (
@@ -85,6 +107,7 @@ function ChangeRow({ change, projectId }: { change: GbpChange; projectId: string
         </p>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
+        {(c.status === 'draft' || c.status === 'rejected') && editing === null ? <button type="button" onClick={() => setEditing(summary(c))} className="rounded-control border border-line-subtle px-2 py-1">Edit</button> : null}
         {c.status === 'draft' ? <button type="button" onClick={() => act.mutate({ kind: 'submit', id: c.change_id })} className="rounded-control border border-line-subtle px-2 py-1">Submit for approval</button> : null}
         {c.status === 'submitted' ? (
           <>

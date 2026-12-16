@@ -10,7 +10,6 @@ import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import {
-  HorizontalScoreBarChart,
   ImpactEffortScatterChart,
   PillarRadarChart,
   ScoreTrendChart,
@@ -371,69 +370,4 @@ export function AlertsCenterPage() {
   );
 }
 
-export function OutcomesPage() {
-  const { audit: latest, isLoading: listLoading, error: listError } = useActiveAudit(null, 50);
-
-  const outcomeQuery = useQuery({
-    queryKey: ['dashboard', 'outcomes', latest?.analysis_id],
-    queryFn: () => api.get<Record<string, unknown>>(`/outcomes/${latest?.analysis_id}`),
-    enabled: Boolean(latest?.analysis_id),
-    retry: false,
-  });
-
-  if (listLoading || outcomeQuery.isLoading) return <LoadingSkeleton rows={4} />;
-  if (listError) return <ErrorState error={listError} />;
-
-  const entries = outcomeQuery.data ? Object.entries(outcomeQuery.data) : [];
-  const numericOutcomes = entries
-    .filter(([, val]) => typeof val === 'number' && Number.isFinite(val))
-    .map(([key, val]) => ({
-      name: key.replace(/_/g, ' '),
-      value: Math.round(Number(val) * 100) / 100,
-    }));
-
-  return (
-    <div className="space-y-4">
-      <PageHeader
-        title="Measured Outcomes & ROI"
-        description={
-          latest
-            ? `Measured outcomes for ${latest.domain} (${latest.analysis_id}), separated strictly from modelled assumptions.`
-            : 'Measured outcomes separated strictly from modelled ROI assumptions.'
-        }
-      />
-      {numericOutcomes.length > 0 ? (
-        <section className="rounded-card border border-line-subtle bg-surface p-5">
-          <h2 className="mb-3 text-[15px] font-semibold text-ink-primary">Measured Numeric Outcomes</h2>
-          <HorizontalScoreBarChart
-            data={numericOutcomes}
-            maxValue={Math.max(100, ...numericOutcomes.map((d) => d.value))}
-          />
-        </section>
-      ) : null}
-      {outcomeQuery.error ? (
-        <ErrorState error={outcomeQuery.error} onRetry={() => void outcomeQuery.refetch()} />
-      ) : entries.length === 0 ? (
-        <EmptyState
-          title="No outcome records returned"
-          description="Backend returned an empty outcome payload for the selected audit."
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-          {entries.map(([key, val]) => (
-            <div key={key} className="rounded-card border border-line-subtle bg-surface p-4">
-              <div className="font-mono text-[11px] uppercase text-ink-muted">{key}</div>
-              <div className="mt-1 break-words text-[13px] font-medium text-ink-primary">
-                {val === null || val === undefined
-                  ? '—'
-                  : typeof val === 'object'
-                    ? JSON.stringify(val)
-                    : String(val)}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+export { OutcomesPage } from './OutcomesPage';

@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { PlansCatalog, type PlansResponse } from './PlansCatalog';
+import { InvoiceForm } from './InvoiceForm';
 
 type BillingTab = 'overview' | 'plans' | 'addons' | 'invoices';
 
@@ -173,12 +174,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
           </div>
         )
       ) : (
-        <div className="rounded-card border border-line-subtle bg-surface p-6 text-[13px] text-ink-secondary">
-          <h2 className="text-[15px] font-semibold text-ink-primary">On-Demand GST Invoice</h2>
-          <p className="mt-1">
-            GST invoices are generated on demand via <code className="font-mono">POST /api/v1/payments/invoice</code> after a verified payment order. There is no historical server invoice list.
-          </p>
-        </div>
+        <InvoiceForm />
       )}
     </div>
   );

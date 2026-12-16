@@ -8,6 +8,7 @@ import { useApprovals } from './api';
 import { BuilderView } from './Builder';
 import { AgentsView, GalleryView, TemplatesView } from './LibraryViews';
 import { ApprovalsView, CostsView, HistoryView, InspectorView, MonitorView } from './RunViews';
+import { WorkflowInbox } from './WorkflowExtras';
 
 export const W_VIEWS = [
   ['gallery', 'Workflow Gallery'],
@@ -63,7 +64,12 @@ export function WorkflowsPage() {
       {view === 'monitor' && <MonitorView {...props} />}
       {view === 'inspector' && <InspectorView {...props} />}
       {view === 'history' && <HistoryView {...props} />}
-      {view === 'approvals' && <ApprovalsView {...props} />}
+      {view === 'approvals' && (
+        <div className="space-y-4">
+          <ApprovalsView {...props} />
+          <WorkflowInbox pid={props.pid} onOpenRun={(rid) => props.goTo('inspector', rid)} />
+        </div>
+      )}
       {view === 'costs' && <CostsView {...props} />}
       {view === 'templates' && <TemplatesView {...props} />}
     </div>

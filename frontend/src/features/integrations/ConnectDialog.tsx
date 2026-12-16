@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, KeyRound, LogIn, Server, X } from 'lucide-react';
-import { api, ApiError } from '@/api/client';
+import { API_BASE, api, ApiError } from '@/api/client';
 import {
   DATA_PULL_PROVIDERS,
   integrationsApi,
@@ -57,6 +57,7 @@ export function ConnectDialog({
   const [shop, setShop] = useState('');
   const [editing, setEditing] = useState(!connection);
   const [lastResult, setLastResult] = useState<Verification | null>(null);
+  const [pipelineNote, setPipelineNote] = useState<string | null>(null);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [pulled, setPulled] = useState<DataPull | null>(null);
   const [indexNowKey, setIndexNowKey] = useState<IndexNowKey | null>(null);
@@ -87,6 +88,14 @@ export function ConnectDialog({
     },
     onSuccess: (res) => {
       setLastResult(res.verification);
+      const bp = 'backlink_pipeline' in res ? res.backlink_pipeline : undefined;
+      setPipelineNote(
+        bp?.status === 'FAILED'
+          ? `Connected, but backlink reports could not use this key yet: ${bp.detail ?? 'unknown error'}`
+          : bp?.status === 'NOT_MIRRORED'
+            ? bp.detail ?? null
+            : null,
+      );
       setValues({});
       setEditing(false);
       refresh();
@@ -191,6 +200,11 @@ export function ConnectDialog({
                   Provider docs <ExternalLink className="h-3 w-3" />
                 </a>
               ) : null}
+              {provider.key === 'wordpress_self_hosted' ? (
+                <a href={`${API_BASE}/connectors/wordpress/download-plugin`} className="text-[12px] text-accent hover:underline" title="Optional. Lets Dristik read the site and add schema and meta tags through a scoped key.">
+                  Download the Dristik plugin (optional)
+                </a>
+              ) : null}
             </div>
 
             {connection ? (
@@ -289,6 +303,11 @@ export function ConnectDialog({
                 }`}
               >
                 {lastResult.message}
+              </p>
+            ) : null}
+            {pipelineNote ? (
+              <p role="status" className="mt-2 rounded-control bg-status-degraded-bg px-3 py-2 text-[12px] text-status-degraded">
+                {pipelineNote}
               </p>
             ) : null}
 

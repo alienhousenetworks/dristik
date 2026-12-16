@@ -1,3 +1,4 @@
+import { CatalogueDuplicates, ProductDetail } from './ShoppingExtras';
 import { useState } from 'react';
 import { EyeOff } from 'lucide-react';
 import { relativeTime } from '@/components/measurement/types';
@@ -26,11 +27,13 @@ export function SkuVisibilityView({ pid, goTo }: SViewProps) {
   const review = useSMutation<{ row: string; decision: string; product_key?: string }>(pid, 'post', (b) => `/matches/${b.row}`, (b) => ({ decision: b.decision, product_key: b.product_key }));
   const rematch = useSMutation<Record<string, never>, { rows: number; matched: number }>(pid, 'post', () => '/matches/rematch');
   const [pick, setPick] = useState<Record<string, string>>({});
+  const [detail, setDetail] = useState<string | null>(null);
   if (!q.data) return <Loading q={q} />;
   const d = q.data;
   const rows = d.products.filter((p) => show === 'all' || (show === 'appearing' ? !p.never_appeared : show === 'never' ? p.never_appeared : Object.keys(p.issues).length > 0));
   return (
     <div className="space-y-4">
+      {detail ? <ProductDetail pid={pid} productKey={detail} onClose={() => setDetail(null)} /> : null}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="Products shown" value={d.summary.appearing ?? 0} sub={`in ${d.answered_observations} answers (30 days)`} />
         <Tile label="Never shown" value={d.summary.never_appeared ?? 0} />
@@ -48,7 +51,7 @@ export function SkuVisibilityView({ pid, goTo }: SViewProps) {
               <thead><tr><Th>Product</Th><Th>Shown in</Th><Th>Recommended</Th><Th>Avg position</Th><Th>Surfaces</Th><Th>Issues</Th><Th>Last seen</Th></tr></thead>
               <tbody>{rows.map((p) => (
                 <tr key={p.product_key} className="border-t border-line-subtle">
-                  <Td>{p.title}<span className="block text-[11px] text-ink-muted">{p.sku ?? ''} {Object.values(p.variant_attrs).join(' / ')}</span></Td>
+                  <Td><button type="button" className="text-left hover:underline" onClick={() => setDetail(p.product_key)}>{p.title}</button><span className="block text-[11px] text-ink-muted">{p.sku ?? ''} {Object.values(p.variant_attrs).join(' / ')}</span></Td>
                   <Td>{p.never_appeared ? <span className="text-ink-muted">never</span> : `${p.observations_present} answers (${p.appearance_rate}%)`}</Td>
                   <Td>{p.recommended || '—'}</Td><Td>{p.avg_position ?? '—'}</Td>
                   <Td>{Object.entries(p.surfaces).map(([k, v]) => `${surfaceName(k)} ${v}`).join(', ') || '—'}</Td>
@@ -189,6 +192,7 @@ export function HealthView({ pid, goTo }: SViewProps) {
   const prods = d.products.filter((p) => p.issues.length && (!code || p.issues.some((i) => i.code === code)));
   return (
     <div className="space-y-4">
+      <CatalogueDuplicates pid={pid} />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
         {Object.entries(d.checks).map(([k, c]) => (
           <button key={k} type="button" onClick={() => setCode(code === k ? '' : k)} aria-pressed={code === k}

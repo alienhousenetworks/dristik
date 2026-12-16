@@ -8,15 +8,15 @@ Generated on 2026-12-16 from the running FastAPI app's route table and OpenAPI s
 
 | | Operations | Share |
 |---|---:|---:|
-| Called by a frontend screen | 720 | 58% |
-| Reachable only through the generic **More capabilities** explorer (`/explore`), no dedicated screen | 351 | 28% |
-| **Not reachable from the frontend at all** | 90 | 7% |
-| Not meant for the UI (webhooks, OAuth callbacks, public/SDK ingestion, MCP, health, docs) | 68 | 5% |
-| **Total distinct operations** | **1229** | |
+| Called by a frontend screen | 920 | 74% |
+| Reachable only through the generic **More capabilities** explorer (`/explore`), no dedicated screen | 191 | 15% |
+| **Not reachable from the frontend at all** | 65 | 5% |
+| Not meant for the UI (webhooks, OAuth callbacks, public/SDK ingestion, MCP, health, docs) | 67 | 5% |
+| **Total distinct operations** | **1243** | |
 
-- The backend also registers **1207 legacy aliases** under `/api/...` (no version). Each is a hidden copy of an `/api/v1/...` route and is not listed again here. The frontend only uses `/api/v1` (`frontend/src/api/client.ts`).
-- 32 more operations are root-level copies (`/connect/...`, `/ai-connections/...`, `/mcp`, `/capabilities`) of `/api/v1` routes, mounted for external AI clients. They are merged into one row each.
-- 918 API call references were found in the frontend (helper calls counted once per path they build). Every one of them resolves to a real backend route and method; **no frontend call points at a missing endpoint**.
+- The backend also registers **1 legacy aliases** under `/api/...` (no version). Each is a hidden copy of an `/api/v1/...` route and is not listed again here. The frontend only uses `/api/v1` (`frontend/src/api/client.ts`).
+- 1252 more operations are root-level copies (`/connect/...`, `/ai-connections/...`, `/mcp`, `/capabilities`) of `/api/v1` routes, mounted for external AI clients. They are merged into one row each.
+- 1118 API call references were found in the frontend (helper calls counted once per path they build). Every one of them resolves to a real backend route and method; **no frontend call points at a missing endpoint**.
 - "Output" is the success response declared in the OpenAPI schema. Where it says *no response model declared*, the route returns a plain dict; the "Frontend expects" column then shows the TypeScript type the screen reads it as.
 - How matching works: path templates (`${projectId}`) are treated as parameters, shared helpers such as `useS(pid, '/overview')` are expanded to their full path, and the HTTP method must match. Page links (`<Link to="/audits/new">`) are not counted as calls.
 - Limit: a URL the backend hands back inside a response (for example `extras.executive_deck_pptx` in the Five Books panel) is followed by the browser but cannot be seen in the frontend code, so such download routes may show as unused when a screen does link to them.
@@ -27,13 +27,12 @@ Backend work that exists but has no way in from the product today, grouped by wh
 
 | Gap | Endpoints with no frontend caller |
 |---|---|
-| Managing AI client connections (Universal AI Connect: create, validate, rotate, revoke, test, activity; Connect tasks, artifacts, providers, chat) | `/ai-connections/*`, `/connect/*`, `/connect/chat`, `/capabilities` |
-| Whole-site crawl results: the Deep Crawls tab starts and lists crawls but never shows the site-wide findings or what changed between crawls | `GET /deep-crawls/{job_id}/findings`, `GET /deep-crawls/{job_id}/changes` |
-| Create or edit actions behind list-only screens | `POST /cro/audits`, `POST /radar/subscriptions`, `POST`/`DELETE /intelligence/keywords`, `POST /workspaces`, `POST /geo/monitoring/schedules`, `PATCH .../journeys/conversations/{cid}`, `PATCH .../gbp/changes/{change_id}`, `POST /continuous-intelligence/profiles` |
-| Exports and downloads | `/reports/{id}/export/urls.csv`, `.../remediation-tracker.csv`, `.../geo-remediation-tracker.csv`, `/analyses/{id}/whatsapp-summary`, `/cro/reports/{id}/download`, `/geo/reports/{id}/download`, `/projects/{id}/readiness/queue/export.csv`, `/connectors/wordpress/download-plugin` |
-| Live progress streams other than the main audit stream | `/seo/audits/{id}/events`, `/seo/orchestrator/audits/{id}/events`, `/seo/audits/{id}/progress`, `/geo/audits/{id}/progress` |
-| Privacy requests (GDPR/CCPA subject export and delete) | `GET /enterprise/privacy/dsar/{subject_id}/export`, `DELETE /enterprise/privacy/dsar/{subject_id}` |
-| Older integration endpoints that newer screens replaced | `/integrations/gsc/*`, `/integrations/ga4/*`, `/integrations/status`, `/integrations/keywords`, `/integrations/backlinks`, `/integrations/crux/{domain}`, `/integrations/telemetry/{domain}` |
+| Root-level copies of AI connection and Connect routes, mounted for external AI clients (the product uses `/api/v1/connect/...`) | `/ai-connections/*`, `/connect/tasks/*`, `/connect/providers/*`, `/connect/chat`, `/connect/capabilities`, `/capabilities` |
+| Scheduled GEO monitoring: schedules can be stored, but no worker runs them, so there is deliberately no create button | `POST /geo/monitoring/schedules` |
+| Live progress streams other than the main audit stream (screens poll the audit record instead) | `/seo/audits/{id}/events`, `/seo/orchestrator/audits/{id}/events`, `/seo/audits/{id}/progress`, `/geo/audits/{id}/progress` |
+| Older integration endpoints that the Integrations Center replaced | `/integrations/gsc/*`, `/integrations/ga4/*`, `/integrations/status`, `/integrations/keywords`, `/integrations/backlinks`, `/integrations/crux/{domain}`, `/integrations/telemetry/{domain}`, `/integrations/usage/budgets` |
+| Served to crawlers, edge workers or browsers by URL, not called by a screen | `/axp/edge/*`, `/ai-files/serve/{name}`, `/analyses/{id}/visuals/...`, `/cro/artifacts/{hash}`, `/telemetry/firehose/{source_id}`, `/oauth2/register`, `/oauth2/revoke` |
+| Ask AI internals owned by the separate Ask AI work | `/projects/{id}/ask-ai/sessions*`, `/projects/{id}/ask-ai/artifacts/{id}` |
 
 The full lists are below, area by area.
 
@@ -41,92 +40,93 @@ The full lists are below, area by area.
 
 | Area | Total | Used by a screen | Explorer only | Not in frontend | External/machine |
 |---|---:|---:|---:|---:|---:|
-| Universal AI Connect | 32 | 0 | 0 | 29 | 3 |
+| Universal AI Connect | 32 | 7 | 0 | 22 | 3 |
 | First-Party Analytics & External Connectors | 9 | 0 | 0 | 9 | 0 |
-| Executive Reports | 24 | 14 | 6 | 4 | 0 |
 | enterprise-integrations | 55 | 36 | 12 | 4 | 3 |
 | Agent Pages Edge | 3 | 0 | 0 | 3 | 0 |
-| CRO Enterprise Intelligence | 61 | 32 | 26 | 3 | 0 |
-| GEO Enterprise Intelligence | 53 | 18 | 32 | 3 | 0 |
-| Projects | 113 | 97 | 13 | 3 | 0 |
+| Ask AI | 11 | 8 | 0 | 3 | 0 |
 | Universal AI Connect Providers | 3 | 0 | 0 | 3 | 0 |
-| Deep Crawls | 5 | 0 | 3 | 2 | 0 |
-| Enterprise Intelligence | 16 | 2 | 10 | 2 | 2 |
+| GEO Enterprise Intelligence | 53 | 42 | 9 | 2 | 0 |
 | Integration Hub | 18 | 16 | 0 | 2 | 0 |
-| Keyword Intelligence & SERP Tracking | 8 | 2 | 4 | 2 | 0 |
-| SEO Unified API | 23 | 6 | 15 | 2 | 0 |
+| Projects | 113 | 103 | 8 | 2 | 0 |
+| SEO Unified API | 23 | 15 | 6 | 2 | 0 |
 | AI Crawler Telemetry Ingestion | 3 | 0 | 0 | 1 | 2 |
 | AI Files Serve | 1 | 0 | 0 | 1 | 0 |
-| AI Readiness | 29 | 24 | 4 | 1 | 0 |
 | AI Visibility: Sources | 23 | 20 | 2 | 1 | 0 |
 | Agent Discovery | 2 | 0 | 0 | 1 | 1 |
-| Analyses | 48 | 16 | 31 | 1 | 0 |
 | BI Explorer | 29 | 28 | 0 | 1 | 0 |
-| Continuous Website Intelligence | 8 | 3 | 4 | 1 | 0 |
+| CRO Enterprise Intelligence | 61 | 53 | 7 | 1 | 0 |
 | Conversation Explorer & Query Fanout | 19 | 18 | 0 | 1 | 0 |
 | Dristik Connect Chat | 1 | 0 | 0 | 1 | 0 |
 | Enterprise Audit Contract | 13 | 10 | 2 | 1 | 0 |
-| Enterprise Workspaces | 6 | 1 | 4 | 1 | 0 |
-| Payments & Pricing | 10 | 3 | 5 | 1 | 1 |
-| Platform Connectors | 28 | 0 | 12 | 1 | 15 |
-| Radar & Monthly Pulse | 5 | 2 | 2 | 1 | 0 |
 | Root | 1 | 0 | 0 | 1 | 0 |
 | SEO Orchestrator | 7 | 1 | 5 | 1 | 0 |
 | Visual Intelligence & Events | 5 | 3 | 1 | 1 | 0 |
 | analytics | 5 | 0 | 0 | 1 | 4 |
 | .Well Known | 1 | 0 | 0 | 0 | 1 |
 | AEO Intelligence | 3 | 3 | 0 | 0 | 0 |
-| AI Connection Onboarding | 6 | 0 | 6 | 0 | 0 |
+| AI Connection Onboarding | 6 | 3 | 3 | 0 | 0 |
 | AI Crawler Telemetry | 25 | 24 | 1 | 0 | 0 |
 | AI Files | 24 | 23 | 1 | 0 | 0 |
-| AI Shopping | 37 | 33 | 4 | 0 | 0 |
+| AI Readiness | 29 | 27 | 2 | 0 | 0 |
+| AI Shopping | 37 | 37 | 0 | 0 | 0 |
 | AI Visibility | 23 | 22 | 1 | 0 | 0 |
 | AI Visibility: Geography | 11 | 10 | 1 | 0 | 0 |
 | AI Visibility: Perception | 13 | 13 | 0 | 0 | 0 |
 | Agency Pitch Workspaces | 23 | 22 | 0 | 0 | 1 |
 | Agency White-Labeling | 3 | 3 | 0 | 0 | 0 |
 | Agent Pages | 36 | 35 | 1 | 0 | 0 |
+| Analyses | 48 | 29 | 19 | 0 | 0 |
 | Audit Copilot | 1 | 1 | 0 | 0 | 0 |
-| Auth | 14 | 11 | 2 | 0 | 1 |
-| Brand Knowledge Vault | 33 | 30 | 3 | 0 | 0 |
-| CRO Experimentation | 6 | 4 | 2 | 0 | 0 |
+| Auth | 14 | 12 | 1 | 0 | 1 |
+| Brand Knowledge Vault | 33 | 33 | 0 | 0 | 0 |
+| CRO Experimentation | 6 | 6 | 0 | 0 | 0 |
 | Commercial product | 10 | 0 | 10 | 0 | 0 |
 | Contact | 2 | 0 | 2 | 0 | 0 |
-| Content & AEO Production Studio | 11 | 8 | 3 | 0 | 0 |
-| Developer Sync Engine | 3 | 0 | 3 | 0 | 0 |
+| Content & AEO Production Studio | 11 | 11 | 0 | 0 | 0 |
+| Continuous Website Intelligence | 8 | 5 | 3 | 0 | 0 |
+| Deep Crawls | 6 | 5 | 1 | 0 | 0 |
+| Developer Sync Engine | 3 | 2 | 1 | 0 | 0 |
 | Docs | 1 | 0 | 0 | 0 | 1 |
 | Enterprise API Keys | 3 | 0 | 3 | 0 | 0 |
 | Enterprise Audit Logs | 1 | 1 | 0 | 0 | 0 |
-| External Authority | 21 | 1 | 17 | 0 | 3 |
-| GEO Content Studio | 42 | 38 | 4 | 0 | 0 |
+| Enterprise Intelligence | 16 | 6 | 8 | 0 | 2 |
+| Enterprise Workspaces | 6 | 6 | 0 | 0 | 0 |
+| Executive Reports | 24 | 21 | 3 | 0 | 0 |
+| External Authority | 21 | 17 | 2 | 0 | 2 |
+| GEO Content Studio | 42 | 40 | 2 | 0 | 0 |
 | GEO KPI Analytics | 1 | 0 | 1 | 0 | 0 |
-| GEO/AEO Pipeline | 25 | 0 | 24 | 0 | 1 |
+| GEO/AEO Pipeline | 25 | 4 | 20 | 0 | 1 |
 | Health | 2 | 0 | 0 | 0 | 2 |
 | Integrations | 1 | 0 | 0 | 0 | 1 |
+| Keyword Intelligence & SERP Tracking | 8 | 8 | 0 | 0 | 0 |
 | Live AI Citations | 3 | 0 | 3 | 0 | 0 |
-| Managed Agency Fulfillment Desk | 5 | 4 | 1 | 0 | 0 |
+| Managed Agency Fulfillment Desk | 5 | 5 | 0 | 0 | 0 |
 | Module Reports | 2 | 1 | 1 | 0 | 0 |
-| Off-Page Authority & AI Citation Campaigns | 6 | 5 | 1 | 0 | 0 |
+| Off-Page Authority & AI Citation Campaigns | 6 | 6 | 0 | 0 | 0 |
 | Openapi | 2 | 0 | 0 | 0 | 2 |
 | Openapi.Json | 2 | 1 | 0 | 0 | 1 |
-| Organizations | 5 | 1 | 4 | 0 | 0 |
-| Outcome Tracking | 5 | 1 | 4 | 0 | 0 |
+| Organizations | 5 | 4 | 1 | 0 | 0 |
+| Outcome Tracking | 5 | 5 | 0 | 0 | 0 |
+| Payments & Pricing | 10 | 5 | 4 | 0 | 1 |
+| Platform Connectors | 28 | 1 | 12 | 0 | 15 |
 | Platform Meta & Governance | 1 | 1 | 0 | 0 | 0 |
 | Progressive Reports | 4 | 2 | 2 | 0 | 0 |
 | Public Grader | 5 | 2 | 0 | 0 | 3 |
-| Real Performance Data | 4 | 0 | 4 | 0 | 0 |
+| Radar & Monthly Pulse | 5 | 4 | 1 | 0 | 0 |
+| Real Performance Data | 4 | 2 | 2 | 0 | 0 |
 | Recurring Audits | 3 | 3 | 0 | 0 | 0 |
 | Redoc | 1 | 0 | 0 | 0 | 1 |
-| Remediation & Universal Patches | 20 | 16 | 4 | 0 | 0 |
+| Remediation & Universal Patches | 20 | 19 | 1 | 0 | 0 |
 | SAML SSO | 8 | 5 | 0 | 0 | 3 |
 | SCIM 2.0 provisioning | 16 | 3 | 0 | 0 | 13 |
 | SEO & AI Search Tools | 6 | 5 | 1 | 0 | 0 |
 | SEO Connectors | 4 | 1 | 3 | 0 | 0 |
-| Strategic Commercial Intelligence | 13 | 4 | 9 | 0 | 0 |
+| Strategic Commercial Intelligence | 15 | 12 | 3 | 0 | 0 |
 | Streaming | 1 | 1 | 0 | 0 | 0 |
 | System | 14 | 1 | 13 | 0 | 0 |
 | Visitor Behaviour & Heatmaps | 3 | 2 | 1 | 0 | 0 |
-| Workflows | 29 | 13 | 16 | 0 | 0 |
+| Workflows | 29 | 26 | 3 | 0 | 0 |
 | oauth-metadata | 3 | 0 | 0 | 0 | 3 |
 | platform | 16 | 14 | 2 | 0 | 0 |
 
@@ -151,12 +151,6 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|
 | GET | `/ai-files/serve/{name}` | Serve | JSON (no response model declared) |
 
-#### AI Readiness (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/readiness/queue/export.csv` | Queue Csv | JSON (no response model declared) |
-
 #### AI Visibility: Sources (1)
 
 | Method | Path | What it does | Output |
@@ -177,11 +171,13 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/axp/edge/resolve` | Edge Resolve | JSON (no response model declared) |
 | GET | `/axp/edge/serve` | Edge Serve | JSON (no response model declared) |
 
-#### Analyses (1)
+#### Ask AI (3)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
-| GET | `/analyses/{analysis_id}/whatsapp-summary` | Get Whatsapp Summary | JSON (no response model declared) |
+| GET | `/projects/{project_id}/ask-ai/artifacts/{artifact_id}` | Get Artifact | JSON (no response model declared) |
+| POST | `/projects/{project_id}/ask-ai/sessions` | Create Session | JSON (no response model declared) |
+| DELETE | `/projects/{project_id}/ask-ai/sessions/{session_id}` | Delete Session | JSON (no response model declared) |
 
 #### BI Explorer (1)
 
@@ -189,32 +185,17 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|
 | GET | `/projects/{project_id}/bi/reports/{report_id}` | Get Report | object (map) |
 
-#### CRO Enterprise Intelligence (3)
+#### CRO Enterprise Intelligence (1)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
 | GET | `/cro/artifacts/{content_hash}` | Get Lab Artifact | JSON (no response model declared) |
-| POST | `/cro/audits` | Create Cro Audit | object (map) |
-| GET | `/cro/reports/{report_id}/download` | Download Cro Report | JSON (no response model declared) |
-
-#### Continuous Website Intelligence (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/continuous-intelligence/profiles` | Save Profile | JSON (no response model declared) |
 
 #### Conversation Explorer & Query Fanout (1)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
 | PATCH | `/projects/{project_id}/journeys/conversations/{cid}` | Edit Conversation | object (map) |
-
-#### Deep Crawls (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/deep-crawls/{job_id}/changes` | Deep Crawl Changes | JSON (no response model declared) |
-| GET | `/deep-crawls/{job_id}/findings` | Deep Crawl Findings | JSON (no response model declared) |
 
 #### Dristik Connect Chat (1)
 
@@ -227,28 +208,6 @@ These are working backend endpoints with no screen. Two kinds:
 | Method | Path | What it does | Output |
 |---|---|---|---|
 | GET | `/audits/{analysis_id}` | Get Canonical Audit Record | object (map) |
-
-#### Enterprise Intelligence (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| DELETE | `/enterprise/privacy/dsar/{subject_id}` | Dsar Delete | object (map) |
-| GET | `/enterprise/privacy/dsar/{subject_id}/export` | Dsar Export | object (map) |
-
-#### Enterprise Workspaces (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/workspaces` | Create Workspace | JSON (no response model declared) |
-
-#### Executive Reports (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/reports/{analysis_id}/deck.pptx` | Get Presentation Deck Pptx | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/export/geo-remediation-tracker.csv` | Export Geo Remediation Tracker Csv | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/export/remediation-tracker.csv` | Export Remediation Tracker Csv | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/export/urls.csv` | Export Urls Csv | JSON (no response model declared) |
 
 #### First-Party Analytics & External Connectors (9)
 
@@ -264,13 +223,12 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/integrations/status` | Get Integrations Status | object (map) |
 | GET | `/integrations/telemetry/{domain}` | Get Domain Telemetry | object (map) |
 
-#### GEO Enterprise Intelligence (3)
+#### GEO Enterprise Intelligence (2)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
 | GET | `/geo/audits/{audit_id}/progress` | Stream Geo Progress | JSON (no response model declared) |
 | POST | `/geo/monitoring/schedules` | Create Monitoring Schedule | object (map) |
-| GET | `/geo/reports/{report_id}/download` | Download Geo Report | JSON (no response model declared) |
 
 #### Integration Hub (2)
 
@@ -279,38 +237,12 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/integrations/connections/{integration_id}` | Get Connection | object (map) |
 | GET | `/integrations/usage/budgets` | Get Budgets | object (map) |
 
-#### Keyword Intelligence & SERP Tracking (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/intelligence/keywords` | Add Tracked Keyword | `TrackedKeyword` {keyword_id, project_id, domain, keyword, target_url, intent, search_volume, cpc_usd, competition, keyword_difficulty, +11 more} |
-| DELETE | `/intelligence/keywords/{keyword_id}` | Remove Tracked Keyword | object (map) |
-
-#### Payments & Pricing (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/payments/quote` | Get Audit Quote | JSON (no response model declared) |
-
-#### Platform Connectors (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/connectors/wordpress/download-plugin` | Download Wp Bridge Plugin | JSON (no response model declared) |
-
-#### Projects (3)
+#### Projects (2)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
 | POST | `/projects/{project_id}/ai-crawlers/logs` | Upload Crawler Log | object (map) |
-| PATCH | `/projects/{project_id}/gbp/changes/{change_id}` | Gbp Change Edit | object (map) |
 | GET | `/projects/{project_id}/layout` | Get Layout | object (map) |
-
-#### Radar & Monthly Pulse (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/radar/subscriptions` | Create Subscription | `RadarSubscription` {subscription_id, org_id, target_url, domain, plan_id, status, frequency, saved_prompts, created_at, last_run_at, +5 more} |
 
 #### Root (1)
 
@@ -331,7 +263,7 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/seo/audits/{audit_id}/events` | Stream Unified Audit Events | JSON (no response model declared) |
 | GET | `/seo/audits/{audit_id}/progress` | Get Audit Progress | object (map) |
 
-#### Universal AI Connect (29)
+#### Universal AI Connect (22)
 
 | Method | Path | What it does | Output |
 |---|---|---|---|
@@ -345,15 +277,8 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
 | POST | `/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
 | GET | `/capabilities` | List Capabilities | JSON (no response model declared) |
-| GET | `/connect/ai-connections` | List Ai Connections | JSON (no response model declared) |
 | POST | `/connect/ai-connections` | Create Ai Connection | JSON (no response model declared) |
-| DELETE | `/connect/ai-connections/cleanup-revoked` | Cleanup Revoked Connections | JSON (no response model declared) |
 | POST | `/connect/ai-connections/validate` | Validate Ai Connection | JSON (no response model declared) |
-| DELETE | `/connect/ai-connections/{connection_id}` | Delete Ai Connection | JSON (no response model declared) |
-| GET | `/connect/ai-connections/{connection_id}/activity` | Get Ai Connection Activity | JSON (no response model declared) |
-| POST | `/connect/ai-connections/{connection_id}/revoke` | Revoke Ai Connection | JSON (no response model declared) |
-| POST | `/connect/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
-| POST | `/connect/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
 | GET | `/connect/artifacts/{artifact_id}` | Get Artifact | JSON (no response model declared) |
 | GET | `/connect/capabilities` | List Capabilities | JSON (no response model declared) |
 | GET | `/connect/connections` | List Connections | JSON (no response model declared) |
@@ -396,631 +321,91 @@ These are working backend endpoints with no screen. Two kinds:
 
 ### 2. Explorer only (no dedicated screen)
 
-#### AI Connection Onboarding (6)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/connect/ai-onboarding/handshake/{connection_id}` | Pair Ai Connection | JSON (no response model declared) |
-| POST | `/connect/ai-onboarding/kit` | Create Onboarding Kit | JSON (no response model declared) |
-| POST | `/connect/ai-onboarding/prompt` | Onboarding Prompt | JSON (no response model declared) |
-| POST | `/connect/ai-onboarding/response` | Submit Ai Response | JSON (no response model declared) |
-| GET | `/connect/ai-onboarding/submissions` | List Submissions | JSON (no response model declared) |
-| GET | `/connect/ai-onboarding/submissions/{submission_id}` | Get Submission | JSON (no response model declared) |
-
-#### AI Crawler Telemetry (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/crawler-telemetry/batches/{batch_id}` | Get Batch | object (map) |
-
-#### AI Files (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/ai-files/releases/{release_id}/files/{name}` | Download | JSON (no response model declared) |
-
-#### AI Readiness (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/readiness/citation/assessments` | List Assessments | list of object (map) |
-| GET | `/projects/{project_id}/readiness/citation/cited` | Cited | object (map) |
-| GET | `/projects/{project_id}/readiness/grades/{grade_id}/source` | Grade Source | JSON (no response model declared) |
-| GET | `/projects/{project_id}/readiness/queue/{rec_id}` | Get Rec | object (map) |
-
-#### AI Shopping (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/shopping/catalog/duplicates` | List Duplicates | object (map) |
-| GET | `/projects/{project_id}/shopping/catalog/products/{product_key}` | Product Detail | object (map) |
-| PATCH | `/projects/{project_id}/shopping/catalog/sources/{source_id}` | Patch Source | object (map) |
-| GET | `/projects/{project_id}/shopping/runs` | List Runs | object (map) |
-
-#### AI Visibility (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/ai-visibility/settings` | Get Settings | object (map) |
-
-#### AI Visibility: Geography (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/ai-visibility/geo/registry` | Registry | object (map) |
-
-#### AI Visibility: Sources (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}` | Opportunity | object (map) |
-| GET | `/projects/{project_id}/ai-visibility/sources/editorial-opportunities` | Editorial | object (map) |
-
-#### Agent Pages (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/agent-pages/versions/{version_id}/preview` | Preview | JSON (no response model declared) |
-
-#### Analyses (31)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/analyses/calibration` | Get Agent Calibration | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/adjudication` | Get Adjudication Queue | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/adjudication` | Post Adjudication | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/checkpoints` | Get Analysis Checkpoints | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/competitor-bakeoff` | Run Competitor Bakeoff | `CompetitorBakeoffResult` {competitor_domain, status, message, evaluations, target_wins, competitor_wins, ties, executive_takeaway} |
-| POST | `/analyses/{analysis_id}/dynamic-sandbox` | Generate Audit Dynamic Sandbox | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/evidence` | Get Analysis Evidence | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/findings/{finding_id}/assign` | Assign Analysis Finding | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/findings/{finding_id}/retest-history` | Get Analysis Finding Retest History | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/intent-graph` | Get Analysis Intent Graph | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/ki-graph` | Get Ki Graph | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/manifest` | Get Analysis Manifest | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/nodes/{node_id}/run` | Run Single Graph Node | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/patch-pack/files` | Get Patch Pack Files | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/patch-pack/notion` | Get Patch Pack Notion | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/patch-pack/zip` | Download Patch Pack Zip | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/pillars/{pillar_key}/run` | Run Pipeline Pillar Endpoint | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/publication-gate` | Get Publication Gate | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/publication-override` | Record Publication Override | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/re-query` | Run Patch Requery | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/remediation` | Get Analysis Remediation Plan | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/run-all` | Run Full Pipeline Again | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/run-all/quote` | Get Full Rerun Quote | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/score-diff` | Get Score Diff | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/score-explanation` | Get Score Explanation | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/sections/{section_id}/run` | Run Pipeline Section Endpoint | JSON (no response model declared) |
-| POST | `/analyses/{analysis_id}/simulate-ai-search` | Simulate Ai Search | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/snapshots/{snapshot_id}` | Get Analysis Snapshot | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/timeline` | Get Analysis Timeline | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/twin` | Get Analysis Digital Twin | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/visual_intelligence` | Get Visual Intelligence | JSON (no response model declared) |
-
-#### Auth (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/auth/delete-account` | Delete Account | JSON (no response model declared) |
-| POST | `/auth/refresh` | Refresh Session | JSON (no response model declared) |
-
-#### Brand Knowledge Vault (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/projects/{project_id}/brand-vault/check-text` | Check Text | object (map) |
-| PATCH | `/projects/{project_id}/brand-vault/claims/{claim_id}` | Edit Claim | object (map) |
-| GET | `/projects/{project_id}/brand-vault/knowledge` | Get Knowledge | object (map) |
-
-#### CRO Enterprise Intelligence (26)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/cro/analytics/attribution` | Get Cro Attribution | object (map) |
-| GET | `/cro/analytics/segments` | Get Cro Segments | object (map) |
-| POST | `/cro/browser-tests/create` | Create Browser Test | object (map) |
-| GET | `/cro/browser-tests/{test_id}` | Get Browser Test Results | object (map) |
-| GET | `/cro/browser-tests/{test_id}/results` | Get Browser Test Results | object (map) |
-| POST | `/cro/business-profiles/create` | Create Business Profile | object (map) |
-| GET | `/cro/business-profiles/{profile_id}` | Get Business Profile | object (map) |
-| PUT | `/cro/business-profiles/{profile_id}/update` | Update Business Profile | object (map) |
-| GET | `/cro/experiments/{experiment_id}/results` | Get Experiment Results | object (map) |
-| POST | `/cro/goals/create` | Create Goal | object (map) |
-| GET | `/cro/goals/{goal_id}` | Get Goal | object (map) |
-| POST | `/cro/goals/{goal_id}/validate` | Validate Goal | object (map) |
-| GET | `/cro/monitoring/alerts` | List Monitoring Alerts | object (map) |
-| GET | `/cro/monitoring/history` | Get Monitoring History | object (map) |
-| GET | `/cro/monitoring/schedules` | List Monitoring Schedules | object (map) |
-| POST | `/cro/monitoring/schedules` | Create Monitoring Schedule | object (map) |
-| GET | `/cro/remediation/packs` | List Remediation Packs | object (map) |
-| GET | `/cro/remediation/tasks/{task_id}` | Get Remediation Task | object (map) |
-| POST | `/cro/remediation/tasks/{task_id}/approve` | Approve Remediation Task | object (map) |
-| POST | `/cro/remediation/tasks/{task_id}/deploy` | Deploy Remediation Task | object (map) |
-| POST | `/cro/remediation/tasks/{task_id}/verify` | Verify Remediation Task | object (map) |
-| POST | `/cro/reports/create` | Create Cro Report | object (map) |
-| GET | `/cro/reports/{report_id}` | Get Cro Report | object (map) |
-| GET | `/cro/test-authorizations` | List Test Authorizations | object (map) |
-| POST | `/cro/test-authorizations` | Create Test Authorization | object (map) |
-| DELETE | `/cro/test-authorizations/{authorization_id}` | Revoke Test Authorization | object (map) |
-
-#### CRO Experimentation (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/cro-experiments/{exp_id}/evaluate` | Evaluate Cro Experiment | JSON (no response model declared) |
-| POST | `/cro-experiments/{exp_id}/launch` | Launch Cro Experiment | JSON (no response model declared) |
-
-#### Commercial product (10)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/commercial/economics/margin` | Margin | JSON (no response model declared) |
-| POST | `/commercial/economics/verified-remediations` | Count Verified | JSON (no response model declared) |
-| GET | `/commercial/engines` | List Engine Capabilities | JSON (no response model declared) |
-| POST | `/commercial/integrity/seal` | Seal Evidence | JSON (no response model declared) |
-| POST | `/commercial/integrity/verify` | Verify Evidence | JSON (no response model declared) |
-| POST | `/commercial/measurement/assess` | Assess Visibility Sample | JSON (no response model declared) |
-| POST | `/commercial/outcomes/flywheel` | Validate Flywheel | JSON (no response model declared) |
-| GET | `/commercial/plans/hypotheses` | Plan Hypotheses | JSON (no response model declared) |
-| POST | `/commercial/remediation/policy` | Remediation Policy | JSON (no response model declared) |
-| POST | `/commercial/workflow` | Project Workflow | JSON (no response model declared) |
-
-#### Contact (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/contact` | List Contacts | JSON (no response model declared) |
-| POST | `/contact` | Submit Contact | JSON (no response model declared) |
-
-#### Content & AEO Production Studio (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| PATCH | `/content-studio/items/{item_id}/schedule` | Update Item Schedule | JSON (no response model declared) |
-| POST | `/content-studio/{analysis_id}/from-aeo-question` | Handoff Aeo Question To Studio | JSON (no response model declared) |
-| POST | `/content-studio/{analysis_id}/items` | Create Content Item | JSON (no response model declared) |
-
-#### Continuous Website Intelligence (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/continuous-intelligence/entitlement` | Get Entitlement | JSON (no response model declared) |
-| GET | `/continuous-intelligence/profiles/{profile_id}` | Get Profile | JSON (no response model declared) |
-| PATCH | `/continuous-intelligence/profiles/{profile_id}/schedule` | Set Schedule | JSON (no response model declared) |
-| GET | `/continuous-intelligence/runs/{run_id}` | Get Run | JSON (no response model declared) |
-
-#### Deep Crawls (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/deep-crawls` | Create Deep Crawl | JSON (no response model declared) |
-| GET | `/deep-crawls/{job_id}` | Get Deep Crawl | JSON (no response model declared) |
-| POST | `/deep-crawls/{job_id}/cancel` | Cancel Deep Crawl | JSON (no response model declared) |
-
-#### Developer Sync Engine (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/remediation/github/create-pr` | Create Github Pr Endpoint | JSON (no response model declared) |
-| POST | `/remediation/jira/create-issue` | Create Jira Issue Endpoint | JSON (no response model declared) |
-| POST | `/remediation/linear/create-issue` | Create Linear Issue Endpoint | JSON (no response model declared) |
-
-#### Enterprise API Keys (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/auth/api-keys` | Api List Keys | JSON (no response model declared) |
-| POST | `/auth/api-keys` | Api Create Key | JSON (no response model declared) |
-| DELETE | `/auth/api-keys/{key_id}` | Api Revoke Key | JSON (no response model declared) |
-
-#### Enterprise Audit Contract (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/audits/{analysis_id}/evidence` | Get Audit Evidence Manifest | object (map) |
-| GET | `/audits/{analysis_id}/findings` | Get Audit Canonical Findings | object (map) |
-
-#### Enterprise Intelligence (10)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/enterprise/ai-referrals/{domain}` | Get Ai Referrals | object (map) |
-| GET | `/enterprise/attribution/{domain}` | Get Conversion Attribution | object (map) |
-| POST | `/enterprise/backlinks/{backlink_id}/disavow-review` | Review Backlink Disavow | object (map) |
-| POST | `/enterprise/experiments/{experiment_id}/authorize-rollout` | Authorize Experiment Rollout | object (map) |
-| GET | `/enterprise/history/compare` | Compare Historical Runs | object (map) |
-| GET | `/enterprise/ops/connectors-health` | Ops Connectors Health | object (map) |
-| POST | `/enterprise/ops/dlq/{dlq_id}/replay` | Ops Dlq Replay | object (map) |
-| GET | `/enterprise/ops/metrics` | Ops Metrics | JSON (no response model declared) |
-| GET | `/enterprise/readiness-34` | Get Readiness 34 | object (map) |
-| POST | `/enterprise/reconciliation/evaluate` | Evaluate Reconciliation | object (map) |
-
-#### Enterprise Workspaces (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/workspaces/{workspace_id}/domains` | List Domains | JSON (no response model declared) |
-| POST | `/workspaces/{workspace_id}/domains` | Add Domain | JSON (no response model declared) |
-| GET | `/workspaces/{workspace_id}/domains/{domain_id}/diff` | Get Domain Regression Diff | JSON (no response model declared) |
-| GET | `/workspaces/{workspace_id}/domains/{domain_id}/history` | Get Domain History | JSON (no response model declared) |
-
-#### Executive Reports (6)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/reports/{analysis_id}/deck-manifest` | Get Presentation Deck Manifest | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/deliverables` | Get Audit Deliverables | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/executive-deck` | Get Executive Deck | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/sections/{section_key}/pdf` | Get Section Pdf Report | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/sections/{section_key}/pptx` | Get Section Pptx Deck | JSON (no response model declared) |
-| GET | `/reports/{analysis_id}/seo/enterprise` | Get Enterprise Seo Assessment | JSON (no response model declared) |
-
-#### External Authority (17)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/external-authority/brand` | Get Brand | object (map) |
-| PUT | `/external-authority/brand` | Save Brand | object (map) |
-| GET | `/external-authority/competitors` | Get Competitors | object (map) |
-| PUT | `/external-authority/competitors` | Save Competitors | object (map) |
-| POST | `/external-authority/connect` | Connect Api Key | object (map) |
-| GET | `/external-authority/coverage` | Coverage | object (map) |
-| POST | `/external-authority/disconnect` | Disconnect | object (map) |
-| GET | `/external-authority/findings` | Findings | object (map) |
-| GET | `/external-authority/jobs` | Jobs | object (map) |
-| GET | `/external-authority/jobs/{job_id}` | Job | object (map) |
-| GET | `/external-authority/local-business` | Get Local | object (map) |
-| PUT | `/external-authority/local-business` | Save Local | object (map) |
-| GET | `/external-authority/properties` | Properties | object (map) |
-| POST | `/external-authority/properties/select` | Select Property | object (map) |
-| GET | `/external-authority/providers` | List Providers | object (map) |
-| GET | `/external-authority/snapshots` | Snapshots | object (map) |
-| POST | `/external-authority/sync` | Sync | object (map) |
-
-#### GEO Content Studio (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/outreach/authorisation` | Get Authorisation | object (map) |
-| GET | `/projects/{project_id}/outreach/prospects/{prospect_id}/history` | Prospect History | list of object (map) |
-| GET | `/projects/{project_id}/studio/audit` | Studio Audit | list of object (map) |
-| GET | `/projects/{project_id}/studio/dashboard` | Studio Dashboard | object (map) |
-
-#### GEO Enterprise Intelligence (32)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/geo/audits/{audit_id}/cancel` | Cancel Geo Audit | object (map) |
-| GET | `/geo/audits/{audit_id}/remediation` | Get Audit Remediation | object (map) |
-| GET | `/geo/audits/{audit_id}/reports` | Get Audit Reports | object (map) |
-| GET | `/geo/audits/{audit_id}/scores` | Get Audit Scores | object (map) |
-| POST | `/geo/entities/approve` | Approve Brand Entity Fact | object (map) |
-| GET | `/geo/experiments` | List Geo Experiments | object (map) |
-| POST | `/geo/experiments/create` | Create Geo Experiment | object (map) |
-| GET | `/geo/experiments/{experiment_id}` | Get Geo Experiment | object (map) |
-| GET | `/geo/experiments/{experiment_id}/results` | Get Geo Experiment Results | object (map) |
-| POST | `/geo/experiments/{experiment_id}/results` | Record Geo Experiment Results | object (map) |
-| GET | `/geo/findings/{finding_id}` | Get Geo Finding | object (map) |
-| GET | `/geo/findings/{finding_id}/tasks` | Get Finding Tasks | object (map) |
-| GET | `/geo/platforms/available` | List Available Platforms | object (map) |
-| GET | `/geo/platforms/capabilities` | Get Platform Capabilities | object (map) |
-| GET | `/geo/platforms/connections` | Get Platform Connections | object (map) |
-| POST | `/geo/platforms/connections` | Connect Platform Endpoint | object (map) |
-| DELETE | `/geo/platforms/connections/{platform_id}` | Disconnect Platform Endpoint | object (map) |
-| POST | `/geo/platforms/test` | Test Platform Connection | object (map) |
-| POST | `/geo/prompts/approve` | Approve Prompt Endpoint | object (map) |
-| POST | `/geo/prompts/generate` | Generate Prompts Endpoint | object (map) |
-| POST | `/geo/prompts/run` | Run Prompt Test Lab | object (map) |
-| POST | `/geo/prompts/validate` | Validate Prompt Endpoint | object (map) |
-| GET | `/geo/prompts/versions` | List Prompt Versions | object (map) |
-| GET | `/geo/remediation/packs` | List Remediation Packs | object (map) |
-| GET | `/geo/remediation/tasks` | List Remediation Tasks | object (map) |
-| GET | `/geo/remediation/tasks/{task_id}` | Get Remediation Task | object (map) |
-| PATCH | `/geo/remediation/tasks/{task_id}` | Update Remediation Task | object (map) |
-| POST | `/geo/remediation/tasks/{task_id}/approve` | Approve Remediation Task | object (map) |
-| POST | `/geo/remediation/tasks/{task_id}/deploy` | Deploy Remediation Task | object (map) |
-| POST | `/geo/remediation/tasks/{task_id}/verify` | Verify Remediation Task | object (map) |
-| POST | `/geo/reports/generate` | Generate Geo Report | object (map) |
-| GET | `/geo/reports/{report_id}` | Get Geo Report | object (map) |
-
-#### GEO KPI Analytics (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/geo-analytics` | Get Geo Analytics | object (map) |
-
-#### GEO/AEO Pipeline (24)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/geo-pipeline/access-diagnostics` | Access Diagnostics Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/battlecards` | Generate Battlecards Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/citation-gap` | Analyze Citation Gaps Endpoint | `CausalCitationGapReport` {target_domain, brand_name, status, competitors_analyzed, total_queries_evaluated, citation_gap_count, target_citation_rate_pct, competitor_cit… |
-| POST | `/geo-pipeline/controlled-retrieval` | Controlled Retrieval Endpoint | `ControlledRetrievalReport` {query_text, source_url, total_chunks, qualifying_chunks_count, top_chunk_similarity, threshold_pass_rate_pct, average_chunk_similarity, meth… |
-| POST | `/geo-pipeline/crawler-logs/analyze` | Analyze Crawler Logs Endpoint | `CrawlerLogAnalysis` {total_lines_parsed, total_ai_bot_hits, bot_breakdown, status_code_breakdown, blocked_bot_hits, top_crawled_paths, bot_health_score, recommendations} |
-| POST | `/geo-pipeline/demand-mine` | Demand Mine Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/detect-displacements` | Detect Displacements Endpoint | `DisplacementAnalysisResult` {target_domain, brand_name, total_queries_compared, net_displacement_score, displacements_suffered, conquests_achieved, critical_alerts, all… |
-| POST | `/geo-pipeline/draft-lint` | Draft Lint Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/fanout-cluster` | Generate Fanout Cluster Endpoint | `BenchmarkSuite` {suite_id, domain, brand_name, industry, total_queries, queries, matrix_grounding, matrix_confidence, total_fan_out_queries} |
-| POST | `/geo-pipeline/manual-samples/import` | Manual Samples Import Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/offpage-network` | Analyze Offpage Network Endpoint | `OffPageCitationReport` {target_domain, brand_name, total_external_citations, unique_authority_domains, third_party_coverage_score, top_authority_hubs, hub_type_distribu… |
-| POST | `/geo-pipeline/persona-fanout` | Generate Persona Fanout Endpoint | JSON (no response model declared) |
-| GET | `/geo-pipeline/rank-signal/catalog` | Rank Signal Catalog Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/rank-signal/run` | Rank Signal Run Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/remediation-pack` | Generate Remediation Pack Endpoint | `AeoRemediationPack` {brand_name, target_domain, total_evaluated, answer_block_patches, faq_schema_json_ld, faq_schema_question_count, content_required_advisories, inter… |
-| POST | `/geo-pipeline/run` | Run Geo Pipeline Snapshot | `GeoSnapshotDetail` {snapshot_id, domain, brand_name, industry, timestamp, overall_score, delta_score, total_queries, engines_measured_count, engine_scores, +2 more} |
-| POST | `/geo-pipeline/sentiment-audit` | Audit Sentiment Endpoint | `HallucinationAuditReport` {total_evaluated, clean_responses, hallucinated_responses, hallucination_rate_pct, detected_distortions, overall_sentiment_distribution, top_a… |
-| POST | `/geo-pipeline/share-of-model` | Calculate Share Of Model Endpoint | `ShareOfModelMetric` {target_domain, brand_name, total_evaluated_queries, share_of_model_pct, funnel_weighted_som_pct, first_party_citation_share_pct, recommendation_ran… |
-| GET | `/geo-pipeline/snapshots/{snapshot_id}` | Get Geo Snapshot Detail | `GeoSnapshotDetail` {snapshot_id, domain, brand_name, industry, timestamp, overall_score, delta_score, total_queries, engines_measured_count, engine_scores, +2 more} |
-| POST | `/geo-pipeline/sro/analyze` | Analyze Sro Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/sro/bulk` | Bulk Sro Endpoint | JSON (no response model declared) |
-| GET | `/geo-pipeline/trends` | Get Geo Pipeline Trends | `GeoTrendResponse` {domain, current_score, latest_delta, total_snapshots, history, engine_trends, first_tracked, last_tracked, canonical_prompts} |
-| POST | `/geo-pipeline/verification/declarative-check` | Declarative Check Endpoint | JSON (no response model declared) |
-| POST | `/geo-pipeline/verify-attribution` | Verify Attribution Endpoint | `GeoAttributionReport` {target_domain, brand_name, pre_patch_run_id, post_patch_run_id, pre_mention_rate_pct, post_mention_rate_pct, mention_rate_delta_pct, pre_citation… |
-
-#### Keyword Intelligence & SERP Tracking (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/intelligence/keywords/gap` | Evaluate Keyword Gap | `KeywordGapReport` {target_domain, competitor_domains, total_missing_keywords, total_weak_keywords, total_opportunity_traffic, opportunities, summary} |
-| POST | `/intelligence/keywords/sync` | Sync Project Keywords | object (map) |
-| GET | `/intelligence/keywords/{keyword_id}/competitors` | Get Keyword Competitors | list of object (map) |
-| GET | `/intelligence/keywords/{keyword_id}/history` | Get Keyword History | list of `KeywordSerpSnapshot` |
-
-#### Live AI Citations (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/intelligence/ai-citations/dynamic-sandbox-100` | Evaluate Dynamic Sandbox 100 | JSON (no response model declared) |
-| GET | `/intelligence/ai-citations/live` | Get Live Citations Endpoint | JSON (no response model declared) |
-| POST | `/intelligence/ai-citations/query-bank` | Evaluate Query Bank Endpoint | JSON (no response model declared) |
-
-#### Managed Agency Fulfillment Desk (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/agency-desk/packets/{packet_id}/revoke` | Revoke Client Approval Packet | JSON (no response model declared) |
-
-#### Module Reports (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/reports/modules` | List Module Reports | object (map) |
-
-#### Off-Page Authority & AI Citation Campaigns (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/authority-growth/{analysis_id}/targets` | Create Authority Target | JSON (no response model declared) |
-
-#### Organizations (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/orgs` | List Orgs | JSON (no response model declared) |
-| POST | `/orgs/me/members` | Invite Member | JSON (no response model declared) |
-| DELETE | `/orgs/me/members/{user_id}` | Remove Member | JSON (no response model declared) |
-| PATCH | `/orgs/me/members/{user_id}` | Change Role | JSON (no response model declared) |
-
-#### Outcome Tracking (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/outcomes/benchmark/table` | Get Benchmark Table | JSON (no response model declared) |
-| GET | `/outcomes/due` | List Due Jobs | JSON (no response model declared) |
-| POST | `/outcomes/run` | Run Outcome Check | JSON (no response model declared) |
-| POST | `/outcomes/schedule` | Schedule Outcomes | JSON (no response model declared) |
-
-#### Payments & Pricing (5)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/payments/config` | Get Payment Config | JSON (no response model declared) |
-| POST | `/payments/credits/admin-grant` | Admin Grant Credits | JSON (no response model declared) |
-| POST | `/payments/invoice` | Generate Gst Invoice | `GstInvoiceResponse` {invoice_number, invoice_date, sac_code, order_id, plan_name, target_url, base_amount_inr, is_inter_state, cgst_amount_inr, sgst_amount_inr, +5 more} |
-| GET | `/payments/tiers` | Get Audit Tiers | JSON (no response model declared) |
-| POST | `/payments/verify-payment` | Verify Payment | `VoucherResponse` {success, voucher_code, plan_id, plan_name, target_url, payment_id, timestamp, message, credits_added, new_credit_balance} |
-
-#### Platform Connectors (12)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/connectors` | List Integrations | list of `Integration` |
-| GET | `/connectors/audit-events` | Connector Audit Events | JSON (no response model declared) |
-| POST | `/connectors/connect` | Connect Platform | `ConnectPlatformResponse` {success, integration, health, message} |
-| GET | `/connectors/registry` | Connector Registry | JSON (no response model declared) |
-| DELETE | `/connectors/{integration_id}` | Delete Integration | JSON (no response model declared) |
-| POST | `/connectors/{integration_id}/actions` | Execute Connector Action | JSON (no response model declared) |
-| PUT | `/connectors/{integration_id}/credentials` | Update Integration Credentials | JSON (no response model declared) |
-| GET | `/connectors/{integration_id}/discover` | Discover Integration Structure | object (map) |
-| POST | `/connectors/{integration_id}/reconnect` | Reconnect Integration | JSON (no response model declared) |
-| POST | `/connectors/{integration_id}/refresh` | Refresh Integration Credentials | JSON (no response model declared) |
-| GET | `/connectors/{integration_id}/resources/{resource}` | Read Connector Resource | JSON (no response model declared) |
-| POST | `/connectors/{integration_id}/revoke` | Revoke Integration Credentials | JSON (no response model declared) |
-
-#### Progressive Reports (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/json` | Get Subphase Contract Json | JSON (no response model declared) |
-| GET | `/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/pdf` | Download Subphase Pdf | JSON (no response model declared) |
-
-#### Projects (13)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/backlinks/anchors` | Backlink Anchors | object (map) |
-| GET | `/projects/{project_id}/backlinks/history` | Backlink History | object (map) |
-| POST | `/projects/{project_id}/backlinks/verify` | Backlink Verify | object (map) |
-| GET | `/projects/{project_id}/keywords/strategies` | Project List Strategies | object (map) |
-| POST | `/projects/{project_id}/keywords/strategies` | Project Save Strategy | object (map) |
-| GET | `/projects/{project_id}/onboarding` | Project Onboarding | object (map) |
-| GET | `/projects/{project_id}/warehouse/ads` | Warehouse Ads | object (map) |
-| GET | `/projects/{project_id}/warehouse/keywords` | Warehouse Keywords | object (map) |
-| POST | `/projects/{project_id}/warehouse/keywords/lookup` | Warehouse Keyword Lookup | object (map) |
-| GET | `/projects/{project_id}/warehouse/link-intersect` | Warehouse Link Intersect | object (map) |
-| GET | `/projects/{project_id}/warehouse/links` | Warehouse Links | object (map) |
-| GET | `/projects/{project_id}/warehouse/rankings` | Warehouse Rankings | object (map) |
-| GET | `/projects/{project_id}/warehouse/stats` | Warehouse Stats | object (map) |
-
-#### Radar & Monthly Pulse (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/radar/subscriptions/{subscription_id}` | Get Subscription | `RadarSubscription` {subscription_id, org_id, target_url, domain, plan_id, status, frequency, saved_prompts, created_at, last_run_at, +5 more} |
-| GET | `/radar/subscriptions/{subscription_id}/latest-diff` | Get Latest Diff | JSON (no response model declared) |
-
-#### Real Performance Data (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/integrations/performance/crux` | Crux Endpoint | JSON (no response model declared) |
-| GET | `/integrations/performance/google-search` | Google Search Endpoint | JSON (no response model declared) |
-| POST | `/integrations/performance/pagespeed` | Pagespeed Endpoint | JSON (no response model declared) |
-| GET | `/integrations/performance/status` | Performance Data Status | JSON (no response model declared) |
-
-#### Remediation & Universal Patches (4)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/remediation/findings/{analysis_id}/{finding_id}/assign` | Assign Finding | JSON (no response model declared) |
-| GET | `/remediation/findings/{analysis_id}/{finding_id}/retest-history` | Get Finding Retest History | JSON (no response model declared) |
-| POST | `/remediation/roi-estimate` | Calculate Roi Estimate | `RoiEstimate` {is_available, status, message, monthly_visitors, avg_deal_size_inr, current_monthly_leads, current_annual_revenue_inr, projected_annual_revenue_inr, annua… |
-| POST | `/remediation/verify-finding` | Verify Finding Remediation | `RemediationVerificationReport` {verification_id, finding_id, analysis_id, target_url, stage, status, before_state, after_state, checks, passed_checks_count, +13 more} |
-
-#### SEO & AI Search Tools (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/tools/weekly-checkin` | Weekly Checkin | JSON (no response model declared) |
-
-#### SEO Connectors (3)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/seo/connectors/{provider_id}` | Get Connector | `ConnectorStatus` {provider_id, label, category, status, credential_source, env_available, scopes_granted, scopes_required, daily_quota_limit, daily_quota_used, +4 more} |
-| POST | `/seo/connectors/{provider_id}/connect` | Connect Connector | `ConnectorStatus` {provider_id, label, category, status, credential_source, env_available, scopes_granted, scopes_required, daily_quota_limit, daily_quota_used, +4 more} |
-| POST | `/seo/connectors/{provider_id}/disconnect` | Disconnect Connector | object (map) |
-
-#### SEO Orchestrator (5)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/seo/orchestrator/audits` | Start Seo Audit | object (map) |
-| POST | `/seo/orchestrator/audits/{audit_id}/cancel` | Cancel Audit | object (map) |
-| POST | `/seo/orchestrator/audits/{audit_id}/resume` | Resume Audit | object (map) |
-| GET | `/seo/orchestrator/audits/{audit_id}/status` | Get Audit Status | `AuditStatusResponse` {audit_id, domain, mode, status, current_stage, completed_tasks, failed_tasks, total_tasks, elapsed_time_sec} |
-| GET | `/seo/orchestrator/reports/{audit_id}/internal-link-graph` | Get Internal Link Graph | object (map) |
-
-#### SEO Unified API (15)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/seo/audits` | Start Seo Audit | object (map) |
-| GET | `/seo/audits/{audit_id}/agents` | Get Agent Execution Results | object (map) |
-| GET | `/seo/audits/{audit_id}/evidence` | Get Audit Evidence | object (map) |
-| POST | `/seo/audits/{audit_id}/monthly-report` | Generate Monthly Seo Report | object (map) |
-| POST | `/seo/audits/{audit_id}/reports` | Generate Publication Report | object (map) |
-| GET | `/seo/audits/{audit_id}/tasks` | Get Recommendations And Tasks | object (map) |
-| POST | `/seo/content-brief/generate` | Generate Content Brief Endpoint | object (map) |
-| POST | `/seo/drift/compare` | Compare Seo Drift Endpoint | object (map) |
-| PATCH | `/seo/findings/{finding_id}` | Update Finding State | object (map) |
-| POST | `/seo/findings/{finding_id}/tasks` | Create Remediation Task | object (map) |
-| POST | `/seo/indexnow/submit` | Submit Indexnow Endpoint | object (map) |
-| GET | `/seo/monthly-reports/{report_id}` | Get Monthly Seo Report | JSON (no response model declared) |
-| GET | `/seo/reports/{report_id}` | Get Report Content | JSON (no response model declared) |
-| PATCH | `/seo/tasks/{task_id}` | Update Remediation Task | object (map) |
-| POST | `/seo/tasks/{task_id}/verify` | Run Task Verification | object (map) |
-
-#### Strategic Commercial Intelligence (9)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/intelligence/ai-citations` | Get Real Ai Citations | `AiCitationTrackingDashboard` {target_domain, total_queries_tracked, overall_ai_citation_score, discovery_citation_rate, discovery_mention_rate, branded_mention_rate, br… |
-| GET | `/intelligence/competitors` | Get Competitor Benchmark | `CompetitorBenchmarkMatrix` {target_domain, target_brand, market_niche, target_scale_score, target_scale_tier, target_motto, target_buyer_persona, status, message, compe… |
-| POST | `/intelligence/competitors/benchmark` | Run Live Competitor Benchmark | `CompetitiveBenchmarkResult` {target_domain, competitor_1_domain, competitor_2_domain, peers, target_overall_rank, peer_average_score, target_vs_peer_avg_delta, competit… |
-| POST | `/intelligence/competitors/reject` | Record Competitor Rejection | JSON (no response model declared) |
-| GET | `/intelligence/competitors/report` | Get Unified Competitive Report | `DristikCompetitiveReport` {target_domain, target_brand, market_niche, competitors, dimension_scores, landscape_coordinates, gap_matrix, causal_explanations, evidence_ta… |
-| GET | `/intelligence/competitors/suggestions` | Get Competitor Suggestions | JSON (no response model declared) |
-| GET | `/intelligence/geo-benchmark` | Run Live Geo Benchmark | `GeoBenchmarkReport` {benchmark_id, target_domain, brand_name, locale, run_date, total_queries, engines_tested, engines_requested, engines_attempted, engines_configured,… |
-| GET | `/intelligence/lead-gen` | Get Commercial Opportunities | list of `CommercialOpportunity` |
-| GET | `/intelligence/search-console` | Get Search Console Attribution | `SearchConsoleAttributionReport` {domain, is_connected, status, reason, total_monthly_clicks, total_monthly_impressions, average_ctr, average_position, top_ranking_keywo… |
-
-#### System (13)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| POST | `/system/maintenance/cleanup` | Cleanup | JSON (no response model declared) |
-| POST | `/system/maintenance/expire-sessions` | Expire Sessions | JSON (no response model declared) |
-| GET | `/system/organizations` | Organizations | JSON (no response model declared) |
-| DELETE | `/system/organizations/{org_id}` | Delete Organization | JSON (no response model declared) |
-| GET | `/system/organizations/{org_id}` | Organization | JSON (no response model declared) |
-| PATCH | `/system/organizations/{org_id}/active` | Set Active | JSON (no response model declared) |
-| PATCH | `/system/organizations/{org_id}/plan` | Set Plan | JSON (no response model declared) |
-| GET | `/system/plans` | Plans | JSON (no response model declared) |
-| GET | `/system/scheduler/status` | Scheduler Status | JSON (no response model declared) |
-| POST | `/system/scheduler/trigger` | Trigger Scheduler Tick | JSON (no response model declared) |
-| POST | `/system/users/{user_id}/deactivate` | Deactivate User | JSON (no response model declared) |
-| POST | `/system/users/{user_id}/password` | Set User Password | JSON (no response model declared) |
-| POST | `/system/users/{user_id}/restore` | Restore User | JSON (no response model declared) |
-
-#### Visitor Behaviour & Heatmaps (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/analyses/{analysis_id}/behavior/heatmap` | Get Heatmap | JSON (no response model declared) |
-
-#### Visual Intelligence & Events (1)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/analyses/{analysis_id}/visuals/{page_hash}` | Get Page Visual Captures | JSON (no response model declared) |
-
-#### Workflows (16)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/projects/{project_id}/workflows-approvals` | Approvals | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows-approvals/{approval_id}` | Decide | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-artifacts/{artifact_id}` | Artifact | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-audit` | Audit | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-costs` | Costs | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-events` | List Events | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows-events/detect` | Detect | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows-events/test` | Test Event | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-inbox` | Inbox | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-runs` | List Runs | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows-runs/{run_id}` | Run Detail | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows-runs/{run_id}/{action}` | Control | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows/validate` | Validate Graph | JSON (no response model declared) |
-| GET | `/projects/{project_id}/workflows/{workflow_id}/signing-secret` | Signing Secret | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows/{workflow_id}/validate` | Check | JSON (no response model declared) |
-| POST | `/projects/{project_id}/workflows/{workflow_id}/versions/{version}/restore` | Restore | JSON (no response model declared) |
-
-#### enterprise-integrations (12)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/bi-feeds/v1/datasets` | Feed Datasets | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/datasets/{key}/schema` | Feed Schema | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/odata/{project_id}` | Odata Service | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/odata/{project_id}/` | Odata Service | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/odata/{project_id}/$metadata` | Odata Metadata | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/odata/{project_id}/{entity_set}` | Odata Rows | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/projects` | Feed Projects | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/projects/{project_id}/datasets/{key}/rows` | Feed Rows | JSON (no response model declared) |
-| GET | `/bi-feeds/v1/whoami` | Feed Whoami | JSON (no response model declared) |
-| GET | `/integrations-center/connections` | Connections | object (map) |
-| GET | `/integrations-center/records/{entity}` | Records | object (map) |
-| GET | `/integrations-center/usage` | Usage | object (map) |
-
-#### platform (2)
-
-| Method | Path | What it does | Output |
-|---|---|---|---|
-| GET | `/platform/canonical-url` | Canonical | object (map) |
-| GET | `/platform/executions/{source}/{eid}` | Get Execution | object (map) |
+The *More capabilities* page (`/explore`, and `/workspace/explore` for workspace items) can run these: it builds a form from the endpoint's parameters and shows the result as a generic table or field list. It works, but it knows nothing about what the data means, so there are no charts, explanations or follow-up actions.
+
+Each endpoint below has a verdict:
+
+- **Needs a real screen**: a client or analyst acts on this, so it belongs in a purpose-built view. Priority 1 drives client results (fixing, verifying, measuring, experiments); priority 2 is an important workflow; priority 3 is nice to have.
+- **Fine in the explorer**: staff administration, raw internals, machine feeds, specialist tools, or a duplicate of something a screen already covers.
+
+| Verdict | Endpoints |
+|---|---:|
+| Needs a real screen, priority 1 (drives client results) | 0 |
+| Needs a real screen, priority 2 (important workflow) | 0 |
+| Needs a real screen, priority 3 (nice to have) | 0 |
+| Fine in the explorer | 191 |
+
+#### Fine in the explorer (191)
+
+| Why it can stay | Endpoints |
+|---|---|
+| Staff / internal administration; the explorer is the right place | POST `/commercial/economics/margin`<br>POST `/commercial/economics/verified-remediations`<br>GET `/commercial/engines`<br>POST `/commercial/integrity/seal`<br>POST `/commercial/integrity/verify`<br>POST `/commercial/measurement/assess`<br>POST `/commercial/outcomes/flywheel`<br>GET `/commercial/plans/hypotheses`<br>POST `/commercial/remediation/policy`<br>POST `/commercial/workflow`<br>GET `/contact`<br>GET `/orgs`<br>GET `/payments/config`<br>POST `/payments/credits/admin-grant`<br>GET `/payments/tiers`<br>POST `/payments/verify-payment`<br>POST `/system/maintenance/cleanup`<br>POST `/system/maintenance/expire-sessions`<br>GET `/system/organizations`<br>DELETE `/system/organizations/{org_id}`<br>GET `/system/organizations/{org_id}`<br>PATCH `/system/organizations/{org_id}/active`<br>PATCH `/system/organizations/{org_id}/plan`<br>GET `/system/plans`<br>GET `/system/scheduler/status`<br>POST `/system/scheduler/trigger`<br>POST `/system/users/{user_id}/deactivate`<br>POST `/system/users/{user_id}/password`<br>POST `/system/users/{user_id}/restore` |
+| Alternate SEO audit pipeline entry points; the main audit flow is used instead | POST `/seo/audits`<br>GET `/seo/audits/{audit_id}/agents`<br>GET `/seo/audits/{audit_id}/evidence`<br>GET `/seo/connectors/{provider_id}`<br>POST `/seo/connectors/{provider_id}/connect`<br>POST `/seo/connectors/{provider_id}/disconnect`<br>POST `/seo/orchestrator/audits`<br>POST `/seo/orchestrator/audits/{audit_id}/cancel`<br>POST `/seo/orchestrator/audits/{audit_id}/resume`<br>GET `/seo/orchestrator/audits/{audit_id}/status` |
+| Machine feed for Power BI / OData; shown as a URL in BI settings, not a screen | GET `/bi-feeds/v1/datasets`<br>GET `/bi-feeds/v1/datasets/{key}/schema`<br>GET `/bi-feeds/v1/odata/{project_id}`<br>GET `/bi-feeds/v1/odata/{project_id}/`<br>GET `/bi-feeds/v1/odata/{project_id}/$metadata`<br>GET `/bi-feeds/v1/odata/{project_id}/{entity_set}`<br>GET `/bi-feeds/v1/projects`<br>GET `/bi-feeds/v1/projects/{project_id}/datasets/{key}/rows`<br>GET `/bi-feeds/v1/whoami` |
+| Engine building block with machine input; covered by GEO prompts, readiness and crawler-access screens | POST `/geo-pipeline/access-diagnostics`<br>POST `/geo-pipeline/demand-mine`<br>POST `/geo-pipeline/fanout-cluster`<br>POST `/geo-pipeline/persona-fanout`<br>POST `/geo-pipeline/remediation-pack`<br>POST `/geo-pipeline/sro/analyze`<br>POST `/geo-pipeline/sro/bulk` |
+| Raw data-warehouse tables; useful for analysts, not a client screen | GET `/projects/{project_id}/warehouse/ads`<br>GET `/projects/{project_id}/warehouse/keywords`<br>POST `/projects/{project_id}/warehouse/keywords/lookup`<br>GET `/projects/{project_id}/warehouse/link-intersect`<br>GET `/projects/{project_id}/warehouse/links`<br>GET `/projects/{project_id}/warehouse/rankings`<br>GET `/projects/{project_id}/warehouse/stats` |
+| Re-running pieces of the pipeline; operator action | POST `/analyses/{analysis_id}/dynamic-sandbox`<br>POST `/analyses/{analysis_id}/nodes/{node_id}/run`<br>POST `/analyses/{analysis_id}/pillars/{pillar_key}/run`<br>POST `/analyses/{analysis_id}/re-query`<br>POST `/analyses/{analysis_id}/run-all`<br>GET `/analyses/{analysis_id}/run-all/quote`<br>POST `/analyses/{analysis_id}/sections/{section_id}/run` |
+| Second API over the same connector store the Integration Hub screen already manages (/integrations/connections) | GET `/connectors`<br>POST `/connectors/connect`<br>DELETE `/connectors/{integration_id}`<br>PUT `/connectors/{integration_id}/credentials`<br>POST `/connectors/{integration_id}/reconnect`<br>POST `/connectors/{integration_id}/refresh`<br>POST `/connectors/{integration_id}/revoke` |
+| Specialist GEO research tools; power users only | POST `/geo-pipeline/controlled-retrieval`<br>POST `/geo-pipeline/crawler-logs/analyze`<br>POST `/geo-pipeline/draft-lint`<br>POST `/geo-pipeline/manual-samples/import`<br>GET `/geo-pipeline/rank-signal/catalog`<br>POST `/geo-pipeline/rank-signal/run`<br>POST `/geo-pipeline/verification/declarative-check` |
+| Operations and diagnostics for staff | GET `/continuous-intelligence/entitlement`<br>GET `/enterprise/ops/connectors-health`<br>POST `/enterprise/ops/dlq/{dlq_id}/replay`<br>GET `/enterprise/ops/metrics`<br>GET `/enterprise/readiness-34`<br>POST `/enterprise/reconciliation/evaluate` |
+| Raw audit internals; evidence is already shown inside findings | GET `/analyses/{analysis_id}/checkpoints`<br>GET `/analyses/{analysis_id}/evidence`<br>GET `/analyses/{analysis_id}/ki-graph`<br>GET `/analyses/{analysis_id}/manifest`<br>GET `/analyses/{analysis_id}/twin`<br>GET `/analyses/{analysis_id}/visual_intelligence` |
+| Already covered by the Integrations Center screens; raw reads | GET `/integrations-center/connections`<br>GET `/integrations-center/records/{entity}`<br>GET `/integrations-center/usage`<br>GET `/platform/canonical-url`<br>GET `/platform/executions/{source}/{eid}` |
+| Developer-level connector inspection and raw actions | GET `/connectors/audit-events`<br>GET `/connectors/registry`<br>POST `/connectors/{integration_id}/actions`<br>GET `/connectors/{integration_id}/discover`<br>GET `/connectors/{integration_id}/resources/{resource}` |
+| Takes machine-made evaluation runs as input; GEO audits compute these from stored observations | POST `/geo-pipeline/detect-displacements`<br>POST `/geo-pipeline/offpage-network`<br>POST `/geo-pipeline/sentiment-audit`<br>POST `/geo-pipeline/share-of-model`<br>POST `/geo-pipeline/verify-attribution` |
+| Older citation tracker; observed citations live in GEO workspace > Citations & Sources | GET `/intelligence/ai-citations`<br>POST `/intelligence/ai-citations/dynamic-sandbox-100`<br>GET `/intelligence/ai-citations/live`<br>POST `/intelligence/ai-citations/query-bank` |
+| Profile is created with the CRO audit; goal and test records come back in the audit's lists and on creation | GET `/cro/browser-tests/{test_id}`<br>GET `/cro/browser-tests/{test_id}/results`<br>POST `/cro/business-profiles/create`<br>GET `/cro/goals/{goal_id}` |
+| Detail lookups; GEO sections list findings and the fix plan lists tasks | GET `/geo-analytics`<br>GET `/geo/findings/{finding_id}`<br>GET `/geo/findings/{finding_id}/tasks` |
+| Duplicate of Integrations Center > API keys (/integrations-center/api-keys) | GET `/auth/api-keys`<br>POST `/auth/api-keys`<br>DELETE `/auth/api-keys/{key_id}` |
+| Staged AI replies held for review; pairing (handshake) is on Integrations > MCP & Developer | POST `/connect/ai-onboarding/response`<br>GET `/connect/ai-onboarding/submissions`<br>GET `/connect/ai-onboarding/submissions/{submission_id}` |
+| Canonical raw records; the report screens already present them | GET `/audits/{analysis_id}/evidence`<br>GET `/audits/{analysis_id}/findings` |
+| Detail records already reachable from their list screens | GET `/projects/{project_id}/crawler-telemetry/batches/{batch_id}`<br>GET `/projects/{project_id}/readiness/queue/{rec_id}` |
+| Duplicate of the remediation assign / re-test history the finding drawer uses | POST `/analyses/{analysis_id}/findings/{finding_id}/assign`<br>GET `/analyses/{analysis_id}/findings/{finding_id}/retest-history` |
+| Duplicate: outreach meta carries the authorisation; prospect detail carries its history | GET `/projects/{project_id}/outreach/authorisation`<br>GET `/projects/{project_id}/outreach/prospects/{prospect_id}/history` |
+| Duplicate: profile and run lists carry full records | GET `/continuous-intelligence/profiles/{profile_id}`<br>GET `/continuous-intelligence/runs/{run_id}` |
+| Duplicate: the GEO experiment list returns full records | GET `/geo/experiments/{experiment_id}`<br>GET `/geo/experiments/{experiment_id}/results` |
+| Duplicate: the connection list carries capabilities for every platform | GET `/geo/platforms/available`<br>GET `/geo/platforms/capabilities` |
+| Duplicate: the sources dashboard and opportunity list carry these records | GET `/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}`<br>GET `/projects/{project_id}/ai-visibility/sources/editorial-opportunities` |
+| Editor validation and raw audit log | GET `/projects/{project_id}/workflows-audit`<br>POST `/projects/{project_id}/workflows/{workflow_id}/validate` |
+| Grouping only; every task in a pack is on the Task board | GET `/cro/remediation/packs`<br>GET `/geo/remediation/packs` |
+| Linked: Report workspace > PDFs > Reports by area | GET `/reports/{analysis_id}/sections/{section_key}/pdf`<br>GET `/reports/{analysis_id}/sections/{section_key}/pptx` |
+| Linked: the report list downloads via /download; this returns the same record | GET `/cro/reports/{report_id}`<br>GET `/geo/reports/{report_id}` |
+| Per-subphase contract JSON/PDF; internal | GET `/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/json`<br>GET `/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/pdf` |
+| Status / catalogue reads | GET `/integrations/performance/status`<br>GET `/tools/weekly-checkin` |
+| Takes raw page data from another tool; no user-facing input | POST `/seo/content-brief/generate`<br>POST `/seo/drift/compare` |
+| Agent accuracy calibration; internal quality metric | GET `/analyses/calibration` |
+| Duplicate of /seo/orchestrator/audits/{id}/link-graph used by SEO > Links | GET `/seo/orchestrator/reports/{audit_id}/internal-link-graph` |
+| Duplicate: the 7/30/90-day roadmap tab reads the same plan from the report | GET `/analyses/{analysis_id}/remediation` |
+| Duplicate: the CRO experiment page already shows latest_result | GET `/cro/experiments/{experiment_id}/results` |
+| Duplicate: the Deep Crawls list returns the same record and is what the panel polls | GET `/deep-crawls/{job_id}` |
+| Duplicate: the citation dashboard lists the latest assessment per question | GET `/projects/{project_id}/readiness/citation/assessments` |
+| Duplicate: the jobs list on SEO > Backlinks carries each job | GET `/external-authority/jobs/{job_id}` |
+| Duplicate: the preview screen downloads the file from the release it already holds | GET `/projects/{project_id}/ai-files/releases/{release_id}/files/{name}` |
+| Duplicate: the subscription list carries full records | GET `/radar/subscriptions/{subscription_id}` |
+| Duplicate: version records carry their markdown and JSON-LD | GET `/projects/{project_id}/agent-pages/versions/{version_id}/preview` |
+| Endpoint passes no pages or results to the engine, so it can only return an empty report; GEO > Citation Gaps uses audit data | POST `/geo-pipeline/citation-gap` |
+| Enterprise backlink store with no list screen; disavow decisions are made in Backlinks > Audit (disavow.txt) | POST `/enterprise/backlinks/{backlink_id}/disavow-review` |
+| In-memory only (lost on restart); 'What changed since an earlier audit' uses score-diff | GET `/analyses/{analysis_id}/timeline` |
+| Linked: CRO behaviour panel renders the heatmap_url the server returns | GET `/analyses/{analysis_id}/behavior/heatmap` |
+| Linked: Node Inspector > Output artifacts (View / Download) | GET `/projects/{project_id}/workflows-artifacts/{artifact_id}` |
+| Linked: SEO History > Client reports downloads | GET `/seo/monthly-reports/{report_id}` |
+| Location registry lookup used by filters; reference data | GET `/projects/{project_id}/ai-visibility/geo/registry` |
+| Module report index; report buttons already cover the main ones | GET `/projects/{project_id}/reports/modules` |
+| Older benchmark matrix; Intelligence > Competitors uses suggestions, report and live benchmark | GET `/intelligence/competitors` |
+| Onboarding status is already shown on the project dashboard | GET `/projects/{project_id}/onboarding` |
+| Parallel brand-fact store; Brand Vault claims are the approved source of truth | POST `/geo/entities/approve` |
+| Preview text only; real changes ship through patch apply with the GitHub connector | POST `/remediation/github/create-pr` |
+| Programmable Search results, not rankings; rank tracking covers positions | GET `/integrations/performance/google-search` |
+| Public contact form submission; not a workspace screen | POST `/contact` |
+| QA data behind the deck and SEO book, not a reader-facing view | GET `/reports/{analysis_id}/seo/enterprise` |
+| Raw audit snapshot; internal | GET `/analyses/{analysis_id}/snapshots/{snapshot_id}` |
+| Raw visual capture data | GET `/analyses/{analysis_id}/visuals/{page_hash}` |
+| Sales calculator with a fixed Dristik price and canned text; client ROI comes from measured outcomes | POST `/remediation/roi-estimate` |
+| Session plumbing called by the client, not by a person | POST `/auth/refresh` |
+| Settings are already edited (PUT) from a screen; the read is covered by that screen's load | GET `/projects/{project_id}/ai-visibility/settings` |
+| Stand-alone policy check that saves nothing; the real rollout (promote) enforces rollback plan and guardrails | POST `/enterprise/experiments/{experiment_id}/authorize-rollout` |
+| Superseded by GEO > Prompts > Try a question now and GEO audits | GET `/intelligence/geo-benchmark` |
+| Superseded by audit overview > What changed (score-diff between two audits) | GET `/enterprise/history/compare` |
+| Superseded: Integrations > Connect now mirrors authority keys into this pipeline | POST `/external-authority/connect` |
 
 ## Endpoints the frontend calls
 
@@ -1028,9 +413,17 @@ These are working backend endpoints with no screen. Two kinds:
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/reports/{analysis_id}/aeo-analytics` | JSON (no response model declared) | `AeoAnalyticsPayload` | `features/aeo/useAeoWorkspaceData.ts:33` |
+| GET | `/reports/{analysis_id}/aeo-analytics` | JSON (no response model declared) | `AeoAnalyticsPayload` | `features/deliverables/SectionReportsPanel.tsx:46`, `features/aeo/useAeoWorkspaceData.ts:33` |
 | GET | `/reports/{analysis_id}/aeo-analytics/history` | JSON (no response model declared) | `AeoHistoryPayload` | `features/aeo/useAeoWorkspaceData.ts:47` |
-| GET | `/reports/{analysis_id}/aeo-intelligence` | JSON (no response model declared) | `AeoIntelligencePayload` | `features/aeo/useAeoWorkspaceData.ts:40` |
+| GET | `/reports/{analysis_id}/aeo-intelligence` | JSON (no response model declared) | `AeoIntelligencePayload` | `features/deliverables/SectionReportsPanel.tsx:46`, `features/aeo/useAeoWorkspaceData.ts:40` |
+
+### AI Connection Onboarding (3)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| POST | `/connect/ai-onboarding/handshake/{connection_id}` | JSON (no response model declared) | `{ handshake_status?: string; ping?: { success: boolean; error?: string } }` | `features/integrations/AiConnectionsPanel.tsx:265` |
+| POST | `/connect/ai-onboarding/kit` | JSON (no response model declared) | `Kit` | `features/integrations/AiConnectionsPanel.tsx:104` |
+| POST | `/connect/ai-onboarding/prompt` | JSON (no response model declared) | `{ prompt: string }` | `features/integrations/AiConnectionsPanel.tsx:245` |
 
 ### AI Crawler Telemetry (24)
 
@@ -1089,7 +482,7 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/projects/{project_id}/ai-files/validations` | object (map) | `{ validations: Validation[] }` | `features/ai-files/api.ts:116` |
 | POST | `/projects/{project_id}/ai-files/webhook-secret` | object (map) | `Record<string, never>, { secret: string }` | `features/ai-files/DeployViews.tsx:19` |
 
-### AI Readiness (24)
+### AI Readiness (27)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
@@ -1097,10 +490,11 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/readiness/bulk` | object (map) | `{ source: string; urls?: string[]; limit: number }, Batch` | `features/readiness/GradeViews.tsx:123` |
 | GET | `/projects/{project_id}/readiness/bulk/{batch_id}` | object (map) | `Batch` | `features/readiness/api.ts:149` |
 | GET | `/projects/{project_id}/readiness/citation` | object (map) | `CitationDashboard` | `features/readiness/api.ts:150` |
-| POST | `/projects/{project_id}/readiness/citation/assess` | object (map) | `Record<string, unknown>, Assessment` | `features/readiness/CitationViews.tsx:30` |
+| POST | `/projects/{project_id}/readiness/citation/assess` | object (map) | `Record<string, unknown>, Assessment` | `features/readiness/CitationViews.tsx:32` |
 | GET | `/projects/{project_id}/readiness/citation/assessments/{assessment_id}` | object (map) | `Assessment` | `features/readiness/api.ts:151` |
+| GET | `/projects/{project_id}/readiness/citation/cited` | object (map) | `Cited` | `features/readiness/CitedPages.tsx:17` |
 | GET | `/projects/{project_id}/readiness/compare` | list of object (map) | `{ comparison_id: string; prompt_id: string \| null; prompt_text: string; created_at: str… | `features/readiness/api.ts:152` |
-| POST | `/projects/{project_id}/readiness/compare` | object (map) | `Record<string, unknown>, Comparison` | `features/readiness/CitationViews.tsx:203` |
+| POST | `/projects/{project_id}/readiness/compare` | object (map) | `Record<string, unknown>, Comparison` | `features/readiness/CitationViews.tsx:211` |
 | GET | `/projects/{project_id}/readiness/compare/{comparison_id}` | object (map) | `Comparison` | `features/readiness/api.ts:153` |
 | POST | `/projects/{project_id}/readiness/drafts` | object (map) | `Record<string, unknown>, DraftResult` | `features/readiness/GradeViews.tsx:291` |
 | POST | `/projects/{project_id}/readiness/grade` | object (map) | `{ url: string }, Grade` | `features/readiness/GradeViews.tsx:69` |
@@ -1108,39 +502,44 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/projects/{project_id}/readiness/grades/{grade_id}` | object (map) | `Grade` | `features/readiness/api.ts:146` |
 | GET | `/projects/{project_id}/readiness/grades/{grade_id}/evidence` | object (map) | `Evidence` | `features/readiness/api.ts:147` |
 | POST | `/projects/{project_id}/readiness/grades/{grade_id}/reproduce` | object (map) | `void, Reproduce` | `features/readiness/GradeViews.tsx:218` |
+| GET | `/projects/{project_id}/readiness/grades/{grade_id}/source` | JSON (no response model declared) | — | `features/readiness/InsightViews.tsx:81` |
 | GET | `/projects/{project_id}/readiness/meta` | object (map) | `Meta` | `features/readiness/api.ts:142` |
 | GET | `/projects/{project_id}/readiness/model` | object (map) | `ModelOverview` | `features/readiness/api.ts:154` |
-| POST | `/projects/{project_id}/readiness/model/train` | object (map) | `void, unknown` | `features/readiness/CitationViews.tsx:137` |
+| POST | `/projects/{project_id}/readiness/model/train` | object (map) | `void, unknown` | `features/readiness/CitationViews.tsx:145` |
 | GET | `/projects/{project_id}/readiness/overview` | object (map) | `Overview` | `features/readiness/api.ts:143` |
 | GET | `/projects/{project_id}/readiness/pages` | list of object (map) | `GradeLight[]` | `features/readiness/api.ts:144` |
 | GET | `/projects/{project_id}/readiness/queue` | object (map) | `{ items: Rec[]; counts: Overview['queue'] }` | `features/readiness/api.ts:156` |
+| GET | `/projects/{project_id}/readiness/queue/export.csv` | JSON (no response model declared) | — | `features/readiness/InsightViews.tsx:149` |
 | PATCH | `/projects/{project_id}/readiness/queue/{rec_id}` | object (map) | `{ status?: string; note?: string; assignee?: string }, Rec` | `features/readiness/InsightViews.tsx:184` |
 | POST | `/projects/{project_id}/readiness/queue/{rec_id}/recheck` | object (map) | `void, Rec` | `features/readiness/InsightViews.tsx:185` |
 | GET | `/projects/{project_id}/readiness/trends` | object (map) | `{ series: TrendRow[]; citation?: { at: string; prompt: string; score: number \| null; as… | `features/readiness/api.ts:155` |
 
-### AI Shopping (33)
+### AI Shopping (37)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/projects/{project_id}/shopping/amazon/listings` | object (map) | `{ listings: ListingSummary[]; rufus_visibility: { status: string; reason: string } }` | `features/shopping/api.ts:140` |
-| POST | `/projects/{project_id}/shopping/amazon/listings` | object (map) | `Record<string, unknown>, ListingAnalysis` | `features/shopping/ProductViews.tsx:264` |
-| POST | `/projects/{project_id}/shopping/amazon/listings/import` | object (map) | `{ content: string }, { saved: number; errors: { line: number; error: string }[] }` | `features/shopping/ProductViews.tsx:265` |
-| DELETE | `/projects/{project_id}/shopping/amazon/listings/{listing_id}` | object (map) | `string` | `features/shopping/ProductViews.tsx:266` |
+| POST | `/projects/{project_id}/shopping/amazon/listings` | object (map) | `Record<string, unknown>, ListingAnalysis` | `features/shopping/ProductViews.tsx:268` |
+| POST | `/projects/{project_id}/shopping/amazon/listings/import` | object (map) | `{ content: string }, { saved: number; errors: { line: number; error: string }[] }` | `features/shopping/ProductViews.tsx:269` |
+| DELETE | `/projects/{project_id}/shopping/amazon/listings/{listing_id}` | object (map) | `string` | `features/shopping/ProductViews.tsx:270` |
 | GET | `/projects/{project_id}/shopping/amazon/listings/{listing_id}` | object (map) | `ListingAnalysis` | `features/shopping/api.ts:141` |
 | GET | `/projects/{project_id}/shopping/catalog/changes` | object (map) | `{ changes: Change[] }` | `features/shopping/api.ts:130` |
 | GET | `/projects/{project_id}/shopping/catalog/connections` | object (map) | `{ connections: { integration_id: string; kind: string; target: string \| null }[]; kinds… | `features/shopping/api.ts:126` |
-| POST | `/projects/{project_id}/shopping/catalog/page-checks` | object (map) | `{ limit: number }, { status: string }` | `features/shopping/ProductViews.tsx:184` |
+| GET | `/projects/{project_id}/shopping/catalog/duplicates` | object (map) | `Dupes` | `features/shopping/ShoppingExtras.tsx:74` |
+| POST | `/projects/{project_id}/shopping/catalog/page-checks` | object (map) | `{ limit: number }, { status: string }` | `features/shopping/ProductViews.tsx:187` |
 | GET | `/projects/{project_id}/shopping/catalog/products` | object (map) | `{ products: Product[]; total: number }` | `features/shopping/api.ts:128` |
+| GET | `/projects/{project_id}/shopping/catalog/products/{product_key}` | object (map) | `Detail` | `features/shopping/ShoppingExtras.tsx:19` |
 | GET | `/projects/{project_id}/shopping/catalog/sources` | object (map) | `{ sources: Source[] }` | `features/shopping/api.ts:127` |
-| POST | `/projects/{project_id}/shopping/catalog/sources` | object (map) | `Record<string, unknown>, { source_id: string }` | `features/shopping/MonitorViews.tsx:191` |
-| DELETE | `/projects/{project_id}/shopping/catalog/sources/{source_id}` | object (map) | `string` | `features/shopping/MonitorViews.tsx:193` |
-| POST | `/projects/{project_id}/shopping/catalog/sources/{source_id}/sync` | JSON (no response model declared) | `{ id: string; content?: string }, { status: string; counts?: Record<string, number>; rea… | `features/shopping/MonitorViews.tsx:192` |
+| POST | `/projects/{project_id}/shopping/catalog/sources` | object (map) | `Record<string, unknown>, { source_id: string }` | `features/shopping/MonitorViews.tsx:192` |
+| DELETE | `/projects/{project_id}/shopping/catalog/sources/{source_id}` | object (map) | `string` | `features/shopping/MonitorViews.tsx:194` |
+| PATCH | `/projects/{project_id}/shopping/catalog/sources/{source_id}` | object (map) | — | `features/shopping/ShoppingExtras.tsx:135` |
+| POST | `/projects/{project_id}/shopping/catalog/sources/{source_id}/sync` | JSON (no response model declared) | `{ id: string; content?: string }, { status: string; counts?: Record<string, number>; rea… | `features/shopping/MonitorViews.tsx:193` |
 | GET | `/projects/{project_id}/shopping/catalog/syncs` | object (map) | `{ syncs: Sync[] }` | `features/shopping/api.ts:129` |
 | GET | `/projects/{project_id}/shopping/competitors` | object (map) | `{ competitors: Competitor[]; own_presence_rate: number \| null; answered_observations: n… | `features/shopping/api.ts:138` |
 | GET | `/projects/{project_id}/shopping/health` | object (map) | `Health` | `features/shopping/api.ts:139` |
 | GET | `/projects/{project_id}/shopping/matches` | object (map) | `{ rows: ObsProduct[] }` | `features/shopping/api.ts:134` |
-| POST | `/projects/{project_id}/shopping/matches/rematch` | object (map) | `Record<string, never>, { rows: number; matched: number }` | `features/shopping/ProductViews.tsx:27` |
-| POST | `/projects/{project_id}/shopping/matches/{row_id}` | object (map) | `{ row: string; decision: string; product_key?: string }` | `features/shopping/ProductViews.tsx:26` |
+| POST | `/projects/{project_id}/shopping/matches/rematch` | object (map) | `Record<string, never>, { rows: number; matched: number }` | `features/shopping/ProductViews.tsx:28` |
+| POST | `/projects/{project_id}/shopping/matches/{row_id}` | object (map) | `{ row: string; decision: string; product_key?: string }` | `features/shopping/ProductViews.tsx:27` |
 | GET | `/projects/{project_id}/shopping/merchants` | object (map) | `{ merchants: Merchant[]; rows_with_merchant: number; rows_without_merchant: number }` | `features/shopping/api.ts:137` |
 | GET | `/projects/{project_id}/shopping/meta` | object (map) | `Meta` | `features/shopping/api.ts:123` |
 | GET | `/projects/{project_id}/shopping/observations` | object (map) | `{ observations: Observation[]; runs: Run[] }` | `features/shopping/api.ts:132` |
@@ -1148,12 +547,13 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/projects/{project_id}/shopping/overview` | object (map) | `Overview` | `features/shopping/api.ts:124` |
 | GET | `/projects/{project_id}/shopping/products/compare` | object (map) | `{ products: CompareRow[]; answered: Record<string, number>; prompts: { prompt_id: string… | `features/shopping/api.ts:136` |
 | GET | `/projects/{project_id}/shopping/prompts` | object (map) | `{ prompts: Prompt[]; limit: number }` | `features/shopping/api.ts:131` |
-| POST | `/projects/{project_id}/shopping/prompts` | object (map) | `Record<string, unknown>` | `features/shopping/MonitorViews.tsx:90` |
-| DELETE | `/projects/{project_id}/shopping/prompts/{prompt_id}` | object (map) | `string` | `features/shopping/MonitorViews.tsx:92` |
-| PATCH | `/projects/{project_id}/shopping/prompts/{prompt_id}` | object (map) | `{ id: string; enabled: boolean }` | `features/shopping/MonitorViews.tsx:91` |
-| POST | `/projects/{project_id}/shopping/run` | object (map) | `Record<string, never>, { status: string; planned: number }`, `{ prompt_ids?: string[] },… | `features/shopping/MonitorViews.tsx:34`, `features/shopping/MonitorViews.tsx:93` |
+| POST | `/projects/{project_id}/shopping/prompts` | object (map) | `Record<string, unknown>` | `features/shopping/MonitorViews.tsx:91` |
+| DELETE | `/projects/{project_id}/shopping/prompts/{prompt_id}` | object (map) | `string` | `features/shopping/MonitorViews.tsx:93` |
+| PATCH | `/projects/{project_id}/shopping/prompts/{prompt_id}` | object (map) | `{ id: string; enabled: boolean }` | `features/shopping/MonitorViews.tsx:92` |
+| POST | `/projects/{project_id}/shopping/run` | object (map) | `Record<string, never>, { status: string; planned: number }`, `{ prompt_ids?: string[] },… | `features/shopping/MonitorViews.tsx:35`, `features/shopping/MonitorViews.tsx:94` |
+| GET | `/projects/{project_id}/shopping/runs` | object (map) | `{ runs: RunRow[] }` | `features/shopping/ShoppingExtras.tsx:108` |
 | GET | `/projects/{project_id}/shopping/settings` | object (map) | `Record<string, unknown>` | `features/shopping/api.ts:125` |
-| PUT | `/projects/{project_id}/shopping/settings` | object (map) | `Record<string, unknown>` | `features/shopping/MonitorViews.tsx:94` |
+| PUT | `/projects/{project_id}/shopping/settings` | object (map) | `Record<string, unknown>` | `features/shopping/MonitorViews.tsx:95` |
 | GET | `/projects/{project_id}/shopping/sku-visibility` | object (map) | `SkuVisibility` | `features/shopping/api.ts:135` |
 
 ### AI Visibility (22)
@@ -1316,26 +716,52 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/agent-pages/versions/{version_id}/publish` | object (map) | `{ id: string }` | `features/agent-pages/PageViews.tsx:183` |
 | POST | `/projects/{project_id}/agent-pages/versions/{version_id}/reject` | object (map) | `{ id: string; note: string }` | `features/agent-pages/PageViews.tsx:182` |
 
-### Analyses (16)
+### Analyses (29)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/analyses` | list of object (map) | `AnalysisSummary[]` | `features/dashboard/api.ts:215` |
 | POST | `/analyses` | `AnalysisRun` {analysis_id, org_id, workspace_id, project_id, mission_id, website_url, status, progress_percentage, current_step, created_a… | `{ analysis_id: string }` | `features/audits/QuickScanPage.tsx:17`, `features/audits/NewAuditWizardPage.tsx:118` |
 | DELETE | `/analyses/{analysis_id}` | JSON (no response model declared) | `{ deleted: string }` | `features/audits/DeleteAuditButton.tsx:21`, `features/audits/AuditsListPage.tsx:32` |
-| GET | `/analyses/{analysis_id}` | `AnalysisRun` {analysis_id, org_id, workspace_id, project_id, mission_id, website_url, status, progress_percentage, current_step, created_a… | `AnalysisDetail` | `features/audits/AuditOverviewPage.tsx:31` |
+| GET | `/analyses/{analysis_id}` | `AnalysisRun` {analysis_id, org_id, workspace_id, project_id, mission_id, website_url, status, progress_percentage, current_step, created_a… | `AnalysisDetail` | `features/audits/AuditOverviewPage.tsx:33` |
+| GET | `/analyses/{analysis_id}/adjudication` | JSON (no response model declared) | `{ queue: QueueItem[]; decided: Decision[] }` | `features/audits/AuditReviewPanel.tsx:40` |
+| POST | `/analyses/{analysis_id}/adjudication` | JSON (no response model declared) | — | `features/audits/AuditReviewPanel.tsx:92` |
 | GET | `/analyses/{analysis_id}/agent-workforce` | JSON (no response model declared) | `WorkforceResponse` | `features/agents/AgentsWorkforcePage.tsx:40` |
+| POST | `/analyses/{analysis_id}/competitor-bakeoff` | `CompetitorBakeoffResult` {competitor_domain, status, message, evaluations, target_wins, competitor_wins, ties, executive_takeaway} | `Bakeoff` | `features/audits/AuditDeepDives.tsx:64` |
 | GET | `/analyses/{analysis_id}/evidence-explorer` | JSON (no response model declared) | `EvidenceExplorerResponse` | `features/findings-evidence/EvidenceLibraryPage.tsx:35` |
 | GET | `/analyses/{analysis_id}/evidence-graph` | JSON (no response model declared) | `{ nodes?: Array<Record<string, unknown>>; edges?: Array<Record<string, unknown>>; [k: st… | `features/findings-evidence/FindingsEvidenceSubPages.tsx:143` |
 | GET | `/analyses/{analysis_id}/findings` | list of `Finding` | `Array<{ finding_id?: string; title: string; adversarial_reviewed?: boolean; held_from_ex… | `features/audits/AuditCompareAndAgentsPages.tsx:193`, `features/live-audit/hooks/useLiveAuditSession.ts:98`, `features/findings-evidence/FindingsEvidenceSubPages.tsx:26` +5 more |
 | GET | `/analyses/{analysis_id}/graph` | JSON (no response model declared) | `Record<string, unknown>` | `features/audits/AuditCompareAndAgentsPages.tsx:137` |
+| GET | `/analyses/{analysis_id}/intent-graph` | JSON (no response model declared) | `IntentPath[]` | `features/audits/AuditDeepDives.tsx:36` |
+| GET | `/analyses/{analysis_id}/patch-pack/files` | JSON (no response model declared) | `PackFiles` | `features/remediation/ShipPanel.tsx:82` |
+| GET | `/analyses/{analysis_id}/patch-pack/notion` | JSON (no response model declared) | `{ notion_markdown: string }` | `features/remediation/ShipPanel.tsx:88` |
+| GET | `/analyses/{analysis_id}/patch-pack/zip` | JSON (no response model declared) | — | `features/remediation/ShipPanel.tsx:31` |
 | POST | `/analyses/{analysis_id}/pause` | JSON (no response model declared) | — | `features/live-audit/LiveAuditStudioPage.tsx:40` |
-| GET | `/analyses/{analysis_id}/report` | `ExecutiveReport` {report_id, analysis_id, org_id, workspace_id, mission_id, website_url, domain, generated_at, business_profile, resolved_… | `AeoReportPayload`, `CopyReportPayload` | `features/report-workspace/AuditReportWorkspacePage.tsx:64`, `features/copywriting/CopywritingWorkspacePage.tsx:56`, `features/geo/useGeoWorkspaceData.ts:187` +7 more |
+| GET | `/analyses/{analysis_id}/publication-gate` | JSON (no response model declared) | `{ books: Record<string, Book> }` | `features/audits/AuditReviewPanel.tsx:45` |
+| POST | `/analyses/{analysis_id}/publication-override` | JSON (no response model declared) | — | `features/audits/AuditReviewPanel.tsx:131` |
+| GET | `/analyses/{analysis_id}/report` | `ExecutiveReport` {report_id, analysis_id, org_id, workspace_id, mission_id, website_url, domain, generated_at, business_profile, resolved_… | `AeoReportPayload`, `CopyReportPayload` | `features/report-workspace/AuditReportWorkspacePage.tsx:65`, `features/copywriting/CopywritingWorkspacePage.tsx:56`, `features/geo/useGeoWorkspaceData.ts:187` +7 more |
 | POST | `/analyses/{analysis_id}/resume` | JSON (no response model declared) | — | `features/live-audit/LiveAuditStudioPage.tsx:44` |
+| GET | `/analyses/{analysis_id}/score-diff` | JSON (no response model declared) | `ScoreDiff` | `features/audits/AuditInsightsPanel.tsx:151` |
+| GET | `/analyses/{analysis_id}/score-explanation` | JSON (no response model declared) | `ScoreExplanation` | `features/audits/AuditInsightsPanel.tsx:71` |
+| POST | `/analyses/{analysis_id}/simulate-ai-search` | JSON (no response model declared) | `{ status: string; commercial_evaluations: BuyerAnswer[] }` | `features/audits/AuditInsightsPanel.tsx:250` |
 | POST | `/analyses/{analysis_id}/stop` | JSON (no response model declared) | — | `features/live-audit/LiveAuditStudioPage.tsx:48` |
 | GET | `/analyses/{analysis_id}/usage` | JSON (no response model declared) | `UsagePayload` | `features/audits/AuditUsagePanel.tsx:46` |
 | GET | `/analyses/{analysis_id}/visuals/{page_hash}/{capture_id}/assets/{asset_path:path}` | (not in OpenAPI schema) | — | `features/live-audit/components/LiveWebsiteInspector.tsx:105` |
+| GET | `/analyses/{analysis_id}/whatsapp-summary` | JSON (no response model declared) | `{ summary_text: string; whatsapp_url: string }` | `features/deliverables/SectionReportsPanel.tsx:57` |
 | GET | `/analyses/{base_analysis_id}/compare/{target_analysis_id}` | JSON (no response model declared) | `AuditComparePayload` | `features/seo/useSeoWorkspaceData.ts:148` |
+
+### Ask AI (8)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| GET | `/projects/{project_id}/ask-ai/agents` | JSON (no response model declared) | `{ count: number; agents: SpecialistAgentInfo[] }` | `features/ask-ai/api.ts:236` |
+| GET | `/projects/{project_id}/ask-ai/artifacts` | JSON (no response model declared) | `{ artifacts: SavedArtifactRecord[] }` | `features/ask-ai/api.ts:195` |
+| POST | `/projects/{project_id}/ask-ai/artifacts` | JSON (no response model declared) | `SavedArtifactRecord` | `features/ask-ai/api.ts:203` |
+| DELETE | `/projects/{project_id}/ask-ai/artifacts/{artifact_id}` | JSON (no response model declared) | `{ deleted: boolean }` | `features/ask-ai/api.ts:225` |
+| POST | `/projects/{project_id}/ask-ai/artifacts/{artifact_id}/refresh` | JSON (no response model declared) | `SavedArtifactRecord` | `features/ask-ai/api.ts:214` |
+| POST | `/projects/{project_id}/ask-ai/chat` | `AskAiChatResponse` {session_id, message_id, answer_markdown, intents, mode, simple_terms_glossary, follow_up_suggestions, data_coverage, e… | `AskAiChatResponse` | `features/ask-ai/api.ts:183` |
+| GET | `/projects/{project_id}/ask-ai/sessions` | JSON (no response model declared) | `{ sessions: AskAiSessionSummary[] }` | `features/ask-ai/api.ts:162` |
+| GET | `/projects/{project_id}/ask-ai/sessions/{session_id}` | JSON (no response model declared) | `AskAiSessionDetail` | `features/ask-ai/api.ts:170` |
 
 ### Audit Copilot (1)
 
@@ -1343,20 +769,21 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|---|
 | POST | `/analyses/{analysis_id}/copilot` | `CopilotQueryResponse` {analysis_id, domain, answer, cited_evidence_ids, matched_findings, mode} | `{ answer?: string; response?: string; citations?: string[] }` | `features/copilot/AuditCopilotPage.tsx:26` |
 
-### Auth (11)
+### Auth (12)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
+| POST | `/auth/delete-account` | JSON (no response model declared) | — | `features/account/DeleteAccountPanel.tsx:13` |
 | POST | `/auth/forgot-password` | JSON (no response model declared) | `ForgotResponse` | `features/auth-public/ForgotPasswordPage.tsx:16` |
 | POST | `/auth/login` | JSON (no response model declared) | `{ user: UserIdentity }` | `features/auth-public/useAuth.ts:22` |
 | POST | `/auth/logout` | JSON (no response model declared) | `{ ok: boolean }` | `features/auth-public/useAuth.ts:41` |
 | GET | `/auth/me` | JSON (no response model declared) | `{ user: UserIdentity \| null }` | `features/auth-public/useAuth.ts:13` |
 | GET | `/auth/oauth/{provider}/authorize` | JSON (no response model declared) | — | `features/auth-public/SsoButtons.tsx:52` |
-| GET | `/auth/oauth/{provider}/link` | JSON (no response model declared) | — | `features/account/AccountSecurityPage.tsx:71` |
-| POST | `/auth/oauth/{provider}/unlink` | JSON (no response model declared) | `{ ok: boolean }` | `features/account/AccountSecurityPage.tsx:23` |
+| GET | `/auth/oauth/{provider}/link` | JSON (no response model declared) | — | `features/account/AccountSecurityPage.tsx:72` |
+| POST | `/auth/oauth/{provider}/unlink` | JSON (no response model declared) | `{ ok: boolean }` | `features/account/AccountSecurityPage.tsx:24` |
 | GET | `/auth/providers` | JSON (no response model declared) | `{ providers: Record<string, SsoProvider> }` | `features/auth-public/SsoButtons.tsx:34` |
 | POST | `/auth/reset-password` | JSON (no response model declared) | `{ ok: boolean; message: string }` | `features/auth-public/ResetPasswordPage.tsx:14` |
-| GET | `/auth/sign-in-methods` | JSON (no response model declared) | `SignInMethods` | `features/account/AccountSecurityPage.tsx:19` |
+| GET | `/auth/sign-in-methods` | JSON (no response model declared) | `SignInMethods` | `features/account/AccountSecurityPage.tsx:20` |
 | POST | `/auth/signup` | JSON (no response model declared) | `{ user: UserIdentity }` | `features/auth-public/useAuth.ts:34` |
 
 ### BI Explorer (28)
@@ -1392,25 +819,27 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/bi/shares/{share_id}/revoke` | object (map) | — | `features/bi/api.ts:139` |
 | GET | `/public/bi-reports/{token}` | object (map) | `PublicReport` | `features/bi/api.ts:149` |
 
-### Brand Knowledge Vault (30)
+### Brand Knowledge Vault (33)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/projects/{project_id}/brand-vault/access-log` | object (map) | `{ access: { consumer: string; actor: string; profile_version: number \| null; claims: nu… | `features/brand-vault/api.ts:119` |
 | PUT | `/projects/{project_id}/brand-vault/alerts/status` | object (map) | `{ key: string; status: string; note: string }` | `features/brand-vault/FactCheckViews.tsx:93` |
 | GET | `/projects/{project_id}/brand-vault/alerts/{kind}` | object (map) | `{ alerts: FactAlert[]; open: number }` | `features/brand-vault/api.ts:115` |
+| POST | `/projects/{project_id}/brand-vault/check-text` | object (map) | `{ results: CheckResult[]; blocking: CheckResult[] }` | `features/brand-vault/BrandToolsView.tsx:51` |
 | GET | `/projects/{project_id}/brand-vault/claims` | object (map) | `{ claims: BrandClaim[]; categories: { key: string; label: string }[] }` | `features/brand-vault/api.ts:106` |
-| POST | `/projects/{project_id}/brand-vault/claims` | object (map) | `Record<string, unknown>, BrandClaim` | `features/brand-vault/KnowledgeViews.tsx:316` |
-| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/approve` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:317`, `features/brand-vault/KnowledgeViews.tsx:458` |
-| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/evidence` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:317`, `features/brand-vault/KnowledgeViews.tsx:458`, `features/brand-vault/KnowledgeViews.tsx:459` |
+| POST | `/projects/{project_id}/brand-vault/claims` | object (map) | `Record<string, unknown>, BrandClaim` | `features/brand-vault/KnowledgeViews.tsx:319` |
+| PATCH | `/projects/{project_id}/brand-vault/claims/{claim_id}` | object (map) | — | `features/brand-vault/BrandToolsView.tsx:144` |
+| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/approve` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:320`, `features/brand-vault/KnowledgeViews.tsx:462` |
+| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/evidence` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:320`, `features/brand-vault/KnowledgeViews.tsx:462`, `features/brand-vault/KnowledgeViews.tsx:463` |
 | GET | `/projects/{project_id}/brand-vault/claims/{claim_id}/history` | object (map) | `{ versions: BrandClaim[]; events: ClaimEvent[] }` | `features/brand-vault/api.ts:108` |
-| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/reject` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:317`, `features/brand-vault/KnowledgeViews.tsx:458` |
-| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/retire` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:317`, `features/brand-vault/KnowledgeViews.tsx:458` |
-| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/verify` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:317`, `features/brand-vault/KnowledgeViews.tsx:458` |
+| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/reject` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:320`, `features/brand-vault/KnowledgeViews.tsx:462` |
+| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/retire` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:320`, `features/brand-vault/KnowledgeViews.tsx:462` |
+| POST | `/projects/{project_id}/brand-vault/claims/{claim_id}/verify` | object (map) | `{ id: string; action: 'approve' \| 'reject'; note: string }`, `{ id: string; action: 're… | `features/brand-vault/KnowledgeViews.tsx:320`, `features/brand-vault/KnowledgeViews.tsx:462` |
 | GET | `/projects/{project_id}/brand-vault/documents` | object (map) | `{ documents: BrandDocument[]; kinds: string[]; max_bytes: number; notion: { configured: … | `features/brand-vault/api.ts:100` |
-| POST | `/projects/{project_id}/brand-vault/documents` | object (map) | `{ kind: string; filename: string; content_base64: string }, BrandDocument` | `features/brand-vault/KnowledgeViews.tsx:183` |
-| POST | `/projects/{project_id}/brand-vault/documents/url` | object (map) | `{ url: string; kind: string }` | `features/brand-vault/KnowledgeViews.tsx:184` |
-| DELETE | `/projects/{project_id}/brand-vault/documents/{doc_id}` | object (map) | `string` | `features/brand-vault/KnowledgeViews.tsx:185` |
+| POST | `/projects/{project_id}/brand-vault/documents` | object (map) | `{ kind: string; filename: string; content_base64: string }, BrandDocument` | `features/brand-vault/KnowledgeViews.tsx:185` |
+| POST | `/projects/{project_id}/brand-vault/documents/url` | object (map) | `{ url: string; kind: string }` | `features/brand-vault/KnowledgeViews.tsx:186` |
+| DELETE | `/projects/{project_id}/brand-vault/documents/{doc_id}` | object (map) | `string` | `features/brand-vault/KnowledgeViews.tsx:187` |
 | GET | `/projects/{project_id}/brand-vault/documents/{doc_id}` | object (map) | `{ document: BrandDocument; chunks: Chunk[]; claims: BrandClaim[] }` | `features/brand-vault/api.ts:102` |
 | GET | `/projects/{project_id}/brand-vault/factcheck` | object (map) | `FactDashboard` | `features/brand-vault/api.ts:111` |
 | GET | `/projects/{project_id}/brand-vault/factcheck/results` | object (map) | `{ results: FactResult[]; total: number }` | `features/brand-vault/api.ts:113` |
@@ -1420,40 +849,47 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/brand-vault/impersonation/check` | object (map) | `{ candidate_ids: string[] }` | `features/brand-vault/FactCheckViews.tsx:143` |
 | POST | `/projects/{project_id}/brand-vault/impersonation/discover` | object (map) | `{ check_variants: boolean }, { discovered: Record<string, number>; checked: number }` | `features/brand-vault/FactCheckViews.tsx:141` |
 | PUT | `/projects/{project_id}/brand-vault/impersonation/{candidate_id}/review` | object (map) | `{ id: string; status: string; note: string }` | `features/brand-vault/FactCheckViews.tsx:144` |
+| GET | `/projects/{project_id}/brand-vault/knowledge` | object (map) | `Knowledge` | `features/brand-vault/BrandToolsView.tsx:94` |
 | GET | `/projects/{project_id}/brand-vault/overview` | object (map) | `Overview` | `features/brand-vault/api.ts:97` |
 | GET | `/projects/{project_id}/brand-vault/products` | object (map) | `{ profile_status: string; items: ProductItem[]; unlinked_claims: BrandClaim[] }` | `features/brand-vault/api.ts:104` |
 | GET | `/projects/{project_id}/brand-vault/profile` | object (map) | `ProfileView` | `features/brand-vault/api.ts:98` |
-| PUT | `/projects/{project_id}/brand-vault/profile` | object (map) | `{ data: ProfileData; note: string }` | `features/brand-vault/KnowledgeViews.tsx:84` |
-| POST | `/projects/{project_id}/brand-vault/profile/approve` | object (map) | `{ version: number }` | `features/brand-vault/KnowledgeViews.tsx:85`, `features/brand-vault/KnowledgeViews.tsx:460` |
+| PUT | `/projects/{project_id}/brand-vault/profile` | object (map) | `{ data: ProfileData; note: string }` | `features/brand-vault/KnowledgeViews.tsx:86` |
+| POST | `/projects/{project_id}/brand-vault/profile/approve` | object (map) | `{ version: number }` | `features/brand-vault/KnowledgeViews.tsx:87`, `features/brand-vault/KnowledgeViews.tsx:464` |
 | GET | `/projects/{project_id}/brand-vault/review` | object (map) | `{ proposed_claims: BrandClaim[]; profile_draft: ProfileVersion \| null; due_for_reverifi… | `features/brand-vault/api.ts:110` |
 
-### CRO Enterprise Intelligence (32)
+### CRO Enterprise Intelligence (53)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
+| GET | `/cro/analytics/attribution` | object (map) | `{ channel_attribution: unknown; crm_pipeline: unknown; custom_scenario_estimate?: unknow… | `features/cro/CroOperationsPanel.tsx:294` |
 | GET | `/cro/analytics/connectors` | object (map) | `{ connectors?: CroConnectorItem[]; items?: CroConnectorItem[] }` | `features/cro/useCroWorkspaceData.ts:37` |
-| GET | `/cro/analytics/events` | object (map) | `{ items?: Array<Record<string, unknown>> }` | `features/cro/useCroWorkspaceData.ts:56` |
+| GET | `/cro/analytics/events` | object (map) | `{ items: AnalyticsEvent[] }`, `{ items?: Array<Record<string, unknown>> }` | `features/cro/CroOperationsPanel.tsx:104`, `features/cro/useCroWorkspaceData.ts:56` |
 | GET | `/cro/analytics/funnels` | object (map) | `{ items?: Array<Record<string, unknown>> }` | `features/cro/useCroWorkspaceData.ts:46` |
-| GET | `/cro/audits` | object (map) | `{ items?: CroAuditListItem[] }` | `features/cro/useCroWorkspaceData.ts:86` |
-| GET | `/cro/audits/{audit_id}` | object (map) | `CroAuditDetail` | `features/cro/CroAuditDetailPage.tsx:202` |
-| GET | `/cro/audits/{audit_id}/analytics` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/audiences` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| POST | `/cro/audits/{audit_id}/cancel` | object (map) | — | `features/cro/CroAuditDetailPage.tsx:208` |
-| GET | `/cro/audits/{audit_id}/ctas` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/elements` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/evidence` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/findings` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/forms` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/funnels` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/goals` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/journeys` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/pages` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/progress` | JSON (no response model declared) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/recommendations` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/remediation` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| GET | `/cro/audits/{audit_id}/reports` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
-| POST | `/cro/audits/{audit_id}/resume` | object (map) | — | `features/cro/CroAuditDetailPage.tsx:209` |
-| GET | `/cro/audits/{audit_id}/scores` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:178` |
+| GET | `/cro/analytics/segments` | object (map) | `{ device_performance: unknown }` | `features/cro/CroOperationsPanel.tsx:290` |
+| GET | `/cro/audits` | object (map) | `{ items?: CroAuditListItem[] }`, `{ items?: { audit_id: string }[] }` | `features/cro/useCroWorkspaceData.ts:86`, `features/remediation/TaskBoard.tsx:43` |
+| POST | `/cro/audits` | object (map) | `{ audit: { audit_id: string } }` | `features/cro/StartCroAudit.tsx:14` |
+| GET | `/cro/audits/{audit_id}` | object (map) | `CroAuditDetail` | `features/cro/CroAuditDetailPage.tsx:204` |
+| GET | `/cro/audits/{audit_id}/analytics` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/audiences` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| POST | `/cro/audits/{audit_id}/cancel` | object (map) | — | `features/cro/CroAuditDetailPage.tsx:210` |
+| GET | `/cro/audits/{audit_id}/ctas` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/elements` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/evidence` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/findings` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/forms` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/funnels` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/goals` | object (map) | `Record<string, unknown>`, `{ items: Goal[] }` | `features/cro/CroOperationsPanel.tsx:101`, `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/journeys` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/pages` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/progress` | JSON (no response model declared) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/recommendations` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/remediation` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| GET | `/cro/audits/{audit_id}/reports` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| POST | `/cro/audits/{audit_id}/resume` | object (map) | — | `features/cro/CroAuditDetailPage.tsx:211` |
+| GET | `/cro/audits/{audit_id}/scores` | object (map) | `Record<string, unknown>` | `features/cro/CroAuditDetailPage.tsx:180` |
+| POST | `/cro/browser-tests/create` | object (map) | `{ tests: BrowserTest[] }` | `features/cro/CroOperationsPanel.tsx:325` |
+| GET | `/cro/business-profiles/{profile_id}` | object (map) | `Profile` | `features/cro/CroOperationsPanel.tsx:208` |
+| PUT | `/cro/business-profiles/{profile_id}/update` | object (map) | — | `features/cro/CroOperationsPanel.tsx:224` |
 | GET | `/cro/experiments` | object (map) | `{ items?: CroExperimentItem[] }` | `features/cro/useCroWorkspaceData.ts:66` |
 | POST | `/cro/experiments/create` | object (map) | `CroExperiment` | `features/cro/CroExperimentPages.tsx:121` |
 | GET | `/cro/experiments/{experiment_id}` | object (map) | `CroExperiment` | `features/cro/CroExperimentPages.tsx:340` |
@@ -1462,37 +898,59 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/cro/experiments/{experiment_id}/start` | object (map) | — | `features/cro/CroExperimentPages.tsx:346` |
 | POST | `/cro/experiments/{experiment_id}/stop` | object (map) | — | `features/cro/CroExperimentPages.tsx:347` |
 | POST | `/cro/experiments/{experiment_id}/variants` | object (map) | `CroExperiment` | `features/cro/CroExperimentPages.tsx:201` |
-| GET | `/cro/remediation/tasks` | object (map) | `{ items?: CroRemediationTask[] }` | `features/cro/useCroWorkspaceData.ts:76` |
+| POST | `/cro/goals/create` | object (map) | — | `features/cro/CroOperationsPanel.tsx:151` |
+| POST | `/cro/goals/{goal_id}/validate` | object (map) | `Goal` | `features/cro/CroOperationsPanel.tsx:110` |
+| GET | `/cro/monitoring/alerts` | object (map) | `{ items: MonitoringAlert[] }` | `features/cro/CroOperationsPanel.tsx:430` |
+| GET | `/cro/monitoring/history` | object (map) | `{ audits: { audit_id: string; started_at?: string; status: string; overall_score?: numbe… | `features/cro/CroOperationsPanel.tsx:431` |
+| GET | `/cro/monitoring/schedules` | object (map) | `{ items: MonitoringSchedule[] }` | `features/cro/CroOperationsPanel.tsx:429` |
+| POST | `/cro/monitoring/schedules` | object (map) | — | `features/cro/CroOperationsPanel.tsx:434` |
+| GET | `/cro/remediation/tasks` | object (map) | `{ items?: CroRemediationTask[] }`, `{ items?: CroTaskRaw[] }` | `features/cro/useCroWorkspaceData.ts:76`, `features/remediation/TaskBoard.tsx:60` |
+| GET | `/cro/remediation/tasks/{task_id}` | object (map) | `{ verifications?: Record<string, unknown>[] }` | `features/remediation/TaskBoard.tsx:613` |
+| POST | `/cro/remediation/tasks/{task_id}/approve` | object (map) | — | `features/remediation/TaskBoard.tsx:385` |
+| POST | `/cro/remediation/tasks/{task_id}/deploy` | object (map) | — | `features/remediation/TaskBoard.tsx:404` |
+| POST | `/cro/remediation/tasks/{task_id}/verify` | object (map) | `Record<string, unknown>` | `features/remediation/TaskBoard.tsx:539` |
+| POST | `/cro/reports/create` | object (map) | `{ download_url: string }` | `features/cro/CroOperationsPanel.tsx:380` |
+| GET | `/cro/reports/{report_id}/download` | JSON (no response model declared) | — | `features/cro/CroOperationsPanel.tsx:417` |
+| GET | `/cro/test-authorizations` | object (map) | `{ authorizations: Authorization[] }` | `features/cro/CroOperationsPanel.tsx:496` |
+| POST | `/cro/test-authorizations` | object (map) | — | `features/cro/CroOperationsPanel.tsx:504` |
+| DELETE | `/cro/test-authorizations/{authorization_id}` | object (map) | — | `features/cro/CroOperationsPanel.tsx:518` |
 
-### CRO Experimentation (4)
+### CRO Experimentation (6)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/cro-experiments/{analysis_id}` | JSON (no response model declared) | `{ experiments: CROExperiment[] }` | `features/remediation/CROExperimentsPanel.tsx:159` |
-| POST | `/cro-experiments/{analysis_id}` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:167` |
-| POST | `/cro-experiments/{exp_id}/measure` | JSON (no response model declared) | `{ status: string; reason?: string }` | `features/remediation/CROExperimentsPanel.tsx:181` |
-| POST | `/cro-experiments/{exp_id}/promote` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:190` |
+| GET | `/cro-experiments/{analysis_id}` | JSON (no response model declared) | `{ experiments: CROExperiment[] }` | `features/remediation/CROExperimentsPanel.tsx:269` |
+| POST | `/cro-experiments/{analysis_id}` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:277` |
+| POST | `/cro-experiments/{exp_id}/evaluate` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:218` |
+| POST | `/cro-experiments/{exp_id}/launch` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:159` |
+| POST | `/cro-experiments/{exp_id}/measure` | JSON (no response model declared) | `{ status: string; reason?: string }` | `features/remediation/CROExperimentsPanel.tsx:291` |
+| POST | `/cro-experiments/{exp_id}/promote` | JSON (no response model declared) | — | `features/remediation/CROExperimentsPanel.tsx:300` |
 
-### Content & AEO Production Studio (8)
+### Content & AEO Production Studio (11)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | POST | `/content-studio/analyze` | JSON (no response model declared) | `DraftAnalysis` | `features/content/ContentOptimizerPage.tsx:62` |
-| POST | `/content-studio/items/{item_id}/approve` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:59` |
-| POST | `/content-studio/items/{item_id}/draft` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:51` |
-| POST | `/content-studio/items/{item_id}/publish` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/ContentStudioPanel.tsx:68` |
+| POST | `/content-studio/items/{item_id}/approve` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:62` |
+| POST | `/content-studio/items/{item_id}/draft` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:54` |
+| POST | `/content-studio/items/{item_id}/publish` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/ContentStudioPanel.tsx:71` |
 | POST | `/content-studio/items/{item_id}/repurpose` | JSON (no response model declared) | `RepurposeResult \| null` | `features/remediation/RepurposePanel.tsx:37` |
+| PATCH | `/content-studio/items/{item_id}/schedule` | JSON (no response model declared) | — | `features/remediation/ContentStudioExtras.tsx:55` |
 | GET | `/content-studio/project/{project_id}/decay` | JSON (no response model declared) | `ContentDecay` | `features/content/ContentOptimizerPage.tsx:71` |
-| GET | `/content-studio/{analysis_id}` | JSON (no response model declared) | `{ items: ContentItem[] }` | `features/remediation/ContentStudioPanel.tsx:36` |
-| POST | `/content-studio/{analysis_id}/calendar` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:43` |
+| GET | `/content-studio/{analysis_id}` | JSON (no response model declared) | `{ items: ContentItem[] }` | `features/remediation/ContentStudioPanel.tsx:39` |
+| POST | `/content-studio/{analysis_id}/calendar` | JSON (no response model declared) | — | `features/remediation/ContentStudioPanel.tsx:46` |
+| POST | `/content-studio/{analysis_id}/from-aeo-question` | JSON (no response model declared) | — | `features/remediation/ContentStudioExtras.tsx:18` |
+| POST | `/content-studio/{analysis_id}/items` | JSON (no response model declared) | — | `features/remediation/ContentStudioExtras.tsx:19` |
 
-### Continuous Website Intelligence (3)
+### Continuous Website Intelligence (5)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/continuous-intelligence/profiles` | JSON (no response model declared) | `{ profiles: ContinuousProfile[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:97` |
-| POST | `/continuous-intelligence/profiles/{profile_id}/run` | JSON (no response model declared) | `{ run_id: string; status: string }` | `features/intelligence/IntelligenceWorkspacePage.tsx:135` |
-| GET | `/continuous-intelligence/runs` | JSON (no response model declared) | `{ runs: ContinuousRun[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:104` |
+| GET | `/continuous-intelligence/profiles` | JSON (no response model declared) | `{ profiles: ContinuousProfile[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:101` |
+| POST | `/continuous-intelligence/profiles` | JSON (no response model declared) | — | `features/intelligence/RadarExtras.tsx:101` |
+| POST | `/continuous-intelligence/profiles/{profile_id}/run` | JSON (no response model declared) | `{ run_id: string; status: string }` | `features/intelligence/IntelligenceWorkspacePage.tsx:139` |
+| PATCH | `/continuous-intelligence/profiles/{profile_id}/schedule` | JSON (no response model declared) | — | `features/intelligence/RadarExtras.tsx:80` |
+| GET | `/continuous-intelligence/runs` | JSON (no response model declared) | `{ runs: ContinuousRun[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:108` |
 
 ### Conversation Explorer & Query Fanout (18)
 
@@ -1517,66 +975,115 @@ These are working backend endpoints with no screen. Two kinds:
 | PUT | `/projects/{project_id}/journeys/opportunities/status` | object (map) | `{ key: string; status: string }` | `features/journeys/FanoutViews.tsx:248` |
 | GET | `/projects/{project_id}/journeys/topics` | object (map) | `{ topics: Topic[]; pages: { status: string; reason?: string }; note: string }` | `features/journeys/api.ts:122` |
 
+### Deep Crawls (5)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| GET | `/deep-crawls` | JSON (no response model declared) | `{ crawls: DeepCrawl[] }` | `features/intelligence/DeepCrawlsPanel.tsx:58` |
+| POST | `/deep-crawls` | JSON (no response model declared) | `DeepCrawl` | `features/intelligence/DeepCrawlsPanel.tsx:90` |
+| POST | `/deep-crawls/{job_id}/cancel` | JSON (no response model declared) | — | `features/intelligence/DeepCrawlsPanel.tsx:133` |
+| GET | `/deep-crawls/{job_id}/changes` | JSON (no response model declared) | `{ new: string[]; changed: string[] }` | `features/intelligence/DeepCrawlsPanel.tsx:182` |
+| GET | `/deep-crawls/{job_id}/findings` | JSON (no response model declared) | `FindingsResponse` | `features/intelligence/DeepCrawlsPanel.tsx:175` |
+
+### Developer Sync Engine (2)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| POST | `/remediation/jira/create-issue` | JSON (no response model declared) | `TicketPreview` | `components/drawers/FindingWorkPanel.tsx:236` |
+| POST | `/remediation/linear/create-issue` | JSON (no response model declared) | `TicketPreview` | `components/drawers/FindingWorkPanel.tsx:236` |
+
 ### Enterprise Audit Contract (10)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/audits/{analysis_id}/assurance` | object (map) | `AuditAssuranceResponse` | `api/enterpriseAudit.ts:79` |
 | GET | `/audits/{analysis_id}/comparison` | object (map) | `Record<string, unknown>` | `features/audits/AuditCompareAndAgentsPages.tsx:83` |
-| GET | `/audits/{analysis_id}/coverage` | object (map) | `CoveragePayload`, `Record<string, unknown>` | `features/report-workspace/AuditReportWorkspacePage.tsx:70`, `api/enterpriseAudit.ts:71` |
+| GET | `/audits/{analysis_id}/coverage` | object (map) | `CoveragePayload`, `Record<string, unknown>` | `features/report-workspace/AuditReportWorkspacePage.tsx:71`, `api/enterpriseAudit.ts:71` |
 | POST | `/audits/{analysis_id}/reports` | object (map) | `GeneratedManifestResponse` | `features/deliverables/DeliverablesWorkspacePage.tsx:47` |
 | GET | `/audits/{analysis_id}/root-causes` | object (map) | `AuditRootCausesResponse` | `api/enterpriseAudit.ts:75` |
 | GET | `/audits/{analysis_id}/scorecard` | object (map) | `Record<string, unknown>` | `api/enterpriseAudit.ts:67` |
-| GET | `/findings/{finding_id}` | object (map) | `FindingDetailEnvelope \| ForensicFinding`, `{ evidence_view?: EvidenceView \| null }` | `features/findings-evidence/FindingDetailPage.tsx:31`, `components/drawers/FindingDrawer.tsx:28` |
+| GET | `/findings/{finding_id}` | object (map) | `FindingDetailEnvelope \| ForensicFinding`, `{ evidence_view?: EvidenceView \| null }` | `features/findings-evidence/FindingDetailPage.tsx:31`, `components/drawers/FindingDrawer.tsx:29` |
 | POST | `/findings/{finding_id}/assign` | object (map) | — | `components/drawers/FindingDetailContent.tsx:160` |
 | POST | `/findings/{finding_id}/retest` | object (map) | — | `components/drawers/FindingDetailContent.tsx:164` |
-| GET | `/reports/{analysis_id}/validation` | object (map) | `Record<string, unknown>` | `api/enterpriseAudit.ts:83` |
+| GET | `/reports/{analysis_id}/validation` | object (map) | `Record<string, unknown>` | `features/deliverables/SectionReportsPanel.tsx:46`, `api/enterpriseAudit.ts:83` |
 
 ### Enterprise Audit Logs (1)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/audit-logs` | JSON (no response model declared) | `Array<Record<string, unknown>> \| { logs?: Array<Record<string, unknown>> }` | `features/dashboard/DashboardSubPages.tsx:120` |
+| GET | `/audit-logs` | JSON (no response model declared) | `Array<Record<string, unknown>> \| { logs?: Array<Record<string, unknown>> }` | `features/dashboard/DashboardSubPages.tsx:119` |
 
-### Enterprise Intelligence (2)
-
-| Method | Path | Output | Frontend expects | Called from |
-|---|---|---|---|---|
-| GET | `/enterprise/cro/behavioral-agents/{domain}` | object (map) | `Record<string, unknown>` | `features/cro/CroWorkspacePage.tsx:65` |
-| GET | `/enterprise/cro/heatmaps/{domain}` | object (map) | `Record<string, unknown>` | `features/cro/CroWorkspacePage.tsx:72` |
-
-### Enterprise Workspaces (1)
+### Enterprise Intelligence (6)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/workspaces` | JSON (no response model declared) | `WorkspaceItem[] \| { workspaces?: WorkspaceItem[] }` | `components/shell/ContextBar.tsx:55` |
+| GET | `/enterprise/ai-referrals/{domain}` | object (map) | `AiReferrals` | `features/dashboard/TrafficPanel.tsx:57` |
+| GET | `/enterprise/attribution/{domain}` | object (map) | `Conversions` | `features/dashboard/TrafficPanel.tsx:58` |
+| GET | `/enterprise/cro/behavioral-agents/{domain}` | object (map) | `Record<string, unknown>` | `features/cro/CroWorkspacePage.tsx:66` |
+| GET | `/enterprise/cro/heatmaps/{domain}` | object (map) | `Record<string, unknown>` | `features/cro/CroWorkspacePage.tsx:73` |
+| DELETE | `/enterprise/privacy/dsar/{subject_id}` | object (map) | `{ request_id: string; records_deleted: number }` | `features/organisation/VisitorPrivacyPanel.tsx:25` |
+| GET | `/enterprise/privacy/dsar/{subject_id}/export` | object (map) | `{ request_id: string; records_exported: number }` | `features/organisation/VisitorPrivacyPanel.tsx:15` |
 
-### Executive Reports (14)
+### Enterprise Workspaces (6)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/reports/{analysis_id}/aeo-report` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:390`, `features/aeo/AeoExtendedSections.tsx:396`, `features/aeo/AeoExtendedSections.tsx:402` |
-| GET | `/reports/{analysis_id}/audit-book` | JSON (no response model declared) | — | `features/deliverables/DeliverablesWorkspacePage.tsx:154`, `features/cro/CroExtendedSections.tsx:435` |
-| GET | `/reports/{analysis_id}/books` | object (map) | `BooksCatalogResponse` | `features/deliverables/FiveBooksPanel.tsx:65` |
-| GET | `/reports/{analysis_id}/cro-report` | JSON (no response model declared) | — | `features/cro/CroExtendedSections.tsx:423`, `features/cro/CroExtendedSections.tsx:429` |
+| GET | `/workspaces` | JSON (no response model declared) | `WorkspaceItem[] \| { workspaces?: WorkspaceItem[] }`, `{ workspaces: Workspace[] }` | `features/organisation/PortfolioPanel.tsx:45`, `components/shell/ContextBar.tsx:55` |
+| POST | `/workspaces` | JSON (no response model declared) | `Workspace` | `features/organisation/PortfolioPanel.tsx:49` |
+| GET | `/workspaces/{workspace_id}/domains` | JSON (no response model declared) | `{ domains: Domain[] }` | `features/organisation/PortfolioPanel.tsx:90` |
+| POST | `/workspaces/{workspace_id}/domains` | JSON (no response model declared) | — | `features/organisation/PortfolioPanel.tsx:94` |
+| GET | `/workspaces/{workspace_id}/domains/{domain_id}/diff` | JSON (no response model declared) | `Diff` | `features/organisation/PortfolioPanel.tsx:130` |
+| GET | `/workspaces/{workspace_id}/domains/{domain_id}/history` | JSON (no response model declared) | `{ runs: Run[] }` | `features/organisation/PortfolioPanel.tsx:129` |
+
+### Executive Reports (21)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| GET | `/reports/{analysis_id}/aeo-report` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46`, `features/aeo/AeoExtendedSections.tsx:390`, `features/aeo/AeoExtendedSections.tsx:396` +1 more |
+| GET | `/reports/{analysis_id}/audit-book` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46`, `features/deliverables/DeliverablesWorkspacePage.tsx:154`, `features/cro/CroExtendedSections.tsx:435` |
+| GET | `/reports/{analysis_id}/books` | object (map) | `BooksCatalogResponse` | `features/deliverables/FiveBooksPanel.tsx:65`, `features/deliverables/SectionReportsPanel.tsx:46` |
+| GET | `/reports/{analysis_id}/cro-report` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46`, `features/cro/CroExtendedSections.tsx:423`, `features/cro/CroExtendedSections.tsx:429` |
+| GET | `/reports/{analysis_id}/deck-manifest` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46` |
+| GET | `/reports/{analysis_id}/deck.pptx` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46` |
+| GET | `/reports/{analysis_id}/deliverables` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46` |
+| GET | `/reports/{analysis_id}/executive-deck` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46` |
 | GET | `/reports/{analysis_id}/export/aeo-brand-facts.csv` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:426` |
 | GET | `/reports/{analysis_id}/export/aeo-evidence-ledger.csv` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:432` |
 | GET | `/reports/{analysis_id}/export/aeo-live-benchmark.csv` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:420` |
 | GET | `/reports/{analysis_id}/export/aeo-question-dataset.csv` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:414` |
 | GET | `/reports/{analysis_id}/export/aeo-remediation-tracker.csv` | JSON (no response model declared) | — | `features/aeo/AeoExtendedSections.tsx:408` |
+| GET | `/reports/{analysis_id}/export/geo-remediation-tracker.csv` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:0` |
 | GET | `/reports/{analysis_id}/export/issue-register.csv` | JSON (no response model declared) | — | `features/findings-evidence/FindingsEvidenceSubPages.tsx:117`, `features/findings-evidence/issueRegister.tsx:866` |
-| GET | `/reports/{analysis_id}/geo-report` | JSON (no response model declared) | — | `features/geo/GeoWorkspacePage.tsx:147` |
-| GET | `/reports/{analysis_id}/issue-register` | object (map) | `IssueRegisterPayload` | `features/findings-evidence/issueRegister.tsx:171` |
+| GET | `/reports/{analysis_id}/export/remediation-tracker.csv` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:0` |
+| GET | `/reports/{analysis_id}/export/urls.csv` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:0` |
+| GET | `/reports/{analysis_id}/geo-report` | JSON (no response model declared) | — | `features/geo/GeoWorkspacePage.tsx:153`, `features/deliverables/SectionReportsPanel.tsx:46` |
+| GET | `/reports/{analysis_id}/issue-register` | object (map) | `IssueRegisterPayload` | `features/deliverables/SectionReportsPanel.tsx:46`, `features/findings-evidence/issueRegister.tsx:171` |
 | GET | `/reports/{analysis_id}/issue-register/issues/{issue_id}` | object (map) | `RegisterIssue` | `features/findings-evidence/issueRegister.tsx:303` |
-| GET | `/reports/{analysis_id}/seo-report` | JSON (no response model declared) | — | `features/seo/SeoWorkspacePage.tsx:137` |
+| GET | `/reports/{analysis_id}/seo-report` | JSON (no response model declared) | — | `features/deliverables/SectionReportsPanel.tsx:46`, `features/seo/SeoWorkspacePage.tsx:140` |
 
-### External Authority (1)
+### External Authority (17)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/external-authority/report` | object (map) | `ExternalAuthorityReport` | `features/seo/useSeoWorkspaceData.ts:110` |
+| GET | `/external-authority/brand` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| PUT | `/external-authority/brand` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:214` |
+| GET | `/external-authority/competitors` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| PUT | `/external-authority/competitors` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:238` |
+| GET | `/external-authority/coverage` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| POST | `/external-authority/disconnect` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:101` |
+| GET | `/external-authority/findings` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| GET | `/external-authority/health` | object (map) | `T \| null`, `{ connectors: HealthRow[] }` | `features/seo/AuthorityDataPanel.tsx:51`, `features/seo/AuthorityDataPanel.tsx:200` |
+| GET | `/external-authority/jobs` | object (map) | `T \| null`, `{ jobs: Job[] }` | `features/seo/AuthorityDataPanel.tsx:145`, `features/seo/AuthorityDataPanel.tsx:200` |
+| GET | `/external-authority/local-business` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| PUT | `/external-authority/local-business` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:258` |
+| GET | `/external-authority/properties` | object (map) | `T \| null`, `{ properties: { property_id: string; label?: string \| null; domain?: strin… | `features/seo/AuthorityDataPanel.tsx:92`, `features/seo/AuthorityDataPanel.tsx:200` |
+| POST | `/external-authority/properties/select` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:97` |
+| GET | `/external-authority/providers` | object (map) | `T \| null` | `features/seo/AuthorityDataPanel.tsx:200` |
+| GET | `/external-authority/report` | object (map) | `ExternalAuthorityReport`, `T \| null` | `features/seo/useSeoWorkspaceData.ts:110`, `features/seo/AuthorityDataPanel.tsx:200` |
+| GET | `/external-authority/snapshots` | object (map) | `T \| null`, `{ snapshots: Snapshot[] }` | `features/seo/AuthorityDataPanel.tsx:200`, `features/seo/AuthorityDataPanel.tsx:310` |
+| POST | `/external-authority/sync` | object (map) | — | `features/seo/AuthorityDataPanel.tsx:150` |
 
-### GEO Content Studio (38)
+### GEO Content Studio (40)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
@@ -1600,6 +1107,7 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/outreach/prospects/{prospect_id}/response` | object (map) | `{ id: string }` | `features/geo-studio/OutreachViews.tsx:308` |
 | POST | `/projects/{project_id}/outreach/prospects/{prospect_id}/verify` | object (map) | `{ id: string }` | `features/geo-studio/OutreachViews.tsx:376` |
 | GET | `/projects/{project_id}/outreach/results` | object (map) | `{ overall: CampaignPerf; prospects: Prospect[] }` | `features/geo-studio/api.ts:134` |
+| GET | `/projects/{project_id}/studio/audit` | list of object (map) | `AuditEntry[]` | `features/geo-studio/StudioActivityView.tsx:27` |
 | GET | `/projects/{project_id}/studio/content` | list of object (map) | `ContentItem[]` | `features/geo-studio/api.ts:119` |
 | POST | `/projects/{project_id}/studio/content` | object (map) | `typeof f, ContentDetail` | `features/geo-studio/StudioViews.tsx:14` |
 | GET | `/projects/{project_id}/studio/content/{content_id}` | object (map) | `ContentDetail` | `features/geo-studio/api.ts:120` |
@@ -1612,6 +1120,7 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/studio/content/{content_id}/publish` | object (map) | `{ id: string }` | `features/geo-studio/StudioViews.tsx:454` |
 | POST | `/projects/{project_id}/studio/content/{content_id}/research` | object (map) | `{ id: string }` | `features/geo-studio/StudioViews.tsx:158` |
 | POST | `/projects/{project_id}/studio/content/{content_id}/transition` | object (map) | `{ id: string; action: string }`, `{ id: string; action: string; note?: string }` | `features/geo-studio/StudioViews.tsx:225`, `features/geo-studio/StudioViews.tsx:404` |
+| GET | `/projects/{project_id}/studio/dashboard` | object (map) | `Dashboard` | `features/geo-studio/StudioActivityView.tsx:26` |
 | GET | `/projects/{project_id}/studio/meta` | object (map) | `StudioMeta` | `features/geo-studio/api.ts:118` |
 | GET | `/projects/{project_id}/studio/publishes` | list of object (map) | `Publish[]` | `features/geo-studio/api.ts:122` |
 | POST | `/projects/{project_id}/studio/publishes/{publish_id}/cancel` | object (map) | `{ id: string; op: 'verify' \| 'rollback' \| 'cancel' }` | `features/geo-studio/StudioViews.tsx:490` |
@@ -1619,28 +1128,61 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/studio/publishes/{publish_id}/verify` | object (map) | `{ id: string; op: 'verify' \| 'rollback' \| 'cancel' }` | `features/geo-studio/StudioViews.tsx:490` |
 | GET | `/projects/{project_id}/studio/review-queue` | list of object (map) | `QueueItem[]` | `features/geo-studio/api.ts:121` |
 
-### GEO Enterprise Intelligence (18)
+### GEO Enterprise Intelligence (42)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/geo/audits` | object (map) | `GeoAuditListResponse` | `features/geo/useGeoWorkspaceData.ts:51` |
-| POST | `/geo/audits` | object (map) | `{ audit?: { audit_id?: string } }` | `features/geo/GeoWorkspacePage.tsx:93` |
+| GET | `/geo/audits` | object (map) | `GeoAuditListResponse`, `{ audits?: { audit_id: string }[] }` | `features/geo/useGeoWorkspaceData.ts:51`, `features/remediation/TaskBoard.tsx:50` |
+| POST | `/geo/audits` | object (map) | `{ audit?: { audit_id?: string } }` | `features/geo/GeoWorkspacePage.tsx:99` |
 | GET | `/geo/audits/{audit_id}` | object (map) | `GeoAuditDetail` | `features/geo/useGeoWorkspaceData.ts:73` |
 | GET | `/geo/audits/{audit_id}/bundle` | object (map) | `GeoBundlePayload` | `features/geo/useGeoWorkspaceData.ts:145` |
+| POST | `/geo/audits/{audit_id}/cancel` | object (map) | — | `features/geo/GeoReportsPanel.tsx:135` |
 | GET | `/geo/audits/{audit_id}/citations` | object (map) | `GeoCitationsPayload` | `features/geo/useGeoWorkspaceData.ts:117` |
 | GET | `/geo/audits/{audit_id}/competitors` | object (map) | `GeoCompetitorsPayload` | `features/geo/useGeoWorkspaceData.ts:131` |
 | GET | `/geo/audits/{audit_id}/entities` | object (map) | `GeoEntitiesPayload` | `features/geo/useGeoWorkspaceData.ts:124` |
 | GET | `/geo/audits/{audit_id}/evidence` | object (map) | `GeoEvidencePayload` | `features/geo/useGeoWorkspaceData.ts:80` |
 | GET | `/geo/audits/{audit_id}/findings` | object (map) | `GeoFindingsPayload` | `features/geo/useGeoWorkspaceData.ts:159` |
 | GET | `/geo/audits/{audit_id}/platforms` | object (map) | `GeoPlatformsResponse` | `features/geo/useGeoWorkspaceData.ts:102` |
-| GET | `/geo/audits/{audit_id}/prompts` | object (map) | `GeoPromptsResponse` | `features/geo/useGeoWorkspaceData.ts:110` |
+| GET | `/geo/audits/{audit_id}/prompts` | object (map) | `GeoPromptsResponse`, `{ prompts: SuitePrompt[] }` | `features/geo/useGeoWorkspaceData.ts:110`, `features/geo/GeoPromptSuitePanel.tsx:48` |
 | GET | `/geo/audits/{audit_id}/recommendations` | object (map) | `GeoRecommendationsPayload` | `features/geo/useGeoWorkspaceData.ts:152` |
+| GET | `/geo/audits/{audit_id}/remediation` | object (map) | `{ remediation_pack: Pack \| null; verifications: unknown[] }` | `features/geo/GeoReportsPanel.tsx:94` |
+| GET | `/geo/audits/{audit_id}/reports` | object (map) | `{ reports: GeoReport[]; profiles: Record<string, Profile> }` | `features/geo/GeoReportsPanel.tsx:34` |
 | GET | `/geo/audits/{audit_id}/responses` | object (map) | `GeoResponsesPayload` | `features/geo/useGeoWorkspaceData.ts:94` |
+| GET | `/geo/audits/{audit_id}/scores` | object (map) | `{ scorecard: Record<string, unknown> }` | `features/geo/GeoExperimentsSection.tsx:165` |
 | GET | `/geo/audits/{audit_id}/sources` | object (map) | `GeoSourcesPayload` | `features/geo/useGeoWorkspaceData.ts:138` |
 | GET | `/geo/audits/{audit_id}/visibility` | object (map) | `GeoVisibilityPayload` | `features/geo/useGeoWorkspaceData.ts:87` |
+| GET | `/geo/experiments` | object (map) | `{ experiments: GeoExperiment[] }` | `features/geo/GeoExperimentsSection.tsx:73` |
+| POST | `/geo/experiments/create` | object (map) | — | `features/geo/GeoExperimentsSection.tsx:106` |
+| POST | `/geo/experiments/{experiment_id}/results` | object (map) | — | `features/geo/GeoExperimentsSection.tsx:167` |
 | GET | `/geo/monitoring/alerts` | object (map) | `GeoAlertsPayload` | `features/geo/useGeoWorkspaceData.ts:173` |
 | GET | `/geo/monitoring/history` | object (map) | `GeoHistoryPayload` | `features/geo/useGeoWorkspaceData.ts:166` |
 | GET | `/geo/monitoring/schedules` | object (map) | `GeoSchedulesPayload` | `features/geo/useGeoWorkspaceData.ts:180` |
+| GET | `/geo/platforms/connections` | object (map) | `{ connections: PlatformConnection[] }` | `features/geo/GeoPlatformConnectionsPanel.tsx:48` |
+| POST | `/geo/platforms/connections` | object (map) | — | `features/geo/GeoPlatformConnectionsPanel.tsx:118` |
+| DELETE | `/geo/platforms/connections/{platform_id}` | object (map) | — | `features/geo/GeoPlatformConnectionsPanel.tsx:60` |
+| POST | `/geo/platforms/test` | object (map) | `TestResult` | `features/geo/GeoPlatformConnectionsPanel.tsx:53` |
+| POST | `/geo/prompts/approve` | object (map) | — | `features/geo/GeoPromptSuitePanel.tsx:56`, `features/geo/GeoPromptSuitePanel.tsx:117` |
+| POST | `/geo/prompts/generate` | object (map) | `{ count: number; version: number }` | `features/geo/GeoPromptSuitePanel.tsx:167` |
+| POST | `/geo/prompts/run` | object (map) | `{ results: LabResult[] }` | `features/geo/GeoPromptSuitePanel.tsx:202` |
+| POST | `/geo/prompts/validate` | object (map) | `{ valid: boolean; quality_flags: string[]; normalized_question: string }` | `features/geo/GeoPromptSuitePanel.tsx:114` |
+| GET | `/geo/prompts/versions` | object (map) | `{ versions: { version: number; prompt_count: number }[]; total_prompts: number }` | `features/geo/GeoPromptSuitePanel.tsx:51` |
+| GET | `/geo/remediation/tasks` | object (map) | `{ tasks?: GeoTaskRaw[] }` | `features/remediation/TaskBoard.tsx:67` |
+| GET | `/geo/remediation/tasks/{task_id}` | object (map) | `{ verifications?: Record<string, unknown>[] }` | `features/remediation/TaskBoard.tsx:613` |
+| PATCH | `/geo/remediation/tasks/{task_id}` | object (map) | — | `features/remediation/TaskBoard.tsx:396` |
+| POST | `/geo/remediation/tasks/{task_id}/approve` | object (map) | — | `features/remediation/TaskBoard.tsx:385` |
+| POST | `/geo/remediation/tasks/{task_id}/deploy` | object (map) | — | `features/remediation/TaskBoard.tsx:404` |
+| POST | `/geo/remediation/tasks/{task_id}/verify` | object (map) | `Record<string, unknown>` | `features/remediation/TaskBoard.tsx:545` |
+| POST | `/geo/reports/generate` | object (map) | — | `features/geo/GeoReportsPanel.tsx:39` |
+| GET | `/geo/reports/{report_id}/download` | JSON (no response model declared) | — | `features/geo/GeoReportsPanel.tsx:81` |
+
+### GEO/AEO Pipeline (4)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| POST | `/geo-pipeline/battlecards` | JSON (no response model declared) | `Battlecards` | `features/geo/GeoTrackingPanel.tsx:149` |
+| POST | `/geo-pipeline/run` | `GeoSnapshotDetail` {snapshot_id, domain, brand_name, industry, timestamp, overall_score, delta_score, total_queries, engines_measured_coun… | `SnapshotSummary` | `features/geo/GeoTrackingPanel.tsx:53` |
+| GET | `/geo-pipeline/snapshots/{snapshot_id}` | `GeoSnapshotDetail` {snapshot_id, domain, brand_name, industry, timestamp, overall_score, delta_score, total_queries, engines_measured_coun… | `{ query_results: QueryRecord[] }` | `features/geo/GeoTrackingPanel.tsx:114` |
+| GET | `/geo-pipeline/trends` | `GeoTrendResponse` {domain, current_score, latest_delta, total_snapshots, history, engine_trends, first_tracked, last_tracked, canonical_pr… | `Trends` | `features/geo/GeoTrackingPanel.tsx:50` |
 
 ### Integration Hub (16)
 
@@ -1648,36 +1190,43 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|---|
 | GET | `/integrations/admin/platform` | object (map) | `PlatformHealth` | `features/admin/AdminIntegrationsPage.tsx:41` |
 | POST | `/integrations/admin/platform/{provider}/probe` | object (map) | — | `features/admin/AdminIntegrationsPage.tsx:46` |
-| GET | `/integrations/catalog` | object (map) | `Catalog` | `api/integrations.ts:144` |
-| GET | `/integrations/connections` | object (map) | `{ connections: Connection[] }` | `api/integrations.ts:145` |
-| POST | `/integrations/connections` | object (map) | `{ connection: Connection; verification: Verification }` | `api/integrations.ts:147` |
-| DELETE | `/integrations/connections/{integration_id}` | object (map) | `{ deleted: boolean; provider_revocation: string }` | `api/integrations.ts:156` |
-| PUT | `/integrations/connections/{integration_id}/credentials` | object (map) | `{ connection: Connection; verification: Verification }` | `api/integrations.ts:152` |
-| GET | `/integrations/connections/{integration_id}/data` | object (map) | `{ connection: Connection; data: DataPull }` | `api/integrations.ts:163` |
-| POST | `/integrations/connections/{integration_id}/test` | object (map) | `{ connection: Connection; verification: Verification }` | `api/integrations.ts:149` |
-| GET | `/integrations/github-app/start` | object (map) | `OAuthStart` | `api/integrations.ts:164` |
-| POST | `/integrations/indexnow/generate-key` | object (map) | `IndexNowKey` | `api/integrations.ts:166` |
-| GET | `/integrations/oauth/{provider}/start` | object (map) | `OAuthStart` | `api/integrations.ts:158` |
-| GET | `/integrations/usage` | object (map) | `UsageSummary` | `api/integrations.ts:159` |
-| PUT | `/integrations/usage/budgets` | object (map) | `{ budgets: UsageBudget[] }` | `api/integrations.ts:160` |
-| DELETE | `/integrations/usage/budgets/{budget_id}` | 204 No Content | `void` | `api/integrations.ts:161` |
+| GET | `/integrations/catalog` | object (map) | `Catalog` | `api/integrations.ts:151` |
+| GET | `/integrations/connections` | object (map) | `{ connections: Connection[] }` | `api/integrations.ts:152` |
+| POST | `/integrations/connections` | object (map) | `ConnectResult` | `api/integrations.ts:154` |
+| DELETE | `/integrations/connections/{integration_id}` | object (map) | `{ deleted: boolean; provider_revocation: string }` | `api/integrations.ts:163` |
+| PUT | `/integrations/connections/{integration_id}/credentials` | object (map) | `ConnectResult` | `api/integrations.ts:159` |
+| GET | `/integrations/connections/{integration_id}/data` | object (map) | `{ connection: Connection; data: DataPull }` | `api/integrations.ts:170` |
+| POST | `/integrations/connections/{integration_id}/test` | object (map) | `{ connection: Connection; verification: Verification }` | `api/integrations.ts:156` |
+| GET | `/integrations/github-app/start` | object (map) | `OAuthStart` | `api/integrations.ts:171` |
+| POST | `/integrations/indexnow/generate-key` | object (map) | `IndexNowKey` | `api/integrations.ts:173` |
+| GET | `/integrations/oauth/{provider}/start` | object (map) | `OAuthStart` | `api/integrations.ts:165` |
+| GET | `/integrations/usage` | object (map) | `UsageSummary` | `api/integrations.ts:166` |
+| PUT | `/integrations/usage/budgets` | object (map) | `{ budgets: UsageBudget[] }` | `api/integrations.ts:167` |
+| DELETE | `/integrations/usage/budgets/{budget_id}` | 204 No Content | `void` | `api/integrations.ts:168` |
 | GET | `/integrations/usage/ledger` | JSON (no response model declared) | — | `features/integrations/UsagePanel.tsx:151` |
 
-### Keyword Intelligence & SERP Tracking (2)
+### Keyword Intelligence & SERP Tracking (8)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/intelligence/keywords` | list of `TrackedKeyword` | `TrackedKeywordItem[]` | `features/seo/useSeoWorkspaceData.ts:95` |
+| GET | `/intelligence/keywords` | list of `TrackedKeyword` | `Keyword[]`, `TrackedKeywordItem[]` | `features/seo/RankTrackingPanel.tsx:55`, `features/seo/useSeoWorkspaceData.ts:95` |
+| POST | `/intelligence/keywords` | `TrackedKeyword` {keyword_id, project_id, domain, keyword, target_url, intent, search_volume, cpc_usd, competition, keyword_difficulty, +11… | — | `features/seo/RankTrackingPanel.tsx:61` |
+| POST | `/intelligence/keywords/gap` | `KeywordGapReport` {target_domain, competitor_domains, total_missing_keywords, total_weak_keywords, total_opportunity_traffic, opportunitie… | `Gap` | `features/seo/RankTrackingPanel.tsx:201` |
 | GET | `/intelligence/keywords/movement-summary` | `KeywordMovementSummary` {total_tracked, improved_count, declined_count, stable_count, top_3_count, top_10_count, page_1_breakouts, signifi… | `KeywordMovementSummary` | `features/seo/useSeoWorkspaceData.ts:102` |
+| POST | `/intelligence/keywords/sync` | object (map) | `SyncResult` | `features/seo/RankTrackingPanel.tsx:69` |
+| DELETE | `/intelligence/keywords/{keyword_id}` | object (map) | — | `features/seo/RankTrackingPanel.tsx:67` |
+| GET | `/intelligence/keywords/{keyword_id}/competitors` | list of object (map) | `CompRank[]` | `features/seo/RankTrackingPanel.tsx:164` |
+| GET | `/intelligence/keywords/{keyword_id}/history` | list of `KeywordSerpSnapshot` | `Snapshot[]` | `features/seo/RankTrackingPanel.tsx:163` |
 
-### Managed Agency Fulfillment Desk (4)
+### Managed Agency Fulfillment Desk (5)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
+| POST | `/agency-desk/packets/{packet_id}/revoke` | JSON (no response model declared) | — | `features/remediation/SmallActions.tsx:55` |
 | GET | `/agency-desk/portal/{share_token}` | JSON (no response model declared) | `{ packet: PortalPacket }` | `features/remediation/ClientApprovalPortalPage.tsx:34` |
 | POST | `/agency-desk/portal/{share_token}/decide` | JSON (no response model declared) | `{ packet: PortalPacket; cascaded_approvals: { patches: number; content_items: number } }` | `features/remediation/ClientApprovalPortalPage.tsx:42` |
-| GET | `/agency-desk/queue` | JSON (no response model declared) | `{ summary: Record<string, number>; packets: ApprovalPacket[] }` | `features/remediation/AgencyDeskPanel.tsx:35` |
-| POST | `/agency-desk/{analysis_id}/packets` | JSON (no response model declared) | `{ packet: ApprovalPacket }` | `features/remediation/AgencyDeskPanel.tsx:42` |
+| GET | `/agency-desk/queue` | JSON (no response model declared) | `{ summary: Record<string, number>; packets: ApprovalPacket[] }` | `features/remediation/AgencyDeskPanel.tsx:37` |
+| POST | `/agency-desk/{analysis_id}/packets` | JSON (no response model declared) | `{ packet: ApprovalPacket }` | `features/remediation/AgencyDeskPanel.tsx:44` |
 
 ### Module Reports (1)
 
@@ -1685,41 +1234,57 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|---|
 | GET | `/projects/{project_id}/reports/modules/{module}` | JSON (no response model declared) | — | `components/reports/ModuleReportButton.tsx:15` |
 
-### Off-Page Authority & AI Citation Campaigns (5)
+### Off-Page Authority & AI Citation Campaigns (6)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| POST | `/authority-growth/targets/{campaign_id}/pitch` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:44` |
-| POST | `/authority-growth/targets/{campaign_id}/status` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:56` |
-| GET | `/authority-growth/{analysis_id}` | JSON (no response model declared) | `{ summary: Record<string, number>; targets: AuthorityTarget[] }` | `features/remediation/AuthorityCampaignsPanel.tsx:28` |
-| GET | `/authority-growth/{analysis_id}/export.csv` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:101` |
-| POST | `/authority-growth/{analysis_id}/seed` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:35` |
+| POST | `/authority-growth/targets/{campaign_id}/pitch` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:45` |
+| POST | `/authority-growth/targets/{campaign_id}/status` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:57` |
+| GET | `/authority-growth/{analysis_id}` | JSON (no response model declared) | `{ summary: Record<string, number>; targets: AuthorityTarget[] }` | `features/remediation/AuthorityCampaignsPanel.tsx:29` |
+| GET | `/authority-growth/{analysis_id}/export.csv` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:102` |
+| POST | `/authority-growth/{analysis_id}/seed` | JSON (no response model declared) | — | `features/remediation/AuthorityCampaignsPanel.tsx:36` |
+| POST | `/authority-growth/{analysis_id}/targets` | JSON (no response model declared) | — | `features/remediation/SmallActions.tsx:21` |
 
 ### Openapi.Json (1)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/openapi.json (root, outside /api/v1)` | (not in OpenAPI schema) | — | `features/integrations/IntegrationsWorkspacePage.tsx:135` |
+| GET | `/openapi.json (root, outside /api/v1)` | (not in OpenAPI schema) | — | `features/integrations/IntegrationsWorkspacePage.tsx:136` |
 
-### Organizations (1)
-
-| Method | Path | Output | Frontend expects | Called from |
-|---|---|---|---|---|
-| GET | `/orgs/me` | JSON (no response model declared) | `OrgPayload` | `features/organisation/OrganisationWorkspacePage.tsx:23` |
-
-### Outcome Tracking (1)
+### Organizations (4)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/outcomes/{analysis_id}` | JSON (no response model declared) | `Record<string, unknown>` | `features/dashboard/DashboardSubPages.tsx:379` |
+| GET | `/orgs/me` | JSON (no response model declared) | `OrgPayload` | `features/organisation/OrganisationWorkspacePage.tsx:31` |
+| POST | `/orgs/me/members` | JSON (no response model declared) | — | `features/organisation/MembersPanel.tsx:36` |
+| DELETE | `/orgs/me/members/{user_id}` | JSON (no response model declared) | — | `features/organisation/MembersPanel.tsx:47` |
+| PATCH | `/orgs/me/members/{user_id}` | JSON (no response model declared) | — | `features/organisation/MembersPanel.tsx:43` |
 
-### Payments & Pricing (3)
+### Outcome Tracking (5)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| POST | `/payments/create-order` | `OrderResponse` {order_id, amount_inr, amount_paise, currency, key_id, plan_id, plan_name, target_url, is_test_mode, gst_amount_inr, +4 mor… | `{ order_id: string; total_amount_inr: number; plan_name: string }` | `features/billing/BillingWorkspacePage.tsx:47` |
-| GET | `/payments/credits/balance` | JSON (no response model declared) | `{ credits?: number; balance?: number }` | `features/audits/NewAuditWizardPage.tsx:66`, `features/billing/BillingWorkspacePage.tsx:26` |
-| GET | `/payments/plans` | JSON (no response model declared) | `PlansResponse` | `features/billing/BillingWorkspacePage.tsx:32` |
+| GET | `/outcomes/benchmark/table` | JSON (no response model declared) | `{ rows: BenchmarkRow[] }` | `features/dashboard/OutcomesPage.tsx:68` |
+| GET | `/outcomes/due` | JSON (no response model declared) | `{ jobs: OutcomeJob[] }` | `features/dashboard/OutcomesPage.tsx:67` |
+| POST | `/outcomes/run` | JSON (no response model declared) | — | `features/dashboard/OutcomesPage.tsx:158` |
+| POST | `/outcomes/schedule` | JSON (no response model declared) | — | `features/dashboard/OutcomesPage.tsx:85` |
+| GET | `/outcomes/{analysis_id}` | JSON (no response model declared) | `{ jobs: OutcomeJob[]; records: OutcomeRecord[] }` | `features/dashboard/OutcomesPage.tsx:63` |
+
+### Payments & Pricing (5)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| POST | `/payments/create-order` | `OrderResponse` {order_id, amount_inr, amount_paise, currency, key_id, plan_id, plan_name, target_url, is_test_mode, gst_amount_inr, +4 mor… | `{ order_id: string; total_amount_inr: number; plan_name: string }` | `features/billing/BillingWorkspacePage.tsx:48` |
+| GET | `/payments/credits/balance` | JSON (no response model declared) | `{ credits?: number; balance?: number }` | `features/audits/NewAuditWizardPage.tsx:66`, `features/billing/BillingWorkspacePage.tsx:27` |
+| POST | `/payments/invoice` | `GstInvoiceResponse` {invoice_number, invoice_date, sac_code, order_id, plan_name, target_url, base_amount_inr, is_inter_state, cgst_amount… | `Invoice` | `features/billing/InvoiceForm.tsx:42` |
+| GET | `/payments/plans` | JSON (no response model declared) | `PlansResponse` | `features/billing/BillingWorkspacePage.tsx:33` |
+| GET | `/payments/quote` | JSON (no response model declared) | — | `features/audits/NewAuditWizardPage.tsx:0` |
+
+### Platform Connectors (1)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| GET | `/connectors/wordpress/download-plugin` | JSON (no response model declared) | — | `features/integrations/ConnectDialog.tsx:204` |
 
 ### Platform Meta & Governance (1)
 
@@ -1734,7 +1299,7 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/analyses/{analysis_id}/phases/{phase_id}/pdf` | JSON (no response model declared) | — | `features/deliverables/DeliverablesWorkspacePage.tsx:210`, `features/deliverables/DeliverablesWorkspacePage.tsx:219` |
 | GET | `/analyses/{analysis_id}/reports/catalog` | JSON (no response model declared) | `ReportCatalogResponse` | `features/deliverables/DeliverablesWorkspacePage.tsx:40` |
 
-### Projects (97)
+### Projects (103)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
@@ -1752,13 +1317,16 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/alerts/evaluate` | object (map) | `EvaluationResult` | `features/projects/api.ts:670` |
 | POST | `/projects/{project_id}/alerts/{alert_id}/acknowledge` | object (map) | `ProjectAlert` | `features/projects/api.ts:678` |
 | POST | `/projects/{project_id}/archive` | object (map) | `Project` | `features/projects/api.ts:254` |
+| GET | `/projects/{project_id}/backlinks/anchors` | object (map) | `Anchors` | `features/backlink-research/BacklinkHistory.tsx:86` |
 | GET | `/projects/{project_id}/backlinks/audit` | object (map) | `BacklinkAuditPayload` | `features/projects/api.ts:1162` |
 | PUT | `/projects/{project_id}/backlinks/decisions` | object (map) | `{ decisions: Record<string, BacklinkDecision> }` | `features/projects/api.ts:1171` |
-| GET | `/projects/{project_id}/backlinks/disavow.txt` | JSON (no response model declared) | — | `features/backlink-research/BacklinkResearchPage.tsx:218` |
+| GET | `/projects/{project_id}/backlinks/disavow.txt` | JSON (no response model declared) | — | `features/backlink-research/BacklinkResearchPage.tsx:219` |
 | POST | `/projects/{project_id}/backlinks/gap` | object (map) | `BacklinkGapPayload` | `features/projects/api.ts:1155` |
+| GET | `/projects/{project_id}/backlinks/history` | object (map) | `History` | `features/backlink-research/BacklinkHistory.tsx:21` |
 | GET | `/projects/{project_id}/backlinks/list` | object (map) | `{ status: string; reason: string \| null; rows: BacklinkRow[]; total_count: number \| nu… | `features/projects/api.ts:1147` |
 | GET | `/projects/{project_id}/backlinks/referring-domains` | object (map) | `{ status: string; reason: string \| null; rows: ReferringDomainRow[]; total_count: numbe… | `features/projects/api.ts:1137` |
 | GET | `/projects/{project_id}/backlinks/summary` | object (map) | `BacklinkSummaryPayload` | `features/projects/api.ts:1127` |
+| POST | `/projects/{project_id}/backlinks/verify` | object (map) | `{ queued: number }` | `features/backlink-research/BacklinkHistory.tsx:23` |
 | PUT | `/projects/{project_id}/brand` | object (map) | `Project` | `features/projects/api.ts:275` |
 | GET | `/projects/{project_id}/competitive/battlecards` | object (map) | `BattlecardsPayload` | `features/projects/api.ts:499` |
 | GET | `/projects/{project_id}/competitive/choice-share` | object (map) | `ChoiceSharePayload` | `features/projects/api.ts:491` |
@@ -1772,12 +1340,13 @@ These are working backend endpoints with no screen. Two kinds:
 | DELETE | `/projects/{project_id}/domains/{domain_id}` | object (map) | `Project` | `features/projects/api.ts:260` |
 | GET | `/projects/{project_id}/events` | object (map) | `{ events: { event_id: string; action: string; actor: string \| null; payload: Record<str… | `features/projects/api.ts:204` |
 | GET | `/projects/{project_id}/gbp/changes` | object (map) | `{ changes: GbpChange[] }` | `features/projects/api.ts:1402` |
-| POST | `/projects/{project_id}/gbp/changes` | object (map) | `GbpChange` | `features/projects/api.ts:1415` |
-| POST | `/projects/{project_id}/gbp/changes/{change_id}/approve` | object (map) | `GbpChange` | `features/projects/api.ts:1416`, `features/projects/api.ts:1418` |
-| POST | `/projects/{project_id}/gbp/changes/{change_id}/publish` | object (map) | `GbpChange` | `features/projects/api.ts:1418` |
-| POST | `/projects/{project_id}/gbp/changes/{change_id}/reject` | object (map) | `GbpChange` | `features/projects/api.ts:1417`, `features/projects/api.ts:1418` |
-| POST | `/projects/{project_id}/gbp/changes/{change_id}/rollback` | object (map) | `GbpChange` | `features/projects/api.ts:1418` |
-| POST | `/projects/{project_id}/gbp/changes/{change_id}/submit` | object (map) | `GbpChange` | `features/projects/api.ts:1418` |
+| POST | `/projects/{project_id}/gbp/changes` | object (map) | `GbpChange` | `features/projects/api.ts:1416` |
+| PATCH | `/projects/{project_id}/gbp/changes/{change_id}` | object (map) | `GbpChange` | `features/projects/api.ts:1417` |
+| POST | `/projects/{project_id}/gbp/changes/{change_id}/approve` | object (map) | `GbpChange` | `features/projects/api.ts:1418`, `features/projects/api.ts:1420` |
+| POST | `/projects/{project_id}/gbp/changes/{change_id}/publish` | object (map) | `GbpChange` | `features/projects/api.ts:1420` |
+| POST | `/projects/{project_id}/gbp/changes/{change_id}/reject` | object (map) | `GbpChange` | `features/projects/api.ts:1419`, `features/projects/api.ts:1420` |
+| POST | `/projects/{project_id}/gbp/changes/{change_id}/rollback` | object (map) | `GbpChange` | `features/projects/api.ts:1420` |
+| POST | `/projects/{project_id}/gbp/changes/{change_id}/submit` | object (map) | `GbpChange` | `features/projects/api.ts:1420` |
 | GET | `/projects/{project_id}/gbp/locations` | object (map) | `{ locations: { location: string; title: string \| null; address: string }[] }` | `features/projects/api.ts:1393` |
 | GET | `/projects/{project_id}/geo/brand-facts` | object (map) | `BrandFacts` | `features/geo/GeoPromptLabPage.tsx:144` |
 | POST | `/projects/{project_id}/geo/brand-facts` | object (map) | `unknown` | `features/geo/GeoPromptLabPage.tsx:149` |
@@ -1796,6 +1365,8 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/keywords/gap` | object (map) | `KeywordGapPayload` | `features/projects/api.ts:965` |
 | POST | `/projects/{project_id}/keywords/magic` | object (map) | `KeywordMagicPayload` | `features/projects/api.ts:881` |
 | GET | `/projects/{project_id}/keywords/overview` | object (map) | `KeywordOverviewPayload` | `features/projects/api.ts:872` |
+| GET | `/projects/{project_id}/keywords/strategies` | object (map) | `{ strategies: SavedStrategy[] }` | `features/keyword-research/SavedStrategies.tsx:14` |
+| POST | `/projects/{project_id}/keywords/strategies` | object (map) | — | `features/keyword-research/SavedStrategies.tsx:17` |
 | POST | `/projects/{project_id}/keywords/strategy` | object (map) | `StrategyPayload` | `features/projects/api.ts:973` |
 | PUT | `/projects/{project_id}/layout` | object (map) | `{ widgets: LayoutWidget[] }` | `features/projects/api.ts:281` |
 | POST | `/projects/{project_id}/local/geogrid` | object (map) | `GeoGrid` | `features/local/LocalWorkspacePage.tsx:65` |
@@ -1803,14 +1374,14 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/projects/{project_id}/markets` | object (map) | `Project` | `features/projects/api.ts:267` |
 | DELETE | `/projects/{project_id}/markets/{market_id}` | object (map) | `Project` | `features/projects/api.ts:272` |
 | POST | `/projects/{project_id}/markets/{market_id}/default` | object (map) | `Project` | `features/projects/api.ts:270` |
-| GET | `/projects/{project_id}/media` | object (map) | `MediaReport` | `features/projects/api.ts:1509` |
-| POST | `/projects/{project_id}/media/check` | object (map) | `{ status: string; found: number; new: number; reason?: string }` | `features/projects/api.ts:1519` |
+| GET | `/projects/{project_id}/media` | object (map) | `MediaReport` | `features/projects/api.ts:1511` |
+| POST | `/projects/{project_id}/media/check` | object (map) | `{ status: string; found: number; new: number; reason?: string }` | `features/projects/api.ts:1521` |
 | GET | `/projects/{project_id}/monitoring` | object (map) | `MonitorSettings` | `features/projects/api.ts:686` |
 | PUT | `/projects/{project_id}/monitoring` | object (map) | `MonitorSettings` | `features/projects/api.ts:695` |
 | POST | `/projects/{project_id}/monitoring/test-webhook` | object (map) | `{ status: string; error?: string \| null }` | `features/projects/api.ts:701` |
-| GET | `/projects/{project_id}/pr/prospects` | object (map) | `PrProspectsPayload` | `features/projects/api.ts:1449` |
-| POST | `/projects/{project_id}/pr/prospects/add` | object (map) | `{ analysis_id: string; created: unknown[]; skipped: string[] }` | `features/projects/api.ts:1466` |
-| POST | `/projects/{project_id}/pr/prospects/discover` | object (map) | `PrProspectsPayload` | `features/projects/api.ts:1457` |
+| GET | `/projects/{project_id}/pr/prospects` | object (map) | `PrProspectsPayload` | `features/projects/api.ts:1451` |
+| POST | `/projects/{project_id}/pr/prospects/add` | object (map) | `{ analysis_id: string; created: unknown[]; skipped: string[] }` | `features/projects/api.ts:1468` |
+| POST | `/projects/{project_id}/pr/prospects/discover` | object (map) | `PrProspectsPayload` | `features/projects/api.ts:1459` |
 | PUT | `/projects/{project_id}/properties/{provider}` | object (map) | `Project` | `features/projects/api.ts:425` |
 | GET | `/projects/{project_id}/rankings` | object (map) | `RankingsPayload` | `features/projects/api.ts:1031` |
 | POST | `/projects/{project_id}/rankings/check` | object (map) | `{ queued: number }` | `features/projects/api.ts:1039` |
@@ -1843,41 +1414,53 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/public/grader/runs` | JSON (no response model declared) | `GraderRun` | `features/auth-public/PublicGraderPage.tsx:325` |
 | GET | `/public/grader/runs/{grade_id}` | JSON (no response model declared) | `GraderRun` | `features/auth-public/PublicGraderPage.tsx:310` |
 
-### Radar & Monthly Pulse (2)
+### Radar & Monthly Pulse (4)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/radar/subscriptions` | list of `RadarSubscription` | `RadarSubscription[]` | `features/intelligence/IntelligenceWorkspacePage.tsx:90` |
-| POST | `/radar/subscriptions/{subscription_id}/pulse` | `RadarDiffResult` {diff_id, subscription_id, domain, timestamp, previous_run_id, current_run_id, score_deltas, current_scores, dom_changes,… | `unknown` | `features/intelligence/IntelligenceWorkspacePage.tsx:130` |
+| GET | `/radar/subscriptions` | list of `RadarSubscription` | `RadarSubscription[]` | `features/intelligence/IntelligenceWorkspacePage.tsx:94` |
+| POST | `/radar/subscriptions` | `RadarSubscription` {subscription_id, org_id, target_url, domain, plan_id, status, frequency, saved_prompts, created_at, last_run_at, +5 mo… | — | `features/intelligence/RadarExtras.tsx:23` |
+| GET | `/radar/subscriptions/{subscription_id}/latest-diff` | JSON (no response model declared) | `RadarDiff` | `features/intelligence/RadarExtras.tsx:50` |
+| POST | `/radar/subscriptions/{subscription_id}/pulse` | `RadarDiffResult` {diff_id, subscription_id, domain, timestamp, previous_run_id, current_run_id, score_deltas, current_scores, dom_changes,… | `unknown` | `features/intelligence/IntelligenceWorkspacePage.tsx:134` |
+
+### Real Performance Data (2)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| POST | `/integrations/performance/crux` | JSON (no response model declared) | `Field` | `features/seo/PageSpeedPanel.tsx:46`, `features/seo/PageSpeedPanel.tsx:51` |
+| POST | `/integrations/performance/pagespeed` | JSON (no response model declared) | `Lab` | `features/seo/PageSpeedPanel.tsx:45` |
 
 ### Recurring Audits (3)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/recurring-audits` | JSON (no response model declared) | `{ schedules: RecurringAudit[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:83` |
-| POST | `/recurring-audits` | JSON (no response model declared) | — | `features/intelligence/IntelligenceWorkspacePage.tsx:110` |
-| DELETE | `/recurring-audits/{schedule_id}` | 204 No Content | — | `features/intelligence/IntelligenceWorkspacePage.tsx:122` |
+| GET | `/recurring-audits` | JSON (no response model declared) | `{ schedules: RecurringAudit[] }` | `features/intelligence/IntelligenceWorkspacePage.tsx:87` |
+| POST | `/recurring-audits` | JSON (no response model declared) | — | `features/intelligence/IntelligenceWorkspacePage.tsx:114` |
+| DELETE | `/recurring-audits/{schedule_id}` | 204 No Content | — | `features/intelligence/IntelligenceWorkspacePage.tsx:126` |
 
-### Remediation & Universal Patches (16)
+### Remediation & Universal Patches (19)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
-| GET | `/remediation/addons` | JSON (no response model declared) | `{ addons: ExecutionAddon[]; credit_balance: number }` | `features/billing/BillingWorkspacePage.tsx:39` |
-| GET | `/remediation/download-pack/{analysis_id}` | JSON (no response model declared) | — | `features/remediation/RemediationWorkspacePage.tsx:335` |
+| GET | `/remediation/addons` | JSON (no response model declared) | `{ addons: ExecutionAddon[]; credit_balance: number }` | `features/billing/BillingWorkspacePage.tsx:40` |
+| GET | `/remediation/download-pack/{analysis_id}` | JSON (no response model declared) | — | `features/remediation/RemediationWorkspacePage.tsx:326` |
+| POST | `/remediation/findings/{analysis_id}/{finding_id}/assign` | JSON (no response model declared) | — | `components/drawers/FindingWorkPanel.tsx:111` |
+| GET | `/remediation/findings/{analysis_id}/{finding_id}/retest-history` | JSON (no response model declared) | `RetestHistory` | `components/drawers/FindingWorkPanel.tsx:80` |
 | GET | `/remediation/growth-board/{analysis_id}` | JSON (no response model declared) | `GrowthBoardLite`, `GrowthBoardResponse` | `features/dashboard/ValueLoopPanel.tsx:47`, `features/remediation/MonthlyGrowthBoard.tsx:160` |
 | POST | `/remediation/outcomes/{job_id}/run` | JSON (no response model declared) | — | `features/remediation/MonthlyGrowthBoard.tsx:165` |
-| GET | `/remediation/patches/{analysis_id}` | `PatchesResponse` {analysis_id, total_patches, safe_auto_count, human_approval_count, developer_required_count, patches, diff_summaries, pr… | `PatchesResponse \| PatchLite[]`, `PatchesResponse \| RemediationPatch[]` | `features/dashboard/ValueLoopPanel.tsx:42`, `features/remediation/RemediationWorkspacePage.tsx:162` |
-| POST | `/remediation/patches/{patch_id}/apply` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/patches/{patch_id}/approve` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/patches/{patch_id}/assign` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/patches/{patch_id}/preview` | JSON (no response model declared) | `PreviewResponse`, `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` +1 more |
-| POST | `/remediation/patches/{patch_id}/reject` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/patches/{patch_id}/rollback` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/patches/{patch_id}/verify` | `VerificationResult` {patch_id, target_url, is_resolved, verified_at, details, status, before_score, after_score, score_delta, live_at} | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:195`, `features/remediation/RemediationWorkspacePage.tsx:200`, `features/remediation/RemediationWorkspacePage.tsx:202` |
-| POST | `/remediation/sprints` | JSON (no response model declared) | — | `features/remediation/RemediationWorkspacePage.tsx:224` |
-| GET | `/remediation/sprints/{analysis_id}` | JSON (no response model declared) | `SprintsResponse` | `features/remediation/RemediationWorkspacePage.tsx:168` |
-| POST | `/remediation/sprints/{sprint_id}/deploy` | JSON (no response model declared) | `{ summary?: { message?: string } }` | `features/remediation/RemediationWorkspacePage.tsx:239` |
-| POST | `/remediation/verify-all/{analysis_id}` | list of `RemediationVerificationReport` | — | `features/remediation/RemediationWorkspacePage.tsx:249` |
+| GET | `/remediation/patches/{analysis_id}` | `PatchesResponse` {analysis_id, total_patches, safe_auto_count, human_approval_count, developer_required_count, patches, diff_summaries, pr… | `PatchesResponse \| PatchLite[]`, `PatchesResponse \| RemediationPatch[]` | `features/dashboard/ValueLoopPanel.tsx:42`, `features/remediation/RemediationWorkspacePage.tsx:152` |
+| POST | `/remediation/patches/{patch_id}/apply` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/patches/{patch_id}/approve` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/patches/{patch_id}/assign` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/patches/{patch_id}/preview` | JSON (no response model declared) | `PreviewResponse`, `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` +1 more |
+| POST | `/remediation/patches/{patch_id}/reject` | `RemediationPatch` {patch_id, finding_id, title, category, risk_level, target_url, target_file, operation, before_snippet, after_snippet, +… | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/patches/{patch_id}/rollback` | JSON (no response model declared) | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/patches/{patch_id}/verify` | `VerificationResult` {patch_id, target_url, is_resolved, verified_at, details, status, before_score, after_score, score_delta, live_at} | `{ message?: string }` | `features/remediation/RemediationWorkspacePage.tsx:185`, `features/remediation/RemediationWorkspacePage.tsx:190`, `features/remediation/RemediationWorkspacePage.tsx:192` |
+| POST | `/remediation/sprints` | JSON (no response model declared) | — | `features/remediation/RemediationWorkspacePage.tsx:214` |
+| GET | `/remediation/sprints/{analysis_id}` | JSON (no response model declared) | `SprintsResponse` | `features/remediation/RemediationWorkspacePage.tsx:158` |
+| POST | `/remediation/sprints/{sprint_id}/deploy` | JSON (no response model declared) | `{ summary?: { message?: string } }` | `features/remediation/RemediationWorkspacePage.tsx:229` |
+| POST | `/remediation/verify-all/{analysis_id}` | list of `RemediationVerificationReport` | — | `features/remediation/RemediationWorkspacePage.tsx:239` |
+| POST | `/remediation/verify-finding` | `RemediationVerificationReport` {verification_id, finding_id, analysis_id, target_url, stage, status, before_state, after_state, checks, pa… | `VerificationReport` | `components/drawers/FindingWorkPanel.tsx:155` |
 
 ### SAML SSO (5)
 
@@ -1919,18 +1502,27 @@ These are working backend endpoints with no screen. Two kinds:
 |---|---|---|---|---|
 | GET | `/seo/orchestrator/audits/{audit_id}/link-graph` | object (map) | `LinkGraphPayload` | `features/seo/useSeoWorkspaceData.ts:88` |
 
-### SEO Unified API (6)
+### SEO Unified API (15)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/seo/audits/{audit_id}` | object (map) | `SeoEngineOverview` | `features/seo/useSeoWorkspaceData.ts:53` |
 | GET | `/seo/audits/{audit_id}/findings` | object (map) | `SeoEngineFindingsResponse` | `features/seo/useSeoWorkspaceData.ts:67` |
 | GET | `/seo/audits/{audit_id}/history` | object (map) | `SeoHistoryResponse` | `features/seo/useSeoWorkspaceData.ts:140` |
+| POST | `/seo/audits/{audit_id}/monthly-report` | object (map) | `Monthly` | `features/seo/SeoReportsPanel.tsx:56` |
 | GET | `/seo/audits/{audit_id}/recommendations` | object (map) | `SeoRecommendationsResponse` | `features/seo/useSeoWorkspaceData.ts:133` |
+| POST | `/seo/audits/{audit_id}/reports` | object (map) | `Publication` | `features/seo/SeoReportsPanel.tsx:51` |
 | GET | `/seo/audits/{audit_id}/scores` | object (map) | `SeoScorecard` | `features/seo/useSeoWorkspaceData.ts:60` |
+| GET | `/seo/audits/{audit_id}/tasks` | object (map) | `{ tasks?: SeoTaskRaw[] }` | `features/remediation/TaskBoard.tsx:73` |
 | GET | `/seo/audits/{audit_id}/urls` | object (map) | `SeoUrlsResponse` | `features/seo/useSeoWorkspaceData.ts:75` |
+| PATCH | `/seo/findings/{finding_id}` | object (map) | — | `features/remediation/TaskBoard.tsx:649` |
+| POST | `/seo/findings/{finding_id}/tasks` | object (map) | — | `features/remediation/TaskBoard.tsx:383` |
+| POST | `/seo/indexnow/submit` | object (map) | `IndexNowResult` | `features/remediation/ShipPanel.tsx:162` |
+| GET | `/seo/reports/{report_id}` | JSON (no response model declared) | — | `features/seo/SeoReportsPanel.tsx:85` |
+| PATCH | `/seo/tasks/{task_id}` | object (map) | — | `features/remediation/TaskBoard.tsx:381`, `features/remediation/TaskBoard.tsx:397` |
+| POST | `/seo/tasks/{task_id}/verify` | object (map) | `Record<string, unknown>` | `features/remediation/TaskBoard.tsx:552` |
 
-### Strategic Commercial Intelligence (4)
+### Strategic Commercial Intelligence (12)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
@@ -1938,6 +1530,14 @@ These are working backend endpoints with no screen. Two kinds:
 | POST | `/intelligence/agency/clients` | JSON (no response model declared) | `ClientRow` | `features/organisation/ClientPortfolioPage.tsx:64` |
 | DELETE | `/intelligence/agency/clients/{client_id}` | JSON (no response model declared) | — | `features/organisation/ClientPortfolioPage.tsx:67` |
 | POST | `/intelligence/agency/clients/{client_id}/restore` | JSON (no response model declared) | — | `features/organisation/ClientPortfolioPage.tsx:68` |
+| POST | `/intelligence/competitors/benchmark` | `CompetitiveBenchmarkResult` {target_domain, competitor_1_domain, competitor_2_domain, peers, target_overall_rank, peer_average_score, targ… | `Benchmark` | `features/intelligence/CompetitorsPanel.tsx:183` |
+| POST | `/intelligence/competitors/reject` | JSON (no response model declared) | — | `features/intelligence/CompetitorsPanel.tsx:85` |
+| DELETE | `/intelligence/competitors/rejections` | JSON (no response model declared) | — | `features/intelligence/CompetitorsPanel.tsx:86` |
+| GET | `/intelligence/competitors/rejections` | JSON (no response model declared) | `{ rejected: string[] }` | `features/intelligence/CompetitorsPanel.tsx:81` |
+| GET | `/intelligence/competitors/report` | `DristikCompetitiveReport` {target_domain, target_brand, market_niche, competitors, dimension_scores, landscape_coordinates, gap_matrix, ca… | `Report` | `features/intelligence/CompetitorsPanel.tsx:126` |
+| GET | `/intelligence/competitors/suggestions` | JSON (no response model declared) | `{ suggestions: Suggestion[] }` | `features/intelligence/CompetitorsPanel.tsx:80` |
+| GET | `/intelligence/lead-gen` | list of `CommercialOpportunity` | `SalesPageGap[]` | `features/audits/AuditDeepDives.tsx:118` |
+| GET | `/intelligence/search-console` | `SearchConsoleAttributionReport` {domain, is_connected, status, reason, total_monthly_clicks, total_monthly_impressions, average_ctr, avera… | `SearchConsole` | `features/dashboard/TrafficPanel.tsx:56` |
 
 ### Streaming (1)
 
@@ -1950,6 +1550,18 @@ These are working backend endpoints with no screen. Two kinds:
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/system/overview` | JSON (no response model declared) | `Record<string, unknown>` | `features/admin/AdminWorkspacePage.tsx:17` |
+
+### Universal AI Connect (7)
+
+| Method | Path | Output | Frontend expects | Called from |
+|---|---|---|---|---|
+| GET | `/connect/ai-connections` | JSON (no response model declared) | `{ connections: AiConnection[] }` | `features/integrations/AiConnectionsPanel.tsx:70` |
+| DELETE | `/connect/ai-connections/cleanup-revoked` | JSON (no response model declared) | — | `features/integrations/AiConnectionsPanel.tsx:72` |
+| DELETE | `/connect/ai-connections/{connection_id}` | JSON (no response model declared) | — | `features/integrations/AiConnectionsPanel.tsx:185` |
+| GET | `/connect/ai-connections/{connection_id}/activity` | JSON (no response model declared) | `{ events: ActivityEvent[] }` | `features/integrations/AiConnectionsPanel.tsx:225` |
+| POST | `/connect/ai-connections/{connection_id}/revoke` | JSON (no response model declared) | — | `features/integrations/AiConnectionsPanel.tsx:184` |
+| POST | `/connect/ai-connections/{connection_id}/rotate` | JSON (no response model declared) | `IssuedKey` | `features/integrations/AiConnectionsPanel.tsx:183` |
+| POST | `/connect/ai-connections/{connection_id}/test-message` | JSON (no response model declared) | `{ status?: string }` | `features/integrations/AiConnectionsPanel.tsx:182` |
 
 ### Visitor Behaviour & Heatmaps (2)
 
@@ -1966,23 +1578,36 @@ These are working backend endpoints with no screen. Two kinds:
 | GET | `/analyses/{analysis_id}/pages/render` | text/html | — | `features/live-audit/components/LiveWebsiteInspector.tsx:69` |
 | GET | `/analyses/{analysis_id}/visuals` | JSON (no response model declared) | `VisualIndexResponse` | `features/live-audit/hooks/useLiveAuditSession.ts:91` |
 
-### Workflows (13)
+### Workflows (26)
 
 | Method | Path | Output | Frontend expects | Called from |
 |---|---|---|---|---|
 | GET | `/projects/{project_id}/workflows` | JSON (no response model declared) | `{ workflows: Workflow[] }` | `features/workflows/api.ts:86` |
 | POST | `/projects/{project_id}/workflows` | JSON (no response model declared) | `{ id: string }, Workflow`, `{ id: string; decision: string }` | `features/workflows/LibraryViews.tsx:21`, `features/workflows/LibraryViews.tsx:24`, `features/workflows/LibraryViews.tsx:91` +1 more |
+| GET | `/projects/{project_id}/workflows-approvals` | JSON (no response model declared) | `{ approvals: Approval[] }` | `features/workflows/api.ts:93` |
+| POST | `/projects/{project_id}/workflows-approvals/{approval_id}` | JSON (no response model declared) | `{ id: string; decision: string }` | `features/workflows/RunViews.tsx:224` |
+| GET | `/projects/{project_id}/workflows-costs` | JSON (no response model declared) | `Costs` | `features/workflows/api.ts:94` |
+| GET | `/projects/{project_id}/workflows-events` | JSON (no response model declared) | `{ events: EventRow[]; detectors: Record<string, Detector> }` | `features/workflows/api.ts:95` |
+| POST | `/projects/{project_id}/workflows-events/detect` | JSON (no response model declared) | `void, { runs_started: number }` | `features/workflows/RunViews.tsx:182` |
+| POST | `/projects/{project_id}/workflows-events/test` | JSON (no response model declared) | `{ event_type: string }, { runs_started: number }` | `features/workflows/RunViews.tsx:183` |
+| GET | `/projects/{project_id}/workflows-inbox` | JSON (no response model declared) | `{ notifications: Notification[] }` | `features/workflows/WorkflowExtras.tsx:79` |
+| GET | `/projects/{project_id}/workflows-runs` | JSON (no response model declared) | `{ runs: Run[] }` | `features/workflows/api.ts:91` |
+| GET | `/projects/{project_id}/workflows-runs/{run_id}` | JSON (no response model declared) | `RunDetail` | `features/workflows/api.ts:92` |
+| POST | `/projects/{project_id}/workflows-runs/{run_id}/{action}` | JSON (no response model declared) | `{ action: string }` | `features/workflows/RunViews.tsx:62` |
 | GET | `/projects/{project_id}/workflows/meta` | JSON (no response model declared) | `Meta` | `features/workflows/api.ts:85` |
 | GET | `/projects/{project_id}/workflows/templates` | JSON (no response model declared) | `{ templates: Template[] }` | `features/workflows/api.ts:88` |
 | DELETE | `/projects/{project_id}/workflows/templates/{template_id}` | JSON (no response model declared) | `{ id: string }` | `features/workflows/LibraryViews.tsx:90` |
+| POST | `/projects/{project_id}/workflows/validate` | JSON (no response model declared) | `Validation` | `features/workflows/Builder.tsx:64` |
 | GET | `/projects/{project_id}/workflows/{workflow_id}` | JSON (no response model declared) | `Workflow` | `features/workflows/api.ts:87` |
-| PUT | `/projects/{project_id}/workflows/{workflow_id}` | JSON (no response model declared) | `Workflow`, `void, Workflow` | `features/workflows/Builder.tsx:120`, `features/workflows/LibraryViews.tsx:143` |
+| PUT | `/projects/{project_id}/workflows/{workflow_id}` | JSON (no response model declared) | `Workflow`, `void, Workflow` | `features/workflows/Builder.tsx:124`, `features/workflows/LibraryViews.tsx:143` |
 | GET | `/projects/{project_id}/workflows/{workflow_id}/audit` | JSON (no response model declared) | `{ audit: AuditRow[] }` | `features/workflows/api.ts:96` |
-| POST | `/projects/{project_id}/workflows/{workflow_id}/publish` | JSON (no response model declared) | `void, Workflow` | `features/workflows/Builder.tsx:121` |
-| POST | `/projects/{project_id}/workflows/{workflow_id}/runs` | JSON (no response model declared) | `{ id: string }, { run_id: string }`, `{ test: boolean }, { run_id: string }` | `features/workflows/Builder.tsx:122`, `features/workflows/LibraryViews.tsx:23` |
+| POST | `/projects/{project_id}/workflows/{workflow_id}/publish` | JSON (no response model declared) | `void, Workflow` | `features/workflows/Builder.tsx:125` |
+| POST | `/projects/{project_id}/workflows/{workflow_id}/runs` | JSON (no response model declared) | `{ id: string }, { run_id: string }`, `{ test: boolean }, { run_id: string }` | `features/workflows/Builder.tsx:126`, `features/workflows/LibraryViews.tsx:23` |
 | POST | `/projects/{project_id}/workflows/{workflow_id}/save-as-template` | JSON (no response model declared) | `void` | `features/workflows/LibraryViews.tsx:89` |
+| GET | `/projects/{project_id}/workflows/{workflow_id}/signing-secret` | JSON (no response model declared) | `{ secret: string; headers: string[] }` | `features/workflows/WorkflowExtras.tsx:20` |
 | POST | `/projects/{project_id}/workflows/{workflow_id}/status` | JSON (no response model declared) | `{ id: string; status: string }` | `features/workflows/LibraryViews.tsx:22` |
 | GET | `/projects/{project_id}/workflows/{workflow_id}/versions/{version}` | JSON (no response model declared) | — | `features/workflows/api.ts:69` |
+| POST | `/projects/{project_id}/workflows/{workflow_id}/versions/{version}/restore` | JSON (no response model declared) | — | `features/workflows/WorkflowExtras.tsx:13` |
 
 ### enterprise-integrations (36)
 
@@ -2080,7 +1705,6 @@ Called by browsers of third parties, providers, SDKs or ops tooling rather than 
 | GET | `/docs (root, outside /api/v1)` |  |
 | POST | `/enterprise/ingest/events` | Ingest Behavioral Event |
 | GET | `/enterprise/sdk/dristik-events.js` | Serve Event Sdk |
-| GET | `/external-authority/health` | Health |
 | GET | `/external-authority/oauth/callback` | Oauth Callback |
 | POST | `/external-authority/oauth/start` | Oauth Start |
 | GET | `/geo-pipeline/tracked-domains` | List Geo Tracked Domains |

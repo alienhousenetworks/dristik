@@ -26,6 +26,8 @@ import { ContentStudioPanel } from './ContentStudioPanel';
 import { CROExperimentsPanel } from './CROExperimentsPanel';
 import { AuthorityCampaignsPanel } from './AuthorityCampaignsPanel';
 import { AgencyDeskPanel } from './AgencyDeskPanel';
+import { TaskBoard } from './TaskBoard';
+import { ShipPanel } from './ShipPanel';
 import { FormattedData } from '@/components/data/DataView';
 
 interface RemediationPatch {
@@ -34,6 +36,7 @@ interface RemediationPatch {
   title?: string;
   finding_id?: string;
   patch_type?: string;
+  target_url?: string | null;
   operation?: string;
   risk_level?: string;
   status?: string;
@@ -108,21 +111,8 @@ interface PreviewResponse {
   preview: Record<string, unknown>;
 }
 
-type RemTab = 'overview' | 'roadmap' | 'sprints' | 'growth' | 'content' | 'experiments' | 'authority' | 'agency' | 'kanban' | 'patches' | 'approvals' | 'verification';
+type RemTab = 'overview' | 'roadmap' | 'sprints' | 'growth' | 'content' | 'experiments' | 'authority' | 'agency' | 'kanban' | 'patches' | 'approvals' | 'verification' | 'ship';
 type PatchAction = 'approve' | 'reject' | 'apply' | 'rollback' | 'verify';
-
-const KANBAN_STATUSES = [
-  'OPEN',
-  'TRIAGED',
-  'APPROVED',
-  'IN_PROGRESS',
-  'FIX_APPLIED',
-  'READY_FOR_RETEST',
-  'VERIFICATION_PENDING',
-  'FIXED',
-  'VERIFIED',
-  'RETEST_FAILED',
-] as const;
 
 const DEPLOYABLE_PROVIDERS = new Set(['github', 'wordpress', 'shopify', 'webflow', 'cloudflare_edge']);
 
@@ -141,7 +131,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
 
   useEffect(() => {
     const seg = pathname.split('/')[2] as RemTab | undefined;
-    if (seg && ['roadmap', 'sprints', 'kanban', 'patches', 'approvals', 'verification'].includes(seg)) {
+    if (seg && ['roadmap', 'sprints', 'kanban', 'patches', 'approvals', 'verification', 'ship'].includes(seg)) {
       setTab(seg);
     }
   }, [pathname]);
@@ -277,6 +267,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
     : visiblePatches[0] ?? null;
   const activePatchId = activePatch?.patch_id ?? activePatch?.id ?? '';
   const activeStatus = activePatch ? patchEffectiveStatus(activePatch) : '';
+  const selectedAnalysis = (analysesQuery.data ?? []).find((a) => a.analysis_id === selectedAuditId) ?? null;
   const sprints = sprintsQuery.data?.sprints ?? [];
   const deployments = sprintsQuery.data?.deployments ?? [];
   const creditBalance = sprintsQuery.data?.credit_balance;
@@ -367,10 +358,11 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
             ['authority', 'Authority & PR'],
             ['agency', 'Agency Desk'],
             ['roadmap', '7/30/90-Day Roadmap'],
-            ['kanban', 'Kanban Board'],
+            ['kanban', 'Task board'],
             ['patches', 'Patches & Diff Review'],
             ['approvals', 'Approvals Queue'],
             ['verification', 'Verification & Retests'],
+            ['ship', 'Developer pack & re-index'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -537,38 +529,31 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
           </div>
         </div>
       ) : tab === 'kanban' ? (
-        <div className="flex gap-3 overflow-x-auto pb-2">
-          {KANBAN_STATUSES.map((col) => {
-            const colItems = patches.filter(
-              (p) => patchEffectiveStatus(p) === col,
-            );
-            return (
-              <div
-                key={col}
-                className="w-60 shrink-0 rounded-card border border-line-subtle bg-surface p-3"
-              >
-                <div className="flex items-center justify-between font-mono text-[11px] font-semibold text-ink-secondary">
-                  <span>{col}</span>
-                  <span className="tabular-nums">{colItems.length}</span>
-                </div>
-                <ul className="mt-2.5 space-y-2">
-                  {colItems.length === 0 ? (
-                    <li className="text-[11px] text-ink-muted">No items</li>
-                  ) : (
-                    colItems.map((p, i) => (
-                      <li
-                        key={p.patch_id ?? p.id ?? i}
-                        className="rounded-control border border-line-subtle bg-elevated p-2.5 text-[12px] text-ink-primary"
-                      >
-                        {p.title || p.patch_type || p.patch_id}
-                      </li>
-                    ))
-                  )}
-                </ul>
-              </div>
-            );
-          })}
-        </div>
+        <TaskBoard
+          auditId={selectedAuditId}
+          domain={selectedAnalysis?.domain ?? null}
+          patches={patches}
+          onOpenPatch={(patchId) => {
+            const match = patches.find((p) => (p.patch_id ?? p.id) === patchId);
+            if (match) setSelectedPatch(match);
+            setPreviewData(null);
+            setTab('patches');
+          }}
+        />
+      ) : tab === 'ship' ? (
+        <ShipPanel
+          key={selectedAuditId ?? 'none'}
+          auditId={selectedAuditId}
+          domain={selectedAnalysis?.domain ?? null}
+          deployedUrls={Array.from(
+            new Set(
+              patches
+                .filter((p) => ['APPLIED', 'DEPLOYED', 'VERIFIED'].includes(String(patchEffectiveStatus(p)).toUpperCase()))
+                .map((p) => p.target_url)
+                .filter((u): u is string => typeof u === 'string' && u.startsWith('http')),
+            ),
+          )}
+        />
       ) : tab === 'verification' ? (
         <div className="space-y-4 rounded-card border border-line-subtle bg-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">

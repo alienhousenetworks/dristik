@@ -161,3 +161,44 @@ def test_geo_api_full_lifecycle_tenant_isolation_rbac_and_10_pdf_profiles(isolat
                 assert body["scorecard"]["observed_performance_score"] is None
     finally:
         app.dependency_overrides.clear()
+
+
+def test_platform_test_records_whether_a_stored_key_works(isolated_geo_store, monkeypatch):
+    """Storing a key is unverified; a successful test marks it verified, a failed one records the error."""
+    from app.geo.adapters.base import EngineRawResponse
+    from app.geo.adapters.perplexity import PerplexityAdapter
+
+    outcome = {"live": True}
+
+    async def fake_execute(self, request, *args, **kwargs):
+        return EngineRawResponse(
+            engine_id="perplexity", engine_name="Perplexity", model_version="sonar", raw_content="ok" if outcome["live"] else "",
+            is_live=outcome["live"], error=None if outcome["live"] else "401 invalid key",
+        )
+
+    monkeypatch.setattr(PerplexityAdapter, "execute_prompt", fake_execute)
+    monkeypatch.setattr(PerplexityAdapter, "is_configured", lambda self: True)
+    client = TestClient(app)
+    try:
+        _set_user("org_verify", UserRole.ADMIN, "admin@verify.io")
+        assert client.post("/api/v1/geo/platforms/connections", json={"platform_id": "perplexity", "api_key": "pplx-key-1234"}).status_code == 200
+
+        def row():
+            rows = client.get("/api/v1/geo/platforms/connections").json()["connections"]
+            return next(r for r in rows if r["platform_id"] == "perplexity")
+
+        assert row()["auth_status"] == "NOT_VERIFIED" and row()["connected"] is False
+
+        assert client.post("/api/v1/geo/platforms/test", json={"platform_id": "perplexity"}).json()["connected"] is True
+        assert row()["auth_status"] == "VERIFIED" and row()["connected"] is True and row()["last_successful_sync"]
+
+        outcome["live"] = False
+        client.post("/api/v1/geo/platforms/test", json={"platform_id": "perplexity"})
+        assert row()["connected"] is False and row()["last_error"] == "401 invalid key"
+
+        # Another organisation's connection list is untouched.
+        _set_user("org_other", UserRole.ADMIN, "admin@other.io")
+        other = next(r for r in client.get("/api/v1/geo/platforms/connections").json()["connections"] if r["platform_id"] == "perplexity")
+        assert other.get("has_stored_secret") is not True
+    finally:
+        app.dependency_overrides.clear()

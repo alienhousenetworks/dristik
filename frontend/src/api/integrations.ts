@@ -140,15 +140,22 @@ export interface OAuthStart {
   body?: Record<string, string>;
 }
 
+/** Backlink providers are also handed to the backlink data pipeline; this says whether it took the key. */
+export interface ConnectResult {
+  connection: Connection;
+  verification: Verification;
+  backlink_pipeline?: { status: 'CONNECTED' | 'NOT_MIRRORED' | 'FAILED' | 'DISCONNECTED'; detail?: string };
+}
+
 export const integrationsApi = {
   catalog: () => api.get<Catalog>('/integrations/catalog'),
   connections: () => api.get<{ connections: Connection[] }>('/integrations/connections'),
   connect: (body: { provider: string; mode: ConnectionMode; values?: Record<string, string>; name?: string }) =>
-    api.post<{ connection: Connection; verification: Verification }>('/integrations/connections', body),
+    api.post<ConnectResult>('/integrations/connections', body),
   test: (id: string) =>
     api.post<{ connection: Connection; verification: Verification }>(`/integrations/connections/${encodeURIComponent(id)}/test`),
   updateCredentials: (id: string, body: { mode?: ConnectionMode; values?: Record<string, string> }) =>
-    api.put<{ connection: Connection; verification: Verification }>(
+    api.put<ConnectResult>(
       `/integrations/connections/${encodeURIComponent(id)}/credentials`,
       body,
     ),

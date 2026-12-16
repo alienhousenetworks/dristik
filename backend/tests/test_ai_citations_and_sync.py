@@ -12,8 +12,10 @@ from app.domain.enums import AnalysisStage
 client = TestClient(app)
 
 
+
 def test_live_ai_citation_query_bank():
-    res = client.post("/api/v1/intelligence/ai-citations/query-bank", json={
+    signed, _user = _signed_in_client()
+    res = signed.post("/api/v1/intelligence/ai-citations/query-bank", json={
         "domain": "linear.app",
         "queries": ["best issue tracking software", "modern project management tool"],
         "engines": ["perplexity", "chatgpt"],
@@ -32,7 +34,8 @@ def test_live_ai_citation_query_bank():
 
 
 def test_live_ai_citation_single_query():
-    res = client.get("/api/v1/intelligence/ai-citations/live", params={
+    signed, _user = _signed_in_client()
+    res = signed.get("/api/v1/intelligence/ai-citations/live", params={
         "domain": "linear.app",
         "query": "linear issue tracking",
         "engine": "perplexity",
@@ -163,3 +166,10 @@ def test_executive_deck_report():
     res_json = signed.get(f"/api/v1/reports/{analysis_id}/executive-deck?format=json")
     assert res_json.status_code == 200
     assert res_json.json()["status"] == "READY"
+
+
+def test_paid_citation_endpoints_refuse_anonymous_callers():
+    anon = TestClient(app)
+    assert anon.get("/api/v1/intelligence/ai-citations/live", params={"domain": "a.com", "query": "x"}).status_code == 401
+    assert anon.post("/api/v1/intelligence/ai-citations/query-bank", json={"domain": "a.com", "queries": ["x"]}).status_code == 401
+    assert anon.get("/api/v1/intelligence/ai-citations", params={"domain": "a.com"}).status_code == 401

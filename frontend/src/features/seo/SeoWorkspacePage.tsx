@@ -1,3 +1,6 @@
+import { RankTrackingPanel } from './RankTrackingPanel';
+import { PageSpeedPanel } from './PageSpeedPanel';
+import { SeoReportsPanel } from './SeoReportsPanel';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
@@ -279,6 +282,18 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
           onSelectAudit={selectAuditId}
         />
       )}
+
+      {activeSectionId === 'performance' ? (
+        <PageSpeedPanel defaultUrl={data.reportQuery.data?.domain ? `https://${data.reportQuery.data.domain}/` : null} />
+      ) : null}
+
+      {activeSectionId === 'history' && selectedAuditId ? (
+        <SeoReportsPanel auditId={selectedAuditId} domain={data.reportQuery.data?.domain ?? null} />
+      ) : null}
+
+      {activeSectionId === 'keywords' ? (
+        <RankTrackingPanel domain={data.historyQuery.data?.domain || data.reportQuery.data?.domain || null} />
+      ) : null}
 
       <CategoryRegisterPanel auditId={selectedAuditId} pillar="SEO" sectionId={activeSectionId} />
 

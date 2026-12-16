@@ -147,6 +147,116 @@ function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: 
   );
 }
 
+const fieldCls = 'w-full rounded-control border border-line-subtle bg-canvas px-2.5 py-1.5 text-[12px] text-ink-primary';
+
+function LaunchForm({ expId, onDone }: { expId: string; onDone: () => void }) {
+  const [provider, setProvider] = useState<'growthbook' | 'posthog'>('growthbook');
+  const [apiKey, setApiKey] = useState('');
+  const [projectId, setProjectId] = useState('');
+  const [host, setHost] = useState('');
+  const launch = useMutation({
+    mutationFn: () =>
+      api.post(`/cro-experiments/${expId}/launch`, {
+        provider,
+        api_key: apiKey.trim() || undefined,
+        project_id: projectId.trim() || undefined,
+        api_host: host.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setApiKey('');
+      onDone();
+    },
+  });
+  return (
+    <details className="mt-2 rounded-control border border-line-subtle p-3 text-[12px]">
+      <summary className="cursor-pointer font-medium text-ink-primary">Launch in GrowthBook or PostHog</summary>
+      <form
+        className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          launch.mutate();
+        }}
+      >
+        <label className="flex flex-col gap-1 text-ink-secondary">
+          Tool
+          <select className={fieldCls} value={provider} onChange={(e) => setProvider(e.target.value as 'growthbook' | 'posthog')}>
+            <option value="growthbook">GrowthBook</option>
+            <option value="posthog">PostHog</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-ink-secondary">
+          API key
+          <input className={fieldCls} type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="Used once, not stored" />
+        </label>
+        {provider === 'posthog' ? (
+          <label className="flex flex-col gap-1 text-ink-secondary">
+            PostHog project ID
+            <input className={fieldCls} value={projectId} onChange={(e) => setProjectId(e.target.value)} />
+          </label>
+        ) : null}
+        <label className="flex flex-col gap-1 text-ink-secondary">
+          API host (self-hosted only)
+          <input className={fieldCls} value={host} onChange={(e) => setHost(e.target.value)} placeholder="https://…" />
+        </label>
+        <div className="flex items-end md:col-span-4">
+          <button type="submit" disabled={launch.isPending} className="rounded-control bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-50">
+            {launch.isPending ? 'Launching…' : 'Launch experiment'}
+          </button>
+        </div>
+      </form>
+      {launch.error ? <ErrorState error={launch.error} /> : null}
+    </details>
+  );
+}
+
+function ManualReadoutForm({ expId, onDone }: { expId: string; onDone: () => void }) {
+  const [v, setV] = useState({ control_visitors: '', control_conversions: '', variant_visitors: '', variant_conversions: '' });
+  const n = (x: string) => Number.parseInt(x, 10);
+  const valid = Object.values(v).every((x) => Number.isFinite(n(x)) && n(x) >= 0) && n(v.control_visitors) > 0 && n(v.variant_visitors) > 0;
+  const evaluate = useMutation({
+    mutationFn: () =>
+      api.post(`/cro-experiments/${expId}/evaluate`, {
+        control_visitors: n(v.control_visitors),
+        control_conversions: n(v.control_conversions),
+        variant_visitors: n(v.variant_visitors),
+        variant_conversions: n(v.variant_conversions),
+      }),
+    onSuccess: onDone,
+  });
+  const fields: [keyof typeof v, string][] = [
+    ['control_visitors', 'Control visitors'],
+    ['control_conversions', 'Control conversions'],
+    ['variant_visitors', 'Variant visitors'],
+    ['variant_conversions', 'Variant conversions'],
+  ];
+  return (
+    <details className="mt-2 rounded-control border border-line-subtle p-3 text-[12px]">
+      <summary className="cursor-pointer font-medium text-ink-primary">Enter results by hand</summary>
+      <p className="mt-1 text-ink-muted">Use this when the test ran in another tool. The readout is marked as user-reported, not measured.</p>
+      <form
+        className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          evaluate.mutate();
+        }}
+      >
+        {fields.map(([k, label]) => (
+          <label key={k} className="flex flex-col gap-1 text-ink-secondary">
+            {label}
+            <input className={fieldCls} inputMode="numeric" value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+          </label>
+        ))}
+        <div className="flex items-end">
+          <button type="submit" disabled={!valid || evaluate.isPending} className="rounded-control border border-line-subtle px-3 py-1.5 hover:bg-elevated disabled:opacity-50">
+            {evaluate.isPending ? 'Calculating…' : 'Calculate readout'}
+          </button>
+        </div>
+      </form>
+      {evaluate.error ? <ErrorState error={evaluate.error} /> : null}
+    </details>
+  );
+}
+
 export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState('');
@@ -298,6 +408,10 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
                   </span>
                 </p>
               ) : null}
+              {!exp.provider && !['ROLLED_OUT', 'WINNER_PENDING_APPROVAL', 'RUNNING'].includes(exp.status) ? (
+                <LaunchForm expId={exp.exp_id} onDone={invalidate} />
+              ) : null}
+              {exp.status !== 'ROLLED_OUT' ? <ManualReadoutForm expId={exp.exp_id} onDone={invalidate} /> : null}
               {exp.status === 'STOPPED_GUARDRAIL' ? (
                 <div className="mt-2">
                   <GuardrailTable guardrails={exp.readout?.guardrails} />

@@ -17,6 +17,7 @@ export type GeoSectionId =
   | 'platform-comparison'
   | 'recommendations'
   | 'changes'
+  | 'experiments'
   | 'history';
 
 /**
@@ -55,7 +56,8 @@ export const GEO_SECTIONS: GeoSectionMeta[] = [
   { id: 'platform-comparison', number: '16', label: 'Platform Comparison', subtitle: 'Cross-engine performance', path: '/geo/platform-comparison', system: 'observed' },
   { id: 'recommendations', number: '17', label: 'Recommendations', subtitle: 'Prioritized GEO improvements', path: '/geo/recommendations', system: 'shared' },
   { id: 'changes', number: '18', label: 'Change Monitoring', subtitle: 'Visibility and readiness changes', path: '/geo/changes', system: 'shared' },
-  { id: 'history', number: '19', label: 'Audit History', subtitle: 'Historical GEO observations', path: '/geo/history', system: 'shared' },
+  { id: 'experiments', number: '19', label: 'Experiments', subtitle: 'Before-and-after tests of a change', path: '/geo/experiments', system: 'shared' },
+  { id: 'history', number: '20', label: 'Audit History', subtitle: 'Historical GEO observations', path: '/geo/history', system: 'shared' },
 ];
 
 export const GEO_SECTION_BY_ID: Record<GeoSectionId, GeoSectionMeta> = Object.fromEntries(

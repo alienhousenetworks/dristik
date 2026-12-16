@@ -392,6 +392,33 @@ class ConnectRequest(BaseModel):
     target_url: Optional[str] = None
 
 
+# Backlink/authority providers whose data pipeline (app.connectors.authority) keeps its own credential store.
+_AUTHORITY_PIPELINE = {"ahrefs", "semrush", "majestic", "moz", "dataforseo"}
+
+
+def _sync_authority_pipeline(org_id: str, spec: Any, mode: str, values: Dict[str, Any], *, remove: bool = False) -> Optional[Dict[str, Any]]:
+    """Mirror an Integrations connection into the backlink pipeline so its report actually uses the key.
+
+    Only the customer's own key is mirrored; Dristik's built-in key stays metered through the catalog.
+    Never raises: the catalog connection already succeeded, and the outcome is reported to the caller.
+    """
+    if spec is None or spec.key not in _AUTHORITY_PIPELINE:
+        return None
+    try:
+        from app.connectors.authority.service import get_service
+
+        svc = get_service()
+        if remove:
+            svc.disconnect(org_id, spec.key)
+            return {"status": "DISCONNECTED"}
+        if mode != cat.BYOK:
+            return {"status": "NOT_MIRRORED", "detail": "Backlink reports use your own key; Dristik's built-in key is metered separately."}
+        svc.connect_api_key(org_id, spec.key, {k: v for k, v in values.items() if v})
+        return {"status": "CONNECTED"}
+    except Exception as exc:  # keep the catalog connection; say why the pipeline did not take it
+        return {"status": "FAILED", "detail": str(exc)[:300]}
+
+
 @router.post("/connections")
 async def create_connection(body: ConnectRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
     org_id = _require_manager(user)
@@ -458,7 +485,11 @@ async def create_connection(body: ConnectRequest, user: UserIdentity = Depends(g
         org_id=org_id, action="CONNECTED", result="VERIFIED", integration_id=integ.integration_id,
         actor_id=_actor(user), details={"provider": spec.key, "mode": mode},
     )
-    return {"connection": _public_connection(integ), "verification": result.as_dict()}
+    pipeline = _sync_authority_pipeline(org_id, spec, mode, clean)
+    out: Dict[str, Any] = {"connection": _public_connection(integ), "verification": result.as_dict()}
+    if pipeline is not None:
+        out["backlink_pipeline"] = pipeline
+    return out
 
 
 @router.get("/connections/{integration_id}")
@@ -538,6 +569,7 @@ async def delete_connection(integration_id: str, user: UserIdentity = Depends(ge
     note = await _revoke_at_provider(spec, integ) if spec else None
     if not connector_store.delete_integration(integ.integration_id):
         raise HTTPException(status_code=404, detail="Integration not found.")
+    _sync_authority_pipeline(org_id, spec, "", {}, remove=True)
     connector_store.record_event(
         org_id=org_id, action="DISCONNECTED", result="SUCCESS", integration_id=integration_id,
         actor_id=_actor(user), details={"provider": spec.key if spec else None, "provider_revocation": note},

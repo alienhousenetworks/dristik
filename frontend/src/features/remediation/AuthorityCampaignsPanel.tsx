@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Download, Globe2, Mail, ListPlus } from 'lucide-react';
 import { api, API_BASE } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { AddAuthorityTarget } from './SmallActions';
 
 interface AuthorityTarget {
   campaign_id: string;
@@ -106,6 +107,8 @@ export function AuthorityCampaignsPanel({ auditId }: { auditId: string | null })
           </a>
         </div>
       </div>
+
+      <AddAuthorityTarget auditId={auditId} onDone={invalidate} />
 
       <div className="grid grid-cols-1 gap-2 rounded-card border border-line-subtle bg-surface p-3 sm:grid-cols-2">
         <input

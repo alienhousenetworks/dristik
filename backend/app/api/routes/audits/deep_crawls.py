@@ -301,6 +301,12 @@ def create_deep_crawl(
     return _store().get_job(job_id, user.org_id)
 
 
+@router.get("")
+def list_deep_crawls(limit: int = 50, user: UserIdentity = Depends(get_current_user)):
+    """This organization's deep crawls, newest first."""
+    return {"crawls": _store().list_jobs(user.org_id, limit)}
+
+
 @router.get("/{job_id}")
 def get_deep_crawl(job_id: str, user: UserIdentity = Depends(get_current_user)):
     try:

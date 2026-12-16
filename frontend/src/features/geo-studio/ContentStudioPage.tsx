@@ -9,6 +9,7 @@ import {
   ApprovalQueueView, BrandComplianceView, CitationView, EditorView, EvidenceView, PerformanceView, PublishingView, ResearchView, type SViewProps,
 } from './StudioViews';
 import { Tabs } from './ui';
+import { StudioActivityView } from './StudioActivityView';
 
 export const STUDIO_VIEWS = [
   ['research', 'Research'],
@@ -19,6 +20,7 @@ export const STUDIO_VIEWS = [
   ['approvals', 'Approval Queue'],
   ['publishing', 'Publishing Manager'],
   ['performance', 'Content Performance'],
+  ['activity', 'Summary and activity'],
 ] as const;
 type View = (typeof STUDIO_VIEWS)[number][0];
 
@@ -50,6 +52,7 @@ export function ContentStudioPage() {
       {view === 'approvals' && <ApprovalQueueView {...props} />}
       {view === 'publishing' && <PublishingView {...props} />}
       {view === 'performance' && <PerformanceView {...props} />}
+      {view === 'activity' && <StudioActivityView pid={props.pid} open={(id, v) => open(id, v as View | undefined)} />}
     </div>
   );
 }

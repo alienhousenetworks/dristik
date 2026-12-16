@@ -140,3 +140,17 @@ def test_report_assembly_deduplicates_same_title_and_url_but_not_distinct_pages(
 
     result = _report_findings(report)
     assert len(result) == 2
+
+
+def test_deep_crawl_list_is_tenant_scoped_and_newest_first(tmp_path):
+    import time
+
+    store = DeepCrawlStore(str(tmp_path / "crawl.sqlite"))
+    store.create_job("crawl_a", "org-1", "https://example.com/", 100, 3)
+    time.sleep(0.01)
+    store.create_job("crawl_b", "org-1", "https://example.org/", 100, 3)
+    store.create_job("crawl_x", "org-2", "https://other.com/", 100, 3)
+    jobs = store.list_jobs("org-1")
+    assert [j["job_id"] for j in jobs] == ["crawl_b", "crawl_a"]
+    assert all("created_at" in j and "completion_percent" in j for j in jobs)
+    assert [j["job_id"] for j in store.list_jobs("org-2")] == ["crawl_x"]

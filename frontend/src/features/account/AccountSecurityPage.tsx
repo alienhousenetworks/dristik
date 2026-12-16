@@ -5,6 +5,7 @@ import { api, ApiError } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { AUTH_QUERY_KEY } from '@/features/auth-public/useAuth';
+import { DeleteAccountPanel } from './DeleteAccountPanel';
 
 interface SignInMethods {
   password: boolean;
@@ -83,6 +84,7 @@ export function AccountSecurityPage() {
           {unlinkError}
         </div>
       ) : null}
+      {methodsQuery.data ? <DeleteAccountPanel hasPassword={methodsQuery.data.password} /> : null}
     </div>
   );
 }

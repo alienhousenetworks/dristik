@@ -12,7 +12,20 @@ from app.main import app
 
 client = TestClient(app)
 
-def test_competitor_discovery_endpoint():
+
+@pytest.fixture
+def signed_in():
+    """These endpoints make paid AI/search calls, so they require a signed-in user."""
+    from app.identity.authorizer import UserIdentity
+    from app.identity.deps import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        id="u1", user_id="u1", email="tester@example.com", org_id="org_test", role="admin"
+    )
+    yield
+    app.dependency_overrides.pop(get_current_user, None)
+
+def test_competitor_discovery_endpoint(signed_in):
     # 1. Without identity or rival URLs: no invented names, rival scores are null
     response = client.get(
         "/api/v1/intelligence/competitors",
@@ -50,7 +63,7 @@ def test_competitor_discovery_endpoint():
     assert data2["competitors"][0]["overall_score"] is None
     assert data2["comparative_table"][0]["competitor_1"] is None
 
-def test_competitor_discovery_does_not_default_to_cdn_or_crm_giants():
+def test_competitor_discovery_does_not_default_to_cdn_or_crm_giants(signed_in):
     """A bakery (or any non-CDN/CRM business) must not be benchmarked against Cloudflare/HubSpot."""
     response = client.get(
         "/api/v1/intelligence/competitors",
@@ -74,7 +87,7 @@ def test_competitor_discovery_does_not_default_to_cdn_or_crm_giants():
     for row in data["comparative_table"]:
         assert row["competitor_1"] is None
 
-def test_search_console_attribution_endpoint():
+def test_search_console_attribution_endpoint(signed_in):
     response = client.get(
         "/api/v1/intelligence/search-console",
         params={"domain": "acmesoftware.in"}
@@ -90,7 +103,7 @@ def test_search_console_attribution_endpoint():
     assert data["is_connected"] is False
     assert data["causal_chains"] == []
 
-def test_ai_citations_endpoint():
+def test_ai_citations_endpoint(signed_in):
     from unittest.mock import patch, AsyncMock
     from app.core.config import settings
     from app.intelligence.citations.tracker import ai_citation_tracker
@@ -172,7 +185,7 @@ def test_ai_citations_endpoint():
         assert first_q["buyer_query"] != ""
         assert len(first_q["engines"]) >= 1
 
-def test_lead_gen_opportunities_endpoint():
+def test_lead_gen_opportunities_endpoint(signed_in):
     response = client.get(
         "/api/v1/intelligence/lead-gen",
         params={

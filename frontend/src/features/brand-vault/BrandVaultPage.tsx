@@ -10,6 +10,7 @@ import {
   ProfileEditorView,
 } from './KnowledgeViews';
 import { FactAlertsView, FactCheckDashboardView, ImpersonationView } from './FactCheckViews';
+import { BrandToolsView } from './BrandToolsView';
 
 export const BV_VIEWS = [
   ['overview', 'Brand Overview'],
@@ -23,6 +24,7 @@ export const BV_VIEWS = [
   ['outdated', 'Outdated Information Alerts'],
   ['impersonation', 'Impersonation Monitoring'],
   ['review', 'Evidence Review & Approval'],
+  ['tools', 'Check Text & AI Briefing'],
 ] as const;
 export type BvViewId = (typeof BV_VIEWS)[number][0];
 
@@ -82,6 +84,7 @@ export function BrandVaultPage() {
       {view === 'outdated' && <FactAlertsView {...props} kind="outdated" />}
       {view === 'impersonation' && <ImpersonationView {...props} />}
       {view === 'review' && <EvidenceReviewView {...props} />}
+      {view === 'tools' && <BrandToolsView pid={props.pid} />}
     </div>
   );
 }

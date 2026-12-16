@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { FindingDetailContent, type ForensicFinding } from './FindingDetailContent';
 import { EvidenceDrilldown, type EvidenceView } from './EvidenceDrilldown';
+import { FindingWorkPanel } from './FindingWorkPanel';
 
 export function FindingDrawer({
   finding,
@@ -97,6 +98,11 @@ export function FindingDrawer({
             {view ? (
               <div className="mb-3">
                 <EvidenceDrilldown view={view} />
+              </div>
+            ) : null}
+            {finding ? (
+              <div className="mb-3">
+                <FindingWorkPanel key={fid} finding={finding} />
               </div>
             ) : null}
             {finding ? <FindingDetailContent finding={finding} /> : null}

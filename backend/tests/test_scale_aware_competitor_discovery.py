@@ -165,3 +165,31 @@ def test_rejection_store_persists_and_excludes():
     
     rejections = rejection_store.get_rejected_domains(target)
     assert rejected in rejections
+
+
+def test_rejections_are_per_organisation_and_match_any_url_form(tmp_path):
+    """One organisation's rejection must not hide a competitor from another; URL forms normalise."""
+    from app.seo.competitive.resolution.rejection_store import CompetitorRejectionStore
+
+    store = CompetitorRejectionStore(db_path=str(tmp_path / "rej.db"))
+    store.record_rejection("https://www.acme.com/pricing", "https://Rival.io/", org_id="org_a")
+    assert store.get_rejected_domains("acme.com", org_id="org_a") == ["rival.io"]
+    assert store.get_rejected_domains("http://acme.com", org_id="org_a") == ["rival.io"]
+    assert store.get_rejected_domains("acme.com", org_id="org_b") == []
+    assert store.get_rejected_domains("acme.com") == []
+    assert store.remove_rejection("acme.com", "rival.io", org_id="org_b") is False
+    assert store.remove_rejection("acme.com", "rival.io", org_id="org_a") is True
+    assert store.get_rejected_domains("acme.com", org_id="org_a") == []
+
+
+def test_legacy_unscoped_rejections_survive_the_migration(tmp_path):
+    import sqlite3
+    from app.seo.competitive.resolution.rejection_store import CompetitorRejectionStore
+
+    db = str(tmp_path / "legacy.db")
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE rejected_competitors (target_domain TEXT, rejected_domain TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (target_domain, rejected_domain))")
+        conn.execute("INSERT INTO rejected_competitors (target_domain, rejected_domain) VALUES ('acme.com', 'old.io')")
+    store = CompetitorRejectionStore(db_path=db)
+    assert store.get_rejected_domains("acme.com") == ["old.io"]
+    assert store.get_rejected_domains("acme.com", org_id="org_a") == []

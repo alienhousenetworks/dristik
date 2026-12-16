@@ -22,6 +22,7 @@ import { CroCoreSections } from './CroCoreSections';
 import { CroExtendedSections } from './CroExtendedSections';
 import { CroSectionCharts } from './CroSectionCharts';
 import { FormattedData } from '@/components/data/DataView';
+import { StartCroAudit } from './StartCroAudit';
 
 const CORE_CRO_SECTION_IDS = new Set<CroSectionId>([
   'overview',
@@ -174,6 +175,8 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
           );
         })}
       </nav>
+
+      {activeSectionId === 'history' ? <StartCroAudit defaultUrl={selectedDomain ? `https://${selectedDomain}` : undefined} /> : null}
 
       <CroSectionCharts
         sectionId={activeSectionId}

@@ -84,11 +84,11 @@ function renderAt(path: string) {
 }
 
 describe('GEO section registry', () => {
-  it('defines 19 uniquely numbered sections with unique paths', () => {
-    expect(GEO_SECTIONS).toHaveLength(19);
-    expect(new Set(GEO_SECTIONS.map((s) => s.path)).size).toBe(19);
+  it('defines 20 uniquely numbered sections with unique paths', () => {
+    expect(GEO_SECTIONS).toHaveLength(20);
+    expect(new Set(GEO_SECTIONS.map((s) => s.path)).size).toBe(20);
     expect(GEO_SECTIONS.map((s) => s.number)).toEqual(
-      Array.from({ length: 19 }, (_, i) => String(i + 1).padStart(2, '0')),
+      Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0')),
     );
   });
 
