@@ -95,6 +95,9 @@ class CROExperimentOrchestrator:
             cols = {r[1] for r in db.execute("PRAGMA table_info(cro_experiment_runs)").fetchall()}
             if "authorization_json" not in cols:
                 db.execute("ALTER TABLE cro_experiment_runs ADD COLUMN authorization_json TEXT")
+            # control_snippet: the exact markup the variant replaces, so the rollout swaps it instead of appending.
+            if "control_snippet" not in cols:
+                db.execute("ALTER TABLE cro_experiment_runs ADD COLUMN control_snippet TEXT")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
@@ -116,6 +119,7 @@ class CROExperimentOrchestrator:
         relative_mde: float = 0.15,
         variant_patch_snippet: Optional[str] = None,
         created_by: str = "system",
+        control_snippet: Optional[str] = None,
     ) -> Dict[str, Any]:
         exp_id = f"exp_{uuid.uuid4().hex[:10]}"
         req_sample = calculate_required_sample_size(baseline_cr=baseline_cr, relative_mde=relative_mde)
@@ -144,6 +148,8 @@ class CROExperimentOrchestrator:
                     now,
                 ),
             )
+            if control_snippet:
+                db.execute("UPDATE cro_experiment_runs SET control_snippet = ? WHERE exp_id = ?", (control_snippet, exp_id))
             row = db.execute("SELECT * FROM cro_experiment_runs WHERE exp_id = ?", (exp_id,)).fetchone()
         return self._row_to_dict(row)
 
@@ -217,6 +223,7 @@ class CROExperimentOrchestrator:
         source: str = "manual_entry",
         evaluated_by: Optional[str] = None,
         source_detail: Optional[Dict[str, Any]] = None,
+        guardrails: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Evaluate statistical integrity: SRM gate -> minimum power gate -> two-proportion z-test.
 
@@ -243,6 +250,12 @@ class CROExperimentOrchestrator:
         if srm_p < 0.001:
             next_status = "STOPPED_SRM"
             verdict = "Sample Ratio Mismatch detected (p < 0.001); readout invalidated."
+        elif guardrails and guardrails.get("any_breached"):
+            # Measured harm stops the test whatever the primary metric says: more clicks that cost revenue
+            # or break the form are not a win.
+            next_status = "STOPPED_GUARDRAIL"
+            verdict = ("Guardrail breached (" + ", ".join(guardrails.get("breached") or []) +
+                       "): the variant measurably hurts the site and must not be rolled out.")
         elif not sufficient_sample:
             next_status = "RUNNING"
             verdict = f"Underpowered: requires >= {req_n} visitors per variant before declaring a winner."
@@ -271,6 +284,9 @@ class CROExperimentOrchestrator:
             "evidence_class": "OBSERVED" if source == "first_party_sdk" else "USER_REPORTED",
             "evaluated_by": evaluated_by,
             "source_detail": source_detail or {},
+            "guardrails": guardrails or {"metrics": {}, "measured": [], "breached": [], "any_breached": False,
+                                         "source": "not_measured",
+                                         "rule": "Guardrails are computed only from first-party site events."},
         }
         with self._connect() as db:
             db.execute(
@@ -288,6 +304,7 @@ class CROExperimentOrchestrator:
         rollback_plan: Optional[str] = None,
         guardrail_breached: bool = False,
         acknowledge_manual_readout: bool = False,
+        acknowledge_unmeasured_guardrails: bool = False,
     ) -> Dict[str, Any]:
         """Human-approved promotion of a statistically validated winner into a deployable RemediationPatch.
 
@@ -312,9 +329,14 @@ class CROExperimentOrchestrator:
         if age > timedelta(days=READOUT_MAX_AGE_DAYS):
             return {"success": False, "code": "STALE_READOUT",
                     "message": f"The readout is older than {READOUT_MAX_AGE_DAYS} days. Re-evaluate before rollout."}
+        computed = readout.get("guardrails") or {}
+        if computed.get("any_breached"):
+            return {"success": False, "code": "GUARDRAIL_BREACHED",
+                    "message": "Measured guardrail breach: " + ", ".join(computed.get("breached") or []) +
+                               ". Rollout is blocked; the approver cannot override a measured breach."}
         if guardrail_breached:
             return {"success": False, "code": "GUARDRAIL_BREACHED",
-                    "message": "A guardrail metric was breached; rollout is blocked."}
+                    "message": "A guardrail metric was reported as breached; rollout is blocked."}
         if not rollback_plan or len(rollback_plan.strip()) < 10:
             return {"success": False, "code": "ROLLBACK_PLAN_REQUIRED",
                     "message": "Describe how to roll back (at least 10 characters) before authorizing rollout."}
@@ -322,30 +344,42 @@ class CROExperimentOrchestrator:
             return {"success": False, "code": "MANUAL_READOUT_NOT_ACKNOWLEDGED",
                     "message": "This readout uses numbers typed in by a user. Confirm you verified them in the "
                                "testing tool before rollout."}
+        if not computed.get("measured") and not acknowledge_unmeasured_guardrails:
+            return {"success": False, "code": "GUARDRAILS_NOT_MEASURED",
+                    "message": "No guardrail (revenue per visitor, form errors, frustration, refunds) could be measured "
+                               "for this test. Confirm you checked them in your analytics before rollout."}
         authorization = {"approved_by": approver_email, "approved_at": _now(), "rollback_plan": rollback_plan.strip()[:2000],
                          "readout_source": readout.get("source"), "readout_evaluated_at": evaluated,
                          "p_value": readout.get("p_value"), "relative_lift_pct": readout.get("relative_lift_pct"),
-                         "manual_readout_acknowledged": bool(acknowledge_manual_readout)}
+                         "manual_readout_acknowledged": bool(acknowledge_manual_readout),
+                         "guardrails_measured": list(computed.get("measured") or []),
+                         "unmeasured_guardrails_acknowledged": bool(acknowledge_unmeasured_guardrails)}
 
         store = patch_store or remediation_store
-        patch = RemediationPatch(
-            patch_id=f"pat_cro_{exp_id}",
-            finding_id=exp_id,
-            category=Category.UX_CONVERSION,
-            title=f"CRO Winner Rollout: {exp['name']}",
-            explanation=f"Human-approved 100% rollout of winning experiment {exp_id} ({exp['readout'].get('verdict', '')}).",
-            operation=PatchOperation.INSERT_BODY,
-            risk_level=PatchRiskLevel.HUMAN_APPROVAL,
-            approval_status=PatchApprovalStatus.APPROVED,
-            target_url=exp["target_url"],
-            after_snippet=exp.get("variant_patch_snippet") or f"<!-- CRO Winner {exp_id}: {exp['hypothesis']} -->",
-            metadata_payload={
-                "org_id": exp["org_id"],
-                "analysis_id": exp["analysis_id"],
-                "source_experiment_id": exp_id,
-                "approved_by": approver_email,
-            },
-        )
+        variant = (exp.get("variant_patch_snippet") or "").strip()
+        control = (exp.get("control_snippet") or "").strip()
+        meta = {"org_id": exp["org_id"], "analysis_id": exp["analysis_id"], "source_experiment_id": exp_id,
+                "approved_by": approver_email, "experiment_lift_pct": readout.get("relative_lift_pct"),
+                "experiment_p_value": readout.get("p_value")}
+        common = dict(patch_id=f"pat_cro_{exp_id}", finding_id=exp_id, category=Category.UX_CONVERSION,
+                      title=f"CRO Winner Rollout: {exp['name']}", target_url=exp["target_url"], metadata_payload=meta,
+                      explanation=f"Human-approved 100% rollout of winning experiment {exp_id} ({readout.get('verdict', '')}).")
+        if not variant:
+            # The winning change lives in the testing tool (visual editor, feature flag). Dristik has no markup to
+            # deploy, so it must not pretend to: this becomes a developer task, and outcome tracking starts when
+            # it is marked deployed.
+            patch = RemediationPatch(
+                **common, operation=PatchOperation.UPDATE_FILE, risk_level=PatchRiskLevel.DEVELOPER_REQUIRED,
+                approval_status=PatchApprovalStatus.PENDING, after_snippet="", is_blocked=True,
+                blocked_reason=(f"The winning variant's markup is not stored in Dristik. Ship it in the site's code, or set "
+                                f"the experiment to 100% in {exp.get('provider') or 'the testing tool'}, then mark this deployed."),
+            )
+        elif control:
+            patch = RemediationPatch(**common, operation=PatchOperation.REPLACE, risk_level=PatchRiskLevel.HUMAN_APPROVAL,
+                                     approval_status=PatchApprovalStatus.APPROVED, before_snippet=control, after_snippet=variant)
+        else:
+            patch = RemediationPatch(**common, operation=PatchOperation.INSERT_BODY, risk_level=PatchRiskLevel.HUMAN_APPROVAL,
+                                     approval_status=PatchApprovalStatus.APPROVED, after_snippet=variant)
         store.upsert_patch(patch, analysis_id=exp["analysis_id"], org_id=exp["org_id"])
 
         with self._connect() as db:

@@ -20,7 +20,9 @@ Outputs 5 distinct, customer-facing lanes:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 from typing import Any, Dict, List, Optional, Sequence
 
 from app.domain.canonical.root_cause_graph import RootCauseGraph, RootCauseNode
@@ -109,6 +111,34 @@ class PriorityPlan:
         }
 
 
+def _url_key(url: str) -> str:
+    """Path only: the graph stores affected URLs as paths, Search Console as absolute URLs (one site per audit)."""
+    text = str(url or "").strip()
+    path = urlparse(text).path if "://" in text else text.split("?")[0].split("#")[0]
+    path = "/" + path.lstrip("/")
+    return path.rstrip("/").lower() or "/"
+
+
+def _demand_index(page_demand: Dict[str, Dict[str, float]]) -> Dict[str, Dict[str, float]]:
+    index: Dict[str, Dict[str, float]] = {}
+    for url, metrics in page_demand.items():
+        key = _url_key(url)
+        cur = index.setdefault(key, {"clicks": 0.0, "impressions": 0.0})
+        cur["clicks"] += float(metrics.get("clicks") or 0.0)
+        cur["impressions"] += float(metrics.get("impressions") or 0.0)
+    return index
+
+
+def _demand_for(urls: Sequence[str], index: Dict[str, Dict[str, float]]) -> Dict[str, float]:
+    total = {"clicks": 0.0, "impressions": 0.0}
+    for key in {_url_key(u) for u in urls or []}:
+        hit = index.get(key)
+        if hit:
+            total["clicks"] += hit["clicks"]
+            total["impressions"] += hit["impressions"]
+    return total
+
+
 def _effort_bucket(effort_text: str) -> str:
     s = (effort_text or "").lower()
     if "day" in s or "week" in s or "high" in s:
@@ -142,8 +172,14 @@ class PriorityEngine:
         *,
         data_quality: float = 0.85,
         templates_by_root_cause: Optional[Dict[str, int]] = None,
+        page_demand: Optional[Dict[str, Dict[str, float]]] = None,
     ) -> PriorityPlan:
+        """``page_demand`` maps a page URL to its measured search demand ({"clicks", "impressions"}),
+        normally from Search Console. With it, fixes are ranked by the traffic actually at stake: the
+        same defect on a page with real demand outranks it on a page nobody visits."""
         impact_by_finding = impact_by_finding or {}
+        demand_index = _demand_index(page_demand or {})
+        max_demand = max((v.get("impressions", 0.0) for v in demand_index.values()), default=0.0)
         templates_by_root_cause = templates_by_root_cause or {}
         dq = max(0.2, min(1.0, float(data_quality)))
 
@@ -180,9 +216,17 @@ class PriorityEngine:
             blocked_by = list(node.dependency_graph.get("blocked_by", []))
             dep_s = 1.0 if blocks else (0.45 if blocked_by else 0.70)
 
-            composite = round(
-                100.0
-                * (
+            at_stake = _demand_for(node.affected_urls, demand_index)
+            if node.scope == "site" and max_demand:
+                # A site-wide defect puts the whole site's demand at stake.
+                at_stake = {"clicks": sum(v.get("clicks", 0.0) for v in demand_index.values()),
+                            "impressions": sum(v.get("impressions", 0.0) for v in demand_index.values())}
+            dem_s = (
+                min(1.0, math.log1p(at_stake["impressions"]) / math.log1p(max_demand))
+                if max_demand else None
+            )
+
+            base = (
                     0.24 * sev_s
                     + 0.16 * rel_s
                     + 0.10 * url_s
@@ -192,9 +236,9 @@ class PriorityEngine:
                     + 0.12 * xp_s
                     + 0.07 * dep_s
                     + 0.05 * dq
-                ),
-                1,
             )
+            # With measured demand, 25% of the score is the traffic at stake on the affected pages.
+            composite = round(100.0 * (base if dem_s is None else 0.75 * base + 0.25 * dem_s), 1)
 
             lane = _assign_lane(node, composite, effort_label)
             reasons = [f"{sev} severity"]
@@ -206,6 +250,10 @@ class PriorityEngine:
                 reasons.append("site-wide scope")
             elif url_count:
                 reasons.append(f"{url_count} affected URL(s)")
+            if dem_s is not None and at_stake["clicks"] > 0:
+                reasons.append(f"{int(at_stake['clicks'])} search clicks / {int(at_stake['impressions'])} impressions at stake (28d)")
+            elif dem_s is not None and node.scope != "site":
+                reasons.append("affected pages have no measured search demand")
 
             scored.append(
                 PrioritizedAction(
@@ -235,6 +283,7 @@ class PriorityEngine:
                         "cross_pillar_impact": xp_s,
                         "dependency": dep_s,
                         "data_quality": dq,
+                        **({"search_demand": round(dem_s, 3)} if dem_s is not None else {}),
                     },
                 )
             )

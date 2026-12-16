@@ -7,6 +7,7 @@ with durable snapshots and instant 1-click KV rollback.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import quote, urlparse
@@ -23,34 +24,61 @@ from app.connectors.base.models import (
 from app.domain.enums import ConnectorHealthStatus, ConnectorType, PatchApprovalStatus, PatchOperation
 from app.domain.models import RemediationPatch
 from app.remediation.rollback import rollback_engine
+from app.remediation.seo_fields import seo_field_for, seo_value
 
 CF_API_BASE = "https://api.cloudflare.com/client/v4"
 
 
 def _rule_key_from_url(target_url: Optional[str]) -> str:
+    """One rule per page; "/pricing" and "/pricing/" are the same page (the worker normalises the same way)."""
     if not target_url:
         return "dristik:edge:/"
     path = urlparse(target_url).path or "/"
+    path = path.rstrip("/") or "/"
     return f"dristik:edge:{path}"
 
 
+_HREF = re.compile(r"href=[\"']([^\"']+)[\"']", re.I)
+_SCRIPT_BODY = re.compile(r"<script[^>]*>(.*?)</script>", re.I | re.S)
+_RULE_FIELDS = ("title", "meta_description", "canonical", "jsonld", "redirect_301")
+
+
+class EdgeRuleError(ValueError):
+    pass
+
+
 def render_edge_worker_js() -> str:
-    """Minimal production Cloudflare Worker script using HTMLRewriter backed by DRISTIK_EDGE_KV."""
+    """Cloudflare Worker using HTMLRewriter backed by DRISTIK_EDGE_KV.
+
+    Replaces the title, meta description and canonical when the page has them and inserts them before
+    </head> when it does not (a "missing meta description" fix must add one). JSON-LD is escaped so it
+    cannot close its own <script> tag.
+    """
     return """export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const ruleRaw = await env.DRISTIK_EDGE_KV.get(`dristik:edge:${url.pathname}`);
+    const path = url.pathname.replace(/\\/+$/, "") || "/";
+    const ruleRaw = await env.DRISTIK_EDGE_KV.get(`dristik:edge:${path}`);
     if (!ruleRaw) return fetch(request);
     const rule = JSON.parse(ruleRaw);
-    if (rule.redirect_301) return Response.redirect(rule.redirect_301, 301);
+    if (rule.redirect_301) return Response.redirect(new URL(rule.redirect_301, url).toString(), 301);
     const originResp = await fetch(request);
     const ct = originResp.headers.get("content-type") || "";
     if (!ct.includes("text/html")) return originResp;
+    const esc = (v) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    const seen = { title: false, meta: false, canonical: false };
     let rewriter = new HTMLRewriter();
-    if (rule.title) rewriter = rewriter.on("title", { element(el) { el.setInnerContent(rule.title); } });
-    if (rule.meta_description) rewriter = rewriter.on('meta[name="description"]', { element(el) { el.setAttribute("content", rule.meta_description); } });
-    if (rule.jsonld) rewriter = rewriter.on("head", { element(el) { el.append(`<script type="application/ld+json">${rule.jsonld}</script>`, { html: true }); } });
-    if (rule.canonical) rewriter = rewriter.on('link[rel="canonical"]', { element(el) { el.setAttribute("href", rule.canonical); } });
+    if (rule.title) rewriter = rewriter.on("head title", { element(el) { seen.title = true; el.setInnerContent(rule.title); } });
+    if (rule.meta_description) rewriter = rewriter.on('meta[name="description"]', { element(el) { seen.meta = true; el.setAttribute("content", rule.meta_description); } });
+    if (rule.canonical) rewriter = rewriter.on('link[rel="canonical"]', { element(el) { seen.canonical = true; el.setAttribute("href", rule.canonical); } });
+    rewriter = rewriter.on("head", { element(el) { el.onEndTag((end) => {
+      let add = "";
+      if (rule.title && !seen.title) add += `<title>${esc(rule.title)}</title>`;
+      if (rule.meta_description && !seen.meta) add += `<meta name="description" content="${esc(rule.meta_description)}">`;
+      if (rule.canonical && !seen.canonical) add += `<link rel="canonical" href="${esc(rule.canonical)}">`;
+      if (rule.jsonld) add += `<script type="application/ld+json">${String(rule.jsonld).replace(/<\\//g, "<\\\\/")}</script>`;
+      if (add) end.before(add, { html: true });
+    }); } });
     return rewriter.transform(originResp);
   }
 };"""
@@ -118,19 +146,38 @@ class CloudflareEdgeConnector(BaseConnector):
             "worker_script": render_edge_worker_js(),
         }
 
+    def _rule_changes(self, patch: RemediationPatch) -> Dict[str, str]:
+        """The rule fields this fix sets. Raises EdgeRuleError for a change the edge cannot make."""
+        meta = patch.metadata_payload or {}
+        after = (patch.after_snippet or "").strip()
+        if meta.get("redirect_to") or meta.get("redirect_destination"):
+            return {"redirect_301": str(meta.get("redirect_to") or meta.get("redirect_destination"))}
+        if patch.operation == PatchOperation.UPDATE_JSONLD or "application/ld+json" in after.lower():
+            body = _SCRIPT_BODY.search(after)
+            raw = (body.group(1) if body else after).strip()
+            try:
+                json.loads(raw)
+            except ValueError as exc:
+                raise EdgeRuleError("The structured data in this fix is not valid JSON.") from exc
+            return {"jsonld": raw}
+        if "rel=\"canonical\"" in after.lower().replace("'", '"') or "canonical" in (patch.title or "").lower():
+            href = _HREF.search(after)
+            value = href.group(1) if href else after
+            if not value.startswith(("http://", "https://", "/")):
+                raise EdgeRuleError("The canonical fix has no URL to point to.")
+            return {"canonical": value}
+        field = seo_field_for(patch)
+        if field is None:
+            raise EdgeRuleError("The edge layer can change titles, meta descriptions, canonicals, structured data and "
+                                "redirects only; this content change must be made on the site itself.")
+        value = seo_value(after, field)
+        if not value:
+            raise EdgeRuleError("The fix has no value for the SEO field.")
+        return {"title" if field == "title" else "meta_description": value}
+
     def _build_rule_patch(self, patch: RemediationPatch, existing_rule: Dict[str, Any]) -> Dict[str, Any]:
         rule = dict(existing_rule or {})
-        meta = patch.metadata_payload or {}
-        if meta.get("redirect_to"):
-            rule["redirect_301"] = str(meta["redirect_to"])
-        elif patch.operation == PatchOperation.UPDATE_JSONLD:
-            rule["jsonld"] = (patch.after_snippet or "").strip()
-        elif "canonical" in (patch.title or "").lower():
-            rule["canonical"] = (patch.after_snippet or "").strip()
-        elif "title" in (patch.title or "").lower():
-            rule["title"] = (patch.after_snippet or "").strip()
-        else:
-            rule["meta_description"] = (patch.after_snippet or "").strip()
+        rule.update(self._rule_changes(patch))
         rule["updated_by_patch_id"] = patch.patch_id
         rule["updated_at"] = datetime.now(timezone.utc).isoformat()
         return rule
@@ -176,9 +223,28 @@ class CloudflareEdgeConnector(BaseConnector):
                 except ValueError:
                     prev_rule = None
 
+            try:
+                changes = self._rule_changes(patch)
+            except EdgeRuleError as exc:
+                return PatchApplicationResult(
+                    success=False, patch_id=patch.patch_id, provider=ConnectorType.CLOUDFLARE_EDGE,
+                    applied_at=applied_at, target_resource=key, execution_mode="LIVE",
+                    message=f"{exc} Nothing was changed.",
+                )
             next_rule = self._build_rule_patch(patch, prev_rule or {})
             put_r = await client.put(url, headers=headers, content=json.dumps(next_rule), timeout=15.0)
             if put_r.status_code in (200, 201):
+                chk = await client.get(url, headers=headers, timeout=15.0)
+                try:
+                    stored = json.loads(chk.text) if chk.status_code == 200 else {}
+                except ValueError:
+                    stored = {}
+                if any(stored.get(k) != v for k, v in changes.items()):
+                    return PatchApplicationResult(
+                        success=False, patch_id=patch.patch_id, provider=ConnectorType.CLOUDFLARE_EDGE,
+                        applied_at=applied_at, target_resource=key, execution_mode="LIVE",
+                        message="The edge rule could not be read back from Workers KV; it is not reported as deployed.",
+                    )
                 rollback_engine.capture_pre_patch_snapshot(
                     patch,
                     {
@@ -188,6 +254,9 @@ class CloudflareEdgeConnector(BaseConnector):
                         "kv_key": key,
                         "had_previous": prev_rule is not None,
                         "previous_rule": prev_rule,
+                        # Field-level undo: rolling back this fix must not undo later fixes on the same page.
+                        "changed_fields": {k: (prev_rule or {}).get(k) for k in changes},
+                        "applied_values": changes,
                     },
                 )
                 patch.approval_status = PatchApprovalStatus.APPLIED
@@ -252,7 +321,25 @@ class CloudflareEdgeConnector(BaseConnector):
         headers = self._headers()
 
         async def _execute(client: httpx.AsyncClient) -> RollbackResult:
-            if state.get("had_previous") and state.get("previous_rule") is not None:
+            if "changed_fields" in state:
+                cur_r = await client.get(url, headers=headers, timeout=15.0)
+                try:
+                    current = json.loads(cur_r.text) if cur_r.status_code == 200 and cur_r.text.strip() else {}
+                except ValueError:
+                    current = {}
+                applied = state.get("applied_values") or {}
+                for field, previous in (state.get("changed_fields") or {}).items():
+                    if current.get(field) != applied.get(field):
+                        continue  # a later fix changed this field since; leave it alone
+                    if previous is None:
+                        current.pop(field, None)
+                    else:
+                        current[field] = previous
+                if any(current.get(f) for f in _RULE_FIELDS):
+                    resp = await client.put(url, headers=headers, content=json.dumps(current), timeout=15.0)
+                else:
+                    resp = await client.delete(url, headers=headers, timeout=15.0)
+            elif state.get("had_previous") and state.get("previous_rule") is not None:
                 resp = await client.put(url, headers=headers, content=json.dumps(state["previous_rule"]), timeout=15.0)
             else:
                 resp = await client.delete(url, headers=headers, timeout=15.0)
@@ -288,7 +375,8 @@ class CloudflareEdgeConnector(BaseConnector):
 
     async def verify_patch(self, patch: RemediationPatch) -> Dict[str, Any]:
         return {
-            "verified": patch.approval_status == PatchApprovalStatus.APPLIED,
+            # A KV write is not proof: the worker must be routed on the zone. Only the live re-check verifies.
+            "verified": False,
             "patch_id": patch.patch_id,
             "citation_score_delta": None,
             "notes": "Edge rule active immediately on KV propagation; run T+1d recrawl to certify HTML.",

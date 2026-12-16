@@ -426,7 +426,8 @@ def test_phase5_10_aeo_remediation_lifecycle():
 
     assert report.total_remediations_generated == 1
     proposal = report.proposals[0]
-    assert proposal.status == RemediationTaskStatus.PROPOSED
+    assert proposal.status == RemediationTaskStatus.CONTENT_DRAFTED and proposal.deployable
+    assert not ungrounded_prop.deployable and ungrounded_prop.recommended_faq_schema_patch == ""
     assert "30-day money-back guarantee" in proposal.drafted_answer_block
     assert "FAQPage" in proposal.recommended_faq_schema_patch or "Question" in proposal.recommended_faq_schema_patch
 

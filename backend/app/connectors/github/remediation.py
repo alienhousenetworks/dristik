@@ -5,6 +5,7 @@ Supports surgical single-patch PRs, bundled Monthly Sprint PRs, and verified rem
 from __future__ import annotations
 
 import base64
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,17 +20,46 @@ from app.remediation.diff_engine import diff_engine
 from app.remediation.rollback import rollback_engine
 
 
-def _apply_surgical_edit(existing_content: Optional[str], patch: RemediationPatch) -> Tuple[str, str]:
+_CLEAN_PATH = re.compile(r"^[A-Za-z0-9_.\-/\[\]@()+]+$")
+
+
+def clean_repo_path(target_file: Optional[str]) -> Optional[str]:
+    """A real repository path, or None for a description such as "index.html (<head> section)"."""
+    text = (target_file or "").strip().lstrip("/")
+    if not text or " " in text or " or " in text or "<" in text or text.endswith("/"):
+        return None
+    return text if _CLEAN_PATH.match(text) else None
+
+
+def _apply_surgical_edit(existing_content: Optional[str], patch: RemediationPatch) -> Tuple[Optional[str], str]:
     """
-    Replace patch.before_snippet surgically inside existing_content when present.
-    Falls back to full after_snippet when creating a new file or when before_snippet is empty.
-    Returns (new_content, mode).
+    Replace patch.before_snippet surgically inside existing_content.
+
+    Returns (new_content, mode), or (None, reason) when the edit cannot be made safely. An existing file is
+    never overwritten with the snippet, and a new file is only created when the fix says so explicitly.
     """
     after = patch.after_snippet or ""
     before = (patch.before_snippet or "").strip()
-    if existing_content is not None and before and before in existing_content:
-        return existing_content.replace(before, after, 1), "surgical_replace"
-    return after, "full_write"
+    if existing_content is not None:
+        if before and before in existing_content:
+            if existing_content.count(before) > 1:
+                return None, "ambiguous: the text to replace occurs more than once in the file"
+            return existing_content.replace(before, after, 1), "surgical_replace"
+        return None, "the text this fix replaces is not in the file"
+    if (patch.metadata_payload or {}).get("create_file") or not before:
+        # A new file (llms.txt, a schema file): the fix replaces nothing, so it adds the file.
+        return after, "new_file"
+    return None, "the file does not exist in the repository, but the fix expects to replace text in it"
+
+
+def _search_needle(before: str) -> Optional[str]:
+    """The most distinctive line of the replaced text, for GitHub code search."""
+    lines = [l.strip() for l in (before or "").splitlines() if len(l.strip()) >= 12]
+    lines.sort(key=len, reverse=True)
+    for line in lines:
+        if '"' not in line:
+            return line[:120]
+    return lines[0].replace('"', " ")[:120] if lines else None
 
 
 class GitHubRemediation:
@@ -60,23 +90,49 @@ class GitHubRemediation:
         branch_name: str,
         patch: RemediationPatch,
     ) -> Tuple[bool, str, Dict[str, Any]]:
-        target_file = (patch.target_file or f"docs/geo/{patch.patch_id.lower()}.md").lstrip("/")
-        content_url = f"{api}/contents/{target_file}"
+        async def _read(path: str) -> Tuple[Optional[str], Optional[str]]:
+            r = await client.get(f"{api}/contents/{path}", headers=headers, params={"ref": branch_name}, timeout=20.0)
+            if r.status_code != 200:
+                return None, None
+            body = r.json()
+            try:
+                return base64.b64decode(body.get("content") or "").decode("utf-8", errors="replace"), body.get("sha")
+            except Exception:
+                return None, body.get("sha")
 
+        before = (patch.before_snippet or "").strip()
+        target_file = clean_repo_path(patch.target_file)
         existing_content: Optional[str] = None
         existing_sha: Optional[str] = None
-        existing_r = await client.get(content_url, headers=headers, params={"ref": branch_name}, timeout=20.0)
-        if existing_r.status_code == 200:
-            body = existing_r.json()
-            existing_sha = body.get("sha")
-            raw_b64 = body.get("content")
-            if raw_b64:
-                try:
-                    existing_content = base64.b64decode(raw_b64).decode("utf-8", errors="replace")
-                except Exception:
-                    existing_content = None
+        if target_file:
+            existing_content, existing_sha = await _read(target_file)
+
+        # The audit sees rendered HTML, not source files: locate the file that actually holds the text.
+        if before and (existing_content is None or before not in existing_content):
+            needle = _search_needle(before)
+            if needle:
+                sr = await client.get("https://api.github.com/search/code", headers=headers,
+                                      params={"q": f'"{needle}" repo:{self.client.repo}', "per_page": 5}, timeout=20.0)
+                candidates = [i.get("path") for i in (sr.json().get("items") or [])] if sr.status_code == 200 else []
+                matches = []
+                for path in candidates:
+                    content, sha = await _read(path)
+                    if content is not None and before in content:
+                        matches.append((path, content, sha))
+                if len(matches) == 1:
+                    target_file, existing_content, existing_sha = matches[0]
+                elif len(matches) > 1:
+                    return False, (f"The text this fix replaces appears in {len(matches)} files "
+                                   f"({', '.join(m[0] for m in matches)}); choose the file. Nothing was committed."), {}
+
+        if not target_file:
+            return False, ("This fix does not name a file in the repository and its text was not found by code search. "
+                           "Nothing was committed."), {}
+        content_url = f"{api}/contents/{target_file}"
 
         new_content, edit_mode = _apply_surgical_edit(existing_content, patch)
+        if new_content is None:
+            return False, f"Not committed to '{target_file}': {edit_mode}.", {}
         put_body: Dict[str, Any] = {
             "message": f"fix(dristik): {patch.title} [{patch.finding_id}]",
             "branch": branch_name,
@@ -157,6 +213,8 @@ class GitHubRemediation:
                 client, api, headers, branch_name, patch
             )
             if not ok:
+                # Leave no empty fix branch behind.
+                await client.delete(f"{api}/git/refs/heads/{branch_name}", headers=headers, timeout=20.0)
                 return PatchApplicationResult(
                     success=False, patch_id=patch.patch_id, provider=ConnectorType.GITHUB,
                     applied_at=applied_at, target_resource=repo, execution_mode="LIVE",

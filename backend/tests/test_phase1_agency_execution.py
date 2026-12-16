@@ -205,7 +205,10 @@ async def test_wordpress_in_place_update_and_verified_rollback(tmp_path, monkeyp
         if request.method == "POST" and path.endswith("/wp-json/wp/v2/pages/99"):
             body = json.loads(request.content.decode("utf-8"))
             wp_posts.append(body)
-            return httpx.Response(200, json={"id": 99, "link": "https://example.com/pricing/"})
+            # WordPress echoes the stored resource (edit context) in the update response.
+            return httpx.Response(200, json={"id": 99, "link": "https://example.com/pricing/",
+                                             "content": {"raw": body.get("content", "<p>Original body</p>")},
+                                             "meta": body.get("meta", {"_yoast_wpseo_title": "Old Title"})})
         return httpx.Response(404)
 
     creds = ConnectorCredentials(
@@ -226,7 +229,7 @@ async def test_wordpress_in_place_update_and_verified_rollback(tmp_path, monkeyp
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         res = await adapter.apply(patch, http_client=client)
         assert res.success is True
-        assert res.diff_summary["mode"] == "in_place_update"
+        assert res.diff_summary["mode"] == "seo_title"
         assert res.diff_summary["wp_id"] == 99
         assert wp_posts[0]["meta"]["_yoast_wpseo_title"] == "New SEO Pricing Title | Example"
 

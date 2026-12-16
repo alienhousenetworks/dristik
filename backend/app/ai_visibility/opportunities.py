@@ -498,3 +498,97 @@ def by_engine_summary(opps: List[Dict[str, Any]]) -> Dict[str, int]:
     for o in opps:
         out[o["engine_key"]] += 1
     return dict(out)
+
+
+# ------------------------------------------------------------------------------ value ranking
+# Raw answer counts favour prompts that are simply asked more often by the tracker. The value score asks:
+# how consistently does this competitor win the prompt, how commercially valuable is the prompt, how much
+# real traffic does this engine send the customer, and can the customer realistically win it?
+
+_INTENT_WEIGHT = {"transactional": 1.0, "commercial": 0.9, "commercial_investigation": 0.85,
+                  "navigational": 0.5, "informational": 0.55}
+_PRIORITY_WEIGHT = {"high": 1.0, "medium": 0.75, "low": 0.5}
+_ASSISTANT_TO_ENGINES = {
+    "ChatGPT": ("chatgpt", "chatgpt_search"), "Perplexity": ("perplexity",), "Gemini": ("gemini",),
+    "Claude": ("claude",), "Copilot": ("copilot",), "Grok": ("grok",), "DeepSeek": ("deepseek",),
+    "Meta AI": ("meta_ai",),
+}
+
+
+def engine_traffic_share(ai_referrals: Optional[Dict[str, Any]]) -> Dict[str, float]:
+    """Share of the customer's measured AI referral sessions per engine key (GA4). Empty when not measured.
+
+    Google AI Overviews / AI Mode visits arrive as google organic and cannot be separated in GA4; they are
+    left out rather than guessed.
+    """
+    if not ai_referrals or ai_referrals.get("state") != "MEASURED":
+        return {}
+    total = float(ai_referrals.get("total_ai_sessions") or 0.0)
+    if total <= 0:
+        return {}
+    share: Dict[str, float] = {}
+    for a in ai_referrals.get("assistants") or []:
+        for key in _ASSISTANT_TO_ENGINES.get(a.get("assistant"), ()):
+            share[key] = share.get(key, 0.0) + float(a.get("sessions") or 0.0) / total
+    return share
+
+
+def score_opportunities(items: List[Dict[str, Any]], *, answers_by_prompt_engine: Dict[Tuple[str, str], int],
+                        prompts: Dict[str, Dict[str, Any]], traffic_share: Dict[str, float]) -> List[Dict[str, Any]]:
+    """Attach ``value_score`` (0–100) and its ``value_factors`` to each opportunity and sort by it."""
+    for o in items:
+        total = answers_by_prompt_engine.get((o["prompt_id"], o["engine_key"]), 0)
+        consistency = min(1.0, (o.get("answers") or 0) / total) if total else None
+        prompt = prompts.get(o["prompt_id"]) or {}
+        intent = _INTENT_WEIGHT.get(str(prompt.get("intent") or prompt.get("category") or "").lower(), 0.7)
+        priority = _PRIORITY_WEIGHT.get(str(prompt.get("priority") or "medium").lower(), 0.75)
+        engine = traffic_share.get(o["engine_key"]) if traffic_share else None
+        position = o.get("best_position")
+        prominence = 1.0 / math.sqrt(position) if position else 0.6
+        feasibility = 1.0 if o.get("customer_url") else 0.7  # improving an existing page is quicker than a new one
+        factors = {
+            "consistency": round(consistency, 3) if consistency is not None else None,
+            "prompt_intent": intent,
+            "prompt_priority": priority,
+            "engine_traffic_share": round(engine, 3) if engine is not None else None,
+            "citation_prominence": round(prominence, 3),
+            "feasibility": feasibility,
+        }
+        engine_w = (0.4 + 0.6 * min(1.0, engine * 3)) if engine is not None else 0.7
+        score = (
+            0.30 * (consistency if consistency is not None else 0.5)
+            + 0.20 * intent
+            + 0.10 * priority
+            + 0.20 * engine_w
+            + 0.10 * prominence
+            + 0.10 * feasibility
+        )
+        o["value_score"] = round(100 * score, 1)
+        o["value_factors"] = factors
+        why = []
+        if consistency is not None:
+            why.append(f"competitor cited in {o.get('answers')}/{total} answers")
+        if engine is not None:
+            why.append(f"{o['engine_key']} sends {round(100 * engine)}% of your measured AI visits")
+        why.append(f"{str(prompt.get('intent') or 'unknown').replace('_', ' ')} intent")
+        if o.get("customer_url"):
+            why.append("you have a matching page to improve")
+        o["value_reason"] = "; ".join(why)
+    items.sort(key=lambda o: -o["value_score"])
+    return items
+
+
+def rank(org_id: str, project_id: str, items: List[Dict[str, Any]], *, days: int = 30,
+         ai_referrals: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """Value-rank opportunities from the stored answers and prompts."""
+    from datetime import datetime, timedelta, timezone
+
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with store.connect() as conn:
+        counts = {(r["prompt_id"], r["engine_key"]): int(r["n"]) for r in conn.execute(
+            "SELECT prompt_id, engine_key, COUNT(*) AS n FROM ai_visibility_observations "
+            "WHERE org_id = ? AND project_id = ? AND status = 'SUCCESS' AND observed_at >= ? GROUP BY prompt_id, engine_key",
+            (org_id, project_id, since)).fetchall()}
+    prompts = {p["prompt_id"]: p for p in store.list_prompts(org_id, project_id)}
+    return score_opportunities(items, answers_by_prompt_engine=counts, prompts=prompts,
+                               traffic_share=engine_traffic_share(ai_referrals))

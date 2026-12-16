@@ -17,6 +17,7 @@ import {
   SEVERITY_COLORS,
 } from '@/components/charts/Charts';
 import { ProjectCommandCenter } from '@/features/command-center/ProjectCommandCenter';
+import { ValueLoopPanel } from './ValueLoopPanel';
 import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRunningAudit, useAnalysisReport } from './api';
 
 export function CommandCenterPage() {
@@ -173,6 +174,8 @@ export function CommandCenterPage() {
             narrativeMode={reportQuery.data?.narrative_mode}
             onInspectIntegrity={() => navigate(`/reports/${latestCompleted.analysis_id}`)}
           />
+
+          <ValueLoopPanel analysisId={latestCompleted.analysis_id} />
 
           <section aria-label="Independent HonestScores">
             <div className="mb-3 flex items-center justify-between">

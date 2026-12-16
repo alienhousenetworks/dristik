@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -23,6 +23,7 @@ from app.connectors.base.permissions import ConnectorSecurityGuard
 from app.domain.enums import ConnectorHealthStatus, ConnectorType, PatchApprovalStatus, PatchOperation
 from app.domain.models import RemediationPatch
 from app.remediation.rollback import rollback_engine
+from app.remediation.seo_fields import _strip, seo_field_for, seo_value
 
 WEBFLOW_API_BASE = "https://api.webflow.com/v2"
 
@@ -137,10 +138,53 @@ class WebflowConnector(BaseConnector):
 
         headers = self._headers(token)
 
+        auto_publish = str((self.credentials.extra or {}).get("auto_publish", "")).lower() in ("1", "true", "yes")
+
+        def _fail(msg: str) -> PatchApplicationResult:
+            return PatchApplicationResult(
+                success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
+                applied_at=applied_at, target_resource=site_id, execution_mode="LIVE", message=msg,
+            )
+
+        async def _find_page(client: httpx.AsyncClient) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+            pages_r = await client.get(f"{WEBFLOW_API_BASE}/sites/{site_id}/pages", headers=headers, timeout=20.0)
+            if pages_r.status_code != 200:
+                return None, f"Webflow pages lookup failed: HTTP {pages_r.status_code}"
+            pages = pages_r.json().get("pages") or []
+            slug = _slug_from_url(patch.target_url)
+            if slug:
+                page = next((p for p in pages if (p.get("slug") or "") == slug), None)
+            else:
+                # The homepage has an empty slug ("index" on some sites). Never fall back to the first page.
+                page = next((p for p in pages if (p.get("slug") or "") in ("", "index", "home")), None)
+            if page is None:
+                return None, f"No Webflow page matches '{slug or '/'}'. Nothing was changed."
+            return page, None
+
+        async def _publish(client: httpx.AsyncClient) -> Tuple[bool, str]:
+            """Webflow API edits are staged until the site is published."""
+            if not auto_publish:
+                return False, ("Staged in Webflow. It goes live when the site is published; Dristik checks the live page "
+                               "daily and starts measuring from the moment it appears.")
+            site_r = await client.get(f"{WEBFLOW_API_BASE}/sites/{site_id}", headers=headers, timeout=20.0)
+            domains = [d.get("id") for d in (site_r.json().get("customDomains") or [])] if site_r.status_code == 200 else []
+            pub = await client.post(f"{WEBFLOW_API_BASE}/sites/{site_id}/publish", headers=headers,
+                                    json={"publishToWebflowSubdomain": True, "customDomains": [d for d in domains if d]},
+                                    timeout=30.0)
+            if pub.status_code in (200, 202):
+                return True, "Published the Webflow site."
+            return False, f"Saved in Webflow, but publishing failed (HTTP {pub.status_code}); publish it from Webflow."
+
         async def _execute(client: httpx.AsyncClient) -> PatchApplicationResult:
-            # 1. JSON-LD / Custom Head Code registration & attach
+            page, err = await _find_page(client)
+            if err:
+                return _fail(err)
+            page_id = page["id"]
+
+            # 1. Structured data: page-level custom code, so page-specific schema stays on its page.
             if patch.operation == PatchOperation.UPDATE_JSONLD:
-                prev_cc_r = await client.get(f"{WEBFLOW_API_BASE}/sites/{site_id}/custom_code", headers=headers, timeout=20.0)
+                cc_url = f"{WEBFLOW_API_BASE}/pages/{page_id}/custom_code"
+                prev_cc_r = await client.get(cc_url, headers=headers, timeout=20.0)
                 prev_scripts = prev_cc_r.json().get("scripts", []) if prev_cc_r.status_code == 200 else []
 
                 source_code = patch.after_snippet or ""
@@ -149,121 +193,72 @@ class WebflowConnector(BaseConnector):
                 reg_r = await client.post(
                     f"{WEBFLOW_API_BASE}/sites/{site_id}/registered_scripts/inline",
                     headers=headers,
-                    json={
-                        "displayName": f"DristikSchema{patch.patch_id[:8]}",
-                        "version": "1.0.0",
-                        "sourceCode": source_code,
-                        "canCopy": True,
-                    },
+                    json={"displayName": f"DristikSchema{patch.patch_id[:8]}", "version": "1.0.0",
+                          "sourceCode": source_code, "canCopy": True},
                     timeout=20.0,
                 )
                 if reg_r.status_code not in (200, 201):
-                    return PatchApplicationResult(
-                        success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
-                        applied_at=applied_at, target_resource=site_id, execution_mode="LIVE",
-                        message=f"Webflow inline script registration failed: HTTP {reg_r.status_code}",
-                    )
+                    return _fail(f"Webflow inline script registration failed: HTTP {reg_r.status_code}")
                 script_id = reg_r.json().get("id")
-                next_scripts = list(prev_scripts) + [
-                    {"id": script_id, "location": "header", "version": "1.0.0"}
-                ]
-                put_r = await client.put(
-                    f"{WEBFLOW_API_BASE}/sites/{site_id}/custom_code",
-                    headers=headers,
-                    json={"scripts": next_scripts},
-                    timeout=20.0,
-                )
-                if put_r.status_code in (200, 201):
-                    rollback_engine.capture_pre_patch_snapshot(
-                        patch,
-                        {
-                            "platform": "webflow",
-                            "site_id": site_id,
-                            "mode": "custom_code",
-                            "script_id": script_id,
-                            "previous_scripts": prev_scripts,
-                        },
-                    )
-                    patch.approval_status = PatchApprovalStatus.APPLIED
-                    patch.applied_via = "webflow"
-                    return PatchApplicationResult(
-                        success=True,
-                        patch_id=patch.patch_id,
-                        provider=ConnectorType.WEBFLOW,
-                        applied_at=applied_at,
-                        target_resource=f"webflow:{site_id}/custom_code",
-                        execution_mode="LIVE",
-                        diff_summary={"mode": "custom_code", "script_id": script_id},
-                        message=f"Attached Webflow inline JSON-LD script '{script_id}' to site header.",
-                    )
-                return PatchApplicationResult(
-                    success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
-                    applied_at=applied_at, target_resource=site_id, execution_mode="LIVE",
-                    message=f"Webflow custom_code attach returned HTTP {put_r.status_code}",
-                )
-
-            # 2. Page SEO metadata update (title / description)
-            pages_r = await client.get(f"{WEBFLOW_API_BASE}/sites/{site_id}/pages", headers=headers, timeout=20.0)
-            if pages_r.status_code != 200:
-                return PatchApplicationResult(
-                    success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
-                    applied_at=applied_at, target_resource=site_id, execution_mode="LIVE",
-                    message=f"Webflow pages lookup failed: HTTP {pages_r.status_code}",
-                )
-            pages = pages_r.json().get("pages") or []
-            slug = _slug_from_url(patch.target_url)
-            target_page = next(
-                (p for p in pages if (p.get("slug") or "") == slug),
-                pages[0] if pages else None,
-            )
-            if not target_page:
-                return PatchApplicationResult(
-                    success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
-                    applied_at=applied_at, target_resource=site_id, execution_mode="LIVE",
-                    message=f"No Webflow page found matching slug '{slug}'.",
-                )
-
-            page_id = target_page["id"]
-            prev_seo = dict(target_page.get("seo") or {})
-            next_seo = dict(prev_seo)
-            if "title" in (patch.title or "").lower():
-                next_seo["title"] = (patch.after_snippet or "").strip()
-            else:
-                next_seo["description"] = (patch.after_snippet or "").strip()
-
-            put_r = await client.put(
-                f"{WEBFLOW_API_BASE}/pages/{page_id}",
-                headers=headers,
-                json={"seo": next_seo},
-                timeout=20.0,
-            )
-            if put_r.status_code in (200, 201):
+                next_scripts = list(prev_scripts) + [{"id": script_id, "location": "header", "version": "1.0.0"}]
+                put_r = await client.put(cc_url, headers=headers, json={"scripts": next_scripts}, timeout=20.0)
+                if put_r.status_code not in (200, 201):
+                    return _fail(f"Webflow page custom code attach returned HTTP {put_r.status_code}")
+                chk = await client.get(cc_url, headers=headers, timeout=20.0)
+                stored_ids = [sc.get("id") for sc in (chk.json().get("scripts") or [])] if chk.status_code == 200 else []
+                if script_id not in stored_ids:
+                    return _fail("Webflow accepted the script but it is not attached to the page on read-back.")
                 rollback_engine.capture_pre_patch_snapshot(
                     patch,
-                    {
-                        "platform": "webflow",
-                        "site_id": site_id,
-                        "mode": "page_seo",
-                        "page_id": page_id,
-                        "previous_seo": prev_seo,
-                    },
+                    {"platform": "webflow", "site_id": site_id, "mode": "page_custom_code", "page_id": page_id,
+                     "script_id": script_id, "previous_scripts": prev_scripts},
                 )
+                published, note = await _publish(client)
                 patch.approval_status = PatchApprovalStatus.APPLIED
                 patch.applied_via = "webflow"
                 return PatchApplicationResult(
-                    success=True,
-                    patch_id=patch.patch_id,
-                    provider=ConnectorType.WEBFLOW,
-                    applied_at=applied_at,
-                    target_resource=f"webflow:{site_id}/pages/{page_id}",
-                    execution_mode="LIVE",
-                    diff_summary={"mode": "page_seo", "page_id": page_id, "seo": next_seo},
-                    message=f"Updated Webflow page SEO metadata (page_id={page_id}).",
+                    success=True, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW, applied_at=applied_at,
+                    target_resource=patch.target_url or f"webflow:{site_id}/pages/{page_id}",
+                    execution_mode="LIVE" if published else "STAGED",
+                    diff_summary={"mode": "page_custom_code", "page_id": page_id, "script_id": script_id,
+                                  "published": published, "stored_and_read_back": True},
+                    message=f"Attached JSON-LD to Webflow page {page_id}. {note}",
                 )
+
+            # 2. Page SEO title / description. Body content is edited in the Designer, not through this API.
+            field = seo_field_for(patch)
+            if field is None:
+                return _fail("Webflow page content cannot be changed safely through the API; apply this change in the "
+                             "Webflow Designer. Nothing was changed.")
+            value = seo_value(patch.after_snippet or "", field)
+            if not value:
+                return _fail("The fix has no value for the SEO field. Nothing was changed.")
+            prev_seo = dict(page.get("seo") or {})
+            next_seo = dict(prev_seo)
+            next_seo[field] = value
+            put_r = await client.put(f"{WEBFLOW_API_BASE}/pages/{page_id}", headers=headers, json={"seo": next_seo}, timeout=20.0)
+            if put_r.status_code not in (200, 201):
+                return _fail(f"Webflow page SEO update returned HTTP {put_r.status_code}: {put_r.text[:200]}")
+            stored = ((put_r.json() or {}).get("seo") or {}).get(field)
+            if stored is None:
+                chk = await client.get(f"{WEBFLOW_API_BASE}/pages/{page_id}", headers=headers, timeout=20.0)
+                stored = ((chk.json() or {}).get("seo") or {}).get(field) if chk.status_code == 200 else None
+            if _strip(stored or "") != _strip(value):
+                return _fail("Webflow did not store the SEO field; it is not reported as deployed.")
+            rollback_engine.capture_pre_patch_snapshot(
+                patch,
+                {"platform": "webflow", "site_id": site_id, "mode": "page_seo", "page_id": page_id, "previous_seo": prev_seo},
+            )
+            published, note = await _publish(client)
+            patch.approval_status = PatchApprovalStatus.APPLIED
+            patch.applied_via = "webflow"
             return PatchApplicationResult(
-                success=False, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW,
-                applied_at=applied_at, target_resource=site_id, execution_mode="LIVE",
-                message=f"Webflow page SEO update returned HTTP {put_r.status_code}: {put_r.text[:200]}",
+                success=True, patch_id=patch.patch_id, provider=ConnectorType.WEBFLOW, applied_at=applied_at,
+                target_resource=patch.target_url or f"webflow:{site_id}/pages/{page_id}",
+                execution_mode="LIVE" if published else "STAGED",
+                diff_summary={"mode": "page_seo", "page_id": page_id, "seo": next_seo, "published": published,
+                              "stored_and_read_back": True},
+                message=f"Updated Webflow page {field} (page_id={page_id}). {note}",
             )
 
         try:
@@ -303,7 +298,14 @@ class WebflowConnector(BaseConnector):
         headers = self._headers(token)
 
         async def _execute(client: httpx.AsyncClient) -> RollbackResult:
-            if mode == "custom_code":
+            if mode == "page_custom_code":
+                resp = await client.put(
+                    f"{WEBFLOW_API_BASE}/pages/{state['page_id']}/custom_code",
+                    headers=headers,
+                    json={"scripts": state.get("previous_scripts") or []},
+                    timeout=20.0,
+                )
+            elif mode == "custom_code":
                 resp = await client.put(
                     f"{WEBFLOW_API_BASE}/sites/{site_id}/custom_code",
                     headers=headers,
@@ -349,7 +351,8 @@ class WebflowConnector(BaseConnector):
 
     async def verify_patch(self, patch: RemediationPatch) -> Dict[str, Any]:
         return {
-            "verified": patch.approval_status == PatchApprovalStatus.APPLIED,
+            # Saved in Webflow is not live: only the live page re-check can verify it.
+            "verified": False,
             "patch_id": patch.patch_id,
             "citation_score_delta": None,
             "notes": "Publish Webflow staging/production site and run T+1d recrawl to certify.",

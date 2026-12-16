@@ -282,6 +282,7 @@ def run_aeo_intelligence_suite(
         domain=domain,
         brand_name=brand_name or domain,
         unanswered_questions=gap_questions,
+        pages_content=pages_content_map,
     )
 
     # Live answer evaluation (truthfully reports NOT_TESTED / CREDENTIALS_NOT_CONFIGURED when no queries ran)

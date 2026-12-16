@@ -100,6 +100,9 @@ class DeepCrawlStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_deep_crawl_urls_status ON deep_crawl_urls(job_id, status, depth);
             """)
+            from app.crawl.site_index import ensure_schema
+
+            ensure_schema(db)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.database_path, timeout=10)
@@ -163,7 +166,9 @@ class DeepCrawlStore:
             row = db.execute("SELECT * FROM deep_crawl_urls WHERE job_id=? AND status='DISCOVERED' ORDER BY depth, normalized_url LIMIT 1", (job_id,)).fetchone()
             if not row:
                 return None
-            db.execute("UPDATE deep_crawl_urls SET status='IN_PROGRESS', attempts=attempts+1, updated_at=? WHERE job_id=? AND normalized_url=? AND status='DISCOVERED'", (utc_now(), job_id, row["normalized_url"]))
+            cur = db.execute("UPDATE deep_crawl_urls SET status='IN_PROGRESS', attempts=attempts+1, updated_at=? WHERE job_id=? AND normalized_url=? AND status='DISCOVERED'", (utc_now(), job_id, row["normalized_url"]))
+            if cur.rowcount != 1:  # another worker claimed it first
+                return self.claim_next(job_id, org_id)
             return dict(db.execute("SELECT * FROM deep_crawl_urls WHERE job_id=? AND normalized_url=?", (job_id, row["normalized_url"])).fetchone())
 
     def recover_interrupted(self, job_id: str, org_id: str) -> int:

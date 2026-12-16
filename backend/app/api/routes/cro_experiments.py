@@ -22,6 +22,8 @@ class CreateCROExperimentRequest(BaseModel):
     baseline_cr: float = Field(default=0.03, gt=0.0, lt=1.0)
     relative_mde: float = Field(default=0.15, gt=0.01, lt=5.0)
     variant_patch_snippet: Optional[str] = None
+    # The markup the variant replaces; without it the rollout inserts the variant instead of swapping it in.
+    control_snippet: Optional[str] = Field(default=None, max_length=20000)
 
 
 class LaunchCROExperimentRequest(BaseModel):
@@ -71,6 +73,7 @@ def create_cro_experiment(
         baseline_cr=req.baseline_cr,
         relative_mde=req.relative_mde,
         variant_patch_snippet=req.variant_patch_snippet,
+        control_snippet=req.control_snippet,
         created_by=user.email or user.user_id,
     )
     return {"experiment": exp}
@@ -124,6 +127,7 @@ def measure_cro_experiment(
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
     """Readout measured from first-party ``experiment_exposure`` and conversion events."""
+    from app.cro import guardrails as guardrail_metrics
     from app.cro.first_party_readout import measure
 
     exp = _owned_exp(exp_id, user)
@@ -139,6 +143,7 @@ def measure_cro_experiment(
         variant_visitors=counts["variant"]["visitors"], variant_conversions=counts["variant"]["conversions"],
         source="first_party_sdk", evaluated_by=user.email or user.user_id,
         source_detail={"excluded_both_arms": counts["excluded_both_arms"], "last_exposure_at": counts["last_exposure_at"]},
+        guardrails=guardrail_metrics.compute(exp["org_id"], exp_id),
     )
     return {"status": "MEASURED", "counts": counts, "experiment": updated}
 
@@ -147,6 +152,7 @@ class PromoteRequest(BaseModel):
     rollback_plan: str = Field("", max_length=2000)
     guardrail_breached: bool = False
     acknowledge_manual_readout: bool = False
+    acknowledge_unmeasured_guardrails: bool = False
 
 
 @router.post("/{exp_id}/promote")
@@ -163,6 +169,7 @@ def promote_cro_winner(
         rollback_plan=req.rollback_plan,
         guardrail_breached=req.guardrail_breached,
         acknowledge_manual_readout=req.acknowledge_manual_readout,
+        acknowledge_unmeasured_guardrails=req.acknowledge_unmeasured_guardrails,
     )
     if not res.get("success"):
         raise HTTPException(status_code=409, detail={"code": res.get("code"), "message": res.get("message")})

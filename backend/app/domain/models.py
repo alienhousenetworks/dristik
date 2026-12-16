@@ -290,6 +290,7 @@ class VerificationResult(BaseModel):
     before_score: Optional[int] = None
     after_score: Optional[int] = None
     score_delta: Optional[int] = None
+    live_at: Optional[str] = None  # when the fix went live (GitHub: merge time), the outcome pivot
 
 class VerificationCheckItem(BaseModel):
     name: str

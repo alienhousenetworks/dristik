@@ -36,6 +36,7 @@ export interface CroExperimentResult {
   srm_detected: boolean;
   peeking_warning: boolean;
   guardrail_breached: boolean;
+  guardrail_results?: Record<string, { delta_pct: number; status: string; source?: 'first_party_sdk' | 'user_reported' | string }>;
   decision: 'winner' | 'loser' | 'inconclusive' | 'invalid_srm' | 'stopped_guardrail' | string;
   decision_rationale: string;
 }
@@ -316,6 +317,16 @@ function ResultSummary({ r }: { r: CroExperimentResult }) {
           <li key={label} className={ok ? 'text-ink-secondary' : 'font-medium text-[var(--sev-high)]'}>{ok ? '✓' : '✗'} {label}</li>
         ))}
       </ul>
+      {Object.keys(r.guardrail_results ?? {}).length ? (
+        <ul className="space-y-0.5 text-[12px]" aria-label="Guardrails">
+          {Object.entries(r.guardrail_results ?? {}).map(([name, g]) => (
+            <li key={name} className={g.status === 'breached' ? 'font-medium text-[var(--sev-critical)]' : 'text-ink-secondary'}>
+              {name.replace(/_/g, ' ')}: {g.delta_pct > 0 ? '+' : ''}{g.delta_pct}% ({g.status},{' '}
+              {g.source === 'first_party_sdk' ? 'measured from site events' : 'reported by user'})
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

@@ -141,15 +141,19 @@ def test_phase4_declarative_checkers_and_auto_reopen():
 
 @pytest.mark.asyncio
 async def test_phase4_wordpress_live_draft_publish(public_dns):
+    """No page matches the audited URL: nothing is written unless the fix is explicitly new content,
+    and a draft is never reported as a live deployment."""
+    posts = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "GET":
-            # Slug lookup for an existing page/post: none matches, so a draft post is created.
             assert request.url.path in ("/wp-json/wp/v2/pages", "/wp-json/wp/v2/posts")
             assert request.url.params.get("slug") == "geo"
             return httpx.Response(200, json=[])
         assert request.method == "POST"
         assert request.url.path == "/wp-json/wp/v2/posts"
         body = json.loads(request.content.decode())
+        posts.append(body)
         assert body["status"] == "draft"
         return httpx.Response(201, json={"id": 42, "status": "draft", "link": "https://blog.example.com/?p=42"})
 
@@ -160,22 +164,32 @@ async def test_phase4_wordpress_live_draft_publish(public_dns):
         app_password="app-password-123",
     )
     rem = WordPressRemediation(WordPressClient(creds))
-    patch = RemediationPatch(
-        patch_id="PATCH-WP-1",
-        finding_id="F-1",
-        category="GEO",
-        title="Add GEO Definition Block",
-        explanation="Adds grounded definition block for citation readiness.",
-        operation=PatchOperation.INSERT_BODY,
-        target_url="https://blog.example.com/geo",
-        after_snippet="<h2>What is Dristik?</h2><p>Verified copy.</p>",
-        approval_status=PatchApprovalStatus.APPROVED,
-    )
+
+    def make(meta):
+        return RemediationPatch(
+            patch_id="PATCH-WP-1",
+            finding_id="F-1",
+            category="GEO",
+            title="Add GEO Definition Block",
+            explanation="Adds grounded definition block for citation readiness.",
+            operation=PatchOperation.INSERT_BODY,
+            target_url="https://blog.example.com/geo",
+            after_snippet="<h2>What is Dristik?</h2><p>Verified copy.</p>",
+            approval_status=PatchApprovalStatus.APPROVED,
+            metadata_payload=meta,
+        )
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
-        res = await rem.apply(patch, dry_run=False, http_client=mock_client)
-    assert res.success is True
-    assert res.execution_mode == "LIVE"
+        res = await rem.apply(make({}), dry_run=False, http_client=mock_client)
+        assert res.success is False
+        assert "Nothing was changed" in res.message
+        assert posts == []
+
+        res = await rem.apply(make({"create_new_content": True}), dry_run=False, http_client=mock_client)
+    assert res.success is False  # a draft is not live
+    assert res.execution_mode == "DRAFT"
     assert res.diff_summary["wp_post_id"] == 42
+    assert len(posts) == 1
 
 
 @pytest.mark.asyncio

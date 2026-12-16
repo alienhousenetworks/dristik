@@ -804,6 +804,36 @@ class AnalysisOrchestrator:
         # All deterministic observations, SHA-256 hashes, and DOM selectors
         blackboard.evidence_graph.populate_from_evidence_store(blackboard.evidence_store, manifest)
 
+    @staticmethod
+    def _record_deep_crawl_sample(manifest: Any, plan: Dict[str, Any]) -> None:
+        """Note in the crawl summary which audited pages were chosen from the whole-site crawl, and why."""
+        if not manifest or not plan or not plan.get("job_id"):
+            return
+        read = {str(getattr(p, "url", "") or "").rstrip("/") for p in (getattr(manifest, "pages", None) or [])}
+        chosen = [s for s in plan.get("sample") or [] if str(s.get("url", "")).rstrip("/") in read]
+        try:
+            manifest.crawl_health["deep_crawl_sample"] = {
+                "job_id": plan["job_id"], "crawled_at": plan.get("crawled_at"),
+                "chosen": len(plan.get("sample") or []), "audited": len(chosen),
+                "by_reason": {r: sum(1 for s in chosen if r in s.get("reasons", [])) for r in ("traffic", "changed", "defect", "sitemap")},
+                "site_findings": len(plan.get("site_findings") or []),
+                "pages": chosen[:50],
+            }
+        except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    async def _deep_crawl_plan(org_id: Any, website_url: str, max_pages: Any) -> Dict[str, Any]:
+        """Pages to audit first and site-wide findings, from the latest whole-site deep crawl (empty if none)."""
+        try:
+            budget = max_pages if isinstance(max_pages, int) and max_pages > 0 else settings.get_max_crawl_pages(max_pages)
+            from app.crawl.audit_sampling import plan_for_audit
+
+            return await asyncio.to_thread(plan_for_audit, str(org_id or ""), website_url, int(budget))
+        except Exception as exc:  # noqa: BLE001 - the audit runs without it
+            logger.warning("Deep-crawl plan skipped: %s", exc)
+            return {"urls": [], "sample": [], "site_findings": [], "job_id": None, "reason": str(exc)}
+
     async def _run_deterministic_analyzers(
         self,
         *,
@@ -1042,6 +1072,20 @@ class AnalysisOrchestrator:
                 f.evidence_refs = list(dict.fromkeys((f.evidence_refs or []) + ev_refs))
                 deterministic_findings.append(f)
                 seen_ids.add(f.finding_id)
+
+        # Site-wide defects measured by the latest whole-site deep crawl (every page, not just the sample)
+        # join the deterministic findings, so they reach the report, the priority plan and the fix queue.
+        plan = blackboard.blackboard_state.get("deep_crawl_plan") or {}
+        if plan.get("site_findings"):
+            try:
+                from app.crawl.audit_sampling import as_findings
+
+                for f in as_findings(plan["site_findings"], plan.get("job_id") or ""):
+                    if f.finding_id not in seen_ids:
+                        deterministic_findings.append(f)
+                        seen_ids.add(f.finding_id)
+            except Exception as site_err:  # noqa: BLE001
+                logger.warning("Deep-crawl site findings not added: %s", site_err)
 
         bundle = {
             "cro_finding": cro_finding,
@@ -1480,10 +1524,13 @@ class AnalysisOrchestrator:
                         },
                     )
 
+                deep_plan = await self._deep_crawl_plan(run.org_id, website_url, crawl_limit)
+                blackboard.blackboard_state["deep_crawl_plan"] = deep_plan
                 manifest = await self.crawler.crawl_site_and_analyze(
                     target_url=website_url,
                     evidence_store=blackboard.evidence_store,
                     max_pages=crawl_limit,
+                    priority_urls=deep_plan.get("urls") or None,
                     progress_callback=on_crawl_progress,
                     profile=crawl_profile,
                     js_render_mode=js_render_mode,
@@ -1496,6 +1543,7 @@ class AnalysisOrchestrator:
                     audit_tier=tier_id,
                     audit_depth=audit_depth,
                 )
+                self._record_deep_crawl_sample(manifest, deep_plan)
                 blackboard.pages = manifest.pages
                 blackboard.crawl_manifest = manifest
                 if not manifest.pages:
@@ -3419,6 +3467,8 @@ class AnalysisOrchestrator:
                             "rendered_pages": len(live_done),
                             "interaction_tests_executed": sum(len(t) for t in conversion_intel_payload["transcripts"].values()),
                             "journey_execution_status": "EXECUTED_SAFE_MODE" if live_done else "STATIC_DOM_ONLY",
+                            # Rendered measurements (CTA placement, tap targets, console errors, axe) for the CRO rules.
+                            "conversion_intelligence": conversion_intel_payload,
                         }
                     except Exception as cro_lab_err:
                         logger.info("conversion lab failed open: %s", type(cro_lab_err).__name__)
@@ -3558,6 +3608,12 @@ class AnalysisOrchestrator:
                 resolved_entity=blackboard.resolved_entity,
                 competitor_context=competitor_ctx,
             )
+            try:
+                from app.remediation.learning import learn
+
+                det_remediation_patches = learn(det_remediation_patches, getattr(run, "org_id", None))
+            except Exception:
+                pass
             seen_rp_fids = {(p.finding_id, p.target_file) for p in ai_rem_patches}
             remediation_patches = list(ai_rem_patches) + [
                 p for p in det_remediation_patches if (p.finding_id, p.target_file) not in seen_rp_fids
@@ -4981,10 +5037,13 @@ class AnalysisOrchestrator:
     async def _node_crawl(self, analysis_id, node_id, blackboard, ctx, env) -> Dict[str, Any]:
         if blackboard.crawl_manifest and blackboard.pages:
             return {"summary": f"Reused {len(blackboard.pages)} persisted pages (Run All performs a fresh crawl)."}
+        deep_plan = await self._deep_crawl_plan(ctx.get("org_id"), ctx["website_url"], ctx["max_pages"])
+        blackboard.blackboard_state["deep_crawl_plan"] = deep_plan
         manifest = await self.crawler.crawl_site_and_analyze(
             target_url=ctx["website_url"],
             evidence_store=blackboard.evidence_store,
             max_pages=ctx["max_pages"],
+            priority_urls=deep_plan.get("urls") or None,
             profile=ctx["crawl_profile"],
             js_render_mode=ctx["js_render_mode"],
             crawl_depth=ctx["crawl_depth"],
@@ -4995,6 +5054,7 @@ class AnalysisOrchestrator:
             audit_tier=env.get("tier_id"),
             audit_depth=ctx.get("audit_depth") or "light",
         )
+        self._record_deep_crawl_sample(manifest, deep_plan)
         if not manifest.pages:
             raise RuntimeError(f"No pages could be crawled from {ctx['website_url']}.")
         blackboard.crawl_manifest = manifest

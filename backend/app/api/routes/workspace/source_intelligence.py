@@ -335,12 +335,42 @@ class StatusBody(BaseModel):
     reason: str = Field("", max_length=500)
 
 
+_AI_REF_CACHE: Dict[str, Any] = {}
+
+
+def _cached_ai_referrals(org_id: str) -> Optional[Dict[str, Any]]:
+    """GA4 AI referral summary per organisation, cached for 30 minutes (it weights engines, not a live metric)."""
+    import asyncio
+    import time
+
+    hit = _AI_REF_CACHE.get(org_id)
+    if hit and time.monotonic() - hit[0] < 1800:
+        return hit[1]
+    try:
+        from app.connectors.google.ai_referrals import load_ai_referrals_for_org
+
+        value = asyncio.run(load_ai_referrals_for_org(org_id))
+    except Exception:
+        value = None
+    _AI_REF_CACHE[org_id] = (time.monotonic(), value)
+    return value
+
+
 @router.get(BASE + "/opportunities")
 def list_opportunities(project_id: str, status: Optional[str] = None, engine: Optional[str] = None,
                        competitor: Optional[str] = None, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
     _project(user, project_id)
     items = opps.list_opportunities(user.org_id, project_id, status=status, engine=engine, competitor=competitor)
-    return {"items": items, "by_engine": opps.by_engine_summary(items),
+    ai_refs = _cached_ai_referrals(user.org_id)
+    try:
+        items = opps.rank(user.org_id, project_id, items, ai_referrals=ai_refs)
+        basis = ("Value score: how consistently the competitor wins the prompt, prompt intent and priority, "
+                 + ("each engine's share of your measured AI visits (GA4), " if opps.engine_traffic_share(ai_refs) else
+                    "engine weight unmeasured (connect GA4 to weight engines by your real AI visits), ")
+                 + "citation prominence and whether you have a page to improve.")
+    except Exception:
+        basis = None
+    return {"items": items, "ranking_basis": basis, "by_engine": opps.by_engine_summary(items),
             "counts": {s: sum(1 for i in items if i["status"] == s) for s in ("new", "open", "sent", "dismissed")}}
 
 

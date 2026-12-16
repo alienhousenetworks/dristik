@@ -1871,7 +1871,20 @@ def build_book_data(report: Any, *, embed_screens: bool = True) -> BookData:
         for bf in bd.findings:
             bf.root_cause_id = rc_graph.finding_to_root_cause.get(bf.display_id) or rc_graph.finding_to_root_cause.get(bf.source_id, "")
         bd.root_cause_graph = rc_graph.to_dict()
-        bd.priority_plan = PriorityEngine.prioritize(rc_graph).to_dict()
+        page_demand: Dict[str, Dict[str, float]] = {}
+        try:
+            from app.monitoring.outcome_measurement import page_search_demand
+
+            page_demand = page_search_demand(str(g(report, "org_id", "") or ""), bd.website_url)
+        except Exception:
+            page_demand = {}
+        plan = PriorityEngine.prioritize(rc_graph, page_demand=page_demand).to_dict()
+        plan["ranking_basis"] = (
+            "severity, scope, effort and confidence, weighted by measured Search Console demand on the affected pages"
+            if page_demand else
+            "severity, scope, effort and confidence (connect Search Console to rank by the traffic at stake on each page)"
+        )
+        bd.priority_plan = plan
     except Exception:
         bd.root_cause_graph = None
         bd.priority_plan = None

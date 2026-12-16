@@ -371,6 +371,16 @@ def connectors_rows(d: BookData) -> List[str]:
         via.append(f"{g(inv, 'discovered_via_sitemap')} via sitemap")
     if g(inv, "discovered_via_links"):
         via.append(f"{g(inv, 'discovered_via_links')} via links")
+    dcs = g(cs, "deep_crawl_sample") or {}
+    if dcs.get("audited"):
+        why = g(dcs, "by_reason") or {}
+        parts = [f"{why[k]} {label}" for k, label in (("traffic", "highest-traffic"), ("changed", "changed since the last crawl"),
+                                                      ("defect", "carrying a site-wide defect"), ("sitemap", "recently updated in the sitemap"))
+                 if why.get(k)]
+        rows.append(tr("<b>Pages chosen from the whole-site crawl</b>", f'<span class="mono">{dcs["audited"]} pages</span>',
+                       esc(f"Read first because they are: {', '.join(parts)}. "
+                           f"{dcs.get('site_findings', 0)} site-wide defect(s) were measured over every crawled page "
+                           f"(deep crawl {dcs.get('job_id')}) and are included in the findings.")))
     rows.append(tr("<b>Crawl & sample</b>", f'<span class="mono">{esc(cov)}</span>',
                    esc("Representative sample; findings describe inspected pages, not the whole site."
                        + (f" Discovery: {', '.join(via)}." if via else "")
@@ -2827,11 +2837,51 @@ def ch_pages(d: BookData, num: str, pillar: Optional[str]) -> str:
     return "".join(out)
 
 
+_LANES = (("immediate_critical_fixes", "Fix now"), ("high_value_fixes", "High value"),
+          ("technical_improvements", "Technical"), ("content_improvements", "Content"),
+          ("long_term_growth_opportunities", "Long-term growth"))
+
+
+def _fix_first(d: BookData, pillar: Optional[str], limit: int = 10) -> str:
+    """Root-cause actions ranked by the priority engine (severity, scope, effort, confidence, search demand)."""
+    plan = getattr(d, "priority_plan", None) or {}
+    actions = []
+    for key, label in _LANES:
+        for a in plan.get(key) or []:
+            pillars = [str(p).lower() for p in a.get("affected_pillars") or []]
+            if pillar and pillars and pillar.lower() not in pillars:
+                continue
+            actions.append((label, a))
+    if not actions:
+        return ""
+    actions.sort(key=lambda x: -(x[1].get("priority_score") or 0))
+    rows = []
+    for i, (label, a) in enumerate(actions[:limit], 1):
+        demand = (a.get("factor_breakdown") or {}).get("search_demand")
+        rows.append(tr(
+            f'<span class="mono">#{i}</span>',
+            f"<b>{esc(a.get('recommended_action') or a.get('title'))}</b><br>"
+            f"<span class='small muted'>{esc(a.get('why_first') or '')}</span>",
+            esc(label),
+            f'<span class="mono">{esc(a.get("affected_urls_count") or 0)} URL(s)'
+            f'{(" · " + esc(a.get("affected_templates_count")) + " tpl") if a.get("affected_templates_count") else ""}</span>',
+            f'<span class="mono">{round(float(a.get("priority_score") or 0), 1)}'
+            f'{("<br>demand " + str(round(float(demand), 2))) if demand is not None else ""}</span>',
+        ))
+    basis = plan.get("ranking_basis") or ""
+    return ("<h3>Fix first: highest-value root causes</h3>"
+            f'<p class="small">One fix per root cause, so each row may close several findings.'
+            f'{(" Ranked by " + esc(basis) + ".") if basis else ""}</p>'
+            + table([("#", "width:5%"), ("Action · why first", ""), ("Lane", "width:13%"), ("Scope", "width:14%"),
+                     ("Score", "width:10%")], rows))
+
+
 def ch_roadmap(d: BookData, num: str, pillar: Optional[str]) -> str:
     fs = d.pillar_findings(pillar)
     valid = {f.display_id for f in fs}
     out = [chapter_open("ch-roadmap", f"Chapter {num} · Execution", "Priorities, roadmap & verification",
                         "One plan, grouped by delivery window. Within each window, items follow the ranked top actions, then priority. Every row links back to its finding.")]
+    out.append(_fix_first(d, pillar))
     # One merged plan: every finding once, with its window, owner and estimate.
     rank = {a["finding"]: a for a in d.top_actions if a["finding"]}
     road: Dict[str, Dict[str, Any]] = {}

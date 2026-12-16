@@ -636,6 +636,9 @@ export interface Opportunity {
     recommendations: Recommendation[];
   } | null;
   last_seen: string;
+  /** 0–100 value score: consistency, prompt intent and priority, engine traffic share (GA4), prominence, feasibility. */
+  value_score?: number;
+  value_reason?: string;
 }
 export interface ReviewItem extends Classification {
   citations: number;
@@ -670,7 +673,7 @@ export const useOwnership = (pid?: string) => useAiv<Ownership>(pid, '/sources/o
 export const useCompetitorSources = (pid: string | undefined, f: Filters) =>
   useAiv<CompetitorSources>(pid, '/sources/competitors', sourceQuery(f));
 export const useOpportunities = (pid: string | undefined, q: { status?: string; engine?: string; competitor?: string }) =>
-  useAiv<{ items: Opportunity[]; by_engine: Record<string, number>; counts: Record<string, number> }>(pid, '/opportunities', q);
+  useAiv<{ items: Opportunity[]; ranking_basis?: string | null; by_engine: Record<string, number>; counts: Record<string, number> }>(pid, '/opportunities', q);
 
 // ------------------------------------------------------------------------------ geography
 export interface GeoVerification {

@@ -175,9 +175,14 @@ def test_cro_experiment_orchestrator_srm_power_winner_and_promotion(tmp_path):
     blocked = orch.promote_winner_to_patch(exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
                                            rollback_plan="Disable the flag in GrowthBook.", guardrail_breached=True)
     assert blocked["code"] == "GUARDRAIL_BREACHED"
+    # Typed-in numbers carry no measured guardrail: the approver must confirm they checked them.
+    refused = orch.promote_winner_to_patch(exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
+                                           rollback_plan="Disable the flag in GrowthBook.", acknowledge_manual_readout=True)
+    assert refused["code"] == "GUARDRAILS_NOT_MEASURED"
     promoted = orch.promote_winner_to_patch(
         exp["exp_id"], approver_email="head@example.com", patch_store=rem_store,
         rollback_plan="Disable the flag in GrowthBook.", acknowledge_manual_readout=True,
+        acknowledge_unmeasured_guardrails=True,
     )
     assert promoted["success"] is True
     assert promoted["experiment"]["authorization"]["rollback_plan"] == "Disable the flag in GrowthBook."

@@ -373,3 +373,210 @@ def parse_ga4_conversion_reports(payload: Dict[str, Any]) -> Dict[str, Any]:
         result["revenue"] = {"total_revenue": tot.get("totalRevenue"), "purchase_revenue": tot.get("purchaseRevenue"),
                              "transactions": int(tot["transactions"]) if tot.get("transactions") is not None else None}
     return result
+
+
+# --------------------------------------------------------------------------- #
+# Date-ranged, page-filtered queries for post-deployment outcome measurement.
+# A fix is judged by comparing the same page before and after it went live,
+# so these take explicit date windows instead of "the last N days".
+# --------------------------------------------------------------------------- #
+
+def resolve_search_console_site(access_token: str, domain: str, timeout: float = 20.0) -> str:
+    """The Search Console property this token can read for ``domain``. Raises when there is none."""
+    sites = matching_search_console_sites(list_search_console_sites(access_token, timeout), domain)
+    if not sites:
+        raise RuntimeError(f"property_mismatch: no Search Console property for {_domain_host(domain)}.")
+    # Prefer a domain property: it covers http/https and www/non-www variants of the page.
+    sites.sort(key=lambda s: 0 if s.startswith("sc-domain:") else 1)
+    return sites[0]
+
+
+def query_search_analytics_window(
+    access_token: str,
+    site: str,
+    start_date: str,
+    end_date: str,
+    *,
+    page: str | None = None,
+    exclude_page: str | None = None,
+    timeout: float = 20.0,
+) -> Dict[str, Any]:
+    """Totals (clicks, impressions, ctr, position) for one date window.
+
+    ``page`` restricts to one URL; ``exclude_page`` gives the rest of the site (the control group).
+    Returns zeros only when Google answered with no rows: that is a measured zero, not a missing one.
+    Raises on any non-200 so the caller never reports an unanswered query as a measurement.
+    """
+    body: Dict[str, Any] = {"startDate": start_date, "endDate": end_date, "dataState": "final"}
+    filters = []
+    if page:
+        filters.append({"dimension": "page", "operator": "equals", "expression": page})
+    if exclude_page:
+        filters.append({"dimension": "page", "operator": "notEquals", "expression": exclude_page})
+    if filters:
+        body["dimensionFilterGroups"] = [{"groupType": "and", "filters": filters}]
+    url = f"https://searchconsole.googleapis.com/webmasters/v3/sites/{quote(site, safe='')}/searchAnalytics/query"
+    with httpx.Client(timeout=timeout) as client:
+        response = client.post(url, json=body, headers={"Authorization": f"Bearer {access_token}"})
+    if response.status_code == 401:
+        raise RuntimeError(f"401 {response.text[:200]}")
+    if response.status_code != 200:
+        raise RuntimeError(f"searchAnalytics HTTP {response.status_code}: {response.text[:240]}")
+    rows = (response.json() or {}).get("rows") or []
+    row = rows[0] if rows else {}
+    return {
+        "clicks": float(row.get("clicks") or 0.0),
+        "impressions": float(row.get("impressions") or 0.0),
+        "ctr": float(row["ctr"]) if row.get("ctr") is not None else None,
+        "position": float(row["position"]) if row.get("position") is not None else None,
+    }
+
+
+def query_ga4_page_windows(
+    access_token: str,
+    property_id: str,
+    page_path: str,
+    windows: List[Dict[str, str]],
+    timeout: float = 20.0,
+) -> Dict[str, Any]:
+    """Sessions, key events and revenue for one landing page and for the whole site, per date window.
+
+    ``windows`` is a list of {"startDate", "endDate", "name"} (GA4 allows up to 4 ranges per request).
+    Returns {"page": {name: metrics}, "site": {name: metrics}, "key_metric": ...}. Raises on failure.
+    """
+    clean = (property_id or "").strip()
+    if clean.startswith("properties/"):
+        clean = clean.split("/", 1)[1]
+    if not clean.isdigit():
+        raise RuntimeError("GA4 property id is missing.")
+    url = f"https://analyticsdata.googleapis.com/v1beta/properties/{clean}:batchRunReports"
+    ranges = [{"startDate": w["startDate"], "endDate": w["endDate"], "name": w["name"]} for w in windows[:4]]
+
+    def _body(key_metric: str, with_page: bool) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "dateRanges": ranges,
+            "metrics": [{"name": "sessions"}, {"name": key_metric}, {"name": "totalRevenue"}],
+        }
+        if with_page:
+            body["dimensionFilter"] = {"filter": {"fieldName": "landingPage",
+                                                   "stringFilter": {"matchType": "EXACT", "value": page_path}}}
+        return body
+
+    def _parse(report: Dict[str, Any], key_metric: str) -> Dict[str, Dict[str, float]]:
+        names = [m.get("name") for m in report.get("metricHeaders") or []]
+        dim_names = [d.get("name") for d in report.get("dimensionHeaders") or []]
+        out: Dict[str, Dict[str, float]] = {w["name"]: {"sessions": 0.0, "key_events": 0.0, "revenue": 0.0} for w in ranges}
+        for row in report.get("rows") or []:
+            dims = row.get("dimensionValues") or []
+            label = None
+            for i, d in enumerate(dims):
+                if i < len(dim_names) and dim_names[i] == "dateRange":
+                    label = (d or {}).get("value")
+            if label is None and len(ranges) == 1:
+                label = ranges[0]["name"]
+            if label not in out:
+                continue
+            for i, cell in enumerate(row.get("metricValues") or []):
+                try:
+                    value = float((cell or {}).get("value"))
+                except (TypeError, ValueError):
+                    continue
+                name = names[i] if i < len(names) else ""
+                if name == "sessions":
+                    out[label]["sessions"] += value
+                elif name == key_metric:
+                    out[label]["key_events"] += value
+                elif name == "totalRevenue":
+                    out[label]["revenue"] += value
+        return out
+
+    last = ""
+    with httpx.Client(timeout=timeout) as client:
+        for key_metric in ("keyEvents", "conversions"):
+            response = client.post(
+                url,
+                json={"requests": [_body(key_metric, True), _body(key_metric, False)]},
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            if response.status_code == 401:
+                raise RuntimeError(f"401 {response.text[:200]}")
+            if response.status_code == 200:
+                reports = (response.json() or {}).get("reports") or [{}, {}]
+                return {
+                    "key_metric": key_metric,
+                    "page": _parse(reports[0] if reports else {}, key_metric),
+                    "site": _parse(reports[1] if len(reports) > 1 else {}, key_metric),
+                }
+            last = f"GA4 window report failed ({response.status_code}): {response.text[:240]}"
+    raise RuntimeError(last)
+
+
+def inspect_url(access_token: str, site: str, page_url: str, timeout: float = 20.0) -> Dict[str, Any]:
+    """Search Console URL Inspection: Google's own view of one page (indexed?, last crawl, canonical)."""
+    with httpx.Client(timeout=timeout) as client:
+        response = client.post(
+            "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
+            json={"inspectionUrl": page_url, "siteUrl": site},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    if response.status_code == 401:
+        raise RuntimeError(f"401 {response.text[:200]}")
+    if response.status_code != 200:
+        raise RuntimeError(f"urlInspection HTTP {response.status_code}: {response.text[:240]}")
+    idx = ((response.json() or {}).get("inspectionResult") or {}).get("indexStatusResult") or {}
+    return {
+        "verdict": idx.get("verdict"),
+        "coverage_state": idx.get("coverageState"),
+        "indexing_state": idx.get("indexingState"),
+        "robots_txt_state": idx.get("robotsTxtState"),
+        "page_fetch_state": idx.get("pageFetchState"),
+        "last_crawl_time": idx.get("lastCrawlTime"),
+        "google_canonical": idx.get("googleCanonical"),
+        "user_canonical": idx.get("userCanonical"),
+    }
+
+
+def resubmit_sitemaps(access_token: str, site: str, timeout: float = 20.0) -> Dict[str, Any]:
+    """Resubmit the site's registered sitemaps so Google re-reads them after a fix goes live.
+
+    Needs the full ``webmasters`` scope; with read-only access Google answers 403 and the state says so.
+    Only sitemaps already registered in Search Console are resubmitted; none are invented.
+    """
+    from urllib.parse import quote
+
+    base = f"https://www.googleapis.com/webmasters/v3/sites/{quote(site, safe='')}/sitemaps"
+    headers = {"Authorization": f"Bearer {access_token}"}
+    with httpx.Client(timeout=timeout) as client:
+        listed = client.get(base, headers=headers)
+        if listed.status_code != 200:
+            raise RuntimeError(f"sitemaps.list HTTP {listed.status_code}: {listed.text[:200]}")
+        paths = [s.get("path") for s in (listed.json() or {}).get("sitemap") or [] if s.get("path")]
+        if not paths:
+            return {"state": "NO_SITEMAP", "reason": "No sitemap is registered in Search Console for this property."}
+        done, refused = [], []
+        for path in paths[:10]:
+            r = client.put(f"{base}/{quote(path, safe='')}", headers=headers)
+            if r.status_code in (200, 204):
+                done.append(path)
+            elif r.status_code == 403:
+                return {"state": "NEEDS_WRITE_SCOPE",
+                        "reason": "Search Console is connected read-only; reconnect with the 'webmasters' scope (or give the "
+                                  "service account Owner access) to let Dristik resubmit sitemaps after a fix goes live."}
+            else:
+                refused.append({"path": path, "status": r.status_code})
+    return {"state": "SUBMITTED" if done else "FAILED", "sitemaps": done, "failed": refused}
+
+
+def query_pages_for_query(access_token: str, site: str, query: str, start_date: str, end_date: str,
+                          timeout: float = 20.0, row_limit: int = 50) -> List[Dict[str, Any]]:
+    """Pages that already earn impressions for searches containing ``query`` (Search Console)."""
+    body = {"startDate": start_date, "endDate": end_date, "dimensions": ["page"], "rowLimit": row_limit,
+            "dimensionFilterGroups": [{"filters": [{"dimension": "query", "operator": "contains", "expression": query.lower()}]}]}
+    url = f"https://searchconsole.googleapis.com/webmasters/v3/sites/{quote(site, safe='')}/searchAnalytics/query"
+    with httpx.Client(timeout=timeout) as client:
+        response = client.post(url, json=body, headers={"Authorization": f"Bearer {access_token}"})
+    if response.status_code != 200:
+        raise RuntimeError(f"searchAnalytics HTTP {response.status_code}: {response.text[:240]}")
+    return [{"page": r["keys"][0], "clicks": float(r.get("clicks") or 0), "impressions": float(r.get("impressions") or 0),
+             "position": float(r["position"]) if r.get("position") is not None else None}
+            for r in (response.json() or {}).get("rows") or [] if r.get("keys")]

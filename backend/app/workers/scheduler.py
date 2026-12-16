@@ -257,6 +257,19 @@ class DristikScheduler:
                 except Exception as exc:
                     logger.warning("Data health tick failed to start: %s", exc)
 
+        # 1b7c. Whole-site index: weekly incremental re-crawl of every site with a deep crawl
+        if getattr(self, "_last_dc_day", None) != now.strftime("%Y-%m-%d"):
+            task = getattr(self, "_dc_task", None)
+            if task is None or task.done():
+                try:
+                    from app.api.routes.audits.deep_crawls import scheduled_recrawl
+
+                    self._dc_task = asyncio.create_task(scheduled_recrawl())
+                    self._last_dc_day = now.strftime("%Y-%m-%d")
+                    executed.append("deep_recrawl_started")
+                except Exception as exc:
+                    logger.warning("Deep re-crawl failed to start: %s", exc)
+
         # 1b7b. AI readiness: weekly live re-grade of graded pages and citation model retraining
         if getattr(self, "_last_rd_day", None) != now.strftime("%Y-%m-%d"):
             task = getattr(self, "_rd_task", None)

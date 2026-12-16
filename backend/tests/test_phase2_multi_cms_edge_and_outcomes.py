@@ -48,25 +48,40 @@ async def test_shopify_live_seo_and_theme_schema_with_rollback(tmp_path, monkeyp
     monkeypatch.setattr("app.connectors.shopify.connector.rollback_engine", rb)
     monkeypatch.setattr("app.connectors.shopify.connector.is_safe_url", lambda url: (True, "ok"))
 
-    puts = []
+    # A small stateful Shopify: writes are stored, so the connector's read-back sees real state.
+    assets = {"layout/theme.liquid": "<html><head><title>x</title></head><body></body></html>"}
+    metafields = {"title_tag": "Old Widget"}
     deletes = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "GET" and path.endswith("/products.json"):
-            return httpx.Response(200, json={"products": [{"id": 501, "metafields_global_title_tag": "Old Widget"}]})
+            assert request.url.params.get("handle") == "widget"
+            return httpx.Response(200, json={"products": [{"id": 501, "body_html": "<p>Body</p>"}]})
+        if request.method == "GET" and path.endswith("/products/501/metafields.json"):
+            key = request.url.params.get("key")
+            mf = [{"key": key, "value": metafields[key]}] if key in metafields else []
+            return httpx.Response(200, json={"metafields": mf})
         if request.method == "PUT" and path.endswith("/products/501.json"):
-            puts.append(json.loads(request.content.decode("utf-8")))
+            body = json.loads(request.content.decode("utf-8"))["product"]
+            for k, v in body.items():
+                if k.startswith("metafields_global_"):
+                    metafields[k[len("metafields_global_"):]] = v
             return httpx.Response(200, json={"product": {"id": 501}})
         if request.method == "GET" and path.endswith("/themes.json"):
             return httpx.Response(200, json={"themes": [{"id": 88, "role": "main"}]})
         if request.method == "GET" and path.endswith("/themes/88/assets.json"):
+            key = request.url.params.get("asset[key]")
+            if key in assets:
+                return httpx.Response(200, json={"asset": {"key": key, "value": assets[key]}})
             return httpx.Response(404, json={})
         if request.method == "PUT" and path.endswith("/themes/88/assets.json"):
-            puts.append(json.loads(request.content.decode("utf-8")))
-            return httpx.Response(200, json={"asset": {"key": "snippets/dristik-schema-sh_jsonld.liquid"}})
+            a = json.loads(request.content.decode("utf-8"))["asset"]
+            assets[a["key"]] = a["value"]
+            return httpx.Response(200, json={"asset": {"key": a["key"]}})
         if request.method == "DELETE" and path.endswith("/themes/88/assets.json"):
-            deletes.append(str(request.url))
+            deletes.append(request.url.params.get("asset[key]"))
+            assets.pop(request.url.params.get("asset[key]"), None)
             return httpx.Response(200, json={})
         return httpx.Response(404)
 
@@ -78,23 +93,53 @@ async def test_shopify_live_seo_and_theme_schema_with_rollback(tmp_path, monkeyp
     conn = ShopifyConnector(creds)
     seo_patch = _patch("sh_seo")
     schema_patch = _patch("sh_jsonld", title="Inject Product JSON-LD", op=PatchOperation.UPDATE_JSONLD, after='{"@type":"Product"}')
+    original_layout = assets["layout/theme.liquid"]
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         r1 = await conn.apply_patch(seo_patch, http_client=client)
-        assert r1.success is True
-        assert puts[0]["product"]["metafields_global_title_tag"] == "Widget Pro | Example Store"
+        assert r1.success is True, r1.message
+        assert metafields["title_tag"] == "Widget Pro | Example Store"
 
         rb1 = await conn.rollback_patch(seo_patch, http_client=client)
         assert rb1.success is True
-        assert puts[1]["product"]["metafields_global_title_tag"] == "Old Widget"
+        assert metafields["title_tag"] == "Old Widget"
 
         r2 = await conn.apply_patch(schema_patch, http_client=client)
-        assert r2.success is True
-        assert "application/ld+json" in puts[2]["asset"]["value"]
+        assert r2.success is True, r2.message
+        snippet_key = r2.diff_summary["asset_key"]
+        assert "application/ld+json" in assets[snippet_key]
+        # The snippet is rendered, and only on its own page.
+        layout = assets["layout/theme.liquid"]
+        assert "{% if request.path == '/products/widget' %}{% render" in layout
+        assert layout.index("render") < layout.index("</head>")
 
         rb2 = await conn.rollback_patch(schema_patch, http_client=client)
         assert rb2.success is True
-        assert len(deletes) == 1
+        assert deletes == [snippet_key]
+        assert assets["layout/theme.liquid"] == original_layout
+
+
+@pytest.mark.asyncio
+async def test_shopify_refuses_to_append_and_to_guess_a_product(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.connectors.shopify.connector.is_safe_url", lambda url: (True, "ok"))
+    writes = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path.endswith("/products.json"):
+            return httpx.Response(200, json={"products": [{"id": 1, "body_html": "<p>Body</p>"}]})
+        writes.append(request)
+        return httpx.Response(200, json={})
+
+    conn = ShopifyConnector(ConnectorCredentials(provider=ConnectorType.SHOPIFY, api_url="acme.myshopify.com",
+                                                 access_token="shpat_x"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        body_fix = _patch("sh_body", title="Rewrite intro", op=PatchOperation.REPLACE, after="<p>New intro</p>")
+        body_fix.before_snippet = "<p>Not there</p>"
+        r = await conn.apply_patch(body_fix, http_client=client)
+        assert r.success is False and "Nothing was changed" in r.message
+        r = await conn.apply_patch(_patch("sh_home", target_url="https://store.example.com/"), http_client=client)
+        assert r.success is False and "no handle" in r.message
+    assert writes == []
 
 
 @pytest.mark.asyncio
@@ -103,45 +148,72 @@ async def test_webflow_live_page_seo_and_custom_code_rollback(tmp_path, monkeypa
     rb = PatchRollbackEngine(store=store)
     monkeypatch.setattr("app.connectors.webflow.connector.rollback_engine", rb)
 
-    puts = []
+    pages = {"pg_home": {"id": "pg_home", "slug": "", "seo": {"title": "Home"}},
+             "pg_1": {"id": "pg_1", "slug": "pricing", "seo": {"title": "Old Pricing"}}}
+    page_code = {"pg_home": [], "pg_1": []}
+    published = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "GET" and path.endswith("/sites/site_1/pages"):
-            return httpx.Response(200, json={"pages": [{"id": "pg_1", "slug": "pricing", "seo": {"title": "Old Pricing"}}]})
-        if request.method == "PUT" and path.endswith("/pages/pg_1"):
-            puts.append((path, json.loads(request.content.decode("utf-8"))))
-            return httpx.Response(200, json={"id": "pg_1"})
-        if request.method == "GET" and path.endswith("/sites/site_1/custom_code"):
-            return httpx.Response(200, json={"scripts": []})
+            return httpx.Response(200, json={"pages": list(pages.values())})
+        for pid in pages:
+            if path.endswith(f"/pages/{pid}/custom_code"):
+                if request.method == "PUT":
+                    page_code[pid] = json.loads(request.content.decode())["scripts"]
+                return httpx.Response(200, json={"scripts": page_code[pid]})
+            if path.endswith(f"/pages/{pid}"):
+                if request.method == "PUT":
+                    pages[pid]["seo"] = json.loads(request.content.decode())["seo"]
+                return httpx.Response(200, json=pages[pid])
         if request.method == "POST" and path.endswith("/sites/site_1/registered_scripts/inline"):
             return httpx.Response(201, json={"id": "scr_99"})
-        if request.method == "PUT" and path.endswith("/sites/site_1/custom_code"):
-            puts.append((path, json.loads(request.content.decode("utf-8"))))
-            return httpx.Response(200, json={"scripts": []})
+        if request.method == "GET" and path.endswith("/sites/site_1"):
+            return httpx.Response(200, json={"customDomains": [{"id": "dom_1"}]})
+        if request.method == "POST" and path.endswith("/sites/site_1/publish"):
+            published.append(json.loads(request.content.decode()))
+            return httpx.Response(202, json={})
         return httpx.Response(404)
 
     creds = ConnectorCredentials(provider=ConnectorType.WEBFLOW, api_url="site_1", access_token="wf_tok")
     conn = WebflowConnector(creds)
     p_seo = _patch("wf_1", target_url="https://acme.com/pricing", after="Transparent Pricing | Acme")
-    p_ld = _patch("wf_2", title="Add Org Schema", op=PatchOperation.UPDATE_JSONLD, after='{"@type":"Organization"}')
+    p_ld = _patch("wf_2", title="Add Org Schema", op=PatchOperation.UPDATE_JSONLD, after='{"@type":"Organization"}',
+                  target_url="https://acme.com/")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         r1 = await conn.apply_patch(p_seo, http_client=client)
-        assert r1.success is True
-        assert puts[0][1]["seo"]["title"] == "Transparent Pricing | Acme"
+        assert r1.success is True, r1.message
+        assert r1.execution_mode == "STAGED"  # not live until the site is published
+        assert pages["pg_1"]["seo"]["title"] == "Transparent Pricing | Acme"
+        assert pages["pg_home"]["seo"]["title"] == "Home"
 
         rb1 = await conn.rollback_patch(p_seo, http_client=client)
         assert rb1.success is True
-        assert puts[1][1]["seo"]["title"] == "Old Pricing"
+        assert pages["pg_1"]["seo"]["title"] == "Old Pricing"
 
         r2 = await conn.apply_patch(p_ld, http_client=client)
-        assert r2.success is True
-        assert puts[2][1]["scripts"][0]["id"] == "scr_99"
+        assert r2.success is True, r2.message
+        assert page_code["pg_home"][0]["id"] == "scr_99" and page_code["pg_1"] == []
 
         rb2 = await conn.rollback_patch(p_ld, http_client=client)
         assert rb2.success is True
-        assert puts[3][1]["scripts"] == []
+        assert page_code["pg_home"] == []
+
+        # Unknown page: never edit the first page instead.
+        r3 = await conn.apply_patch(_patch("wf_3", target_url="https://acme.com/nope"), http_client=client)
+        assert r3.success is False and "Nothing was changed" in r3.message
+        # Body content is not routed into the meta description.
+        r4 = await conn.apply_patch(_patch("wf_4", title="Fix duplicate H1 title", op=PatchOperation.REPLACE,
+                                           target_url="https://acme.com/pricing", after="<h1>Plans</h1>"), http_client=client)
+        assert r4.success is False and pages["pg_1"]["seo"].get("description") is None
+
+        auto = WebflowConnector(ConnectorCredentials(provider=ConnectorType.WEBFLOW, api_url="site_1",
+                                                     access_token="wf_tok", extra={"auto_publish": "true"}))
+        r5 = await auto.apply_patch(_patch("wf_5", target_url="https://acme.com/pricing", after="Pricing | Acme"),
+                                    http_client=client)
+        assert r5.success is True and r5.execution_mode == "LIVE"
+        assert published == [{"publishToWebflowSubdomain": True, "customDomains": ["dom_1"]}]
 
 
 @pytest.mark.asyncio

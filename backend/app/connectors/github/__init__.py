@@ -22,7 +22,7 @@ class GitHubConnector(BaseConnector):
         self.client = GitHubClient(credentials)
         self.discovery = GitHubDiscovery(self.client)
         self.remediation = GitHubRemediation(self.client)
-        self.verifier = GitHubVerifier(self.client.repo)
+        self.verifier = GitHubVerifier(self.client.repo, self.client)
 
     async def test_connection(self) -> ConnectorHealth:
         return await self.client.test_health()

@@ -675,17 +675,19 @@ export function OwnershipView({ pid }: ViewProps) {
 }
 
 // ------------------------------------------------------------------------------ 7. citation opportunities
-function OpportunityCard({ pid, o, openEvidence }: { pid: string; o: Opportunity; openEvidence: (id: string) => void }) {
+function OpportunityCard({ pid, o, rank, openEvidence }: { pid: string; o: Opportunity; rank: number; openEvidence: (id: string) => void }) {
   const send = useAivMutation<void, { content_item: { item_id: string } }>(pid, 'post', () => `/opportunities/${o.opportunity_id}/send-to-studio`, () => ({}));
   const status = useAivMutation<{ status: string; reason?: string }>(pid, 'post', () => `/opportunities/${o.opportunity_id}/status`);
   const a = o.analysis;
   return (
-    <Card title={<span>“{o.prompt_text}” <span className="font-normal text-ink-muted">on {o.engine_key}</span></span>}
+    <Card title={<span><span className="mr-1 text-ink-muted">#{rank}</span>“{o.prompt_text}” <span className="font-normal text-ink-muted">on {o.engine_key}</span>
+      {o.value_score != null && <span className="ml-2 rounded-control bg-elevated px-1.5 py-0.5 text-[11px] font-normal">value {o.value_score}</span>}</span>}
       actions={<span className="text-[11px] text-ink-muted">{o.status === 'sent' ? 'Sent to Content Studio' : o.status === 'dismissed' ? 'Dismissed' : `Seen ${relativeTime(o.last_seen)}`}</span>}>
       <p className="text-[12px]">
         Cited instead of you: <Ext href={o.competitor_url} /> {o.best_position ? <span className="text-ink-muted">(best #{o.best_position})</span> : null}
         {' '}in {o.answers} answer(s) · <EvidenceLinks ids={o.observation_ids} open={openEvidence} />
       </p>
+      {o.value_reason && <p className="mt-1 text-[11px] text-ink-muted">Why this rank: {o.value_reason}.</p>}
       {o.answer_segments.length > 0 && <blockquote className="mt-2 border-l-2 border-line-subtle pl-2 text-[12px] text-ink-secondary">{o.answer_segments[0]}</blockquote>}
       {o.analysis_status === 'pending' && <p className="mt-2 text-[12px] text-ink-muted">Analysis pending: refresh to read the competitor page.</p>}
       {o.analysis_status === 'failed' && <p className="mt-2 text-[12px] text-status-failed">Could not read the competitor page: {o.analysis_error}</p>}
@@ -736,7 +738,8 @@ export function OpportunitiesView({ pid, filters, openEvidence }: ViewProps) {
         An opportunity is a tracked prompt where an engine cites a competitor page and none of yours. Dristik reads that page, finds your closest page from the latest audit crawl and compares them.
         Recommendations ask for your own verifiable facts; competitor content is evidence, never material to copy.
       </p>
-      {!q.data ? <Loading q={q} /> : q.data.items.length ? q.data.items.map((o) => <OpportunityCard key={o.opportunity_id} pid={pid} o={o} openEvidence={openEvidence} />)
+      {q.data?.ranking_basis && <p className="text-[11px] text-ink-muted">Highest value first. {q.data.ranking_basis}</p>}
+      {!q.data ? <Loading q={q} /> : q.data.items.length ? q.data.items.map((o, i) => <OpportunityCard key={o.opportunity_id} pid={pid} o={o} rank={i + 1} openEvidence={openEvidence} />)
         : <Card><Empty>No opportunities with this status. Run monitoring, then “Find & analyse opportunities”.</Empty></Card>}
     </div>
   );

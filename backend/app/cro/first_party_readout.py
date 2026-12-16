@@ -35,7 +35,8 @@ def measure(org_id: str, exp_id: str, db_path: Optional[str] = None) -> Dict[str
             arm, first_ts = next(iter(arms.items()))
             counts[arm]["visitors"] += 1
             converted = conn.execute(
-                "SELECT 1 FROM conversion_events WHERE org_id = ? AND visitor_id = ? AND event_ts_utc >= ? LIMIT 1",
+                "SELECT 1 FROM conversion_events WHERE org_id = ? AND visitor_id = ? AND event_ts_utc >= ? "
+                "AND lower(event_name) NOT LIKE '%refund%' AND lower(event_name) NOT LIKE '%chargeback%' LIMIT 1",
                 (org_id, visitor, first_ts)).fetchone()
             counts[arm]["conversions"] += int(bool(converted))
         last = conn.execute(

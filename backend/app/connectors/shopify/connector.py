@@ -24,6 +24,7 @@ from app.core.security.ssrf import is_safe_url
 from app.domain.enums import ConnectorHealthStatus, ConnectorType, PatchApprovalStatus, PatchOperation
 from app.domain.models import RemediationPatch
 from app.remediation.rollback import rollback_engine
+from app.remediation.seo_fields import _strip, seo_field_for, seo_value
 
 SHOPIFY_API_VERSION = "2025-01"
 
@@ -202,47 +203,86 @@ class ShopifyConnector(BaseConnector):
                 asset_key = f"snippets/dristik-schema-{patch.patch_id.lower()[:12]}.liquid"
                 asset_url = f"{api_base}/themes/{theme_id}/assets.json"
 
-                prev_r = await client.get(asset_url, headers=headers, params={"asset[key]": asset_key}, timeout=20.0)
-                prev_value = prev_r.json().get("asset", {}).get("value") if prev_r.status_code == 200 else None
+                snippet_name = asset_key[len("snippets/"):-len(".liquid")]
+                layout_key = "layout/theme.liquid"
+
+                async def _get_asset(key: str) -> Optional[str]:
+                    r = await client.get(asset_url, headers=headers, params={"asset[key]": key}, timeout=20.0)
+                    return (r.json().get("asset") or {}).get("value") if r.status_code == 200 else None
+
+                prev_value = await _get_asset(asset_key)
+                layout = await _get_asset(layout_key)
+                if layout is None or "</head>" not in layout:
+                    return PatchApplicationResult(
+                        success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                        applied_at=applied_at, target_resource=shop_base, execution_mode="LIVE",
+                        message="Could not read layout/theme.liquid (or it has no </head>); the schema would never be rendered. Nothing was changed.",
+                    )
 
                 snippet_val = patch.after_snippet or ""
                 if "<script" not in snippet_val.lower():
                     snippet_val = f'<script type="application/ld+json">{snippet_val}</script>'
-                put_r = await client.put(
-                    asset_url,
-                    headers=headers,
-                    json={"asset": {"key": asset_key, "value": snippet_val}},
-                    timeout=20.0,
+                # Page-specific structured data must only render on its own page.
+                path = urlparse(patch.target_url or "/").path or "/"
+                render_tag = (
+                    f"{{% if request.path == '{path.rstrip('/') or '/'}' %}}{{% render '{snippet_name}' %}}{{% endif %}}"
+                    f"<!-- dristik:{snippet_name} -->"
                 )
-                if put_r.status_code in (200, 201):
-                    rollback_engine.capture_pre_patch_snapshot(
-                        patch,
-                        {
-                            "platform": "shopify",
-                            "shop_base": shop_base,
-                            "mode": "theme_asset",
-                            "theme_id": theme_id,
-                            "asset_key": asset_key,
-                            "had_previous": prev_value is not None,
-                            "previous_value": prev_value,
-                        },
-                    )
-                    patch.approval_status = PatchApprovalStatus.APPLIED
-                    patch.applied_via = "shopify"
+                new_layout = layout if f"dristik:{snippet_name}" in layout else layout.replace("</head>", f"  {render_tag}\n</head>", 1)
+
+                put_r = await client.put(asset_url, headers=headers,
+                                         json={"asset": {"key": asset_key, "value": snippet_val}}, timeout=20.0)
+                if put_r.status_code not in (200, 201):
                     return PatchApplicationResult(
-                        success=True,
-                        patch_id=patch.patch_id,
-                        provider=ConnectorType.SHOPIFY,
-                        applied_at=applied_at,
-                        target_resource=f"{shop_base} ({asset_key})",
-                        execution_mode="LIVE",
-                        diff_summary={"mode": "theme_asset", "theme_id": theme_id, "asset_key": asset_key},
-                        message=f"Published Shopify Liquid schema snippet '{asset_key}' on theme {theme_id}.",
+                        success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                        applied_at=applied_at, target_resource=asset_url, execution_mode="LIVE",
+                        message=f"Shopify theme asset write returned HTTP {put_r.status_code}: {put_r.text[:200]}",
                     )
+                if new_layout != layout:
+                    lay_r = await client.put(asset_url, headers=headers,
+                                             json={"asset": {"key": layout_key, "value": new_layout}}, timeout=20.0)
+                    if lay_r.status_code not in (200, 201):
+                        await client.delete(asset_url, headers=headers, params={"asset[key]": asset_key}, timeout=20.0)
+                        return PatchApplicationResult(
+                            success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                            applied_at=applied_at, target_resource=asset_url, execution_mode="LIVE",
+                            message=f"Could not add the render tag to theme.liquid (HTTP {lay_r.status_code}); the snippet was removed again.",
+                        )
+                # Read back both files: only a stored snippet that the layout renders is a deployed fix.
+                stored_snippet = await _get_asset(asset_key)
+                stored_layout = await _get_asset(layout_key)
+                if stored_snippet != snippet_val or not stored_layout or f"dristik:{snippet_name}" not in stored_layout:
+                    return PatchApplicationResult(
+                        success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                        applied_at=applied_at, target_resource=asset_url, execution_mode="LIVE",
+                        message="Shopify accepted the theme write but the snippet or its render tag could not be read back.",
+                    )
+                rollback_engine.capture_pre_patch_snapshot(
+                    patch,
+                    {
+                        "platform": "shopify",
+                        "shop_base": shop_base,
+                        "mode": "theme_asset",
+                        "theme_id": theme_id,
+                        "asset_key": asset_key,
+                        "had_previous": prev_value is not None,
+                        "previous_value": prev_value,
+                        "layout_key": layout_key,
+                        "previous_layout": layout,
+                    },
+                )
+                patch.approval_status = PatchApprovalStatus.APPLIED
+                patch.applied_via = "shopify"
                 return PatchApplicationResult(
-                    success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
-                    applied_at=applied_at, target_resource=asset_url, execution_mode="LIVE",
-                    message=f"Shopify theme asset write returned HTTP {put_r.status_code}: {put_r.text[:200]}",
+                    success=True,
+                    patch_id=patch.patch_id,
+                    provider=ConnectorType.SHOPIFY,
+                    applied_at=applied_at,
+                    target_resource=f"{shop_base}{path}",
+                    execution_mode="LIVE",
+                    diff_summary={"mode": "theme_asset", "theme_id": theme_id, "asset_key": asset_key,
+                                  "rendered_on": path, "stored_and_read_back": True},
+                    message=f"Published schema snippet '{asset_key}' and rendered it on {path} via theme.liquid.",
                 )
 
             # 2. URL Redirect creation when redirect metadata is provided
@@ -281,12 +321,21 @@ class ShopifyConnector(BaseConnector):
 
             # 3. Product / Page SEO metadata or body_html update
             resource_type, handle = _handle_from_url(patch.target_url)
-            singular = "product" if resource_type == "products" else "page"
-            rest_resource = "products" if singular == "product" else "pages"
+            if not handle:
+                # Without a handle the old code edited whichever product/page came first.
+                return PatchApplicationResult(
+                    success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                    applied_at=applied_at, target_resource=shop_base, execution_mode="LIVE",
+                    message="This URL is not a Shopify product or page (no handle). Theme templates must be edited in the theme. Nothing was changed.",
+                )
+            rest_resource, singular = {
+                "products": ("products", "product"),
+                "collections": ("custom_collections", "custom_collection"),
+            }.get(resource_type, ("pages", "page"))
             list_r = await client.get(
                 f"{api_base}/{rest_resource}.json",
                 headers=headers,
-                params={"handle": handle} if handle else {"limit": 1},
+                params={"handle": handle},
                 timeout=20.0,
             )
             if list_r.status_code != 200:
@@ -307,24 +356,42 @@ class ShopifyConnector(BaseConnector):
             update_fields: Dict[str, Any] = {"id": item_id}
             prev_fields: Dict[str, Any] = {"id": item_id}
 
-            if patch.operation == PatchOperation.INSERT_HEAD or any(
-                k in (patch.title or "").lower() for k in ("title", "meta", "description")
-            ):
-                field_key = (
-                    "metafields_global_title_tag"
-                    if "title" in (patch.title or "").lower()
-                    else "metafields_global_description_tag"
+            def _fail(msg: str) -> PatchApplicationResult:
+                return PatchApplicationResult(
+                    success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
+                    applied_at=applied_at, target_resource=f"{shop_base}/{rest_resource}/{item_id}",
+                    execution_mode="LIVE", message=msg,
                 )
-                prev_fields[field_key] = existing.get(field_key, "")
-                update_fields[field_key] = (patch.after_snippet or "").strip()
+
+            field = seo_field_for(patch)
+            metafield_key = None
+            expected_body = None
+            if field is not None:
+                value = seo_value(patch.after_snippet or "", field)
+                if not value:
+                    return _fail("The fix has no value for the SEO field. Nothing was changed.")
+                metafield_key = "title_tag" if field == "title" else "description_tag"
+                field_key = f"metafields_global_{metafield_key}"
+                mf_r = await client.get(f"{api_base}/{rest_resource}/{item_id}/metafields.json", headers=headers,
+                                        params={"namespace": "global", "key": metafield_key}, timeout=20.0)
+                prev_mf = ((mf_r.json().get("metafields") or [{}])[0].get("value")) if mf_r.status_code == 200 and mf_r.json().get("metafields") else ""
+                prev_fields[field_key] = prev_mf or ""
+                update_fields[field_key] = value
             else:
                 prev_body = existing.get("body_html") or ""
                 prev_fields["body_html"] = prev_body
                 before = (patch.before_snippet or "").strip()
                 after = patch.after_snippet or ""
-                update_fields["body_html"] = (
-                    prev_body.replace(before, after, 1) if before and before in prev_body else f"{prev_body}\n{after}".strip()
-                )
+                if before and before in prev_body:
+                    expected_body = prev_body.replace(before, after, 1)
+                elif patch.operation == PatchOperation.INSERT_BODY and not before:
+                    expected_body = f"{prev_body}\n{after}".strip()
+                else:
+                    return _fail(
+                        f"The text this fix replaces was not found in the {singular} description "
+                        "(it may come from the theme). Nothing was changed."
+                    )
+                update_fields["body_html"] = expected_body
 
             put_r = await client.put(
                 f"{api_base}/{rest_resource}/{item_id}.json",
@@ -332,35 +399,50 @@ class ShopifyConnector(BaseConnector):
                 json={singular: update_fields},
                 timeout=20.0,
             )
-            if put_r.status_code in (200, 201):
-                rollback_engine.capture_pre_patch_snapshot(
-                    patch,
-                    {
-                        "platform": "shopify",
-                        "shop_base": shop_base,
-                        "mode": "resource_update",
-                        "rest_resource": rest_resource,
-                        "singular": singular,
-                        "item_id": item_id,
-                        "previous_fields": prev_fields,
-                    },
-                )
-                patch.approval_status = PatchApprovalStatus.APPLIED
-                patch.applied_via = "shopify"
-                return PatchApplicationResult(
-                    success=True,
-                    patch_id=patch.patch_id,
-                    provider=ConnectorType.SHOPIFY,
-                    applied_at=applied_at,
-                    target_resource=f"{shop_base}/{rest_resource}/{item_id}",
-                    execution_mode="LIVE",
-                    diff_summary={"mode": "resource_update", "resource": rest_resource, "item_id": item_id},
-                    message=f"Updated Shopify {singular} (id={item_id}).",
-                )
+            if put_r.status_code not in (200, 201):
+                return _fail(f"Shopify {singular} update returned HTTP {put_r.status_code}: {put_r.text[:200]}")
+
+            # Read back: Shopify can normalise or drop fields; only a stored change is a deployed fix.
+            if metafield_key:
+                chk = await client.get(f"{api_base}/{rest_resource}/{item_id}/metafields.json", headers=headers,
+                                       params={"namespace": "global", "key": metafield_key}, timeout=20.0)
+                stored = ((chk.json().get("metafields") or [{}])[0].get("value")) if chk.status_code == 200 and chk.json().get("metafields") else None
+                if _strip(stored or "") != _strip(update_fields[f"metafields_global_{metafield_key}"]):
+                    return _fail("Shopify did not store the SEO field; it is not reported as deployed.")
+            else:
+                stored_body = ((put_r.json() or {}).get(singular) or {}).get("body_html")
+                if stored_body is None:
+                    chk = await client.get(f"{api_base}/{rest_resource}/{item_id}.json", headers=headers, timeout=20.0)
+                    stored_body = ((chk.json() or {}).get(singular) or {}).get("body_html") if chk.status_code == 200 else None
+                if stored_body is None or _strip(stored_body) != _strip(expected_body or ""):
+                    await client.put(f"{api_base}/{rest_resource}/{item_id}.json", headers=headers,
+                                     json={singular: prev_fields}, timeout=20.0)
+                    return _fail("Shopify changed the content while saving it (sanitised HTML); the original was restored.")
+
+            rollback_engine.capture_pre_patch_snapshot(
+                patch,
+                {
+                    "platform": "shopify",
+                    "shop_base": shop_base,
+                    "mode": "resource_update",
+                    "rest_resource": rest_resource,
+                    "singular": singular,
+                    "item_id": item_id,
+                    "previous_fields": prev_fields,
+                },
+            )
+            patch.approval_status = PatchApprovalStatus.APPLIED
+            patch.applied_via = "shopify"
             return PatchApplicationResult(
-                success=False, patch_id=patch.patch_id, provider=ConnectorType.SHOPIFY,
-                applied_at=applied_at, target_resource=shop_base, execution_mode="LIVE",
-                message=f"Shopify {singular} update returned HTTP {put_r.status_code}: {put_r.text[:200]}",
+                success=True,
+                patch_id=patch.patch_id,
+                provider=ConnectorType.SHOPIFY,
+                applied_at=applied_at,
+                target_resource=f"{shop_base}/{rest_resource}/{item_id}",
+                execution_mode="LIVE",
+                diff_summary={"mode": "resource_update", "resource": rest_resource, "item_id": item_id,
+                              "field": f"seo_{field}" if field else "body_html", "stored_and_read_back": True},
+                message=f"Updated Shopify {singular} (id={item_id}); change confirmed stored.",
             )
 
         try:
@@ -406,6 +488,14 @@ class ShopifyConnector(BaseConnector):
         async def _execute(client: httpx.AsyncClient) -> RollbackResult:
             if mode == "theme_asset":
                 asset_url = f"{api_base}/themes/{state['theme_id']}/assets.json"
+                if state.get("previous_layout") is not None:
+                    lay = await client.put(asset_url, headers=headers, json={"asset": {
+                        "key": state.get("layout_key") or "layout/theme.liquid", "value": state["previous_layout"]}}, timeout=20.0)
+                    if lay.status_code not in (200, 201):
+                        res = rollback_engine.rollback(patch, remote_confirmed=False,
+                                                       message=f"Shopify rollback could not restore theme.liquid: HTTP {lay.status_code}")
+                        return RollbackResult(success=False, patch_id=patch.patch_id,
+                                              rolled_back_at=res["rolled_back_at"], message=res["message"])
                 if state.get("had_previous"):
                     resp = await client.put(
                         asset_url,
@@ -464,7 +554,8 @@ class ShopifyConnector(BaseConnector):
 
     async def verify_patch(self, patch: RemediationPatch) -> Dict[str, Any]:
         return {
-            "verified": patch.approval_status == PatchApprovalStatus.APPLIED,
+            # Applied is not verified: only the live storefront re-check can say the fix is served.
+            "verified": False,
             "patch_id": patch.patch_id,
             "citation_score_delta": None,
             "notes": "Run T+1d live recrawl verification to certify rendered storefront HTML.",

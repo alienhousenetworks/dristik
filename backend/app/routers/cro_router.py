@@ -859,6 +859,15 @@ def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResults
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="CRO experiment not found.")
+    # Guardrails measured from first-party events replace typed-in deltas for the same metric; typed
+    # deltas for metrics Dristik cannot see (e.g. "Qualified lead rate") are kept and labelled as reported.
+    from app.cro import guardrails as guardrail_metrics
+
+    try:
+        computed = guardrail_metrics.compute(_tenant(user), experiment_id)
+    except Exception:  # no event store: typed deltas only, labelled as reported
+        computed = {}
+    deltas = {**(req.guardrail_deltas or {}), **guardrail_metrics.as_deltas(computed)}
     try:
         res = enterprise_experiment_engine.evaluate_experiment_results(
             experiment=exp,
@@ -867,13 +876,19 @@ def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResults
             variant_visitors=req.variant_visitors,
             variant_conversions=req.variant_conversions,
             days_elapsed=req.days_elapsed,
-            guardrail_deltas=req.guardrail_deltas,
+            guardrail_deltas=deltas,
             num_comparisons=req.num_comparisons,
             expected_control_share=req.expected_control_share,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    for name, g in (res.guardrail_results or {}).items():
+        if isinstance(g, dict):
+            measured = (computed.get("metrics") or {}).get(name)
+            g["source"] = "first_party_sdk" if measured else "user_reported"
+            if measured:
+                g.update({"control": measured["control"], "variant": measured["variant"], "p_worse": measured["p_worse"]})
     exp.latest_result = res
     if res.decision == "stopped_guardrail":
         exp.status = CROExperimentStatus.STOPPED_GUARDRAIL.value

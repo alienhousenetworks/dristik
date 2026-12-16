@@ -685,6 +685,7 @@ def _parse_page(page: Any, raw_html_map: Optional[Dict[str, str]]) -> Dict[str, 
 class _Obs:
     def __init__(self) -> None:
         self.pages: List[Dict[str, Any]] = []
+        self.live: Optional[Dict[str, Any]] = None  # rendered conversion-lab measurements
         self.sample_size = 0
         self.discovered: Optional[int] = None
         self.sample_note = ""
@@ -1485,28 +1486,116 @@ class _Rules:
             return self.nt(check, "No automated accessibility screening was attached. This CRO pass does not certify WCAG conformance.")
         return self.observed(check, self.obs.wcag["note"] + f" Status label from the screener: {self.obs.wcag.get('status') or 'unspecified'}.")
 
+    # ---- rendered measurements (conversion lab: Playwright at desktop / tablet / mobile) ----------------
+
+    def _live(self) -> Optional[Dict[str, Any]]:
+        return getattr(self.obs, "live", None)
+
+    def _axe(self, *rule_ids: str) -> Optional[List[Dict[str, Any]]]:
+        live = self._live()
+        acc = (live or {}).get("accessibility") or {}
+        if acc.get("status") != "RUN":
+            return None
+        return [v for v in acc.get("violations") or [] if v.get("rule") in rule_ids]
+
     def contrast(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        if not self.obs.wcag:
-            return self.nt(check, "Color contrast was not measured from static HTML.")
-        if self.obs.wcag["contrast"]:
-            return self.fail(check, f"Automated screening reported {self.obs.wcag['contrast']} contrast issue(s). This is not a WCAG certificate.", priority="Medium", effort="Low", action="Repair the flagged contrast pairs and re-run the screener.", stage="Accessibility")
-        return self.ok(check, "The attached automated screening reported no contrast violations. This is not a WCAG certificate.")
+        if self.obs.wcag:
+            if self.obs.wcag["contrast"]:
+                return self.fail(check, f"Automated screening reported {self.obs.wcag['contrast']} contrast issue(s). This is not a WCAG certificate.", priority="Medium", effort="Low", action="Repair the flagged contrast pairs and re-run the screener.", stage="Accessibility")
+            return self.ok(check, "The attached automated screening reported no contrast violations. This is not a WCAG certificate.")
+        found = self._axe("color-contrast", "color-contrast-enhanced")
+        if found is None:
+            return self.nt(check, "Color contrast was not measured: no rendered accessibility run is attached.")
+        if found:
+            nodes = sum(int(v.get("nodes") or 0) for v in found)
+            pages = sorted({p for v in found for p in v.get("pages") or []})
+            return self.fail(check, f"axe-core found {nodes} element(s) with insufficient colour contrast on {len(pages)} rendered page(s).",
+                             priority="Medium", effort="Low", action="Raise the contrast of the flagged text to at least 4.5:1 (3:1 for large text).",
+                             evidence=pages[:5], page_url=pages[0] if pages else None, stage="Accessibility")
+        return self.ok(check, "axe-core found no colour-contrast violations on the rendered pages. This is not a WCAG certificate.")
 
     def keyboard(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        if not self.obs.wcag:
+        if self.obs.wcag:
+            if self.obs.wcag["keyboard"]:
+                return self.fail(check, f"Automated screening reported {self.obs.wcag['keyboard']} keyboard issue(s).", priority="Medium", effort="Medium", action="Make the flagged controls operable from the keyboard.", stage="Accessibility")
+            return self.ok(check, "The attached screening reported no keyboard violations. A person did not complete the task by keyboard.")
+        live = self._live()
+        if not live:
             return self.nt(check, "Keyboard behavior was not executed.")
-        if self.obs.wcag["keyboard"]:
-            return self.fail(check, f"Automated screening reported {self.obs.wcag['keyboard']} keyboard issue(s).", priority="Medium", effort="Medium", action="Make the flagged controls operable from the keyboard.", stage="Accessibility")
-        return self.ok(check, "The attached screening reported no keyboard violations. A person did not complete the task by keyboard.")
+        problems = [i for i in live.get("issues") or [] if i.get("category") == "accessibility"
+                    and any(w in ("2.1.1", "2.4.1", "2.4.3", "2.4.7") for w in (i.get("wcag") or []))]
+        not_focusable = [a for a in live.get("actions") or []
+                         if any(st.get("visible") and st.get("focusable") is False for st in (a.get("viewports") or {}).values())]
+        if problems or not_focusable:
+            ev = [f"{a.get('label') or a.get('action_type')} ({a.get('page_url')})" for a in not_focusable[:5]]
+            ev += [f"{i.get('title')}: {i.get('detail')}" for i in problems[:5]]
+            return self.fail(check, f"{len(not_focusable)} visible conversion control(s) cannot take keyboard focus; "
+                             f"{len(problems)} keyboard-navigation issue(s) observed in the rendered pages.",
+                             priority="Medium", effort="Medium", action="Make every conversion control reachable and operable with Tab/Enter.",
+                             evidence=ev, stage="Accessibility")
+        return self.ok(check, "Every visible conversion control on the rendered pages can take keyboard focus. A person did not complete the task by keyboard.")
 
     def above_fold_limit(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        return self.nt(check, f"{check['label']}: DOM order is not a viewport measurement, so above-the-fold placement was not claimed.")
+        live = self._live()
+        if not live:
+            return self.nt(check, f"{check['label']}: DOM order is not a viewport measurement, so above-the-fold placement was not claimed.")
+        conversion = {"contact", "demo_request", "quote_request", "consultation_booking", "registration", "sign_up",
+                      "checkout", "application", "phone", "whatsapp"}
+        pages: Dict[str, Dict[str, bool]] = {}
+        for a in live.get("actions") or []:
+            if a.get("action_type") not in conversion:
+                continue
+            seen = pages.setdefault(a.get("page_url") or "", {})
+            for vp, st in (a.get("viewports") or {}).items():
+                seen[vp] = seen.get(vp, False) or bool(st.get("above_fold"))
+        tested = set(live.get("pages_tested_live") or [])
+        missing = []
+        for url in sorted(tested):
+            seen = pages.get(url, {})
+            for vp in ("mobile", "desktop"):
+                if vp in seen and not seen[vp]:
+                    missing.append(f"{url} ({vp})")
+        if missing:
+            return self.fail(check, f"No conversion action is visible in the first screen on {len(missing)} page/viewport(s), measured in a rendered browser.",
+                             priority="High", effort="Medium", action="Place the primary conversion action in the first screen on mobile and desktop.",
+                             evidence=missing[:8], page_url=missing[0].split(" (")[0], stage="Conversion")
+        if not pages:
+            return self.observed(check, "The rendered pages have no conversion action to place above the fold.")
+        return self.ok(check, f"A conversion action is visible in the first screen on every tested page/viewport ({len(tested)} page(s), rendered).")
 
     def tap_targets(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        return self.nt(check, "Rendered tap-target size was not measured.")
+        live = self._live()
+        if not live:
+            return self.nt(check, "Rendered tap-target size was not measured.")
+        small, measured = [], 0
+        for a in live.get("actions") or []:
+            st = (a.get("viewports") or {}).get("mobile") or {}
+            box = st.get("box") or {}
+            if not st.get("visible") or not box:
+                continue
+            measured += 1
+            if min(int(box.get("w") or 0), int(box.get("h") or 0)) < 24:
+                small.append(f"{a.get('label') or a.get('action_type')}: {box.get('w')}×{box.get('h')}px ({a.get('page_url')})")
+        if not measured:
+            return self.nt(check, "No visible conversion control was measured at the mobile viewport.")
+        if small:
+            return self.fail(check, f"{len(small)} of {measured} conversion controls are smaller than 24×24 CSS px on mobile (WCAG 2.5.8).",
+                             priority="Medium", effort="Low", action="Enlarge the flagged controls to at least 44×44 px (24×24 minimum) with spacing.",
+                             evidence=small[:8], stage="Mobile")
+        return self.ok(check, f"All {measured} visible conversion controls measured at mobile are at least 24×24 CSS px.")
 
     def js_errors(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        return self.nt(check, "Static HTML does not show runtime JavaScript exceptions.")
+        live = self._live()
+        if not live:
+            return self.nt(check, "Static HTML does not show runtime JavaScript exceptions.")
+        errors = live.get("console_errors") or {}
+        if errors:
+            ev = [f"{url}: {msgs[0][:140]}" for url, msgs in list(errors.items())[:6] if msgs]
+            total = sum(len(m) for m in errors.values())
+            return self.fail(check, f"{total} JavaScript error(s) on {len(errors)} of {len(live.get('pages_tested_live') or [])} rendered page(s).",
+                             priority="High", effort="Medium", action="Fix the runtime errors; broken scripts often break forms, tracking and checkout.",
+                             evidence=ev, page_url=next(iter(errors)), stage="Technical")
+        return self.ok(check, f"No JavaScript errors on {len(live.get('pages_tested_live') or [])} rendered page(s).")
 
     def journey_stage(self, check: Dict[str, Any]) -> Dict[str, Any]:
         kinds = sorted({page["kind"] for page in self.obs.pages})
@@ -3327,6 +3416,9 @@ def build_cro_intelligence(
         competitor_domains,
         discovered_urls,
     )
+    # Live rendered measurements from the conversion lab (Playwright), when it ran.
+    live_ci = bt.get("conversion_intelligence")
+    obs.live = live_ci if isinstance(live_ci, dict) and live_ci.get("pages_tested_live") else None
     rules = _Rules(obs)
     resolved: List[Dict[str, Any]] = []
     for section in catalog():

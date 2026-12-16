@@ -672,9 +672,13 @@ class CrawlerService:
         site_type: Optional[str] = None,
         audit_tier: Optional[str] = None,
         audit_depth: Optional[str] = "light",
+        priority_urls: Optional[List[str]] = None,
     ) -> CrawlManifest:
         """
         Executes recursive multi-page crawl across the website.
+
+        ``priority_urls`` (from the whole-site deep crawl: highest-traffic, changed and defect pages) are
+        read before the pattern-ordered candidates, within the page budget.
         Supports page limit options: 10, 25, 50, 200, 500, or named tiers ('quick', 'standard', 'deep', 'enterprise', 'full_site').
         Discovers robots.txt, sitemaps, internal links, pagination, ranks URLs, and extracts multi-page SEO evidence.
         """
@@ -829,6 +833,16 @@ class CrawlerService:
                     discovered_urls_pool.add(norm_s)
                     discovered_via_sitemap_list.append(norm_s)
                     frontier.admit(norm_s, depth=1)
+
+            # Pages chosen from the whole-site deep crawl join the pool even when this short discovery
+            # did not reach them, and are read first.
+            priority_norm: List[str] = []
+            for u in priority_urls or []:
+                norm_p = self._normalize_url(u, base_domain, base_origin)
+                if norm_p and norm_p not in priority_norm:
+                    priority_norm.append(norm_p)
+                    discovered_urls_pool.add(norm_p)
+                    frontier.admit(norm_p, depth=1)
 
             if progress_callback:
                 progress_callback(
@@ -1390,6 +1404,12 @@ class CrawlerService:
                     site_composition=site_composition,
                     site_type=site_type,
                 )
+                if priority_norm:
+                    remaining_set = set(remaining_candidates)
+                    first = [u for u in priority_norm if u in remaining_set]
+                    if first:
+                        first_set = set(first)
+                        sorted_candidates = first + [u for u in sorted_candidates if u not in first_set]
                 concurrency_cap = settings.FULL_SITE_CONCURRENCY * 2 if effective_profile == CrawlProfile.FULL_SITE else settings.CRAWL_CONCURRENCY * 2
                 batch_limit = min(concurrency_cap, target_max_pages - credits_used_so_far())
                 batch = sorted_candidates[: max(1, batch_limit)]

@@ -5,6 +5,8 @@ surgical content updates, JSON-LD injection), safe draft creation, and verified 
 """
 from __future__ import annotations
 
+import html as html_lib
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
@@ -18,6 +20,7 @@ from app.core.security.ssrf import is_safe_url
 from app.domain.enums import ConnectorType, PatchApprovalStatus, PatchOperation
 from app.domain.models import RemediationPatch
 from app.remediation.rollback import rollback_engine
+from app.remediation.seo_fields import seo_field_for, seo_value, _strip  # noqa: F401  (re-exported)
 
 
 def _slug_from_url(target_url: Optional[str]) -> str:
@@ -28,6 +31,11 @@ def _slug_from_url(target_url: Optional[str]) -> str:
         return ""
     return path.split("/")[-1]
 
+
+_SEO_META_KEYS = {
+    "title": ("_yoast_wpseo_title", "rank_math_title"),
+    "description": ("_yoast_wpseo_metadesc", "rank_math_description"),
+}
 
 class WordPressRemediation:
     execution_mode = "LIVE"
@@ -65,6 +73,56 @@ class WordPressRemediation:
                     return resource_type, items[0]
         return None
 
+    async def _resolve_front_page(
+        self,
+        client: httpx.AsyncClient,
+        base_url: str,
+        headers: Dict[str, str],
+    ) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """The static page WordPress serves as the homepage, if the site uses one."""
+        resp = await client.get(f"{base_url}/wp-json/wp/v2/settings", headers=headers, timeout=15.0)
+        if resp.status_code != 200:
+            return None
+        settings = resp.json() or {}
+        page_id = settings.get("page_on_front")
+        if settings.get("show_on_front") != "page" or not page_id:
+            return None
+        page = await client.get(f"{base_url}/wp-json/wp/v2/pages/{int(page_id)}", headers=headers,
+                                params={"context": "edit"}, timeout=15.0)
+        if page.status_code != 200:
+            return None
+        return "pages", page.json()
+
+    async def _create_draft(self, client, base_url, headers, patch, applied_at) -> PatchApplicationResult:
+        """New content the fix explicitly asks for. A draft is not live, so it is not a deployment."""
+        endpoint = f"{base_url}/wp-json/wp/v2/posts"
+        payload = {"title": patch.title or f"Dristik Update {patch.patch_id}", "content": patch.after_snippet or "",
+                   "status": "draft"}
+        resp = await client.post(endpoint, headers=headers, json=payload, timeout=20.0)
+        if resp.status_code not in (200, 201):
+            return PatchApplicationResult(
+                success=False, patch_id=patch.patch_id, provider=ConnectorType.WORDPRESS, applied_at=applied_at,
+                target_resource=endpoint, execution_mode="LIVE",
+                message=f"WordPress REST API returned HTTP {resp.status_code}: {resp.text[:200]}",
+            )
+        data = resp.json()
+        post_id = data.get("id")
+        rollback_engine.capture_pre_patch_snapshot(
+            patch,
+            {"platform": "wordpress", "base_url": base_url, "created_new": True, "resource_type": "posts",
+             "wp_id": post_id, "target": data.get("link") or endpoint},
+        )
+        return PatchApplicationResult(
+            success=False,
+            patch_id=patch.patch_id,
+            provider=ConnectorType.WORDPRESS,
+            applied_at=applied_at,
+            target_resource=str(data.get("link") or endpoint),
+            execution_mode="DRAFT",
+            diff_summary={"mode": "draft_post", "wp_post_id": post_id, "wp_status": data.get("status", "draft")},
+            message=f"Created WordPress draft (id={post_id}). It is not live until it is reviewed and published in WP Admin.",
+        )
+
     async def apply(
         self,
         patch: RemediationPatch,
@@ -91,6 +149,7 @@ class WordPressRemediation:
                 message="WordPress was not updated (dry_run enabled or missing WordPress URL/credentials).",
             )
 
+        op = patch.operation
         safe, reason = is_safe_url(f"{base_url}/wp-json/wp/v2/posts")
         if not safe:
             return PatchApplicationResult(
@@ -103,141 +162,164 @@ class WordPressRemediation:
                 message=f"WordPress publish blocked by SSRF guard: {reason}",
             )
 
-        async def _execute(client: httpx.AsyncClient) -> PatchApplicationResult:
-            slug = _slug_from_url(patch.target_url)
-            resolved = await self._resolve_existing_resource(client, base_url, headers, slug)
-
-            # In-place update when an existing WordPress page or post matches the audited URL slug.
-            if resolved is not None:
-                resource_type, existing = resolved
-                wp_id = existing["id"]
-                raw_content = (
-                    (existing.get("content") or {}).get("raw")
-                    or (existing.get("content") or {}).get("rendered")
-                    or ""
-                )
-                existing_meta = dict(existing.get("meta") or {})
-                update_payload: Dict[str, Any] = {}
-                op = patch.operation
-
-                if op == PatchOperation.INSERT_HEAD or any(k in (patch.title or "").lower() for k in ("meta", "title")):
-                    meta_patch = {}
-                    snippet = (patch.after_snippet or "").strip()
-                    if "title" in (patch.title or "").lower():
-                        meta_patch["_yoast_wpseo_title"] = snippet
-                        meta_patch["rank_math_title"] = snippet
-                    else:
-                        meta_patch["_yoast_wpseo_metadesc"] = snippet
-                        meta_patch["rank_math_description"] = snippet
-                    update_payload["meta"] = meta_patch
-                elif op == PatchOperation.UPDATE_JSONLD:
-                    jsonld_block = patch.after_snippet or ""
-                    if "<script" not in jsonld_block.lower():
-                        jsonld_block = f'<script type="application/ld+json">{jsonld_block}</script>'
-                    update_payload["content"] = f"{raw_content}\n{jsonld_block}".strip()
-                else:
-                    before = (patch.before_snippet or "").strip()
-                    after = patch.after_snippet or ""
-                    if before and before in raw_content:
-                        update_payload["content"] = raw_content.replace(before, after, 1)
-                    else:
-                        update_payload["content"] = f"{raw_content}\n{after}".strip()
-
-                endpoint = f"{base_url}/wp-json/wp/v2/{resource_type}/{wp_id}"
-                resp = await client.post(endpoint, headers=headers, json=update_payload, timeout=20.0)
-                if resp.status_code in (200, 201):
-                    data = resp.json()
-                    post_url = str(data.get("link") or patch.target_url or endpoint)
-                    rollback_engine.capture_pre_patch_snapshot(
-                        patch,
-                        {
-                            "platform": "wordpress",
-                            "base_url": base_url,
-                            "created_new": False,
-                            "resource_type": resource_type,
-                            "wp_id": wp_id,
-                            "previous_content": raw_content,
-                            "previous_meta": existing_meta,
-                            "target": post_url,
-                        },
-                    )
-                    patch.approval_status = PatchApprovalStatus.APPLIED
-                    patch.applied_via = "wordpress"
-                    return PatchApplicationResult(
-                        success=True,
-                        patch_id=patch.patch_id,
-                        provider=ConnectorType.WORDPRESS,
-                        applied_at=applied_at,
-                        target_resource=post_url,
-                        execution_mode="LIVE",
-                        diff_summary={
-                            "operation": op.value,
-                            "mode": "in_place_update",
-                            "resource_type": resource_type,
-                            "wp_id": wp_id,
-                            "url": post_url,
-                        },
-                        message=f"Updated WordPress {resource_type[:-1]} (id={wp_id}) in-place.",
-                    )
-                return PatchApplicationResult(
-                    success=False,
-                    patch_id=patch.patch_id,
-                    provider=ConnectorType.WORDPRESS,
-                    applied_at=applied_at,
-                    target_resource=endpoint,
-                    execution_mode="LIVE",
-                    message=f"WordPress in-place update returned HTTP {resp.status_code}: {resp.text[:200]}",
-                )
-
-            # Fallback: create a safe draft post when no existing slug matched.
-            endpoint = f"{base_url}/wp-json/wp/v2/posts"
-            payload = {
-                "title": patch.title or f"Dristik Update {patch.patch_id}",
-                "content": patch.after_snippet or "",
-                "status": "draft",
-            }
-            resp = await client.post(endpoint, headers=headers, json=payload, timeout=20.0)
-            if resp.status_code in (200, 201):
-                data = resp.json()
-                post_url = str(data.get("link") or "")
-                post_id = data.get("id")
-                rollback_engine.capture_pre_patch_snapshot(
-                    patch,
-                    {
-                        "platform": "wordpress",
-                        "base_url": base_url,
-                        "created_new": True,
-                        "resource_type": "posts",
-                        "wp_id": post_id,
-                        "target": post_url or endpoint,
-                    },
-                )
-                patch.approval_status = PatchApprovalStatus.APPLIED
-                patch.applied_via = "wordpress"
-                return PatchApplicationResult(
-                    success=True,
-                    patch_id=patch.patch_id,
-                    provider=ConnectorType.WORDPRESS,
-                    applied_at=applied_at,
-                    target_resource=post_url or endpoint,
-                    execution_mode="LIVE",
-                    diff_summary={
-                        "operation": patch.operation.value,
-                        "mode": "draft_post",
-                        "wp_post_id": post_id,
-                        "wp_status": data.get("status", "draft"),
-                        "url": post_url,
-                    },
-                    message=f"Created WordPress draft post (id={post_id}). Review and publish in WP Admin.",
-                )
+        def _fail(message: str, target: str = base_url) -> PatchApplicationResult:
             return PatchApplicationResult(
                 success=False,
                 patch_id=patch.patch_id,
                 provider=ConnectorType.WORDPRESS,
                 applied_at=applied_at,
-                target_resource=endpoint,
+                target_resource=target,
                 execution_mode="LIVE",
-                message=f"WordPress REST API returned HTTP {resp.status_code}: {resp.text[:200]}",
+                message=message,
+            )
+
+        async def _execute(client: httpx.AsyncClient) -> PatchApplicationResult:
+            slug = _slug_from_url(patch.target_url)
+            if slug:
+                resolved = await self._resolve_existing_resource(client, base_url, headers, slug)
+            else:
+                resolved = await self._resolve_front_page(client, base_url, headers)
+
+            if resolved is None:
+                if (patch.metadata_payload or {}).get("create_new_content"):
+                    return await self._create_draft(client, base_url, headers, patch, applied_at)
+                where = patch.target_url or "/"
+                hint = (
+                    "The homepage is the latest-posts index, which is rendered by the theme, not a page."
+                    if not slug else f"No WordPress page or post has the slug '{slug}'."
+                )
+                return _fail(f"Could not find the WordPress content for {where}. {hint} Nothing was changed.")
+
+            resource_type, existing = resolved
+            wp_id = existing["id"]
+            raw_content = (
+                (existing.get("content") or {}).get("raw")
+                or (existing.get("content") or {}).get("rendered")
+                or ""
+            )
+            existing_meta = dict(existing.get("meta") or {})
+            update_payload: Dict[str, Any] = {}
+            field = seo_field_for(patch)
+            expected_meta: Dict[str, str] = {}
+            expected_content: Optional[str] = None
+            mode = "in_place_update"
+
+            if field is not None:
+                value = seo_value(patch.after_snippet or "", field)
+                if not value:
+                    return _fail("The fix has no value for the SEO field. Nothing was changed.")
+                keys = _SEO_META_KEYS[field]
+                expected_meta = {k: value for k in keys}
+                update_payload["meta"] = dict(expected_meta)
+                mode = f"seo_{field}"
+            elif op == PatchOperation.UPDATE_JSONLD:
+                jsonld_block = (patch.after_snippet or "").strip()
+                if "<script" not in jsonld_block.lower():
+                    jsonld_block = f'<script type="application/ld+json">{jsonld_block}</script>'
+                before = (patch.before_snippet or "").strip()
+                if jsonld_block in raw_content:
+                    return PatchApplicationResult(
+                        success=True, patch_id=patch.patch_id, provider=ConnectorType.WORDPRESS,
+                        applied_at=applied_at, target_resource=str(existing.get("link") or patch.target_url),
+                        execution_mode="LIVE", diff_summary={"mode": "no_change", "wp_id": wp_id},
+                        message="This structured data is already on the page; nothing to change.",
+                    )
+                if before and before in raw_content:
+                    expected_content = raw_content.replace(before, jsonld_block, 1)
+                else:
+                    expected_content = f"{raw_content}\n{jsonld_block}".strip()
+                update_payload["content"] = expected_content
+            else:
+                before = (patch.before_snippet or "").strip()
+                after = patch.after_snippet or ""
+                if before and before in raw_content:
+                    expected_content = raw_content.replace(before, after, 1)
+                elif op == PatchOperation.INSERT_BODY and not before:
+                    expected_content = f"{raw_content}\n{after}".strip()
+                else:
+                    # Appending a replacement to the bottom of a page duplicates or breaks content.
+                    return _fail(
+                        "The text this fix replaces was not found in the WordPress content "
+                        "(it may come from the theme or a page builder, or was already edited). Nothing was changed.",
+                        str(existing.get("link") or patch.target_url),
+                    )
+                update_payload["content"] = expected_content
+
+            endpoint = f"{base_url}/wp-json/wp/v2/{resource_type}/{wp_id}"
+            resp = await client.post(endpoint, headers=headers, json=update_payload, timeout=20.0)
+            if resp.status_code not in (200, 201):
+                return _fail(f"WordPress update returned HTTP {resp.status_code}: {resp.text[:200]}", endpoint)
+
+            # WordPress answers 200 even when it ignores unregistered meta keys or strips <script> tags.
+            # Read the resource back and only report success when the change is actually stored.
+            try:
+                stored = resp.json() or {}
+            except ValueError:
+                stored = {}
+            needs_meta = bool(expected_meta) and "meta" not in stored
+            needs_content = expected_content is not None and not ((stored.get("content") or {}).get("raw"))
+            if needs_meta or needs_content:
+                check = await client.get(endpoint, headers=headers, params={"context": "edit"}, timeout=15.0)
+                if check.status_code != 200:
+                    return _fail(
+                        f"WordPress saved the request but the change could not be read back (HTTP {check.status_code}); "
+                        "it is not reported as deployed.",
+                        endpoint,
+                    )
+                stored = check.json() or {}
+            stored_meta = dict(stored.get("meta") or {})
+            stored_content = ((stored.get("content") or {}).get("raw")) if stored else None
+            if expected_meta and not any(stored_meta.get(k) == v for k, v in expected_meta.items()):
+                await client.post(endpoint, headers=headers, json={"meta": existing_meta}, timeout=20.0)
+                return _fail(
+                    "WordPress accepted the request but did not store the SEO field: Yoast/Rank Math fields are not "
+                    "writable over the REST API on this site. Install the Dristik WordPress plugin (or register the "
+                    "meta keys for REST) to let Dristik update titles and descriptions. Nothing was changed.",
+                    endpoint,
+                )
+            if expected_content is not None and stored_content is not None and _strip(stored_content) != _strip(expected_content):
+                await client.post(endpoint, headers=headers, json={"content": raw_content}, timeout=20.0)
+                stripped = "<script" in expected_content.lower() and "<script" not in (stored_content or "").lower()
+                return _fail(
+                    "WordPress filtered the change before saving it"
+                    + (" (the connected user cannot save <script> tags; give it the unfiltered_html capability or use the "
+                       "Dristik plugin for structured data)" if stripped else "")
+                    + ". The original content was restored.",
+                    endpoint,
+                )
+
+            post_url = str(stored.get("link") or existing.get("link") or patch.target_url or endpoint)
+            rollback_engine.capture_pre_patch_snapshot(
+                patch,
+                {
+                    "platform": "wordpress",
+                    "base_url": base_url,
+                    "created_new": False,
+                    "resource_type": resource_type,
+                    "wp_id": wp_id,
+                    "previous_content": raw_content,
+                    "previous_meta": existing_meta,
+                    "target": post_url,
+                },
+            )
+            patch.approval_status = PatchApprovalStatus.APPLIED
+            patch.applied_via = "wordpress"
+            return PatchApplicationResult(
+                success=True,
+                patch_id=patch.patch_id,
+                provider=ConnectorType.WORDPRESS,
+                applied_at=applied_at,
+                target_resource=post_url,
+                execution_mode="LIVE",
+                diff_summary={
+                    "operation": op.value,
+                    "mode": mode,
+                    "resource_type": resource_type,
+                    "wp_id": wp_id,
+                    "url": post_url,
+                    "stored_and_read_back": True,
+                },
+                message=f"Updated WordPress {resource_type[:-1]} (id={wp_id}); change confirmed stored.",
             )
 
         try:

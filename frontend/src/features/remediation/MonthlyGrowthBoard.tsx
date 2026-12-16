@@ -27,12 +27,44 @@ interface OutcomeMilestone {
     observed?: boolean;
     missing_connectors?: string[];
     message?: string;
-    clicks_delta?: number;
-    avg_position_delta?: number;
-    ai_citation_lift_pct?: number;
-    conversion_rate_lift_pct?: number;
-    revenue_delta?: number;
+    details?: string;
+    reason?: string;
+    waiting?: string;
+    overall_verdict?: string;
+    page_url?: string;
+    search?: {
+      state?: string;
+      clicks?: { pre: number; post: number; net_lift: number; net_lift_pct: number | null; significant: boolean };
+      average_position?: { pre: number | null; post: number | null; change: number | null };
+      reason?: string;
+    };
+    ai_citations?: { state?: string; citation_rate_change_pct_points?: number; verdict?: string; reason?: string };
+    conversions?: { state?: string; key_events?: { net_lift: number; significant: boolean }; reason?: string };
+    value?: { state?: string; incremental_revenue?: number; basis?: string; reason?: string };
   };
+}
+
+interface MeasuredImpact {
+  deployments_measured: number;
+  verdicts: Record<string, number>;
+  significant_net_click_lift: number;
+  significant_net_impression_lift: number;
+  significant_net_key_event_lift: number;
+  incremental_revenue: number | null;
+  incremental_revenue_basis: string[];
+  per_fix: Array<{
+    deployment_id: string;
+    patch_id: string;
+    page_url?: string | null;
+    milestone: string;
+    verdict: string;
+    clicks_net_lift?: number | null;
+    position_change?: number | null;
+    ai_citation_rate_change_pct_points?: number | null;
+    incremental_revenue?: number | null;
+    confounded_by: string[];
+  }>;
+  method: string;
 }
 
 interface GrowthBoardResponse {
@@ -54,6 +86,54 @@ interface GrowthBoardResponse {
     live_ai_search: boolean;
   };
   milestones: OutcomeMilestone[];
+  measured_impact?: MeasuredImpact;
+}
+
+const VERDICT_LABEL: Record<string, string> = {
+  IMPROVED: 'Improved',
+  DECLINED: 'Declined',
+  MIXED: 'Mixed',
+  NO_SIGNIFICANT_CHANGE: 'No significant change',
+  INSUFFICIENT_DATA: 'Not enough data',
+  NOT_MEASURED: 'Not measured',
+  NOT_MEASURABLE: 'No page to measure',
+  AWAITING_RECRAWL: 'Google has not recrawled yet',
+};
+
+function verdictClasses(verdict: string): string {
+  switch (verdict) {
+    case 'IMPROVED':
+      return 'border-[var(--status-ok)]/40 bg-[var(--status-ok)]/15 text-[var(--status-ok)]';
+    case 'DECLINED':
+      return 'border-[var(--sev-critical)]/40 bg-[var(--sev-critical-bg)] text-[var(--sev-critical)]';
+    case 'MIXED':
+      return 'border-[var(--status-degraded)]/40 bg-[var(--status-degraded)]/15 text-[var(--status-degraded)]';
+    default:
+      return 'border-line-subtle bg-canvas text-ink-muted';
+  }
+}
+
+function signed(n: number | null | undefined, digits = 0): string {
+  if (n === null || n === undefined) return '—';
+  const v = n.toFixed(digits);
+  return n > 0 ? `+${v}` : v;
+}
+
+function milestoneSummary(m: OutcomeMilestone): string {
+  const r = m.result;
+  if (!r) return m.target_url ? `Target: ${m.target_url}` : `Due: ${new Date(m.due_at).toLocaleDateString()}`;
+  if (r.overall_verdict) {
+    const parts: string[] = [VERDICT_LABEL[r.overall_verdict] ?? r.overall_verdict];
+    const c = r.search?.clicks;
+    if (c) parts.push(`clicks ${c.pre}→${c.post} (net ${signed(c.net_lift)}${c.significant ? '' : ', not significant'})`);
+    const pos = r.search?.average_position?.change;
+    if (pos !== null && pos !== undefined) parts.push(`position ${signed(pos, 1)}`);
+    const ai = r.ai_citations?.citation_rate_change_pct_points;
+    if (ai !== undefined) parts.push(`AI citation rate ${signed(ai, 1)} pts`);
+    if (r.value?.incremental_revenue !== undefined) parts.push(`revenue ${signed(r.value.incremental_revenue, 0)}`);
+    return parts.join(' · ');
+  }
+  return r.message || r.details || r.waiting || r.reason || (m.target_url ? `Target: ${m.target_url}` : '');
 }
 
 function statusBadgeClasses(status: string): string {
@@ -64,6 +144,9 @@ function statusBadgeClasses(status: string): string {
       return 'border-[var(--status-degraded)]/40 bg-[var(--status-degraded)]/15 text-[var(--status-degraded)]';
     case 'FAILED':
       return 'border-[var(--sev-critical)]/40 bg-[var(--sev-critical-bg)] text-[var(--sev-critical)]';
+    case 'AWAITING_GO_LIVE':
+    case 'INCONCLUSIVE':
+      return 'border-[var(--status-degraded)]/40 bg-[var(--status-degraded)]/15 text-[var(--status-degraded)]';
     default:
       return 'border-line-subtle bg-canvas text-ink-muted';
   }
@@ -101,7 +184,7 @@ export function MonthlyGrowthBoard({ auditId }: { auditId: string | null }) {
   const data = boardQuery.data;
   if (!data) return null;
 
-  const { kpis, telemetry_readiness: tel, milestones } = data;
+  const { kpis, telemetry_readiness: tel, milestones, measured_impact: impact } = data;
 
   return (
     <div className="space-y-4">
@@ -142,7 +225,7 @@ export function MonthlyGrowthBoard({ auditId }: { auditId: string | null }) {
           <p className="mt-1 text-[22px] font-semibold tabular-nums text-ink-primary">
             {kpis.execution_credits_invested} cr
           </p>
-          <p className="mt-0.5 text-[11px] text-ink-muted">Zero-fabrication 3-tier attribution</p>
+          <p className="mt-0.5 text-[11px] text-ink-muted">Outcomes measured per page vs rest of site</p>
         </div>
       </div>
 
@@ -187,6 +270,103 @@ export function MonthlyGrowthBoard({ auditId }: { auditId: string | null }) {
 
       {runJobMutation.error ? <ErrorState error={runJobMutation.error} /> : null}
 
+      {/* Measured impact: what the deployed fixes actually changed on the site */}
+      <div className="rounded-card border border-line-subtle bg-surface p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-accent" />
+            <h2 className="text-[14px] font-semibold text-ink-primary">Measured impact of deployed fixes</h2>
+          </div>
+          <span className="font-mono text-[10.5px] text-ink-muted">
+            {impact?.deployments_measured ?? 0} fixes measured
+          </span>
+        </div>
+        {!impact || impact.deployments_measured === 0 ? (
+          <p className="text-[12px] text-ink-muted">
+            No fix has a measured outcome yet. Each deployed fix is compared with its own page before go-live, against
+            the rest of the site as a control, at 14, 30 and 60 days.
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div>
+                <p className="font-mono text-[10.5px] uppercase text-ink-muted">Net search clicks gained</p>
+                <p className="mt-1 text-[20px] font-semibold tabular-nums text-ink-primary">
+                  {signed(impact.significant_net_click_lift)}
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-[10.5px] uppercase text-ink-muted">Net conversions gained</p>
+                <p className="mt-1 text-[20px] font-semibold tabular-nums text-ink-primary">
+                  {signed(impact.significant_net_key_event_lift)}
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-[10.5px] uppercase text-ink-muted">Incremental revenue</p>
+                <p className="mt-1 text-[20px] font-semibold tabular-nums text-ink-primary">
+                  {impact.incremental_revenue === null ? '—' : signed(impact.incremental_revenue)}
+                </p>
+                <p className="text-[10.5px] text-ink-muted">
+                  {impact.incremental_revenue === null
+                    ? 'Needs GA4 revenue and a significant change'
+                    : impact.incremental_revenue_basis.join('; ')}
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-[10.5px] uppercase text-ink-muted">Verdicts</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {Object.entries(impact.verdicts).map(([v, n]) => (
+                    <span key={v} className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${verdictClasses(v)}`}>
+                      {VERDICT_LABEL[v] ?? v}: {n}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <table className="mt-3 w-full text-left text-[11.5px]">
+              <thead className="font-mono text-[10px] uppercase text-ink-muted">
+                <tr>
+                  <th className="py-1 pr-2">Page</th>
+                  <th className="py-1 pr-2">Verdict</th>
+                  <th className="py-1 pr-2 text-right">Clicks (net)</th>
+                  <th className="py-1 pr-2 text-right">Position</th>
+                  <th className="py-1 pr-2 text-right">AI citation rate</th>
+                  <th className="py-1 text-right">Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                {impact.per_fix.map((f) => (
+                  <tr key={f.deployment_id} className="border-t border-line-subtle">
+                    <td className="max-w-[260px] truncate py-1.5 pr-2 text-ink-secondary" title={f.page_url ?? ''}>
+                      {f.page_url ?? f.patch_id}
+                      {f.confounded_by.length ? (
+                        <span className="ml-1 text-[10px] text-[var(--status-degraded)]">
+                          (shared with {f.confounded_by.length} other fix{f.confounded_by.length > 1 ? 'es' : ''})
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="py-1.5 pr-2">
+                      <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${verdictClasses(f.verdict)}`}>
+                        {VERDICT_LABEL[f.verdict] ?? f.verdict}
+                      </span>
+                    </td>
+                    <td className="py-1.5 pr-2 text-right tabular-nums">{signed(f.clicks_net_lift)}</td>
+                    <td className="py-1.5 pr-2 text-right tabular-nums">{signed(f.position_change, 1)}</td>
+                    <td className="py-1.5 pr-2 text-right tabular-nums">
+                      {f.ai_citation_rate_change_pct_points === null || f.ai_citation_rate_change_pct_points === undefined
+                        ? '—'
+                        : `${signed(f.ai_citation_rate_change_pct_points, 1)} pts`}
+                    </td>
+                    <td className="py-1.5 text-right tabular-nums">{signed(f.incremental_revenue)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-2 text-[10.5px] text-ink-muted">{impact.method}</p>
+          </>
+        )}
+      </div>
+
       {/* Attribution Milestones Timeline */}
       <div className="rounded-card border border-line-subtle bg-surface p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -227,9 +407,8 @@ export function MonthlyGrowthBoard({ auditId }: { auditId: string | null }) {
                       {m.status}
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-[11px] text-ink-secondary">
-                    {m.result?.message ||
-                      (m.target_url ? `Target: ${m.target_url}` : `Due: ${new Date(m.due_at).toLocaleDateString()}`)}
+                  <p className="mt-1 truncate text-[11px] text-ink-secondary" title={milestoneSummary(m)}>
+                    {milestoneSummary(m)}
                   </p>
                 </div>
 

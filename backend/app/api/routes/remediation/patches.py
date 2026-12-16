@@ -41,6 +41,9 @@ class PatchesResponse(BaseModel):
     developer_required_count: int
     patches: List[RemediationPatch]
     diff_summaries: List[Dict[str, Any]]
+    # Patches are returned in priority order; this explains the order (score, lane, why first).
+    priority: List[Dict[str, Any]] = []
+    ranking_basis: Optional[str] = None
 
 class ApprovePatchRequest(BaseModel):
     approver: str = "analyst@dristik.ai"
@@ -144,6 +147,9 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
         website_url=run.website_url,
         commercial_evals=run.report.commercial_evaluations
     )
+    from app.remediation.learning import learn
+
+    patches = learn(patches, run.org_id)
     for patch in patches:
         _stamp_patch(patch, run.analysis_id, run.org_id)
         _persist_patch(patch)
@@ -160,6 +166,7 @@ def get_remediation_patches(analysis_id: str, user: UserIdentity = Depends(get_c
     human_count = sum(1 for p in patches if p.risk_level == PatchRiskLevel.HUMAN_APPROVAL)
     dev_count = sum(1 for p in patches if p.risk_level == PatchRiskLevel.DEVELOPER_REQUIRED)
 
+    patches, priority, basis = _rank_patches(analysis_id, user, patches)
     summaries = [diff_engine.generate_diff_summary(p) for p in patches]
 
     return PatchesResponse(
@@ -169,8 +176,52 @@ def get_remediation_patches(analysis_id: str, user: UserIdentity = Depends(get_c
         human_approval_count=human_count,
         developer_required_count=dev_count,
         patches=patches,
-        diff_summaries=summaries
+        diff_summaries=summaries,
+        priority=priority,
+        ranking_basis=basis,
     )
+
+
+def _rank_patches(analysis_id: str, user: UserIdentity, patches: List[RemediationPatch]):
+    """Order fixes by the 9-factor priority of their root cause, weighted by Search Console demand when
+    connected. Blocked fixes go last. Ranking never fails the request: on error the original order stays."""
+    try:
+        from app.domain.canonical.priority_engine import PriorityEngine
+        from app.domain.canonical.root_cause_graph import build_root_cause_graph
+        from app.monitoring.outcome_measurement import page_search_demand
+
+        run = require_analysis(analysis_id, user)
+        findings = list(getattr(run.report, "findings", None) or [])
+        graph = build_root_cause_graph(findings)
+        demand = page_search_demand(run.org_id, run.website_url)
+        plan = PriorityEngine.prioritize(graph, page_demand=demand)
+        by_rc = {a.root_cause_id: a for a in plan.all_actions}
+        rows = []
+        for p in patches:
+            action = by_rc.get(graph.finding_to_root_cause.get(p.finding_id, ""))
+            score = action.priority_score if action else 0.0
+            rows.append((p, action, score))
+        rows.sort(key=lambda r: (r[0].is_blocked, -r[2]))
+        priority = [
+            {
+                "patch_id": p.patch_id,
+                "rank": i + 1,
+                "priority_score": score,
+                "lane": action.lane if action else None,
+                "why_first": action.why_first if action else "No root cause matched this fix.",
+                "search_demand": (action.factor_breakdown or {}).get("search_demand") if action else None,
+                "blocked": p.is_blocked,
+            }
+            for i, (p, action, score) in enumerate(rows)
+        ]
+        basis = (
+            "Root-cause priority weighted by Search Console demand on the affected pages."
+            if demand else
+            "Root-cause priority (severity, scope, effort, confidence). Connect Search Console to rank by traffic at stake."
+        )
+        return [r[0] for r in rows], priority, basis
+    except Exception:
+        return patches, [], None
 
 @router.post("/patches/{patch_id}/approve", response_model=RemediationPatch)
 def approve_patch(

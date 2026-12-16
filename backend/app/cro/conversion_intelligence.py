@@ -446,6 +446,7 @@ def conversion_findings(payload: Dict[str, Any]) -> List[Any]:
     for issue in payload.get("issues") or []:
         groups.setdefault(issue["issue_id"].split(":")[0], []).append(issue)
     out: List[Any] = []
+    stake: Dict[str, float] = {}
     for prefix, items in groups.items():
         if prefix == "axe":
             for it in items:
@@ -470,6 +471,15 @@ def conversion_findings(payload: Dict[str, Any]) -> List[Any]:
             continue
         title, sev, rec, why = spec
         level = items[0]["evidence_level"]
+        revenue, share = _revenue_at_stake(items)
+        base_priority = 8 if sev == "HIGH" else 5
+        if share >= 10:
+            base_priority = min(10, base_priority + 2)  # the page carries a material share of measured revenue
+        elif share >= 2:
+            base_priority = min(10, base_priority + 1)
+        if revenue:
+            why = (f"{why} The affected page(s) receive {revenue:,.0f} in GA4-attributed revenue "
+                   f"({share:.1f}% of the site's); this is where that revenue arrives, not what the defect costs.")
         out.append(Finding(
             finding_id=f"cro_{prefix}", category=Category.UX_CONVERSION, severity=getattr(Severity, sev),
             title=title, description="; ".join(f"{i['url'] or 'site'}: {i['detail']}" for i in items[:6]),
@@ -482,6 +492,18 @@ def conversion_findings(payload: Dict[str, Any]) -> List[Any]:
             evidence_refs=["conversion_lab", f"evidence_level:{level}"], rule_id=f"cro_{prefix}", confidence=0.9 if level == "OBSERVED_FAILURE" else 0.6,
             confidence_rubric=RubricConfidence.VERIFIED if level == "OBSERVED_FAILURE" else RubricConfidence.MEDIUM_CONFIDENCE,
             evidence_class=EvidenceClass.OBSERVED if level == "OBSERVED_FAILURE" else EvidenceClass.HYPOTHESIS, evidence_subtype="DOM",
-            impact=8 if sev == "HIGH" else 5, effort=2, priority=8 if sev == "HIGH" else 5,
+            impact=8 if sev == "HIGH" else 5, effort=2, priority=base_priority,
         ))
+        stake[out[-1].finding_id] = revenue
+    # Where the money lands first: findings on revenue-carrying pages, then by priority.
+    out.sort(key=lambda f: (-stake.get(f.finding_id, 0.0), -(f.priority or 0)))
     return out
+
+
+def _revenue_at_stake(items: List[Dict[str, Any]]) -> tuple:
+    """GA4-attributed revenue and share across the distinct pages an issue affects."""
+    seen: Dict[str, tuple] = {}
+    for i in items:
+        if i.get("page_attributed_revenue") and i.get("url"):
+            seen[i["url"]] = (float(i["page_attributed_revenue"] or 0.0), float(i.get("page_revenue_share_pct") or 0.0))
+    return sum(v[0] for v in seen.values()), sum(v[1] for v in seen.values())

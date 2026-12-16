@@ -51,8 +51,19 @@ interface RemediationPatch {
   metadata_payload?: Record<string, unknown>;
 }
 
+interface PatchPriority {
+  patch_id: string;
+  rank: number;
+  priority_score: number;
+  lane?: string | null;
+  why_first: string;
+  blocked: boolean;
+}
+
 interface PatchesResponse {
   patches?: RemediationPatch[];
+  priority?: PatchPriority[];
+  ranking_basis?: string | null;
 }
 
 interface RemediationSprint {
@@ -249,6 +260,11 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
   const patches = Array.isArray(patchesQuery.data)
     ? patchesQuery.data
     : patchesQuery.data?.patches ?? [];
+
+  const priorityById = new Map(
+    (Array.isArray(patchesQuery.data) ? [] : patchesQuery.data?.priority ?? []).map((r) => [r.patch_id, r]),
+  );
+  const rankingBasis = Array.isArray(patchesQuery.data) ? null : patchesQuery.data?.ranking_basis ?? null;
 
   const visiblePatches =
     tab === 'approvals'
@@ -585,8 +601,11 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="rounded-card border border-line-subtle bg-surface p-3 lg:col-span-4">
             <div className="mb-2 text-[12px] font-semibold text-ink-primary">
-              Patches ({visiblePatches.length})
+              Patches ({visiblePatches.length}) · highest value first
             </div>
+            {rankingBasis ? (
+              <p className="mb-2 text-[10.5px] text-ink-muted">{rankingBasis}</p>
+            ) : null}
             <ul className="space-y-1">
               {visiblePatches.map((p, idx) => {
                 const pid = p.patch_id ?? p.id ?? String(idx);
@@ -612,8 +631,19 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
                         </span>
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] opacity-75">
+                        {priorityById.get(pid) ? `#${priorityById.get(pid)?.rank} · ` : ''}
                         {patchEffectiveStatus(p)} · risk: {p.risk_level ?? 'unknown'}
                       </div>
+                      {priorityById.get(pid)?.why_first ? (
+                        <div className="mt-0.5 line-clamp-2 text-[10.5px] text-ink-secondary">
+                          Why: {priorityById.get(pid)?.why_first}
+                        </div>
+                      ) : null}
+                      {typeof p.metadata_payload?.learning_note === 'string' ? (
+                        <div className="mt-0.5 line-clamp-2 text-[10.5px] text-ink-secondary">
+                          {p.metadata_payload.learning_note}
+                        </div>
+                      ) : null}
                     </button>
                   </li>
                 );

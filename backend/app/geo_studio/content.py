@@ -24,7 +24,7 @@ STATUSES = ("DRAFT", "IN_REVIEW", "CHANGES_REQUESTED", "APPROVED", "REJECTED", "
 EDITABLE = ("DRAFT", "CHANGES_REQUESTED", "APPROVED", "PUBLISHED", "PUBLISH_FAILED", "REJECTED")
 GATES = [("research", "Research", True), ("generation", "Content generation", True), ("seo", "SEO validation", False),
          ("geo", "GEO validation", False), ("citation", "Citation readiness", False), ("brand", "Brand FactCheck", True),
-         ("duplicate", "Duplicate content check", True), ("evidence", "Evidence validation", True), ("approval", "Human approval", True),
+         ("duplicate", "Duplicate content check", True), ("cannibalisation", "Competing pages on your site", False), ("evidence", "Evidence validation", True), ("approval", "Human approval", True),
          ("publishing", "Publishing", False)]
 HARD = {k for k, _, hard in GATES if hard and k not in ("approval",)}
 PUBLISH_CREDITS = 15
@@ -412,6 +412,15 @@ async def run_gates(org: str, project: Dict[str, Any], cid: str, actor: str, *, 
             dup_f.append({"severity": "warn", "message": f"{overlap:.0%} overlap with {doc.get('title') or doc['url']}.", "url": doc["url"]})
     gates["duplicate"] = _gate("fail" if any(x["severity"] == "fail" for x in dup_f) else "warn" if dup_f else "pass",
                                f"Compared with {len(corpus)} page(s); highest overlap {worst:.0%}", dup_f, compared=len(corpus))
+
+    from app.geo_studio import cannibalisation
+
+    try:
+        gates["cannibalisation"] = await asyncio.to_thread(
+            cannibalisation.check, org, project.get("primary_domain") or "", keyword=c["target_keyword"] or c["target_prompt"] or "",
+            title=c["title"], target_url=c["target_url"], mode=c["mode"])
+    except Exception as exc:  # noqa: BLE001
+        gates["cannibalisation"] = _gate("not_run", f"Competing-page check failed: {type(exc).__name__}.")
 
     approved_urls = set()
     for d in (profile or {}).get("official_domains") or []:

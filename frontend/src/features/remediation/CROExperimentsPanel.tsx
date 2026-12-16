@@ -23,24 +23,98 @@ interface CROExperiment {
     evaluated_at?: string;
     control_visitors?: number;
     variant_visitors?: number;
+    guardrails?: Guardrails;
   };
   authorization?: { approved_by: string; approved_at: string; rollback_plan: string } | null;
 }
 
-function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: boolean; onSubmit: (body: { rollback_plan: string; acknowledge_manual_readout: boolean; guardrail_breached: boolean }) => void }) {
+interface GuardrailMetric {
+  control: number;
+  variant: number;
+  delta_pct: number | null;
+  p_worse: number;
+  status: 'BREACHED' | 'WATCH' | 'OK' | 'NOT_MEASURED' | string;
+}
+interface Guardrails {
+  metrics?: Record<string, GuardrailMetric>;
+  measured?: string[];
+  breached?: string[];
+  any_breached?: boolean;
+  rule?: string;
+}
+type RolloutBody = {
+  rollback_plan: string;
+  acknowledge_manual_readout: boolean;
+  acknowledge_unmeasured_guardrails: boolean;
+  guardrail_breached: boolean;
+};
+
+const GUARDRAIL_LABELS: Record<string, string> = {
+  revenue_per_visitor: 'Revenue per visitor',
+  submit_error_rate: 'Form submit errors',
+  frustration_rate: 'Rage / dead clicks',
+  refund_rate: 'Refunds',
+};
+const GUARDRAIL_TONE: Record<string, string> = {
+  BREACHED: 'text-[var(--sev-critical)]',
+  WATCH: 'text-[var(--sev-medium)]',
+  OK: 'text-ink-secondary',
+  NOT_MEASURED: 'text-ink-muted',
+};
+
+export function GuardrailTable({ guardrails }: { guardrails?: Guardrails }) {
+  const metrics = Object.entries(guardrails?.metrics ?? {});
+  if (!metrics.length) {
+    return <p className="text-[11px] text-ink-muted">Guardrails not measured: this readout has no first-party site events.</p>;
+  }
+  return (
+    <table className="w-full text-[11px]" aria-label="Guardrails">
+      <thead>
+        <tr className="text-left text-ink-muted">
+          <th className="font-normal">Guardrail</th>
+          <th className="font-normal">Control</th>
+          <th className="font-normal">Variant</th>
+          <th className="font-normal">Change</th>
+          <th className="font-normal">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {metrics.map(([key, m]) => (
+          <tr key={key}>
+            <td>{GUARDRAIL_LABELS[key] ?? key}</td>
+            <td className="tabular-nums">{m.status === 'NOT_MEASURED' ? '—' : m.control}</td>
+            <td className="tabular-nums">{m.status === 'NOT_MEASURED' ? '—' : m.variant}</td>
+            <td className="tabular-nums">{m.delta_pct == null || m.status === 'NOT_MEASURED' ? '—' : `${m.delta_pct > 0 ? '+' : ''}${m.delta_pct}%`}</td>
+            <td className={GUARDRAIL_TONE[m.status] ?? ''}>{m.status === 'NOT_MEASURED' ? 'Not enough data' : m.status}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: boolean; onSubmit: (body: RolloutBody) => void }) {
   const [plan, setPlan] = useState('');
   const [ack, setAck] = useState(false);
-  const [guardrail, setGuardrail] = useState(false);
+  const [ackGuards, setAckGuards] = useState(false);
+  const [reported, setReported] = useState(false);
   const manual = exp.readout?.evidence_class !== 'OBSERVED';
+  const guards = exp.readout?.guardrails;
+  const breached = Boolean(guards?.any_breached);
+  const unmeasured = !(guards?.measured ?? []).length;
   return (
     <form
       className="mt-2 space-y-1.5 rounded-control border border-line-subtle p-2.5 text-[12px]"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit({ rollback_plan: plan, acknowledge_manual_readout: ack, guardrail_breached: guardrail });
+        onSubmit({ rollback_plan: plan, acknowledge_manual_readout: ack, acknowledge_unmeasured_guardrails: ackGuards, guardrail_breached: reported });
       }}
     >
       <p className="font-medium text-ink-primary">Authorize 100% rollout</p>
+      <GuardrailTable guardrails={guards} />
+      {breached ? (
+        <p className="text-[11px] text-[var(--sev-critical)]">A guardrail was breached in the measured data. Rollout is blocked.</p>
+      ) : null}
       <textarea
         rows={2}
         value={plan}
@@ -49,8 +123,13 @@ function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: 
         aria-label="Rollback plan"
         className="w-full rounded-control border border-line-subtle bg-canvas px-2 py-1"
       />
+      {unmeasured ? (
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={ackGuards} onChange={(e) => setAckGuards(e.target.checked)} /> No guardrail could be measured; I checked revenue, errors and refunds in our analytics
+        </label>
+      ) : null}
       <label className="flex items-center gap-1.5">
-        <input type="checkbox" checked={guardrail} onChange={(e) => setGuardrail(e.target.checked)} /> A guardrail metric (revenue, errors, bounce) got worse
+        <input type="checkbox" checked={reported} onChange={(e) => setReported(e.target.checked)} /> A metric Dristik cannot see got worse (blocks rollout)
       </label>
       {manual ? (
         <label className="flex items-center gap-1.5">
@@ -59,7 +138,7 @@ function RolloutForm({ exp, pending, onSubmit }: { exp: CROExperiment; pending: 
       ) : null}
       <button
         type="submit"
-        disabled={pending || plan.trim().length < 10 || guardrail || (manual && !ack)}
+        disabled={pending || plan.trim().length < 10 || breached || reported || (manual && !ack) || (unmeasured && !ackGuards)}
         className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-50"
       >
         <ShieldCheck className="h-3.5 w-3.5" /> Approve rollout
@@ -107,7 +186,7 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
   });
 
   const promoteMutation = useMutation({
-    mutationFn: ({ expId, body }: { expId: string; body: { rollback_plan: string; acknowledge_manual_readout: boolean; guardrail_breached: boolean } }) =>
+    mutationFn: ({ expId, body }: { expId: string; body: RolloutBody }) =>
       api.post(`/cro-experiments/${expId}/promote`, body),
     onSuccess: () => {
       setBanner('Validated winner promoted into a permanent deployable Remediation Patch.');
@@ -218,6 +297,11 @@ export function CROExperimentsPanel({ auditId }: { auditId: string | null }) {
                     {exp.readout.evaluated_at ? `, ${new Date(exp.readout.evaluated_at).toLocaleString()}` : ''}]
                   </span>
                 </p>
+              ) : null}
+              {exp.status === 'STOPPED_GUARDRAIL' ? (
+                <div className="mt-2">
+                  <GuardrailTable guardrails={exp.readout?.guardrails} />
+                </div>
               ) : null}
               {exp.status === 'WINNER_PENDING_APPROVAL' ? (
                 <RolloutForm exp={exp} pending={promoteMutation.isPending} onSubmit={(body) => promoteMutation.mutate({ expId: exp.exp_id, body })} />
