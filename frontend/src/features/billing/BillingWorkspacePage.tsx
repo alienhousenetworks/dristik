@@ -19,12 +19,45 @@ interface ExecutionAddon {
   highlights: string[];
 }
 
+interface BillingOrder {
+  order_id: string;
+  plan_name: string;
+  amount_inr: number;
+  status: string;
+  created_at: number;
+  payment_id?: string | null;
+}
+
+interface CreditTransaction {
+  id?: string;
+  entry_type?: string;
+  delta?: number;
+  balance_after?: number;
+  note?: string;
+  created_at?: string | number;
+  reference_id?: string;
+}
+
+interface BillingHistoryResponse {
+  org_id: string;
+  credit_balance: number;
+  orders: BillingOrder[];
+  credit_transactions: CreditTransaction[];
+}
+
 export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?: BillingTab }) {
   const [tab, setTab] = useState<BillingTab>(initialTab);
 
   const balanceQuery = useQuery({
     queryKey: ['billing', 'balance'],
-    queryFn: () => api.get<{ credits?: number; balance?: number }>('/payments/credits/balance'),
+    queryFn: () => api.get<{ credit_balance?: number; credits?: number; balance?: number }>('/payments/credits/balance'),
+    retry: false,
+  });
+
+  const historyQuery = useQuery({
+    queryKey: ['billing', 'history'],
+    queryFn: () => api.get<BillingHistoryResponse>('/payments/history'),
+    enabled: tab === 'overview',
     retry: false,
   });
 
@@ -95,16 +128,101 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
         ) : balanceQuery.error ? (
           <ErrorState error={balanceQuery.error} onRetry={() => void balanceQuery.refetch()} />
         ) : (
-          <div className="rounded-card border border-line-subtle bg-surface p-6">
-            <div className="text-[12px] font-medium text-ink-muted">
-              Available Audit Credits
+          <div className="space-y-5">
+            <div className="rounded-card border border-line-subtle bg-surface p-6">
+              <div className="text-[12px] font-medium text-ink-muted">
+                Available Audit Credits
+              </div>
+              <div className="mt-2 tabular-nums font-mono text-[32px] font-semibold text-ink-primary">
+                {balanceQuery.data?.credit_balance ?? balanceQuery.data?.credits ?? balanceQuery.data?.balance ?? 'Not provided'}
+              </div>
+              <p className="mt-2 text-[12px] text-ink-muted">
+                Note: Payment-method and subscription management endpoints are not exposed by this deployment.
+              </p>
             </div>
-            <div className="mt-2 tabular-nums font-mono text-[32px] font-semibold text-ink-primary">
-              {balanceQuery.data?.credits ?? balanceQuery.data?.balance ?? 'Not provided'}
+
+            <div className="rounded-card border border-line-subtle bg-surface p-5">
+              <h2 className="text-[14px] font-semibold text-ink-primary">Billing &amp; Credit History</h2>
+              {historyQuery.isLoading ? (
+                <div className="mt-3"><LoadingSkeleton rows={3} /></div>
+              ) : historyQuery.error ? (
+                <div className="mt-3">
+                  <ErrorState error={historyQuery.error} onRetry={() => void historyQuery.refetch()} />
+                </div>
+              ) : (
+                <div className="mt-4 space-y-5">
+                  <div>
+                    <h3 className="text-[12px] font-medium text-ink-muted">Orders &amp; Invoices</h3>
+                    {(historyQuery.data?.orders ?? []).length === 0 ? (
+                      <p className="mt-2 text-[12px] text-ink-muted">No orders recorded yet.</p>
+                    ) : (
+                      <div className="mt-2 overflow-x-auto">
+                        <table className="w-full text-left text-[12px]">
+                          <thead className="border-b border-line-subtle text-ink-muted">
+                            <tr>
+                              <th className="py-2 pr-3 font-medium">Order ID</th>
+                              <th className="py-2 pr-3 font-medium">Plan</th>
+                              <th className="py-2 pr-3 font-medium">Amount</th>
+                              <th className="py-2 pr-3 font-medium">Status</th>
+                              <th className="py-2 font-medium">Date</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-line-subtle text-ink-primary">
+                            {(historyQuery.data?.orders ?? []).map((order) => (
+                              <tr key={order.order_id}>
+                                <td className="py-2 pr-3 font-mono text-[11px]">{order.order_id}</td>
+                                <td className="py-2 pr-3">{order.plan_name}</td>
+                                <td className="py-2 pr-3 font-mono">₹{order.amount_inr.toLocaleString()}</td>
+                                <td className="py-2 pr-3 uppercase font-mono text-[11px]">{order.status}</td>
+                                <td className="py-2 text-ink-muted">
+                                  {order.created_at ? new Date(order.created_at * 1000).toLocaleDateString() : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <h3 className="text-[12px] font-medium text-ink-muted">Credit Transactions</h3>
+                    {(historyQuery.data?.credit_transactions ?? []).length === 0 ? (
+                      <p className="mt-2 text-[12px] text-ink-muted">No credit transactions recorded yet.</p>
+                    ) : (
+                      <div className="mt-2 overflow-x-auto">
+                        <table className="w-full text-left text-[12px]">
+                          <thead className="border-b border-line-subtle text-ink-muted">
+                            <tr>
+                              <th className="py-2 pr-3 font-medium">Type</th>
+                              <th className="py-2 pr-3 font-medium">Delta</th>
+                              <th className="py-2 pr-3 font-medium">Balance After</th>
+                              <th className="py-2 pr-3 font-medium">Note</th>
+                              <th className="py-2 font-medium">Date</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-line-subtle text-ink-primary">
+                            {(historyQuery.data?.credit_transactions ?? []).map((tx, idx) => (
+                              <tr key={tx.id ?? tx.reference_id ?? idx}>
+                                <td className="py-2 pr-3 font-mono text-[11px]">{tx.entry_type ?? '—'}</td>
+                                <td className="py-2 pr-3 font-mono">
+                                  {typeof tx.delta === 'number' ? (tx.delta > 0 ? `+${tx.delta}` : String(tx.delta)) : '—'}
+                                </td>
+                                <td className="py-2 pr-3 font-mono">{tx.balance_after ?? '—'}</td>
+                                <td className="py-2 pr-3 text-ink-secondary">{tx.note ?? '—'}</td>
+                                <td className="py-2 text-ink-muted">
+                                  {tx.created_at ? new Date(tx.created_at).toLocaleDateString() : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-            <p className="mt-2 text-[12px] text-ink-muted">
-              Note: Payment-method and subscription management endpoints are not exposed by this deployment.
-            </p>
           </div>
         )
       ) : tab === 'plans' ? (

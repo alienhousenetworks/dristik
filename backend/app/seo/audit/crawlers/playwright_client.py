@@ -4,11 +4,15 @@ This crawler never fabricates a successful response. Browser startup, navigation
 and rendering failures are returned as explicit unavailable states for callers to
 surface or fall back from deliberately.
 """
+import asyncio
+import os
 from typing import Any, Awaitable, Callable, Dict, Optional
 from urllib.parse import urlparse
 
 from app.seo.audit.crawlers.base import BaseCrawler
 from app.seo.intelligence.mobile_experience import DEVICE_MATRIX, MobileExperienceEngine
+
+_PLAYWRIGHT_SEMAPHORE = asyncio.Semaphore(max(1, int(os.getenv("PLAYWRIGHT_MAX_CONCURRENCY", "4"))))
 
 _LAYOUT_JS = """
 () => {
@@ -65,7 +69,7 @@ class PlaywrightCrawler(BaseCrawler):
         try:
             from playwright.async_api import async_playwright
 
-            async with async_playwright() as playwright:
+            async with _PLAYWRIGHT_SEMAPHORE, async_playwright() as playwright:
                 browser = await playwright.chromium.launch(headless=self.headless)
                 page = await browser.new_page(
                     viewport={
@@ -132,7 +136,7 @@ async def _playwright_device_snapshots(url: str, timeout_ms: int = 15000) -> Dic
     from playwright.async_api import async_playwright
 
     snapshots: Dict[str, Dict[str, Any]] = {}
-    async with async_playwright() as playwright:
+    async with _PLAYWRIGHT_SEMAPHORE, async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
         try:
             for spec in DEVICE_MATRIX:

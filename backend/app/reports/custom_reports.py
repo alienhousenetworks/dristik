@@ -12,7 +12,7 @@ import json
 import os
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -62,6 +62,9 @@ def _db() -> sqlite3.Connection:
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_report_defs ON report_definitions(org_id, project_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_report_runs ON report_runs(org_id, report_id, created_at DESC)")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(report_definitions)").fetchall()}
+    if "last_run_at" not in cols:
+        conn.execute("ALTER TABLE report_definitions ADD COLUMN last_run_at TEXT")
     return conn
 
 
@@ -362,3 +365,66 @@ def list_runs(org_id: str, report_id: str, limit: int = 20) -> List[Dict[str, An
         {**dict(r), "recipients": json.loads(r["recipients_json"] or "[]")}
         for r in rows
     ]
+
+
+def delete_definition(org_id: str, project_id: str, report_id: str) -> bool:
+    conn = _db()
+    try:
+        cur = conn.execute(
+            "DELETE FROM report_definitions WHERE org_id = ? AND project_id = ? AND report_id = ?",
+            (org_id, project_id, report_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+_CADENCE_DAYS = {"daily": 1, "weekly": 7, "monthly": 30}
+
+
+def dispatch_due_schedules() -> Dict[str, int]:
+    """Execute scheduled custom reports whose cadence window has elapsed and update last_run_at."""
+    now = datetime.now(timezone.utc)
+    conn = _db()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM report_definitions WHERE schedule_cadence IN ('daily', 'weekly', 'monthly')"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    dispatched = 0
+    failed = 0
+    registry = get_registry()
+    for r in rows:
+        cadence_days = _CADENCE_DAYS.get(r["schedule_cadence"], 0)
+        if not cadence_days:
+            continue
+        last_raw = r["last_run_at"]
+        if last_raw:
+            try:
+                last_dt = datetime.fromisoformat(last_raw)
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
+                if now - last_dt < timedelta(days=cadence_days):
+                    continue
+            except ValueError:
+                pass
+        try:
+            project = registry.get_project(r["org_id"], r["project_id"])
+            recips = json.loads(r["recipients_json"] or "[]")
+            run_and_deliver(r["org_id"], project, r["report_id"], recipients=recips)
+            conn = _db()
+            try:
+                conn.execute(
+                    "UPDATE report_definitions SET last_run_at = ? WHERE report_id = ?",
+                    (now.isoformat(), r["report_id"]),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+            dispatched += 1
+        except Exception:
+            failed += 1
+    return {"checked": len(rows), "dispatched": dispatched, "failed": failed}

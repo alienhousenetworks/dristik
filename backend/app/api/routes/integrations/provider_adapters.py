@@ -65,7 +65,7 @@ def _cipher():
 
 
 class ProviderCreate(BaseModel):
-    provider: Literal["openai", "anthropic", "gemini", "grok", "deepseek", "openrouter", "kimi"]
+    provider: Literal["openai", "anthropic", "gemini", "grok", "deepseek", "openrouter", "kimi", "groq", "together", "nvidia", "perplexity"]
     label: str = Field(min_length=1, max_length=120)
     model: str = Field(min_length=1, max_length=160)
     api_key: str = Field(min_length=8, max_length=4096)

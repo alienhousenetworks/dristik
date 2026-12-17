@@ -131,7 +131,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
 
   useEffect(() => {
     const seg = pathname.split('/')[2] as RemTab | undefined;
-    if (seg && ['roadmap', 'sprints', 'kanban', 'patches', 'approvals', 'verification', 'ship'].includes(seg)) {
+    if (seg && ['roadmap', 'sprints', 'growth', 'content', 'experiments', 'authority', 'agency', 'kanban', 'patches', 'approvals', 'verification', 'ship'].includes(seg)) {
       setTab(seg);
     }
   }, [pathname]);
@@ -386,6 +386,7 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
       {previewMutation.error ? <ErrorState error={previewMutation.error} /> : null}
       {createSprintMutation.error ? <ErrorState error={createSprintMutation.error} /> : null}
       {deploySprintMutation.error ? <ErrorState error={deploySprintMutation.error} /> : null}
+      {verifyAllMutation.error ? <ErrorState error={verifyAllMutation.error} /> : null}
 
       {tab === 'roadmap' ? (
         <RoadmapView auditId={selectedAuditId} />

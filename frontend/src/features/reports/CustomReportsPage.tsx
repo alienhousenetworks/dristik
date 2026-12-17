@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Eye, FileBarChart2, Plus, Send } from 'lucide-react';
+import { Download, Eye, FileBarChart2, Plus, Send, Trash2 } from 'lucide-react';
 import { API_BASE, api } from '@/api/client';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
@@ -57,6 +57,12 @@ export function CustomReportsPage() {
   const runMut = useMutation({
     mutationFn: (payload: { reportId: string; sendEmail: boolean }) =>
       api.post<ReportRun>(`/projects/${activeProjectId}/reports/custom/${payload.reportId}/run`, { send_email: payload.sendEmail }),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (reportId: string) =>
+      api.delete(`/projects/${activeProjectId}/reports/custom/${reportId}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['custom-reports', activeProjectId] }),
   });
 
   const toggleWidget = (id: string) => setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -142,6 +148,10 @@ export function CustomReportsPage() {
                   <button type="button" disabled={!r.recipients.length} title={r.recipients.length ? undefined : 'Add recipients to email this report'} onClick={() => runMut.mutate({ reportId: r.report_id, sendEmail: true })}
                     className="inline-flex items-center gap-1 rounded-control bg-accent px-2.5 py-1 text-xs text-white disabled:opacity-50">
                     <Send className="h-3 w-3" /> Generate &amp; email
+                  </button>
+                  <button type="button" disabled={deleteMut.isPending} onClick={() => deleteMut.mutate(r.report_id)}
+                    className="inline-flex items-center gap-1 rounded-control border border-line-subtle px-2.5 py-1 text-xs text-ink-secondary hover:text-[var(--sev-critical)] disabled:opacity-50">
+                    <Trash2 className="h-3 w-3" /> Delete
                   </button>
                 </div>
               </div>

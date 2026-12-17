@@ -153,13 +153,14 @@ export function OutcomesPage() {
 
 function JobRow({ job, later, onDone }: { job: OutcomeJob; later: AnalysisSummary[]; onDone: () => void }) {
   const [against, setAgainst] = useState(later[0]?.analysis_id ?? '');
+  const selected = against || later[0]?.analysis_id || '';
   const run = useMutation({
     mutationFn: () =>
       api.post('/outcomes/run', {
         analysis_id: job.analysis_id,
         job_id: job.job_id,
         horizon_days: job.horizon_days,
-        current_analysis_id: against,
+        current_analysis_id: selected,
       }),
     onSuccess: onDone,
   });
@@ -178,7 +179,7 @@ function JobRow({ job, later, onDone }: { job: OutcomeJob; later: AnalysisSummar
           <select
             id={`against-${job.job_id}`}
             className="rounded-control border border-line-subtle bg-surface px-2 py-1 text-[13px]"
-            value={against}
+            value={selected}
             onChange={(e) => setAgainst(e.target.value)}
           >
             {later.map((a) => (
@@ -189,7 +190,7 @@ function JobRow({ job, later, onDone }: { job: OutcomeJob; later: AnalysisSummar
           </select>
           <button
             type="button"
-            disabled={!against || run.isPending}
+            disabled={!selected || run.isPending}
             onClick={() => run.mutate()}
             className="rounded-control border border-line-subtle px-3 py-1 text-[13px] hover:bg-elevated disabled:opacity-50"
           >

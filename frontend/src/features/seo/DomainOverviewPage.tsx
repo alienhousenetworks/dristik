@@ -6,6 +6,7 @@ import { api, ApiError } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { useProject } from '@/features/projects/api';
 import { MeasurementBadge as StatusBadge } from '@/components/measurement/MetricCard';
+import { ErrorState } from '@/components/states/DataStates';
 import type { MeasurementStatus } from '@/components/measurement/types';
 
 type Tab = 'overview' | 'organic' | 'competitors' | 'on-page';
@@ -198,6 +199,7 @@ export function DomainOverviewPage() {
       {tab === 'overview' && (
         <div className="space-y-4">
           {overviewQ.isLoading && <div className="text-sm text-ink-secondary">Loading domain overview…</div>}
+          {overviewQ.isError && <ErrorState error={overviewQ.error} onRetry={() => void overviewQ.refetch()} />}
           {overviewQ.data && (
             <>
               <div className="flex items-center gap-2">
@@ -291,6 +293,7 @@ export function DomainOverviewPage() {
             )}
           </div>
           {organicQ.isLoading && <div className="text-sm text-ink-secondary">Loading organic keywords…</div>}
+          {organicQ.isError && <ErrorState error={organicQ.error} onRetry={() => void organicQ.refetch()} />}
           {organicQ.data && (
             <>
               {organicQ.data.meta?.status !== 'ESTIMATED' && (
@@ -343,6 +346,7 @@ export function DomainOverviewPage() {
       {tab === 'competitors' && (
         <div className="space-y-4">
           {compTrafficQ.isLoading && <div className="text-sm text-ink-secondary">Loading competitor traffic estimates…</div>}
+          {compTrafficQ.isError && <ErrorState error={compTrafficQ.error} onRetry={() => void compTrafficQ.refetch()} />}
           {compTrafficQ.data && (
             <div className="overflow-x-auto rounded-xl border border-line-subtle bg-surface">
               <table className="w-full text-left text-xs">

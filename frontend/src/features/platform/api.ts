@@ -64,7 +64,7 @@ export const useCalls = (feature?: string, execution_id?: string) => useQuery({
 });
 export const useBudgets = () => useQuery({ queryKey: [...KEY, 'budgets'], queryFn: () => api.get<{ budgets: Budget[]; features: Record<string, string>; job_features: string[] }>(`${B}/budgets`) });
 export const useExecutions = (f: { days: number; source?: string; status?: string }) => useQuery({
-  queryKey: [...KEY, 'executions', f], refetchInterval: 15_000,
+  queryKey: [...KEY, 'executions', f], refetchInterval: 15_000, refetchIntervalInBackground: false,
   queryFn: () => api.get<Executions>(`${B}/executions`, { days: f.days, ...(f.source ? { source: f.source } : {}), ...(f.status ? { status: f.status } : {}) }),
 });
 export const useClasses = () => useQuery({ queryKey: [...KEY, 'classes'], queryFn: () => api.get<{ classes: { key: string; description: string; presentable_as_measurement: boolean }[]; kinds: string[] }>(`${B}/evidence/classes`) });

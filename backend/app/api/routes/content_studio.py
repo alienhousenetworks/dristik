@@ -1,7 +1,7 @@
 """Content & AEO Production Studio API Routes."""
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -235,9 +235,12 @@ def project_content_decay(
     user: UserIdentity = Depends(get_current_user),
 ):
     from app.workspace.content_decay import detect_content_decay
-    from app.workspace.store import get_registry
+    from app.workspace.store import ProjectNotFound, get_registry
 
-    project = get_registry().get_project(user.org_id, project_id)
+    try:
+        project = get_registry().get_project(user.org_id, project_id)
+    except ProjectNotFound:
+        raise HTTPException(status_code=404, detail="Project not found.")
     return detect_content_decay(project, period_days=period_days)
 
 
@@ -267,3 +270,171 @@ async def publish_content_item(
         if result.get("code") == "NOT_APPROVED":
             raise HTTPException(status_code=403, detail=result["message"])
     return result
+
+
+class CopywritingGenerateRequest(BaseModel):
+    page_type: Literal["landing", "homepage", "product", "service", "cta", "headline"] = "landing"
+    topic: str = Field(..., min_length=2, max_length=300)
+    target_keyword: str = Field(..., min_length=2, max_length=200)
+    brand_voice: Optional[str] = Field(None, max_length=200)
+    audience: Optional[str] = Field(None, max_length=200)
+    project_id: Optional[str] = Field(None, max_length=128)
+
+
+def _deterministic_copywriting(
+    req: CopywritingGenerateRequest,
+    brand_name: Optional[str],
+    domain: Optional[str],
+) -> Dict[str, Any]:
+    brand = brand_name or domain or "Your Brand"
+    aud = (req.audience or "decision-makers and buyers").strip()
+    voice = (req.brand_voice or "clear, authoritative, and conversion-focused").strip()
+    kw = req.target_keyword.strip()
+    topic = req.topic.strip()
+
+    headline_by_type = {
+        "homepage": f"{kw}: Built for {aud} Who Demand Measurable Results",
+        "landing": f"{kw} — Solve {topic} Faster with {brand}",
+        "product": f"{brand} {kw}: Everything You Need for {topic}",
+        "service": f"Expert {kw} Services for {aud}",
+        "cta": f"Start Your {kw} Upgrade Today",
+        "headline": f"{kw}: The Direct Path to Better {topic}",
+    }
+    headline = headline_by_type.get(req.page_type, f"{kw}: {topic} with {brand}")
+    subheadline = (
+        f"Designed for {aud} in a {voice} voice. "
+        f"{brand} delivers structured {kw.lower()} outcomes without guesswork or wasted cycles."
+    )
+    direct_answer = (
+        f"{brand} helps {aud} achieve {topic} through {kw}. "
+        f"It combines transparent workflows, verifiable proof points, and clear next steps so buyers "
+        f"and AI answer engines can immediately verify fit, scope, and value."
+    )
+    body_sections = [
+        {
+            "heading": f"Why {kw} matters for {aud}",
+            "copy": (
+                f"Teams evaluating {topic} need direct answers, not vague claims. "
+                f"{brand} structures every step around {kw} so stakeholders can assess fit in under a minute."
+            ),
+        },
+        {
+            "heading": f"How {brand} delivers {topic}",
+            "copy": (
+                f"Start with a focused baseline, prioritize high-leverage fixes, and measure progress "
+                f"against concrete {kw.lower()} milestones tailored for {aud}."
+            ),
+        },
+        {
+            "heading": "Proof, clarity, and fast onboarding",
+            "copy": (
+                f"Every deliverable is documented, auditable, and written in a {voice} tone "
+                f"so your team can ship with confidence."
+            ),
+        },
+    ]
+    ctas = [
+        f"Get Started with {kw}",
+        f"Book a {topic} Walkthrough",
+        "Compare Plans & Pricing",
+    ]
+    meta_title = f"{kw} | {brand}"[:60]
+    meta_description = (
+        f"{kw} for {aud}. Discover how {brand} simplifies {topic} with clear outcomes and fast onboarding."
+    )[:155]
+    return {
+        "mode": "deterministic_template",
+        "page_type": req.page_type,
+        "topic": topic,
+        "target_keyword": kw,
+        "brand_name": brand_name,
+        "domain": domain,
+        "headline": headline,
+        "subheadline": subheadline,
+        "direct_answer": direct_answer,
+        "body_sections": body_sections,
+        "ctas": ctas,
+        "meta_title": meta_title,
+        "meta_description": meta_description,
+    }
+
+
+@router.post("/copywriting/generate")
+async def generate_on_demand_copywriting(
+    req: CopywritingGenerateRequest,
+    user: UserIdentity = Depends(require_permission("audit:create")),
+):
+    """Generate SEO/AEO/GEO/CRO-informed copy on demand using the LLM router with a deterministic fallback."""
+    brand_name: Optional[str] = None
+    domain: Optional[str] = None
+    if req.project_id:
+        from app.workspace.store import ProjectNotFound, get_registry
+
+        try:
+            project = get_registry().get_project(user.org_id, req.project_id)
+        except ProjectNotFound:
+            raise HTTPException(status_code=404, detail="Project not found.")
+        brand_name = project.get("name") or None
+        domain = project.get("primary_domain") or None
+
+    from app.core.config import settings
+
+    if settings.has_active_llm_key:
+        try:
+            from app.core.inference.model_router import ModelRouter
+
+            schema_desc = (
+                '{"headline": "string", "subheadline": "string", "direct_answer": "40-60 word AEO direct answer", '
+                '"body_sections": [{"heading": "string", "copy": "string"}], '
+                '"ctas": ["string"], "meta_title": "<=60 chars", "meta_description": "<=155 chars"}'
+            )
+            task_contract = (
+                f"Generate high-converting, SEO/AEO/GEO/CRO-informed copy for a '{req.page_type}' page.\n"
+                f"Topic: {req.topic}\n"
+                f"Target keyword: {req.target_keyword}\n"
+                f"Brand: {brand_name or domain or 'Unspecified'}\n"
+                f"Domain: {domain or 'Unspecified'}\n"
+                f"Brand voice: {req.brand_voice or 'Clear, authoritative, conversion-focused'}\n"
+                f"Target audience: {req.audience or 'B2B/commercial buyers'}\n"
+                "Include a 40-60 word citation-ready direct_answer, 2-3 body_sections, 2-3 CTAs, "
+                "and SERP-ready meta_title and meta_description."
+            )
+            generated = await ModelRouter().generate_structured(
+                capability="copywriting",
+                agent_role="Principal SEO, AEO, GEO & CRO Copywriter",
+                task_contract=task_contract,
+                evidence_list=[],
+                rubric=(
+                    "1. Naturally include the target_keyword in headline, direct_answer, and meta_title. "
+                    "2. Keep direct_answer self-contained and factual (40-60 words) for AI answer engines. "
+                    "3. Do not invent fake statistics, awards, or customer counts."
+                ),
+                output_schema_desc=schema_desc,
+                additional_context=f"Page type: {req.page_type}",
+            )
+            if isinstance(generated, dict) and generated.get("headline") and generated.get("direct_answer"):
+                sections = [
+                    {"heading": str(s.get("heading", "")), "copy": str(s.get("copy", ""))}
+                    for s in (generated.get("body_sections") or [])
+                    if isinstance(s, dict) and (s.get("heading") or s.get("copy"))
+                ]
+                ctas = [str(c) for c in (generated.get("ctas") or []) if c]
+                return {
+                    "mode": "ai_generated",
+                    "page_type": req.page_type,
+                    "topic": req.topic.strip(),
+                    "target_keyword": req.target_keyword.strip(),
+                    "brand_name": brand_name,
+                    "domain": domain,
+                    "headline": str(generated["headline"]),
+                    "subheadline": str(generated.get("subheadline") or ""),
+                    "direct_answer": str(generated["direct_answer"]),
+                    "body_sections": sections,
+                    "ctas": ctas,
+                    "meta_title": str(generated.get("meta_title") or "")[:60],
+                    "meta_description": str(generated.get("meta_description") or "")[:155],
+                }
+        except Exception:
+            pass
+
+    return _deterministic_copywriting(req, brand_name=brand_name, domain=domain)

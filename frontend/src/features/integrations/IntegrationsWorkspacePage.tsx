@@ -276,6 +276,7 @@ export function IntegrationsWorkspacePage() {
               ))}
             </div>
           )}
+          {tab === 'providers' ? <AiConnectionsPanel /> : null}
         </>
       )}
 

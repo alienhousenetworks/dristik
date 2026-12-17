@@ -211,6 +211,8 @@ class RemediationPatch(BaseModel):
     assigned_at: Optional[str] = None
     due_date: Optional[str] = None
     retest_history: List[Dict[str, Any]] = Field(default_factory=list)
+    version: int = 1
+    version_history: List[Dict[str, Any]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _evidence_derived_confidence(self) -> "RemediationPatch":

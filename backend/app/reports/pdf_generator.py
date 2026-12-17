@@ -3,6 +3,7 @@ Headless PDF & Executive Board Deck Report Generator.
 Generates multi-page vector-styled presentation decks for C-level executives.
 """
 import asyncio
+from collections import OrderedDict
 import logging
 from pathlib import Path
 import re
@@ -847,7 +848,22 @@ def get_audit_deliverables(
     }
 
 
-_REGISTER_CACHE: Dict[str, Any] = {}
+_REGISTER_CACHE: OrderedDict[str, Any] = OrderedDict()
+_REGISTER_CACHE_MAX = 64
+
+
+def _lru_get(cache: OrderedDict, key: str) -> Any:
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    return None
+
+
+def _lru_set(cache: OrderedDict, key: str, value: Any, maxsize: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > maxsize:
+        cache.popitem(last=False)
 
 
 def _issue_register_for(analysis_id: str, user: UserIdentity) -> Any:
@@ -857,14 +873,14 @@ def _issue_register_for(analysis_id: str, user: UserIdentity) -> Any:
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     key = f"{analysis_id}:{id(report)}:{getattr(report, 'generated_at', '')}"
-    hit = _REGISTER_CACHE.get(key)
+    hit = _lru_get(_REGISTER_CACHE, key)
     if hit is None:
         from app.reports.books.data import build_book_data
 
         hit = build_book_data(report, embed_screens=False)
         for k in [k for k in _REGISTER_CACHE if k.startswith(f"{analysis_id}:")]:
             _REGISTER_CACHE.pop(k, None)
-        _REGISTER_CACHE[key] = hit
+        _lru_set(_REGISTER_CACHE, key, hit, _REGISTER_CACHE_MAX)
     return hit
 
 
@@ -1491,7 +1507,8 @@ async def _html_to_pdf_response(html_content: str, filename: str, disposition: s
     )
 
 
-_SECTION_PDF_CACHE: Dict[str, bytes] = {}
+_SECTION_PDF_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_SECTION_PDF_CACHE_MAX = 32
 
 
 @router.get("/{analysis_id}/sections/{section_key}/pdf")
@@ -1541,9 +1558,10 @@ async def get_section_pdf_report(
     )
     filename = f"{domain_clean}_{section_key.lower()}_audit_book.pdf" if section_key.lower() in ("seo", "cro", "geo", "aeo") else f"{domain_clean}_{section_key.lower()}_audit.pdf"
 
-    if cache_key in _SECTION_PDF_CACHE:
+    cached_pdf = _lru_get(_SECTION_PDF_CACHE, cache_key)
+    if cached_pdf is not None:
         return Response(
-            content=_SECTION_PDF_CACHE[cache_key],
+            content=cached_pdf,
             media_type="application/pdf",
             headers={"Content-Disposition": f'{disposition}; filename="{filename}"'},
         )
@@ -1557,7 +1575,7 @@ async def get_section_pdf_report(
                 detail="PDF rendering engine is currently unavailable or timed out. "
                        "You can open the report with ?format=print and select 'Print / Save as PDF' in your browser.",
             )
-        _SECTION_PDF_CACHE[cache_key] = pdf_bytes
+        _lru_set(_SECTION_PDF_CACHE, cache_key, pdf_bytes, _SECTION_PDF_CACHE_MAX)
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
@@ -1568,7 +1586,7 @@ async def get_section_pdf_report(
         from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
         pdf_bytes, _qa = await render_adaptive_audit_book_pdf(report, report_type=section_key.upper())
         if pdf_bytes:
-            _SECTION_PDF_CACHE[cache_key] = pdf_bytes
+            _lru_set(_SECTION_PDF_CACHE, cache_key, pdf_bytes, _SECTION_PDF_CACHE_MAX)
             return Response(
                 content=pdf_bytes,
                 media_type="application/pdf",

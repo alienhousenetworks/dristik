@@ -9,8 +9,9 @@ import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 interface RadarDiff {
   timestamp: string;
   score_deltas: Record<string, number>;
-  dom_changes: { url?: string; change?: string; description?: string }[];
-  regression_alerts: { title?: string; message?: string; severity?: string }[];
+  dom_changes: { url?: string; field?: string; status?: string; impact?: string; change?: string; description?: string }[];
+  regression_alerts: { prompt?: string; reason?: string; title?: string; message?: string; severity?: string }[];
+  drift_findings?: { rule_name?: string; severity?: string; impact?: string }[];
   executive_delta_digest: string;
   alert_severity: string;
 }
@@ -67,8 +68,29 @@ export function RadarLatestChanges({ subscriptionId }: { subscriptionId: string 
           {deltas.map(([k, v]) => `${k.replace(/_/g, ' ')} ${v > 0 ? '+' : ''}${v}`).join(' · ')}
         </p>
       ) : null}
-      {d.regression_alerts.map((a, i) => <p key={i} className="text-status-failed">{a.title ?? a.message}</p>)}
-      {d.dom_changes.slice(0, 8).map((c, i) => <p key={i} className="text-ink-muted">{c.url ? `${c.url}: ` : ''}{c.description ?? c.change}</p>)}
+      {d.regression_alerts.map((a, i) => (
+        <p key={i} className="text-status-failed">
+          {a.severity ? `[${a.severity}] ` : ''}
+          {a.prompt ?? a.title ?? ''}
+          {a.reason ?? a.message ? `: ${a.reason ?? a.message}` : ''}
+        </p>
+      ))}
+      {(d.drift_findings ?? []).map((f, i) => (
+        <p key={i} className="text-status-degraded">
+          {f.severity ? `[${f.severity}] ` : ''}
+          {f.rule_name ?? 'Drift finding'}
+          {f.impact ? ` — ${f.impact}` : ''}
+        </p>
+      ))}
+      {d.dom_changes.slice(0, 8).map((c, i) => (
+        <p key={i} className="text-ink-muted">
+          {c.url ? `${c.url}: ` : ''}
+          {c.field ? `${c.field}` : ''}
+          {c.status ? ` (${c.status})` : ''}
+          {c.impact ? ` — ${c.impact}` : ''}
+          {!c.field && !c.status && !c.impact ? (c.description ?? c.change) : ''}
+        </p>
+      ))}
     </div>
   );
 }

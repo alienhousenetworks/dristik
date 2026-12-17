@@ -22,7 +22,7 @@ export function AuditCopilotPage() {
 
   const chatMutation = useMutation({
     mutationFn: (question: string) =>
-      api.post<{ answer?: string; response?: string; citations?: string[] }>(
+      api.post<{ answer?: string; response?: string; citations?: string[]; cited_evidence_ids?: string[] }>(
         `/analyses/${selectedAuditId}/copilot`,
         { question },
       ),
@@ -33,7 +33,7 @@ export function AuditCopilotPage() {
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: res.answer ?? res.response ?? 'No response returned.',
-          citations: res.citations,
+          citations: res.cited_evidence_ids ?? res.citations,
         },
       ]);
     },
@@ -104,6 +104,7 @@ export function AuditCopilotPage() {
           <input
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            minLength={2}
             disabled={!selectedAuditId || chatMutation.isPending}
             placeholder={
               selectedAuditId

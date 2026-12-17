@@ -465,9 +465,22 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
         section_id="sec_synthesis",
         section_title="7. Executive Synthesis, Scoring & Patches",
         title="Adversarial Critic & Contradiction Detection",
-        description="Cross-examines specialist claims against ground truth DOM evidence and flags unbacked assertions.",
+        description="Runs once all four pillars (SEO, GEO, AEO, CRO) have reported: cross-examines every specialist claim against ground-truth DOM evidence and flags unbacked assertions.",
         agent_name="CriticAgent",
-        dependencies=["node_dom_extraction"],
+        # Waits for the last step of every pillar chain, so verification starts only when SEO, GEO,
+        # AEO and CRO have all produced their claims. Only original steps are listed, so audits
+        # recorded before the newer steps existed can still run verification.
+        dependencies=[
+            "node_seo_technical_health",
+            "node_seo_onpage_content",
+            "node_seo_schema_ast",
+            "node_geo_local_signals",
+            "node_geo_llm_footprint",
+            "node_aeo_qa_readiness",
+            "node_aeo_search_simulation",
+            "node_cro_value_clarity",
+            "node_cro_trust_and_forms",
+        ],
     ),
     "node_integrity_gate": DAGNode(
         node_id="node_integrity_gate",
@@ -512,7 +525,7 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
         title="Ready-to-Install Code Patch Pack",
         description="Generates production schema.jsonld, semantic FAQ code, and drop-in developer copy patches.",
         agent_name="PatchPackGenerator",
-        dependencies=["node_honest_scoring"],
+        dependencies=["node_executive_narrative"],
     ),
     "node_final_report_assembly": DAGNode(
         node_id="node_final_report_assembly",
@@ -632,7 +645,7 @@ NODES_REGISTRY.update({
     "node_ai_remediation": _node(
         "node_ai_remediation", "AI Remediation Plan",
         "Synthesises tech-stack-aware fixes for every strategic finding across SEO, GEO, AEO, CRO and competitors, with deterministic fallbacks.",
-        "AiRemediationSynthesizer", ["node_honest_scoring"]),
+        "AiRemediationSynthesizer", ["node_executive_narrative"]),
     "node_action_roadmap": _node(
         "node_action_roadmap", "7/30/90-Day Roadmap & Top 10 Actions",
         "Sequences the fixes into 7, 30 and 90-day roadmaps and a top-10 action plan ranked by impact.",

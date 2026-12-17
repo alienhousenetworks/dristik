@@ -14,6 +14,8 @@ export interface LiveFindingRecord {
   category?: string;
   status?: string;
   verification_status?: string;
+  epistemic_class?: string;
+  provenance_class?: string;
   observed_value?: string | null;
   expected_condition?: string | null;
   why_it_matters?: string | null;
@@ -128,7 +130,7 @@ export function useLiveAuditSession(analysisId: string | undefined) {
 
   // Subscribe to SSE with Last-Event-ID replay
   useEffect(() => {
-    if (!analysisId) return;
+    if (!analysisId || isTerminal) return;
     const unsubscribe = subscribeSse({
       path: `/analyses/${analysisId}/stream`,
       lastSequence: useLiveAuditStore.getState().lastSequence,
@@ -140,7 +142,7 @@ export function useLiveAuditSession(analysisId: string | undefined) {
       },
     });
     return unsubscribe;
-  }, [analysisId, ingestEvent, setConnectionStatus]);
+  }, [analysisId, isTerminal, ingestEvent, setConnectionStatus]);
 
   return {
     statusQuery,

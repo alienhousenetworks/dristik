@@ -7,6 +7,7 @@ import { MeasurementBadge, actionLink } from '@/components/measurement/MetricCar
 import type { MeasurementStatus } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
+import { CompetitorsPanel } from '@/features/intelligence/CompetitorsPanel';
 import {
   useBattlecards,
   useChoiceShare,
@@ -209,6 +210,7 @@ function Suggestions({ project }: { project: Project }) {
 
 export function CompetitorsWorkspacePage() {
   const navigate = useNavigate();
+  const [tab, setTab] = useState<'visibility' | 'bakeoff'>('visibility');
   const { project, isLoading } = useActiveProject();
   const share = useChoiceShare(project?.project_id);
   const cards = useBattlecards(project?.project_id);
@@ -229,43 +231,72 @@ export function CompetitorsWorkspacePage() {
         }
       />
 
-      {project.competitors.length === 0 ? (
-        <EmptyState
-          title="No competitors tracked"
-          description="Add up to 10 competitor domains to this project. They are shared by every workspace."
-          actionLabel="Add competitors"
-          onAction={() => navigate(`/projects/${project.project_id}`)}
-        />
-      ) : null}
+      <nav aria-label="Competitor views" role="tablist" className="flex flex-wrap gap-1 border-b border-line-subtle pb-3">
+        {(
+          [
+            ['visibility', 'AI Visibility & Battlecards'],
+            ['bakeoff', 'Head-to-Head & Gaps'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            type="button"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={cn(
+              'rounded-control px-3 py-1.5 text-[12px] font-medium transition-colors',
+              tab === id ? 'bg-accent-soft text-accent' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
 
-      <Suggestions project={project} />
-
-      <section aria-label="Choice share">
-        <h2 className="mb-2 text-[15px] font-semibold text-ink-primary">AI Choice Share</h2>
-        {share.isLoading ? <LoadingSkeleton rows={3} /> : share.error ? <ErrorState error={share.error} /> : share.data ? <ChoiceShare data={share.data} /> : null}
-      </section>
-
-      {project.competitors.length ? (
-        <section aria-label="Battlecards">
-          <h2 className="mb-2 text-[15px] font-semibold text-ink-primary">Battlecards</h2>
-          {cards.isLoading ? (
-            <LoadingSkeleton rows={2} />
-          ) : cards.error ? (
-            <ErrorState error={cards.error} />
-          ) : cards.data && cards.data.status === 'DERIVED' ? (
-            <>
-              <div className="grid gap-3 lg:grid-cols-2">
-                {cards.data.battlecards.map((c) => (
-                  <BattlecardView key={c.competitor} card={c} />
-                ))}
-              </div>
-              <p className="mt-2 text-[11px] text-ink-muted">{cards.data.method}</p>
-            </>
-          ) : cards.data ? (
-            <NotMeasuredPanel status={cards.data.status} reason={cards.data.reason} />
+      {tab === 'bakeoff' ? (
+        <CompetitorsPanel analysisId={share.data?.audit?.analysis_id ?? null} domain={project.primary_domain} />
+      ) : (
+        <>
+          {project.competitors.length === 0 ? (
+            <EmptyState
+              title="No competitors tracked"
+              description="Add up to 10 competitor domains to this project. They are shared by every workspace."
+              actionLabel="Add competitors"
+              onAction={() => navigate(`/projects/${project.project_id}`)}
+            />
           ) : null}
-        </section>
-      ) : null}
+
+          <Suggestions project={project} />
+
+          <section aria-label="Choice share">
+            <h2 className="mb-2 text-[15px] font-semibold text-ink-primary">AI Choice Share</h2>
+            {share.isLoading ? <LoadingSkeleton rows={3} /> : share.error ? <ErrorState error={share.error} /> : share.data ? <ChoiceShare data={share.data} /> : null}
+          </section>
+
+          {project.competitors.length ? (
+            <section aria-label="Battlecards">
+              <h2 className="mb-2 text-[15px] font-semibold text-ink-primary">Battlecards</h2>
+              {cards.isLoading ? (
+                <LoadingSkeleton rows={2} />
+              ) : cards.error ? (
+                <ErrorState error={cards.error} />
+              ) : cards.data && cards.data.status === 'DERIVED' ? (
+                <>
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    {cards.data.battlecards.map((c) => (
+                      <BattlecardView key={c.competitor} card={c} />
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[11px] text-ink-muted">{cards.data.method}</p>
+                </>
+              ) : cards.data ? (
+                <NotMeasuredPanel status={cards.data.status} reason={cards.data.reason} />
+              ) : null}
+            </section>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

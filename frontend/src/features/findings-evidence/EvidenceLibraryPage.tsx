@@ -10,10 +10,13 @@ import { useActiveAudit } from '@/lib/useActiveAudit';
 interface EvidenceTrace {
   evidence_id?: string;
   id?: string;
+  evidence_class?: string;
   source?: string;
+  source_name?: string;
   evidence_type?: string;
   url?: string;
   selector?: string;
+  evidence_hash?: string;
   sha256_hash?: string;
   hash?: string;
   captured_at?: string;
@@ -82,14 +85,16 @@ export function EvidenceLibraryPage() {
             <tbody className="divide-y divide-line-subtle">
               {traces.map((t, idx) => {
                 const id = t.evidence_id ?? t.id ?? `ev-${idx}`;
-                const hash = t.sha256_hash ?? t.hash ?? '';
+                const sourceClass = t.evidence_class ?? t.source ?? t.evidence_type;
+                const hash = t.evidence_hash ?? t.sha256_hash ?? t.hash ?? '';
                 return (
-                  <tr key={id} className="h-[var(--row-height)] hover:bg-elevated/60">
+                  <tr key={`${id}-${t.finding_id ?? idx}`} className="h-[var(--row-height)] hover:bg-elevated/60">
                     <td className="px-[var(--cell-px)] font-mono text-[12px] text-ink-primary">{id}</td>
                     <td className="px-[var(--cell-px)]">
-                      {t.source || t.evidence_type ? (
+                      {sourceClass || t.source_name ? (
                         <span className="font-mono text-[11px] text-ink-secondary">
-                          {t.source ?? t.evidence_type}
+                          {sourceClass ?? '—'}
+                          {t.source_name ? <span className="ml-1 text-ink-muted">({t.source_name})</span> : null}
                         </span>
                       ) : (
                         <ProvenanceBadge epistemicClass="NOT_MEASURED" />

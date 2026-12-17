@@ -63,7 +63,7 @@ def _load_run_row(audit_id: str, org_id: str) -> Optional[Dict[str, Any]]:
         if not row:
             return None
         row_org = row["org_id"] or ""
-        if row_org and row_org != org_id:
+        if not row_org or row_org != org_id:
             return None
         return dict(row)
     finally:
@@ -85,7 +85,7 @@ def _lookup_idempotent_run(org_id: str, idempotency_key: str) -> Optional[Dict[s
 
 
 def _verify_orchestrator_access(orch: SEOAuditOrchestrator, user: UserIdentity) -> None:
-    if orch.config.org_id and not Authorizer.can_access_org(user, orch.config.org_id):
+    if not orch.config.org_id or not Authorizer.can_access_org(user, orch.config.org_id):
         raise HTTPException(status_code=404, detail=f"Audit execution '{orch.audit_id}' not found.")
 
 

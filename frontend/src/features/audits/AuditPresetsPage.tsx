@@ -20,13 +20,13 @@ const CLIENT_PRESETS = [
     id: 'combined',
     name: 'Combined 4-Pillar',
     summary: 'Standard crawl (20 pages) across SEO, GEO, AEO, and CRO.',
-    preset: { target_pillars: ['seo', 'geo', 'aeo', 'cro'], crawl_profile: 'standard', max_crawl_pages: 20, audit_tier: 'pro' },
+    preset: { target_pillars: ['seo', 'geo', 'aeo', 'cro'], crawl_profile: 'standard', max_crawl_pages: 20, audit_tier: 'growth' },
   },
   {
     id: 'competitor',
     name: 'Competitor Benchmark',
     summary: 'Standard crawl pre-configured to add rival domains in Step 3.',
-    preset: { target_pillars: ['seo', 'geo', 'aeo', 'cro'], crawl_profile: 'standard', max_crawl_pages: 20, audit_tier: 'pro' },
+    preset: { target_pillars: ['seo', 'geo', 'aeo', 'cro'], crawl_profile: 'standard', max_crawl_pages: 20, audit_tier: 'growth' },
   },
 ] as const;
 

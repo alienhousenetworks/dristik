@@ -57,7 +57,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
     'overview',
     'questions',
     'extractability',
-    'completeness',
+    'answerability',
     'recommendations',
     'exports',
   ]);
@@ -168,6 +168,13 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
 
       <AeoAiStatusPanel evaluations={data.reportQuery.data?.dynamic_sandbox_evaluations} />
 
+      {data.analyticsQuery.error ? (
+        <ErrorState error={data.analyticsQuery.error} onRetry={() => void data.analyticsQuery.refetch()} />
+      ) : null}
+      {data.intelligenceQuery.error ? (
+        <ErrorState error={data.intelligenceQuery.error} onRetry={() => void data.intelligenceQuery.refetch()} />
+      ) : null}
+
       <AeoSectionCharts
         sectionId={activeSectionId}
         report={data.reportQuery.data}
@@ -198,6 +205,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
           analytics={data.analyticsQuery.data}
           intelligence={data.intelligenceQuery.data}
           history={data.historyQuery.data}
+          remediations={data.remediationsQuery.data}
           findings={aeoFindings}
           onSelectFinding={setSelectedFinding}
           onNavigate={navigatePreservingAudit}

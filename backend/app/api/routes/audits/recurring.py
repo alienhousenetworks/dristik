@@ -28,7 +28,7 @@ _PLAN_PAGE_LIMITS = {
 
 class RecurringAuditCreate(BaseModel):
     website_url: str = Field(min_length=8, max_length=2048)
-    cadence_days: int = Field(default=30, ge=7, le=30)
+    cadence_days: int = Field(default=30, ge=1, le=30)
     max_pages: int = Field(default=10, ge=1, le=100)
     target_pillars: list[str] = Field(default_factory=lambda: ["seo"])
     site_type: Optional[str] = Field(default=None, max_length=120)

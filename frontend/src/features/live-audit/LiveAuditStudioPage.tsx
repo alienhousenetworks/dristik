@@ -198,6 +198,10 @@ export function LiveAuditStudioPage() {
         </div>
       </header>
 
+      {pauseMutation.error || resumeMutation.error || stopMutation.error ? (
+        <ErrorState error={pauseMutation.error ?? resumeMutation.error ?? stopMutation.error} />
+      ) : null}
+
       {statusQuery.data?.error ? (
         <div
           role="alert"
@@ -331,6 +335,7 @@ export function LiveAuditStudioPage() {
               />
             ) : (
               <LiveEvidenceInspector
+                auditId={id}
                 findings={findings}
                 selectedFindingId={selectedFindingId}
                 onSelectFinding={handleSelectFinding}

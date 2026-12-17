@@ -75,6 +75,26 @@ CREATE TABLE IF NOT EXISTS project_monitor_settings (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (org_id, project_id)
 );
+CREATE TABLE IF NOT EXISTS org_alert_states (
+    org_id TEXT NOT NULL,
+    alert_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    updated_by TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (org_id, alert_id)
+);
+CREATE TABLE IF NOT EXISTS org_alert_rules (
+    rule_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    metric TEXT NOT NULL,
+    threshold REAL,
+    webhook_url TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_org_alert_rules ON org_alert_rules(org_id, created_at DESC);
 """
 
 
@@ -223,6 +243,156 @@ class MonitorStore:
         with self._conn() as conn:
             conn.execute("UPDATE project_alerts SET delivery_status = ?, delivery_error = ? WHERE alert_id = ?",
                          (status, (error or "")[:300] or None, alert_id))
+
+    # ---------------------------------------------------------------- org-scoped alerts & rules
+    def list_org_alerts(self, org: str, *, status_filter: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            proj_rows = conn.execute(
+                "SELECT * FROM project_alerts WHERE org_id = ? ORDER BY created_at DESC LIMIT ?",
+                (org, limit),
+            ).fetchall()
+            state_rows = conn.execute(
+                "SELECT alert_id, status, updated_by, updated_at FROM org_alert_states WHERE org_id = ?",
+                (org,),
+            ).fetchall()
+        states = {r["alert_id"]: dict(r) for r in state_rows}
+        items: List[Dict[str, Any]] = []
+
+        for r in proj_rows:
+            p = _public(r)
+            aid = p["alert_id"]
+            st = states.get(aid)
+            status = st["status"] if st else ("acknowledged" if p.get("acknowledged_at") else "open")
+            items.append({
+                "alert_id": aid,
+                "source": "monitor",
+                "severity": p.get("severity") or "medium",
+                "title": p.get("title") or p.get("rule") or "Alert",
+                "detail": p.get("detail") or "",
+                "rule": p.get("rule"),
+                "project_id": p.get("project_id"),
+                "domain": None,
+                "analysis_id": None,
+                "status": status,
+                "created_at": p.get("created_at"),
+                "updated_at": (st["updated_at"] if st else p.get("acknowledged_at")) or p.get("created_at"),
+            })
+
+        try:
+            from app.core.orchestrator import orchestrator
+            runs = orchestrator.repository.list_runs(org_id=org, limit=50)
+            for run in runs:
+                if str(getattr(run, "status", "")).lower() != "failed":
+                    continue
+                analysis_id = getattr(run, "analysis_id", None) or getattr(run, "run_id", None)
+                if not analysis_id:
+                    continue
+                aid = f"audit_fail:{analysis_id}"
+                st = states.get(aid)
+                status = st["status"] if st else "open"
+                domain = getattr(run, "domain", None) or getattr(run, "target_url", None) or ""
+                created_at = getattr(run, "created_at", None) or _now().isoformat()
+                if hasattr(created_at, "isoformat"):
+                    created_at = created_at.isoformat()
+                items.append({
+                    "alert_id": aid,
+                    "source": "audit_failure",
+                    "severity": "critical",
+                    "title": f"Execution failed · {domain}" if domain else "Execution failed",
+                    "detail": getattr(run, "error", None) or "Audit execution failed.",
+                    "rule": "audit_execution_failed",
+                    "project_id": None,
+                    "domain": domain,
+                    "analysis_id": analysis_id,
+                    "status": status,
+                    "created_at": str(created_at),
+                    "updated_at": (st["updated_at"] if st else str(created_at)),
+                })
+        except Exception as exc:
+            logger.debug("Could not load failed audits for org alerts: %s", exc)
+
+        if status_filter and status_filter in ("open", "acknowledged", "resolved"):
+            items = [i for i in items if i["status"] == status_filter]
+        items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        return items[:limit]
+
+    def set_org_alert_status(self, org: str, alert_id: str, status: str, actor: str) -> Dict[str, Any]:
+        clean_status = status.strip().lower()
+        if clean_status not in ("open", "acknowledged", "resolved"):
+            raise ValueError("status must be one of: open, acknowledged, resolved")
+        now = _now().isoformat()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO org_alert_states (org_id, alert_id, status, updated_by, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(org_id, alert_id) DO UPDATE SET status=excluded.status, "
+                "updated_by=excluded.updated_by, updated_at=excluded.updated_at",
+                (org, alert_id, clean_status, actor, now),
+            )
+            if clean_status in ("acknowledged", "resolved"):
+                conn.execute(
+                    "UPDATE project_alerts SET acknowledged_at = COALESCE(acknowledged_at, ?), "
+                    "acknowledged_by = COALESCE(acknowledged_by, ?) WHERE org_id = ? AND alert_id = ?",
+                    (now, actor, org, alert_id),
+                )
+        return {"alert_id": alert_id, "status": clean_status, "updated_by": actor, "updated_at": now}
+
+    def list_org_rules(self, org: str) -> List[Dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM org_alert_rules WHERE org_id = ? ORDER BY created_at DESC",
+                (org,),
+            ).fetchall()
+        return [{**dict(r), "enabled": bool(r["enabled"])} for r in rows]
+
+    def create_org_rule(
+        self,
+        org: str,
+        *,
+        name: str,
+        metric: str,
+        threshold: Optional[float] = None,
+        webhook_url: Optional[str] = None,
+        actor: str = "",
+    ) -> Dict[str, Any]:
+        clean_name = (name or "").strip()[:120]
+        clean_metric = (metric or "").strip()[:80]
+        if not clean_name or not clean_metric:
+            raise ValueError("Rule name and metric are required.")
+        clean_webhook: Optional[str] = None
+        if webhook_url and webhook_url.strip():
+            from app.core.security.ssrf import is_safe_url
+            url = webhook_url.strip()[:500]
+            if not is_safe_url(url):
+                raise ValueError("Webhook URL is not allowed.")
+            clean_webhook = url
+        rule_id = f"arule_{uuid.uuid4().hex[:12]}"
+        now = _now().isoformat()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO org_alert_rules (rule_id, org_id, name, metric, threshold, webhook_url, enabled, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                (rule_id, org, clean_name, clean_metric, threshold, clean_webhook, actor, now),
+            )
+        return {
+            "rule_id": rule_id,
+            "org_id": org,
+            "name": clean_name,
+            "metric": clean_metric,
+            "threshold": threshold,
+            "webhook_url": clean_webhook,
+            "enabled": True,
+            "created_by": actor,
+            "created_at": now,
+        }
+
+    def delete_org_rule(self, org: str, rule_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute(
+                "DELETE FROM org_alert_rules WHERE org_id = ? AND rule_id = ?",
+                (org, rule_id),
+            )
+            return cur.rowcount > 0
 
 
 def _public(row: sqlite3.Row) -> Dict[str, Any]:

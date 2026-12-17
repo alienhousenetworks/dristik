@@ -4,7 +4,9 @@ Converts Dristik audit findings into:
 1. Automated GitHub / GitLab Pull Requests (Next.js / JSON-LD / Meta patches)
 2. 1-Click Jira Software / Linear Issue Tickets
 """
+import os
 from typing import Dict, Any, List, Optional
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -31,6 +33,11 @@ class CreateIssueRequest(BaseModel):
     impact_explanation: str
     remediation_advice: str
     suggested_patch: Optional[str] = None
+    team_id: Optional[str] = None
+    jira_base_url: Optional[str] = None
+    jira_email: Optional[str] = None
+    jira_api_token: Optional[str] = None
+    linear_api_key: Optional[str] = None
 
 
 class DeveloperSyncEngine:
@@ -67,35 +74,200 @@ class DeveloperSyncEngine:
         }
 
     def generate_jira_issue_payload(self, req: CreateIssueRequest) -> Dict[str, Any]:
-        return {
-            "status": "not_submitted",
-            "submitted": False,
-            "note": "This is a local issue preview. Dristik did not create a Jira issue.",
-            "issue_key": None,
-            "summary": f"[{req.severity.upper()}] {req.title}",
-            "priority": "High" if req.severity.lower() in ("critical", "high") else "Medium",
-            "description": (
-                f"*Business Impact*:\n{req.impact_explanation}\n\n"
-                f"*Remediation Guidance*:\n{req.remediation_advice}\n\n"
-                f"*Suggested Patch*:\n{req.suggested_patch or 'N/A'}"
-            ),
+        summary = f"[{req.severity.upper()}] {req.title}"
+        priority = "High" if req.severity.lower() in ("critical", "high") else "Medium"
+        description = (
+            f"*Business Impact*:\n{req.impact_explanation}\n\n"
+            f"*Remediation Guidance*:\n{req.remediation_advice}\n\n"
+            f"*Suggested Patch*:\n{req.suggested_patch or 'N/A'}"
+        )
+        base_url = (req.jira_base_url or os.getenv("JIRA_BASE_URL") or "").strip().rstrip("/")
+        email = (req.jira_email or os.getenv("JIRA_EMAIL") or "").strip()
+        api_token = (req.jira_api_token or os.getenv("JIRA_API_TOKEN") or "").strip()
+
+        if not (base_url and email and api_token):
+            return {
+                "status": "not_submitted",
+                "submitted": False,
+                "reason": "credentials_not_configured",
+                "note": "This is a local issue preview. Configure JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN to submit live.",
+                "issue_key": None,
+                "issue_url": None,
+                "summary": summary,
+                "priority": priority,
+                "description": description,
+            }
+
+        jira_payload = {
+            "fields": {
+                "project": {"key": req.project_key},
+                "summary": summary,
+                "issuetype": {"name": "Task"},
+                "priority": {"name": priority},
+                "description": {
+                    "type": "doc",
+                    "version": 1,
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [{"type": "text", "text": description}],
+                        }
+                    ],
+                },
+            }
         }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(
+                    f"{base_url}/rest/api/3/issue",
+                    auth=(email, api_token),
+                    headers={"Accept": "application/json", "Content-Type": "application/json"},
+                    json=jira_payload,
+                )
+            if resp.status_code in (200, 201):
+                data = resp.json()
+                issue_key = data.get("key")
+                return {
+                    "status": "submitted",
+                    "submitted": True,
+                    "issue_key": issue_key,
+                    "issue_url": f"{base_url}/browse/{issue_key}" if issue_key else data.get("self"),
+                    "summary": summary,
+                    "priority": priority,
+                    "description": description,
+                }
+            return {
+                "status": "failed",
+                "submitted": False,
+                "reason": f"jira_http_{resp.status_code}",
+                "note": resp.text[:300],
+                "issue_key": None,
+                "issue_url": None,
+                "summary": summary,
+                "priority": priority,
+                "description": description,
+            }
+        except Exception as exc:
+            return {
+                "status": "failed",
+                "submitted": False,
+                "reason": f"jira_request_error: {type(exc).__name__}",
+                "note": str(exc)[:300],
+                "issue_key": None,
+                "issue_url": None,
+                "summary": summary,
+                "priority": priority,
+                "description": description,
+            }
 
     def generate_linear_issue_payload(self, req: CreateIssueRequest) -> Dict[str, Any]:
         priority_map = {"critical": 1, "high": 2, "medium": 3, "low": 4}
-        return {
-            "status": "not_submitted",
-            "submitted": False,
-            "note": "This is a local issue preview. Dristik did not create a Linear issue.",
-            "issue_id": None,
-            "title": req.title,
-            "priority": priority_map.get(req.severity.lower(), 3),
-            "description": (
-                f"**Business Impact**:\n{req.impact_explanation}\n\n"
-                f"**Remediation Guidance**:\n{req.remediation_advice}\n\n"
-                f"**Suggested Patch**:\n```tsx\n{req.suggested_patch or 'N/A'}\n```"
-            ),
+        priority = priority_map.get(req.severity.lower(), 3)
+        description = (
+            f"**Business Impact**:\n{req.impact_explanation}\n\n"
+            f"**Remediation Guidance**:\n{req.remediation_advice}\n\n"
+            f"**Suggested Patch**:\n```tsx\n{req.suggested_patch or 'N/A'}\n```"
+        )
+        api_key = (req.linear_api_key or os.getenv("LINEAR_API_KEY") or "").strip()
+        if not api_key:
+            return {
+                "status": "not_submitted",
+                "submitted": False,
+                "reason": "credentials_not_configured",
+                "note": "This is a local issue preview. Configure LINEAR_API_KEY to submit live.",
+                "issue_id": None,
+                "issue_key": None,
+                "issue_url": None,
+                "title": req.title,
+                "priority": priority,
+                "description": description,
+            }
+
+        team_id = (req.team_id or os.getenv("LINEAR_TEAM_ID") or req.project_key).strip()
+        mutation = """
+        mutation IssueCreate($input: IssueCreateInput!) {
+          issueCreate(input: $input) {
+            success
+            issue {
+              id
+              identifier
+              url
+            }
+          }
         }
+        """
+        variables = {
+            "input": {
+                "teamId": team_id,
+                "title": req.title,
+                "description": description,
+                "priority": priority,
+            }
+        }
+        try:
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(
+                    "https://api.linear.app/graphql",
+                    headers={
+                        "Authorization": api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json={"query": mutation, "variables": variables},
+                )
+            if resp.status_code == 200:
+                body = resp.json()
+                created = ((body.get("data") or {}).get("issueCreate")) or {}
+                issue = created.get("issue") or {}
+                if created.get("success") and issue.get("id"):
+                    return {
+                        "status": "submitted",
+                        "submitted": True,
+                        "issue_id": issue.get("id"),
+                        "issue_key": issue.get("identifier"),
+                        "issue_url": issue.get("url"),
+                        "title": req.title,
+                        "priority": priority,
+                        "description": description,
+                    }
+                errors = body.get("errors") or []
+                err_msg = errors[0].get("message") if errors and isinstance(errors[0], dict) else "Linear issueCreate failed"
+                return {
+                    "status": "failed",
+                    "submitted": False,
+                    "reason": "linear_graphql_error",
+                    "note": str(err_msg)[:300],
+                    "issue_id": None,
+                    "issue_key": None,
+                    "issue_url": None,
+                    "title": req.title,
+                    "priority": priority,
+                    "description": description,
+                }
+            return {
+                "status": "failed",
+                "submitted": False,
+                "reason": f"linear_http_{resp.status_code}",
+                "note": resp.text[:300],
+                "issue_id": None,
+                "issue_key": None,
+                "issue_url": None,
+                "title": req.title,
+                "priority": priority,
+                "description": description,
+            }
+        except Exception as exc:
+            return {
+                "status": "failed",
+                "submitted": False,
+                "reason": f"linear_request_error: {type(exc).__name__}",
+                "note": str(exc)[:300],
+                "issue_id": None,
+                "issue_key": None,
+                "issue_url": None,
+                "title": req.title,
+                "priority": priority,
+                "description": description,
+            }
 
 
 _sync_engine: Optional[DeveloperSyncEngine] = None

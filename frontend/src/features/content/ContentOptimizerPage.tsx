@@ -5,6 +5,7 @@ import { PenTool, CheckCircle2, AlertTriangle, TrendingDown, Gauge } from 'lucid
 import { api } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
+import { ErrorState } from '@/components/states/DataStates';
 import type { MeasurementStatus } from '@/components/measurement/types';
 
 type Tab = 'optimizer' | 'decay';
@@ -127,6 +128,7 @@ export function ContentOptimizerPage() {
 
           <div className="rounded-xl border border-line-subtle bg-surface p-4 space-y-4">
             <h2 className="text-sm font-medium text-ink-primary">Deterministic Quality &amp; Citability</h2>
+            {analyzeMut.error ? <ErrorState error={analyzeMut.error} /> : null}
             {!analyzeMut.data ? (
               <div className="text-xs text-ink-secondary">Click “Score Draft” to run deterministic SEO, readability, and fabrication-risk checks.</div>
             ) : (
@@ -171,6 +173,7 @@ export function ContentOptimizerPage() {
             <div className="text-xs text-ink-secondary">Select a project from the top bar to inspect GSC+GA4 Content Decay.</div>
           )}
           {decayQ.isLoading && <div className="text-xs text-ink-secondary">Checking GSC+GA4 period deltas…</div>}
+          {decayQ.error ? <ErrorState error={decayQ.error} onRetry={() => void decayQ.refetch()} /> : null}
           {decayQ.data && (
             <>
               <div className="flex items-center gap-2 text-xs">

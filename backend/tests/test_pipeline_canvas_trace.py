@@ -244,6 +244,22 @@ def test_eleven_phases_cover_post_pillar_work_in_dependency_order():
     }
 
 
+def test_verification_waits_for_all_four_pillars_and_remediation_follows_it():
+    section_of = {nid: s.section_id for s in SECTIONS_REGISTRY for nid in s.node_ids}
+
+    def upstream_phases(section_id):
+        sec = next(s for s in SECTIONS_REGISTRY if s.section_id == section_id)
+        return {
+            section_of[d] for nid in sec.node_ids for d in NODES_REGISTRY[nid].dependencies
+            if section_of.get(d) not in (None, section_id)
+        }
+
+    assert {"sec_seo", "sec_geo", "sec_aeo", "sec_cro"} <= upstream_phases("sec_synthesis")
+    assert upstream_phases("sec_remediation") == {"sec_synthesis"}
+    assert "node_executive_narrative" in NODES_REGISTRY["node_ai_remediation"].dependencies
+    assert "node_executive_narrative" in NODES_REGISTRY["node_code_patch_pack"].dependencies
+
+
 def test_every_worker_belongs_to_a_known_step_with_a_unique_id():
     ids = [w.worker_id for ws in WORKERS_REGISTRY.values() for w in ws]
     assert len(ids) == len(set(ids)) == len(WORKER_INDEX)

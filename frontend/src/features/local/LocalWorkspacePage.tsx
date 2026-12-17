@@ -4,6 +4,7 @@ import { MapPin, Grid3X3, Building2, Play } from 'lucide-react';
 import { api } from '@/api/client';
 import { useProjectStore } from '@/stores/projectStore';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
+import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import type { MeasurementStatus } from '@/components/measurement/types';
 
 /** One point of a geo-grid (app/research/local_geogrid.py). */
@@ -77,7 +78,16 @@ export function LocalWorkspacePage() {
     return <div className="p-6 text-sm text-ink-secondary">Select a project to manage Local SEO &amp; Geo-Grid rankings.</div>;
   }
 
+  if (localQ.isLoading) {
+    return <div className="p-6"><LoadingSkeleton rows={6} /></div>;
+  }
+
+  if (localQ.error) {
+    return <div className="p-6"><ErrorState error={localQ.error} onRetry={() => void localQ.refetch()} /></div>;
+  }
+
   const latestGrid = gridMut.data || localQ.data?.geogrids?.[0];
+  const listingItems = (localQ.data?.listings?.items ?? []) as Record<string, unknown>[];
 
   return (
     <div className="space-y-6 p-6">
@@ -119,6 +129,34 @@ export function LocalWorkspacePage() {
           <div className="text-xs text-ink-secondary">
             {localQ.data?.listings?.reason || `${localQ.data?.listings?.count ?? 0} directory listing record(s) collected.`}
           </div>
+          {listingItems.length > 0 && (
+            <div className="overflow-x-auto pt-1">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-line-subtle text-ink-secondary">
+                  <tr>
+                    <th className="py-1 pr-2 font-medium">Name / Source</th>
+                    <th className="py-1 pr-2 font-medium">Address</th>
+                    <th className="py-1 font-medium">Phone / Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-subtle">
+                  {listingItems.slice(0, 20).map((item, idx) => (
+                    <tr key={String(item.id ?? item.url ?? item.name ?? idx)}>
+                      <td className="py-1 pr-2 font-medium text-ink-primary">
+                        {String(item.title ?? item.name ?? item.directory ?? item.source ?? '—')}
+                      </td>
+                      <td className="py-1 pr-2 text-ink-secondary">
+                        {String(item.address ?? item.location ?? '—')}
+                      </td>
+                      <td className="py-1 text-ink-secondary">
+                        {String(item.phone ?? item.status ?? '—')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
 
@@ -178,6 +216,8 @@ export function LocalWorkspacePage() {
             <Play className="h-3.5 w-3.5" /> {gridMut.isPending ? 'Scanning…' : `Run (${radiusKm}km)`}
           </button>
         </form>
+
+        {gridMut.error ? <ErrorState error={gridMut.error} /> : null}
 
         {latestGrid && (
           <div className="space-y-3 pt-2 border-t border-line-subtle">

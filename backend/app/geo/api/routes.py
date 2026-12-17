@@ -99,19 +99,20 @@ class GeoTrendResponse(BaseModel):
 @router.post("/run", response_model=GeoSnapshotDetail)
 async def run_geo_pipeline_snapshot(
     req: RunGeoPipelineRequest,
-    user: UserIdentity = Depends(require_org_context),
+    user: UserIdentity = Depends(get_current_user),
 ):
     """
     Fires the fixed 6-prompt canonical query set at live LLM answer engines
     (OpenAI, Anthropic, Perplexity, Gemini), parses raw outputs, computes
     deltas vs prior runs, and stores a new historical time-series snapshot.
     """
+    org_id = require_org_context(user)
     try:
         snapshot = await geo_pipeline_runner.execute_live_pipeline(
             domain=req.domain,
             brand_name=req.brand_name,
             industry=req.industry,
-            org_id=user.org_id,
+            org_id=org_id,
         )
         return snapshot
     except Exception as exc:
@@ -122,14 +123,15 @@ async def run_geo_pipeline_snapshot(
 def get_geo_pipeline_trends(
     domain: str = Query(..., description="Target domain to inspect"),
     limit: int = Query(30, ge=1, le=100, description="Max history points to return"),
-    user: UserIdentity = Depends(require_org_context),
+    user: UserIdentity = Depends(get_current_user),
 ):
     """
     Returns the time-series citation history and delta trend for a domain,
     enabling multi-point historical trajectory inspection across AI engines.
     """
+    org_id = require_org_context(user)
     clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
-    history = geo_pipeline_store.get_domain_history(clean_domain, limit=limit, org_id=user.org_id)
+    history = geo_pipeline_store.get_domain_history(clean_domain, limit=limit, org_id=org_id)
 
     if not history:
         return GeoTrendResponse(
@@ -172,24 +174,26 @@ def get_geo_pipeline_trends(
 @router.get("/snapshots/{snapshot_id}", response_model=GeoSnapshotDetail)
 def get_geo_snapshot_detail(
     snapshot_id: str,
-    user: UserIdentity = Depends(require_org_context),
+    user: UserIdentity = Depends(get_current_user),
 ):
     """
     Returns full raw verbatim model responses, citation URLs, and query records
     for a specific historical snapshot (Zero-Fake audit inspection).
     """
-    detail = geo_pipeline_store.get_snapshot_detail(snapshot_id, org_id=user.org_id)
+    org_id = require_org_context(user)
+    detail = geo_pipeline_store.get_snapshot_detail(snapshot_id, org_id=org_id)
     if not detail:
         raise HTTPException(status_code=404, detail=f"GEO snapshot '{snapshot_id}' not found.")
     return detail
 
 
 @router.get("/tracked-domains")
-def list_geo_tracked_domains(user: UserIdentity = Depends(require_org_context)):
+def list_geo_tracked_domains(user: UserIdentity = Depends(get_current_user)):
     """
     Lists all domains actively monitored by the GEO/AEO pipeline with snapshot counts.
     """
-    domains = geo_pipeline_store.list_tracked_domains(org_id=user.org_id)
+    org_id = require_org_context(user)
+    domains = geo_pipeline_store.list_tracked_domains(org_id=org_id)
     return {"domains": domains, "total_count": len(domains)}
 
 

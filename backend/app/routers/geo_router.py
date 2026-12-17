@@ -52,7 +52,7 @@ from app.geo.reporting.section_registry import GEO_REPORT_PROFILES
 from app.geo.response_analyzer import analyze_prompt_run_response
 from app.geo.verification_engine import GEOIndependentVerificationEngine
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import get_current_user, require_org_context, require_permission
 
 router = APIRouter(prefix="/geo", tags=["GEO Enterprise Intelligence"])
 
@@ -60,7 +60,7 @@ ACTIVE_GEO_ORCHESTRATORS: Dict[str, GEOAuditOrchestrator] = {}
 
 
 def _tenant(user: UserIdentity) -> str:
-    return user.org_id or "default"
+    return require_org_context(user)
 
 
 def _audit_log(user: UserIdentity, action: str, resource_type: str, resource_id: str, payload: Dict[str, Any]) -> None:

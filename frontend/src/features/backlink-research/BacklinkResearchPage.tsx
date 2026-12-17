@@ -175,8 +175,29 @@ function Audit({ projectId }: { projectId: string }) {
   const [started, setStarted] = useState(false);
   const [risk, setRisk] = useState<'flagged' | 'all' | 'high' | 'medium'>('flagged');
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [downloadingDisavow, setDownloadingDisavow] = useState(false);
+  const [disavowError, setDisavowError] = useState<Error | null>(null);
   const q = useBacklinkAudit(projectId, started);
   const decide = useBacklinkDecision(projectId);
+  const downloadDisavow = async () => {
+    setDownloadingDisavow(true);
+    setDisavowError(null);
+    try {
+      const res = await fetch(`${API_BASE}/projects/${projectId}/backlinks/disavow.txt`, { credentials: 'include' });
+      if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'disavow.txt';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDisavowError(err instanceof Error ? err : new Error('Failed to download disavow.txt'));
+    } finally {
+      setDownloadingDisavow(false);
+    }
+  };
   if (!started) {
     return (
       <div className="rounded-card border border-line-subtle bg-surface p-4 text-[13px] text-ink-secondary">
@@ -216,9 +237,10 @@ function Audit({ projectId }: { projectId: string }) {
           <button type="button" disabled={!selected.size || decide.isPending} onClick={() => apply('review')} className="rounded-control border border-line-subtle px-2 py-1 disabled:opacity-40">Review later</button>
           <button type="button" disabled={!selected.size || decide.isPending} onClick={() => apply('disavow')} className="rounded-control border border-status-failed/50 px-2 py-1 text-status-failed disabled:opacity-40">Mark disavow ({selected.size})</button>
           <button type="button" disabled={!selected.size || decide.isPending} onClick={() => apply(null)} className="rounded-control px-2 py-1 text-ink-muted disabled:opacity-40">Clear</button>
-          <a href={`${API_BASE}/projects/${projectId}/backlinks/disavow.txt`} className="inline-flex items-center gap-1 rounded-control border border-line-subtle px-2 py-1"><Download className="h-3 w-3" /> disavow.txt</a>
+          <button type="button" disabled={downloadingDisavow} onClick={() => void downloadDisavow()} className="inline-flex items-center gap-1 rounded-control border border-line-subtle px-2 py-1 disabled:opacity-40"><Download className="h-3 w-3" /> {downloadingDisavow ? 'Downloading…' : 'disavow.txt'}</button>
         </span>
       </div>
+      {disavowError ? <ErrorState error={disavowError} /> : null}
       {decide.error ? <ErrorState error={decide.error} /> : null}
       <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
         <table className="w-full text-[12px]">

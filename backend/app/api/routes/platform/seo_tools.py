@@ -22,7 +22,7 @@ from app.seo.seo_tools import (
     generate_weekly_seo_checkin,
 )
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user_optional
+from app.identity.deps import get_current_user, get_current_user_optional
 
 router = APIRouter(prefix="/tools", tags=["SEO & AI Search Tools"])
 
@@ -59,7 +59,10 @@ class AIVisibilityGapRequest(BaseModel):
 
 
 @router.post("/ai-crawler-checker")
-async def ai_crawler_checker(body: AICrawlerCheckRequest):
+async def ai_crawler_checker(
+    body: AICrawlerCheckRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """
     Evaluates robots.txt rules for AI search retrieval bots (OAI-SearchBot, PerplexityBot)
     versus AI training crawlers (GPTBot, ClaudeBot, Google-Extended).
@@ -70,7 +73,10 @@ async def ai_crawler_checker(body: AICrawlerCheckRequest):
 
 
 @router.post("/llms-txt-validator")
-def llms_txt_validator(body: LLMsTxtValidateRequest):
+def llms_txt_validator(
+    body: LLMsTxtValidateRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """
     Validates syntax and structure of an llms.txt file against canonical specifications.
     """
@@ -78,7 +84,10 @@ def llms_txt_validator(body: LLMsTxtValidateRequest):
 
 
 @router.post("/llms-txt-generator")
-def llms_txt_generator(body: LLMsTxtGenerateRequest):
+def llms_txt_generator(
+    body: LLMsTxtGenerateRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """
     Generates a structured, standard-compliant llms.txt file for answer engines.
     """
@@ -93,7 +102,10 @@ def llms_txt_generator(body: LLMsTxtGenerateRequest):
 
 
 @router.post("/grounded-content-draft")
-def grounded_content_draft(body: GroundedContentRequest):
+def grounded_content_draft(
+    body: GroundedContentRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """
     Generates an SEO/GEO content draft where every claim carries an explicit bracketed citation [1], [2]
     anchored to verified source URLs or evidence tokens.
@@ -108,7 +120,10 @@ def grounded_content_draft(body: GroundedContentRequest):
 
 
 @router.post("/ai-visibility-gap")
-def ai_visibility_gap(body: AIVisibilityGapRequest):
+def ai_visibility_gap(
+    body: AIVisibilityGapRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
     """
     Analyzes which third-party domains (Reddit, G2, review sites, competitors) AI answer engines
     cited instead of the brand's official domain.

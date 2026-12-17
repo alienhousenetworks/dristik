@@ -179,7 +179,8 @@ def get_behavioral_agent_findings(
         require_rbac_permission(getattr(user, "role", "viewer"), "replay:view")
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
-    return BehavioralAgentSuite.analyze(org_id=user.org_id, domain=domain)
+    org_id = user.org_id or "default"
+    return BehavioralAgentSuite.analyze(org_id=org_id, domain=domain)
 
 
 @router.get("/cro/heatmaps/{domain}")
@@ -189,8 +190,9 @@ def get_page_heatmap(
     device: str = "desktop",
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    org_id = user.org_id or "default"
     return HeatmapEngine.build_page_heatmap(
-        org_id=user.org_id, domain=domain, page_url=page_url, device_category=device
+        org_id=org_id, domain=domain, page_url=page_url, device_category=device
     ).model_dump()
 
 

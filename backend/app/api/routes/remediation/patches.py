@@ -3,7 +3,9 @@ Dristik AI Remediation API Routes
 Manages Universal Remediation Patches, HITL approvals, multi-platform deployments,
 closed-loop verification, and ROI estimation.
 """
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
+from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
@@ -223,6 +225,47 @@ def _rank_patches(analysis_id: str, user: UserIdentity, patches: List[Remediatio
     except Exception:
         return patches, [], None
 
+def _record_patch_version(
+    patch: RemediationPatch,
+    *,
+    action: str,
+    actor: str,
+    notes: Optional[str] = None,
+) -> RemediationPatch:
+    snapshot = {
+        "version": patch.version,
+        "action": action,
+        "actor": actor,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "approval_status": getattr(patch.approval_status, "value", str(patch.approval_status)),
+        "after_snippet": patch.after_snippet,
+        "assignee_id": patch.assignee_id,
+        "notes": notes,
+    }
+    if patch.version_history is None:
+        patch.version_history = []
+    patch.version_history.append(snapshot)
+    patch.version = int(patch.version or 1) + 1
+    return patch
+
+
+@router.get("/patches/{patch_id}/versions")
+def get_patch_versions(
+    patch_id: str,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Return the version history for a remediation patch scoped to the caller's organization."""
+    patch = _owned_patch(patch_id, user)
+    analysis_id = (patch.metadata_payload or {}).get("analysis_id")
+    if analysis_id:
+        require_analysis(str(analysis_id), user)
+    return {
+        "patch_id": patch.patch_id,
+        "current_version": patch.version,
+        "version_history": patch.version_history or [],
+    }
+
+
 @router.post("/patches/{patch_id}/approve", response_model=RemediationPatch)
 def approve_patch(
     patch_id: str,
@@ -232,6 +275,7 @@ def approve_patch(
     """Record approval by the signed-in owner or admin. The request body cannot name the approver."""
     patch = _owned_patch(patch_id, user)
     updated = approval_manager.approve_patch(patch, approver=user.email, notes=req.notes)
+    _record_patch_version(updated, action="approve", actor=user.email or user.user_id, notes=req.notes)
     return _persist_patch(updated)
 
 @router.post("/patches/{patch_id}/reject", response_model=RemediationPatch)
@@ -243,6 +287,7 @@ def reject_patch(
     """Reject a patch as the signed-in owner or admin."""
     patch = _owned_patch(patch_id, user)
     updated = approval_manager.reject_patch(patch, rejector=user.email, reason=req.reason)
+    _record_patch_version(updated, action="reject", actor=user.email or user.user_id, notes=req.reason)
     return _persist_patch(updated)
 
 
@@ -254,7 +299,7 @@ def assign_patch(
 ):
     """Assign a remediation patch to an owner/engineer with optional due date."""
     patch = _owned_patch(patch_id, user)
-    assigned_by = req.assigned_by or user.email or user.user_id
+    assigned_by = user.email or user.user_id
     updated_patch = approval_manager.assign_patch(
         patch,
         assignee_id=req.assignee_id,
@@ -262,6 +307,8 @@ def assign_patch(
         due_date=req.due_date,
         notes=req.notes,
     )
+    _record_patch_version(updated_patch, action="assign", actor=assigned_by, notes=req.notes)
+    _persist_patch(updated_patch)
     analysis_id = (patch.metadata_payload or {}).get("analysis_id")
     if analysis_id:
         try:
@@ -306,7 +353,7 @@ async def assign_finding(
     if not target_finding:
         raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found in analysis '{analysis_id}'")
 
-    assigned_by = req.assigned_by or user.email or user.user_id
+    assigned_by = user.email or user.user_id
     approval_manager.assign_finding(
         target_finding,
         assignee_id=req.assignee_id,
@@ -317,12 +364,18 @@ async def assign_finding(
     )
 
     # Sync assignment onto any linked patches
-    for p in list(_PATCH_REGISTRY.values()) + list(run.report.remediation_patches or []):
+    scoped_registry_patches = [
+        p for p in _PATCH_REGISTRY.values()
+        if (p.metadata_payload or {}).get("org_id") == run.org_id
+        and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
+    ]
+    for p in scoped_registry_patches + list(run.report.remediation_patches or []):
         if p.finding_id == finding_id:
             p.assignee_id = target_finding.assignee_id
             p.assigned_by = target_finding.assigned_by
             p.assigned_at = target_finding.assigned_at
             p.due_date = target_finding.due_date
+            _persist_patch(p)
 
     _persist_run_safely(run)
     return {
@@ -448,7 +501,16 @@ async def apply_patch(
             },
         )
 
-    result = await connector.apply_patch(patch)
+    try:
+        result = await connector.apply_patch(patch)
+    except Exception as exc:
+        execution_billing.refund(
+            org_id=org_id,
+            credits=cost,
+            reference_id=f"patch:{patch.patch_id}",
+            reason=f"Connector apply raised exception: {exc}",
+        )
+        raise HTTPException(status_code=502, detail=f"Connector failed to apply patch: {exc}") from exc
     credits_charged = cost
     if not result.success:
         balance_after = execution_billing.refund(
@@ -459,6 +521,12 @@ async def apply_patch(
         )
         credits_charged = 0
 
+    _record_patch_version(
+        patch,
+        action="apply" if result.success else "apply_failed",
+        actor=user.email or user.user_id,
+        notes=result.message,
+    )
     _persist_patch(patch)
     deployment = remediation_store.record_deployment(
         patch_id=patch.patch_id,
@@ -604,7 +672,16 @@ async def deploy_remediation_sprint(
 
     # GitHub supports a single bundled Sprint PR; other connectors execute sequentially with snapshot isolation.
     if hasattr(connector, "apply_sprint"):
-        summary = await connector.apply_sprint(patches, sprint_id=sprint_id, sprint_name=sprint["name"])
+        try:
+            summary = await connector.apply_sprint(patches, sprint_id=sprint_id, sprint_name=sprint["name"])
+        except Exception as exc:
+            execution_billing.refund(
+                org_id=org_id,
+                credits=cost,
+                reference_id=f"sprint:{sprint_id}",
+                reason=f"Connector apply_sprint raised exception: {exc}",
+            )
+            raise HTTPException(status_code=502, detail=f"Connector failed to deploy sprint: {exc}") from exc
         success = bool(summary.get("success"))
         committed_ids = set(summary.get("committed_patch_ids") or [])
         for p in patches:
@@ -639,7 +716,16 @@ async def deploy_remediation_sprint(
         deployed_ids: List[str] = []
         failed_list: List[Dict[str, str]] = []
         for p in patches:
-            res = await connector.apply_patch(p)
+            try:
+                res = await connector.apply_patch(p)
+            except Exception as exc:
+                execution_billing.refund(
+                    org_id=org_id,
+                    credits=cost,
+                    reference_id=f"sprint:{sprint_id}",
+                    reason=f"Connector apply_patch raised exception during sprint: {exc}",
+                )
+                raise HTTPException(status_code=502, detail=f"Connector failed during sprint deployment: {exc}") from exc
             _persist_patch(p)
             dep = remediation_store.record_deployment(
                 patch_id=p.patch_id,
@@ -735,6 +821,7 @@ async def verify_patch(patch_id: str, user: UserIdentity = Depends(get_current_u
     if patch.retest_history is None:
         patch.retest_history = []
     patch.retest_history.append(entry)
+    _persist_patch(patch)
 
     analysis_id = (patch.metadata_payload or {}).get("analysis_id")
     if analysis_id:
@@ -790,6 +877,14 @@ async def verify_finding_remediation(
                             target_url = req.target_url or ev.url
                             break
                     break
+        if target_url:
+            target_host = (urlparse(target_url).hostname or "").lower().removeprefix("www.")
+            run_host = (urlparse(run.website_url).hostname or "").lower().removeprefix("www.")
+            if not target_host or target_host != run_host:
+                raise HTTPException(
+                    status_code=400,
+                    detail="target_url hostname must match the audited website_url hostname.",
+                )
 
     if not finding:
         # Build finding from the authentic finding details provided in the request payload
@@ -835,7 +930,17 @@ async def verify_finding_remediation(
 
         report_dict = report.model_dump() if hasattr(report, "model_dump") else dict(report)
         seen_patches = set()
-        candidate_patches = list(_PATCH_REGISTRY.values())
+        if run:
+            candidate_patches = [
+                p for p in _PATCH_REGISTRY.values()
+                if (p.metadata_payload or {}).get("org_id") == run.org_id
+                and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
+            ]
+        else:
+            candidate_patches = [
+                p for p in _PATCH_REGISTRY.values()
+                if (p.metadata_payload or {}).get("org_id") == user.org_id
+            ]
         if run and run.report and run.report.remediation_patches:
             candidate_patches.extend(run.report.remediation_patches)
         for p in candidate_patches:
@@ -846,6 +951,7 @@ async def verify_finding_remediation(
                 if p.retest_history is None:
                     p.retest_history = []
                 p.retest_history.append(report_dict)
+                _persist_patch(p)
 
         if run:
             _persist_run_safely(run)
@@ -895,7 +1001,12 @@ async def verify_all_findings_remediation(
 
         rep_dict = rep.model_dump() if hasattr(rep, "model_dump") else dict(rep)
         seen_patches = set()
-        for p in list(_PATCH_REGISTRY.values()) + list(run.report.remediation_patches or []):
+        scoped_registry_patches = [
+            p for p in _PATCH_REGISTRY.values()
+            if (p.metadata_payload or {}).get("org_id") == run.org_id
+            and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
+        ]
+        for p in scoped_registry_patches + list(run.report.remediation_patches or []):
             if id(p) in seen_patches:
                 continue
             seen_patches.add(id(p))
@@ -903,6 +1014,7 @@ async def verify_all_findings_remediation(
                 if p.retest_history is None:
                     p.retest_history = []
                 p.retest_history.append(rep_dict)
+                _persist_patch(p)
 
         results.append(rep)
 

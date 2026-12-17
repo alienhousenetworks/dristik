@@ -22,7 +22,9 @@ import { auditStatusLabel, extractHonestScoreCards, extractPriorityActions, isRu
 
 export function CommandCenterPage() {
   const navigate = useNavigate();
-  const { audit: activeAudit, analyses, analysesQuery } = useActiveAudit(null, 50, { refetchInterval: 8000 });
+  const { audit: activeAudit, analyses, analysesQuery } = useActiveAudit(null, 50, {
+    refetchInterval: (q) => (q.state.data?.some((a) => isRunningAudit(a.status)) ? 8000 : false),
+  });
 
   const runningAudits = useMemo(() => analyses.filter((a) => isRunningAudit(a.status)), [analyses]);
   const latestCompleted = activeAudit;

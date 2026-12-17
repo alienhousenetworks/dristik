@@ -1,4 +1,6 @@
-import { API_BASE } from '@/api/client';
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { api, API_BASE } from '@/api/client';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
@@ -9,6 +11,8 @@ import type {
   AeoAnalyticsPayload,
   AeoHistoryPayload,
   AeoIntelligencePayload,
+  AeoRemediationProposal,
+  AeoRemediationsPayload,
   AeoReportPayload,
 } from './aeoTypes';
 
@@ -20,6 +24,7 @@ export interface AeoExtendedProps {
   analytics: AeoAnalyticsPayload | undefined;
   intelligence: AeoIntelligencePayload | undefined;
   history: AeoHistoryPayload | undefined;
+  remediations?: AeoRemediationsPayload | undefined;
   findings: ForensicFinding[];
   onSelectFinding: (f: ForensicFinding) => void;
   onNavigate: (path: string) => void;
@@ -39,11 +44,49 @@ export function AeoExtendedSections(props: AeoExtendedProps) {
     analytics,
     intelligence,
     history,
+    remediations,
     findings,
     onSelectFinding,
     onNavigate,
     onSelectAudit,
   } = props;
+
+  const queryClient = useQueryClient();
+  const [queueError, setQueueError] = useState<string | null>(null);
+
+  const invalidateRemediations = () => {
+    setQueueError(null);
+    void queryClient.invalidateQueries({ queryKey: ['aeo', 'remediations', auditId] });
+  };
+
+  const approveMutation = useMutation({
+    mutationFn: (proposalId: string) =>
+      api.post(`/reports/${auditId}/aeo-remediations/${encodeURIComponent(proposalId)}/approve`, {}),
+    onSuccess: invalidateRemediations,
+    onError: (err: unknown) => setQueueError(err instanceof Error ? err.message : 'Failed to approve proposal.'),
+  });
+
+  const executeMutation = useMutation({
+    mutationFn: (p: AeoRemediationProposal) =>
+      api.post(`/reports/${auditId}/aeo-remediations/${encodeURIComponent(p.proposal_id)}/execute`, {
+        current_content_hash: p.original_content_hash,
+        adapter: 'DOWNLOADABLE_PATCH',
+      }),
+    onSuccess: invalidateRemediations,
+    onError: (err: unknown) => setQueueError(err instanceof Error ? err.message : 'Failed to execute proposal.'),
+  });
+
+  const verifyMutation = useMutation({
+    mutationFn: (proposalId: string) =>
+      api.post(`/reports/${auditId}/aeo-remediations/${encodeURIComponent(proposalId)}/verify`, {
+        verified: true,
+        verification_note: 'Verified from AEO Remediation Queue',
+      }),
+    onSuccess: invalidateRemediations,
+    onError: (err: unknown) => setQueueError(err instanceof Error ? err.message : 'Failed to verify proposal.'),
+  });
+
+  const busy = approveMutation.isPending || executeMutation.isPending || verifyMutation.isPending;
 
   // 09. Structured Data
   if (section.id === 'structured-data') {
@@ -278,16 +321,80 @@ export function AeoExtendedSections(props: AeoExtendedProps) {
         page: s.target_update_page || s.source_url || '—',
         guidance: s.section_update_recommendation ?? '',
       }));
+    const queueProposals = remediations?.proposals ?? [];
 
     return (
       <AeoSectionFrame section={section} engineMode={engineMode}>
         <KpiGrid
           stats={[
+            { label: 'Remediation Queue', value: queueProposals.length },
             { label: 'Deployable Patches', value: proposals.filter((p) => p.deployable).length },
             { label: 'AEO Findings', value: findings.length },
             { label: 'Answer Fixes', value: compRecs.length },
-            { label: 'Graph Remediations', value: graphRecs.length },
           ]}
+        />
+        {queueError ? (
+          <div className="rounded-control border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-400">
+            {queueError}
+          </div>
+        ) : null}
+        <DataTableCard
+          title="AEO Remediation Approval & Execution Queue"
+          count={queueProposals.length}
+          columns={['Proposal / Target', 'Type', 'Approval', 'Execution', 'Actions']}
+          rows={queueProposals.map((p) => {
+            const label =
+              String(p.proposed_content?.question_text || p.finding_id || p.proposal_id);
+            const canApprove = p.approval_status !== 'APPROVED';
+            const canExecute = p.approval_status === 'APPROVED' && p.execution_status === 'READY_TO_EXECUTE';
+            const canVerify = p.execution_status === 'EXECUTED';
+            return [
+              <div key="t" className="space-y-0.5">
+                <div className="font-medium">{label}</div>
+                <div className="font-mono text-[11px] break-all text-ink-muted">{p.target_url || 'Sitewide'}</div>
+              </div>,
+              <span key="rt" className="font-mono text-[11px]">{p.remediation_type}</span>,
+              <span key="as" className="font-mono text-[11px]">{p.approval_status}</span>,
+              <span key="es" className="font-mono text-[11px]">{p.execution_status}</span>,
+              <div key="act" className="flex flex-wrap items-center gap-1.5">
+                {canApprove ? (
+                  <button
+                    type="button"
+                    disabled={busy || !auditId}
+                    onClick={() => approveMutation.mutate(p.proposal_id)}
+                    className="rounded-control border border-line-subtle px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
+                  >
+                    Approve
+                  </button>
+                ) : null}
+                {canExecute ? (
+                  <button
+                    type="button"
+                    disabled={busy || !auditId}
+                    onClick={() => executeMutation.mutate(p)}
+                    className="rounded-control border border-line-subtle px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
+                  >
+                    Execute
+                  </button>
+                ) : null}
+                {canVerify ? (
+                  <button
+                    type="button"
+                    disabled={busy || !auditId}
+                    onClick={() => verifyMutation.mutate(p.proposal_id)}
+                    className="rounded-control border border-line-subtle px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
+                  >
+                    Verify
+                  </button>
+                ) : null}
+                {!canApprove && !canExecute && !canVerify ? (
+                  <span className="font-mono text-[11px] text-ink-muted">Complete</span>
+                ) : null}
+              </div>,
+            ];
+          })}
+          emptyTitle="No queued remediation proposals"
+          emptyDescription="Proposals from the AEO remediation plan are auto-materialized here for approval, execution, and verification."
         />
         {proposals.length > 0 && (
           <DataTableCard

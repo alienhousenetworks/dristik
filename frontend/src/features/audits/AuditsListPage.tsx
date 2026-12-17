@@ -13,6 +13,7 @@ import { useUiStore } from '@/stores/uiStore';
 export function AuditsListPage() {
   const { pathname } = useLocation();
   const isRunningPage = pathname.endsWith('/running');
+  const isHistoryPage = pathname.endsWith('/history');
   const [params, setParams] = useSearchParams();
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; domain: string } | null>(null);
   const queryClient = useQueryClient();
@@ -26,7 +27,9 @@ export function AuditsListPage() {
       ? 'completed'
       : 'all';
   const statusFilter = params.get('status') ?? defaultFilter;
-  const query = useAnalysesList(100, { refetchInterval: 5000 });
+  const query = useAnalysesList(100, {
+    refetchInterval: (q) => (q.state.data?.some((a) => isRunningAudit(a.status)) ? 5000 : false),
+  });
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/analyses/${id}`),
@@ -57,7 +60,7 @@ export function AuditsListPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title={isRunningPage ? 'Running Audits' : 'Audits'}
+        title={isRunningPage ? 'Running Audits' : isHistoryPage ? 'Audit History' : 'Audits'}
         description={
           isRunningPage
             ? 'Audits that are queued or still executing. This list refreshes every few seconds.'
@@ -102,7 +105,7 @@ export function AuditsListPage() {
           value={statusFilter}
           onChange={(e) => {
             const next = new URLSearchParams(params);
-            if (e.target.value === 'all') next.delete('status');
+            if (e.target.value === 'all' && defaultFilter === 'all') next.delete('status');
             else next.set('status', e.target.value);
             setParams(next, { replace: true });
           }}

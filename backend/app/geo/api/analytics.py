@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.geo.pipeline_store import geo_pipeline_store
-from app.identity.deps import get_current_user
+from app.identity.authorizer import UserIdentity
+from app.identity.deps import get_current_user, require_org_context
 
 router = APIRouter(
     prefix="/geo-analytics",
@@ -60,12 +61,14 @@ def get_geo_analytics(
     domain: str = Query(..., min_length=1, description="Domain to inspect"),
     limit: int = Query(30, ge=1, le=100, description="Number of latest snapshots"),
     audit_id: Optional[str] = Query(None, description="Optional audit/snapshot ID to scope analytics"),
+    user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
+    org_id = require_org_context(user)
     clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0].strip()
     if not clean_domain:
         raise HTTPException(status_code=422, detail="A valid domain is required.")
 
-    snapshots = geo_pipeline_store.get_domain_history(clean_domain, limit=limit)
+    snapshots = geo_pipeline_store.get_domain_history(clean_domain, limit=limit, org_id=org_id)
     if audit_id:
         matched = [s for s in snapshots if getattr(s, "snapshot_id", None) == audit_id]
         if matched:
@@ -73,7 +76,7 @@ def get_geo_analytics(
     history: List[Dict[str, Any]] = []
     latest_records: List[Any] = []
     for snapshot in snapshots:
-        detail = geo_pipeline_store.get_snapshot_detail(snapshot.snapshot_id)
+        detail = geo_pipeline_store.get_snapshot_detail(snapshot.snapshot_id, org_id=org_id)
         records = detail.query_results if detail else []
         measured = _measure(records)
         history.append({

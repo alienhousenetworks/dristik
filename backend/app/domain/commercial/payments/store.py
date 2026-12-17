@@ -119,6 +119,16 @@ class PaymentStore:
             row = conn.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
         return OrderRecord(**{k: row[k] for k in _ORDER_FIELDS}) if row else None
 
+    def list_orders(self, org_id: Optional[str], limit: int = 50) -> List[OrderRecord]:
+        if not org_id:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM payment_orders WHERE org_id = ? ORDER BY created_at DESC LIMIT ?",
+                (org_id, limit),
+            ).fetchall()
+        return [OrderRecord(**{k: r[k] for k in _ORDER_FIELDS}) for r in rows]
+
     def mark_order_paid(self, order_id: str, payment_id: str, signature: str) -> Optional[OrderRecord]:
         order, _ = self.mark_order_paid_once(order_id, payment_id, signature)
         return order

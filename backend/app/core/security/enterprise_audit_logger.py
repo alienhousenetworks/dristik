@@ -3,7 +3,9 @@ SOC 2 Type II Immutable Enterprise Audit Logging Service.
 Captures forensic trails of all administrative, configuration, and data export events.
 """
 from app.core.config import data_path
+import collections
 import json
+import logging
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -15,9 +17,11 @@ from app.db.enterprise_schema import init_enterprise_schema
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/audit-logs", tags=["Enterprise Audit Logs"])
 
-_LOCAL_LOGS_CACHE: List[Dict[str, Any]] = []
+_LOCAL_LOGS_CACHE: collections.deque = collections.deque(maxlen=500)
 
 
 class AuditLogRecord(BaseModel):
@@ -41,8 +45,8 @@ class EnterpriseAuditLogger:
     def _ensure_schema(self) -> None:
         try:
             init_enterprise_schema(self.db_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to initialize enterprise audit log schema: %s", exc)
 
     def log_event(
         self,
@@ -93,8 +97,8 @@ class EnterpriseAuditLogger:
                     )
                 )
             conn.close()
-        except Exception:
-            pass  # Memory cache guarantees retention in dev/test
+        except Exception as exc:
+            logger.warning("Failed to persist enterprise audit log %s: %s", record.id, exc)
 
         return record
 
@@ -112,7 +116,7 @@ class EnterpriseAuditLogger:
                        ip_address, user_agent, payload, created_at
                 FROM enterprise_audit_logs
                 WHERE org_id = ?
-                ORDER BY created_at ASC
+                ORDER BY created_at DESC
                 """,
                 (org_id,),
             ).fetchall()
@@ -140,16 +144,16 @@ class EnterpriseAuditLogger:
                     "created_at": r["created_at"],
                 }
                 merged_by_id[entry["id"]] = entry
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to read enterprise audit logs for org %s: %s", org_id, exc)
 
         # 2. Merge and deduplicate with in-memory _LOCAL_LOGS_CACHE
         for log in _LOCAL_LOGS_CACHE:
             if log.get("org_id") == org_id and log.get("id"):
                 merged_by_id[log["id"]] = log
 
-        ordered = sorted(merged_by_id.values(), key=lambda item: str(item.get("created_at") or ""))
-        return ordered[-limit:] if limit > 0 else ordered
+        ordered = sorted(merged_by_id.values(), key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        return ordered[:limit] if limit > 0 else ordered
 
 
 _audit_logger_singleton: Optional[EnterpriseAuditLogger] = None

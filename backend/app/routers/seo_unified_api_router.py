@@ -24,7 +24,7 @@ from app.connectors.seo_connector_manager import seo_connector_manager
 from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
 from app.identity.access import require_analysis, require_org_context
 from app.identity.authorizer import Authorizer, UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.orchestration.orchestrator import orchestrator as main_orchestrator
 from app.routers.seo_orchestrator_router import ACTIVE_ORCHESTRATORS
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
@@ -108,7 +108,7 @@ def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
     # 1. Active in-memory orchestrator
     orch = ACTIVE_ORCHESTRATORS.get(audit_id)
     if orch is not None:
-        if orch.config.org_id and not Authorizer.can_access_org(user, orch.config.org_id):
+        if not orch.config.org_id or not Authorizer.can_access_org(user, orch.config.org_id):
             raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
         return {
             "source": "active_orchestrator",
@@ -137,7 +137,7 @@ def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
     with _db_conn() as conn:
         row = conn.execute("SELECT * FROM seo_audit_runs WHERE id = ?", (audit_id,)).fetchone()
         if row:
-            if row["org_id"] and not Authorizer.can_access_org(user, row["org_id"]):
+            if not row["org_id"] or not Authorizer.can_access_org(user, row["org_id"]):
                 raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
             assessment = json.loads(row["canonical_assessment_json"]) if row["canonical_assessment_json"] else {}
             p_rows = conn.execute("SELECT page_payload_json FROM seo_crawl_pages WHERE audit_id = ?", (audit_id,)).fetchall()
@@ -253,7 +253,7 @@ def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
 def start_seo_audit(
     req: StartAuditRequest,
     background_tasks: BackgroundTasks,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ) -> Dict[str, Any]:
     """Starts an authenticated, tenant-isolated enterprise SEO audit run."""
@@ -315,7 +315,7 @@ def stream_unified_audit_events(
     orch = ACTIVE_ORCHESTRATORS.get(audit_id)
     if not orch:
         raise HTTPException(status_code=404, detail=f"Live SSE stream for audit '{audit_id}' not found.")
-    if orch.config.org_id and not Authorizer.can_access_org(user, orch.config.org_id):
+    if not orch.config.org_id or not Authorizer.can_access_org(user, orch.config.org_id):
         raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
     return StreamingResponse(
         orch.events.stream(),
@@ -865,7 +865,7 @@ def generate_publication_report(
     audit_id: str,
     profile: str = Query(default="complete_book"),
     req: Optional[GenerateReportRequest] = Body(default=None),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """
     Runs Independent QA fail-closed validation, renders publication HTML from canonical dataset,
@@ -965,7 +965,7 @@ async def get_report_content(
     with _db_conn() as conn:
         pub = conn.execute("SELECT * FROM seo_report_publications WHERE id = ?", (report_id,)).fetchone()
         if pub:
-            if pub["org_id"] and not Authorizer.can_access_org(user, pub["org_id"]):
+            if not pub["org_id"] or not Authorizer.can_access_org(user, pub["org_id"]):
                 raise HTTPException(status_code=404, detail="Publication not found.")
             if pub["status"] == "DRAFT_BLOCKED" and format.lower() == "pdf":
                 raise HTTPException(status_code=422, detail="Blocked draft cannot be exported as a certified PDF.")
@@ -1045,7 +1045,7 @@ class ContentBriefRequest(BaseModel):
 @router.post("/indexnow/submit")
 async def submit_indexnow_endpoint(
     req: IndexNowSubmitRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """Submits updated URLs to IndexNow for instant search engine re-indexing."""
     require_org_context(user)
@@ -1090,7 +1090,7 @@ def generate_content_brief_endpoint(
 def generate_monthly_seo_report(
     audit_id: str,
     req: Optional[Dict[str, Any]] = Body(default=None),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """Builds and archives a 13-page Monthly SEO Report (PDF/HTML/CSV/XLSX/JSON)."""
     import hashlib
@@ -1155,7 +1155,7 @@ async def get_monthly_seo_report(
             "SELECT * FROM seo_report_publications WHERE id = ? AND profile = 'monthly_seo'",
             (report_id,),
         ).fetchone()
-    if not pub or (pub["org_id"] and not Authorizer.can_access_org(user, pub["org_id"])):
+    if not pub or not pub["org_id"] or not Authorizer.can_access_org(user, pub["org_id"]):
         raise HTTPException(status_code=404, detail="Monthly report not found.")
 
     data = MonthlySeoReportData.model_validate_json(pub["qa_report_json"])

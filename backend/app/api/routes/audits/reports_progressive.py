@@ -5,6 +5,7 @@ and immutable rendered PDF downloads.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -65,12 +66,11 @@ async def download_subphase_pdf(
     clean_sub_id = subphase_id.replace(".", "_")
 
     pdf_path = storage.get_subphase_pdf_path(analysis_id, phase_id, subphase_id)
-    if pdf_path and pdf_path.exists():
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
+    if pdf_path and await asyncio.to_thread(pdf_path.exists):
+        pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
     else:
         # Render on demand from persisted JSON contract if PDF was not generated yet
-        contract = storage.load_subphase_json(analysis_id, phase_id, subphase_id)
+        contract = await asyncio.to_thread(storage.load_subphase_json, analysis_id, phase_id, subphase_id)
         if not contract:
             raise HTTPException(
                 status_code=404,
@@ -81,7 +81,7 @@ async def download_subphase_pdf(
         if not pdf_bytes:
             # Fallback: Return HTML preview if PDF rendering is unavailable
             return Response(content=html_content, media_type="text/html")
-        storage.save_subphase_pdf(analysis_id, phase_id, subphase_id, pdf_bytes, clean_sub_id)
+        await asyncio.to_thread(storage.save_subphase_pdf, analysis_id, phase_id, subphase_id, pdf_bytes, clean_sub_id)
 
     filename = f"dristik_{analysis_id}_subphase_{clean_sub_id}.pdf"
     return Response(
@@ -103,11 +103,10 @@ async def download_consolidated_phase_pdf(
     storage = get_report_storage()
 
     pdf_path = storage.get_phase_pdf_path(analysis_id, phase_id)
-    if pdf_path and pdf_path.exists():
-        with open(pdf_path, "rb") as f:
-            pdf_bytes = f.read()
+    if pdf_path and await asyncio.to_thread(pdf_path.exists):
+        pdf_bytes = await asyncio.to_thread(pdf_path.read_bytes)
     else:
-        contract = storage.load_phase_json(analysis_id, phase_id)
+        contract = await asyncio.to_thread(storage.load_phase_json, analysis_id, phase_id)
         if not contract:
             raise HTTPException(
                 status_code=404,
@@ -117,7 +116,7 @@ async def download_consolidated_phase_pdf(
         pdf_bytes = await ProgressivePDFRenderer.render_pdf(html_content)
         if not pdf_bytes:
             return Response(content=html_content, media_type="text/html")
-        storage.save_phase_pdf(analysis_id, phase_id, pdf_bytes, "complete")
+        await asyncio.to_thread(storage.save_phase_pdf, analysis_id, phase_id, pdf_bytes, "complete")
 
     filename = f"dristik_{analysis_id}_{phase_id}_consolidated.pdf"
     return Response(

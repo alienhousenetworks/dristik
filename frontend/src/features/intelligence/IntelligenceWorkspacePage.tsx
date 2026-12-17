@@ -275,6 +275,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
           </form>
 
           {createSchedule.error ? <ErrorState error={createSchedule.error} /> : null}
+          {deleteSchedule.error ? <ErrorState error={deleteSchedule.error} /> : null}
           {schedulesQuery.isLoading ? (
             <LoadingSkeleton rows={4} />
           ) : schedulesQuery.error ? (
@@ -336,6 +337,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
       {tab === 'radar' && (
         <div className="space-y-4">
           <AddRadarSubscription />
+          {pulseRadar.error ? <ErrorState error={pulseRadar.error} /> : null}
           {radarQuery.isLoading ? (
             <LoadingSkeleton rows={4} />
           ) : radarQuery.error ? (
@@ -409,6 +411,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
           <DeepCrawlsPanel />
           <h2 className="pt-2 text-[14px] font-semibold text-ink-primary">Monthly crawl profiles</h2>
           <AddCrawlProfile defaultUrl={activeAudit?.domain ? `https://${activeAudit.domain}` : undefined} onDone={() => void profilesQuery.refetch()} />
+          {runProfile.error ? <ErrorState error={runProfile.error} /> : null}
           {profilesQuery.isLoading ? (
             <LoadingSkeleton rows={4} />
           ) : profilesQuery.error ? (

@@ -1,13 +1,16 @@
 import { Link } from '@/lib/projectRouting';
+import type { EpistemicClass } from '@/api/types';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import type { LiveFindingRecord } from '../hooks/useLiveAuditSession';
 
 export function LiveEvidenceInspector({
+  auditId,
   findings,
   selectedFindingId,
   onSelectFinding,
 }: {
+  auditId?: string;
   findings: LiveFindingRecord[];
   selectedFindingId: string | null;
   onSelectFinding: (id: string) => void;
@@ -36,7 +39,9 @@ export function LiveEvidenceInspector({
             <div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {selected.severity ? <SeverityBadge severity={selected.severity} /> : null}
-                <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
+                <ProvenanceBadge
+                  epistemicClass={(selected.epistemic_class ?? selected.provenance_class ?? 'PYTHON_VERIFIED') as EpistemicClass}
+                />
                 {selected.pillar ? (
                   <span className="font-mono text-[10px] uppercase text-ink-muted">
                     {selected.pillar}
@@ -109,7 +114,7 @@ export function LiveEvidenceInspector({
                 })}
               </ul>
               <Link
-                to="/findings"
+                to={auditId ? `/findings?audit_id=${encodeURIComponent(auditId)}` : '/findings'}
                 className="mt-3 inline-block text-[12px] font-medium text-accent hover:underline"
               >
                 Open Findings Explorer →

@@ -204,16 +204,22 @@ export function auditStatusLabel(status: string | null | undefined): string {
   return value.replaceAll('_', ' ');
 }
 
+export type AnalysesRefetchInterval =
+  | number
+  | false
+  | ((query: { state: { data?: AnalysisSummary[] } }) => number | false);
+
 /**
  * Audits shown on the current page: the URL project's audits on project pages, every audit of
  * the organization on workspace pages (portfolio, organisation).
  */
-export function useAnalysesList(limit = 50, options?: { refetchInterval?: number | false }) {
+export function useAnalysesList(limit = 50, options?: { refetchInterval?: AnalysesRefetchInterval }) {
   const projectId = useUrlProjectId();
   return useQuery({
     queryKey: ['analyses', 'list', projectId ?? 'organization', limit],
     queryFn: () => api.get<AnalysisSummary[]>('/analyses', { limit, project_id: projectId ?? undefined }),
-    refetchInterval: options?.refetchInterval || false,
+    refetchInterval: options?.refetchInterval ?? false,
+    refetchIntervalInBackground: false,
   });
 }
 

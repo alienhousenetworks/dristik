@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -44,7 +45,7 @@ def _with_heatmap_links(analysis_id: str, data: Dict[str, Any]) -> Dict[str, Any
                 "url": url,
                 "device": "desktop",
                 "total_clicks": desktop.get("total_clicks"),
-                "heatmap_url": f"/api/v1/analyses/{analysis_id}/behavior/heatmap?url={url}&device=desktop",
+                "heatmap_url": f"/api/v1/analyses/{analysis_id}/behavior/heatmap?url={quote(url, safe='')}&device=desktop",
             })
     out["heatmaps"] = links
     return out

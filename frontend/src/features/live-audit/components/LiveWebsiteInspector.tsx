@@ -230,7 +230,7 @@ export function LiveWebsiteInspector({
             ref={iframeRef}
             src={iframeSrc}
             title={`Live preview of ${effectiveUrl}`}
-            sandbox="allow-same-origin"
+            sandbox="allow-same-origin allow-scripts"
             onLoad={postHighlight}
             className="h-full min-h-[480px] w-full border-0 bg-white"
           />

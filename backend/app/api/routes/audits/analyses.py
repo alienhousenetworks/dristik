@@ -234,7 +234,7 @@ def _resolve_audit_project(org_id: str, url: str, project_id: Optional[str]) -> 
 
 
 @router.get("", response_model=List[Dict[str, Any]])
-async def list_analyses(
+def list_analyses(
     limit: int = 25,
     status: Optional[str] = None,
     domain: Optional[str] = None,
@@ -1370,18 +1370,60 @@ async def run_competitor_bakeoff(
         raise HTTPException(status_code=404, detail="Analysis report not ready yet.")
     _require_bakeoff_entitlement(user)
 
+    def _norm_host(raw: Optional[str]) -> str:
+        if not raw:
+            return ""
+        val = raw.strip()
+        if "://" in val:
+            val = urlparse(val).netloc or val
+        return val.split("/")[0].lower().removeprefix("www.")
+
+    comp_host = _norm_host(req.competitor_url)
+    comp_run = None
+    if comp_host:
+        for cand in orchestrator.runs.values():
+            if (
+                cand.org_id == user.org_id
+                and cand.analysis_id != run.analysis_id
+                and cand.report is not None
+                and (_norm_host(cand.website_url) == comp_host or _norm_host(cand.report.domain) == comp_host)
+            ):
+                comp_run = cand
+                break
+        if comp_run is None:
+            try:
+                for row in orchestrator.repository.list_runs(org_id=user.org_id):
+                    rid = row.get("analysis_id")
+                    if not rid or rid == run.analysis_id:
+                        continue
+                    if _norm_host(row.get("website_url")) == comp_host or _norm_host(row.get("domain")) == comp_host:
+                        loaded = orchestrator.repository.get_run(rid)
+                        if loaded and loaded.org_id == user.org_id and loaded.report is not None:
+                            comp_run = loaded
+                            break
+            except Exception:
+                import logging
+                logging.getLogger(__name__).warning(
+                    "Failed to search prior competitor audits for host %s", comp_host, exc_info=True
+                )
+
     bakeoff_result = await orchestrator.bakeoff_engine.execute_bakeoff(
         target_profile=run.report.business_profile,
         target_evals=run.report.commercial_evaluations or [],
-        competitor_url=req.competitor_url
+        competitor_url=req.competitor_url,
+        competitor_profile=comp_run.report.business_profile if comp_run and comp_run.report else None,
+        competitor_evals=(comp_run.report.commercial_evaluations or []) if comp_run and comp_run.report else None,
     )
-    
+
     run.report.competitor_bakeoff = bakeoff_result
     try:
         # Keep the result with the audit so it survives a reload and reaches the report.
         orchestrator.repository.save_run(run)
     except Exception:
-        pass
+        import logging
+        logging.getLogger(__name__).warning(
+            "Failed to persist competitor bakeoff for analysis %s", analysis_id, exc_info=True
+        )
     return bakeoff_result
 
 @router.get("/{analysis_id}/whatsapp-summary")

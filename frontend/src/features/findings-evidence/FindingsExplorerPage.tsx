@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, Search } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
@@ -16,12 +16,15 @@ import {
 } from '@/components/charts/Charts';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 
+const PAGE_SIZE = 50;
+
 export function FindingsExplorerPage({
   defaultSeverity = 'all',
 }: {
   defaultSeverity?: 'all' | 'CRITICAL';
 }) {
   const [params, setParams] = useSearchParams();
+  const [page, setPage] = useState(1);
   const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
 
   const q = params.get('q') ?? '';
@@ -48,6 +51,18 @@ export function FindingsExplorerPage({
       return true;
     });
   }, [findingsQuery.data, severity, pillar, q]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [q, severity, pillar, selectedAuditId]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pagedRows = useMemo(
+    () => rows.slice(pageStart, pageStart + PAGE_SIZE),
+    [rows, pageStart],
+  );
 
   const activeIdx = useMemo(
     () => (activeFindingId ? rows.findIndex((r) => (r.finding_id ?? r.id) === activeFindingId) : -1),
@@ -223,8 +238,8 @@ export function FindingsExplorerPage({
               </tr>
             </thead>
             <tbody className="divide-y divide-line-subtle">
-              {rows.map((f, idx) => {
-                const fid = f.finding_id ?? f.id ?? String(idx);
+              {pagedRows.map((f, idx) => {
+                const fid = f.finding_id ?? f.id ?? String(pageStart + idx);
                 return (
                   <tr
                     key={fid}
@@ -266,9 +281,37 @@ export function FindingsExplorerPage({
               })}
             </tbody>
           </table>
-          <div className="border-t border-line-subtle bg-elevated px-4 py-2 text-[11px] text-ink-muted">
-            Loaded {rows.length} of {findingsQuery.data?.length ?? 0} findings for audit{' '}
-            <span className="font-mono">{selectedAuditId}</span> (backend returned all).
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle bg-elevated px-4 py-2 text-[11px] text-ink-muted">
+            <span>
+              Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, rows.length)} of {rows.length} findings
+              {findingsQuery.data && rows.length !== findingsQuery.data.length
+                ? ` (${findingsQuery.data.length} total)`
+                : ''}{' '}
+              for audit <span className="font-mono">{selectedAuditId}</span>.
+            </span>
+            {totalPages > 1 ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="rounded-control border border-line-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-primary hover:bg-elevated disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="tabular-nums font-mono">
+                  Page {currentPage} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="rounded-control border border-line-subtle bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-primary hover:bg-elevated disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       )}

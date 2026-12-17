@@ -107,7 +107,7 @@ def list_runs(limit: int = Query(20, ge=1, le=100), user: UserIdentity = Depends
 
 @router.get("/runs/{run_id}")
 def get_run(run_id: str, user: UserIdentity = Depends(get_current_user)):
-    run = next((r for r in store.list_runs(user.org_id, limit=100) if r["run_id"] == run_id), None)
+    run = store.get_run(user.org_id, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Continuous intelligence run not found")
     return run

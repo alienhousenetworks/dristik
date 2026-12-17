@@ -82,7 +82,7 @@ async def get_competitor_benchmark(
 @router.post("/competitors/reject")
 def record_competitor_rejection(
     req: CompetitorRejectionRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """Stores rejected competitor domain so it is permanently excluded from future suggestions."""
     rejection_store.record_rejection(req.target_domain, req.rejected_domain, org_id=user.org_id)
@@ -106,7 +106,7 @@ def list_competitor_rejections(
 def undo_competitor_rejection(
     domain: str = Query(..., description="Target domain"),
     rejected_domain: str = Query(..., description="Competitor to allow again"),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """Allow a previously rejected competitor to be suggested again."""
     if not rejection_store.remove_rejection(domain, rejected_domain, org_id=user.org_id):
@@ -181,7 +181,7 @@ class CompetitiveBenchmarkRequest(BaseModel):
 @router.post("/competitors/benchmark", response_model=CompetitiveBenchmarkResult)
 async def run_live_competitor_benchmark(
     req: CompetitiveBenchmarkRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """
     Live Scrapes 2 Competitor Homepages with the identical CrawlerService pipeline.

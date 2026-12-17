@@ -261,3 +261,30 @@ export interface AeoReportPayload extends SeoReportPayload {
     } | null;
   }>;
 }
+
+export interface AeoRemediationProposal {
+  proposal_id: string;
+  tenant_id: string;
+  analysis_id: string;
+  finding_id: string;
+  target_url: string;
+  remediation_type: string;
+  priority: string;
+  original_content_hash: string;
+  proposed_content: Record<string, unknown>;
+  evidence_ids: string[];
+  validation_status: string;
+  approval_status: string;
+  execution_status: string;
+  approved_by?: string | null;
+  execution_artifact?: Record<string, unknown> | null;
+  created_at: string;
+  executed_at?: string | null;
+  verified_at?: string | null;
+}
+
+export interface AeoRemediationsPayload {
+  analysis_id: string;
+  total_proposals: number;
+  proposals: AeoRemediationProposal[];
+}

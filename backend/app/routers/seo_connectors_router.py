@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from app.connectors.seo_connector_manager import ConnectorStatus, seo_connector_manager
 from app.identity.access import require_org_context
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 router = APIRouter(prefix="/seo/connectors", tags=["SEO Connectors"])
 
@@ -52,7 +52,7 @@ def connect_connector(
     provider_id: str,
     payload: Dict[str, Any] = Body(default_factory=dict),
     workspace_id: Optional[str] = Query(default=None),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> ConnectorStatus:
     org_id, ws_id = _resolve_workspace(user, workspace_id)
     try:
@@ -69,7 +69,7 @@ def connect_connector(
 def disconnect_connector(
     provider_id: str,
     workspace_id: Optional[str] = Query(default=None),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
     org_id, ws_id = _resolve_workspace(user, workspace_id)
     success = seo_connector_manager.disconnect_provider(provider_id, workspace_id=ws_id, org_id=org_id)

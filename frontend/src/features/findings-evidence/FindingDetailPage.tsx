@@ -10,6 +10,7 @@ import {
   type ForensicFinding,
 } from '@/components/drawers/FindingDetailContent';
 import { EvidenceDrilldown, type EvidenceView } from '@/components/drawers/EvidenceDrilldown';
+import { FindingWorkPanel } from '@/components/drawers/FindingWorkPanel';
 
 interface FindingDetailEnvelope {
   audit_id?: string;
@@ -62,6 +63,8 @@ export function FindingDetailPage() {
       />
 
       {envelope?.evidence_view ? <EvidenceDrilldown view={envelope.evidence_view} /> : null}
+
+      {finding ? <FindingWorkPanel key={finding.finding_id ?? finding.id} finding={finding} /> : null}
 
       {finding ? <FindingDetailContent finding={finding} /> : null}
 

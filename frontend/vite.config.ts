@@ -29,6 +29,52 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    target: 'es2020',
+    sourcemap: 'hidden',
+    cssCodeSplit: true,
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('/node_modules/scheduler/') ||
+            id.includes('/node_modules/react-router/') ||
+            id.includes('/node_modules/react-router-dom/') ||
+            id.includes('/node_modules/@remix-run/')
+          ) {
+            return 'vendor-react';
+          }
+
+          if (id.includes('/node_modules/@tanstack/react-query')) {
+            return 'vendor-query';
+          }
+
+          if (
+            id.includes('/node_modules/recharts/') ||
+            id.includes('/node_modules/d3-') ||
+            id.includes('/node_modules/victory-vendor/')
+          ) {
+            return 'vendor-charts';
+          }
+
+          if (id.includes('/node_modules/lucide-react/')) {
+            return 'vendor-icons';
+          }
+
+          if (id.includes('/node_modules/@xyflow/')) {
+            return 'vendor-flow';
+          }
+
+          return 'vendor-utils';
+        },
+      },
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',

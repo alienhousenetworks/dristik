@@ -209,6 +209,30 @@ describe('PipelineCanvasPage', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/analyses/run_1/nodes/node_seo/run'));
   });
 
+  it('lists a step\'s agents by name on its card in the phase view', async () => {
+    renderPage();
+    await screen.findByText('Pipeline Canvas');
+    fireEvent.doubleClick(card('2. SEO'));
+    const seo = await waitFor(() => card('SEO Health'));
+    expect(within(seo).getByText('• HTML Auditor')).toBeInTheDocument();
+    expect(within(seo).getByText('• Link Auditor')).toBeInTheDocument();
+    expect(within(seo).getByText('• Adversarial Critic (worker)')).toBeInTheDocument();
+  });
+
+  it('shows every agent in its wave in the Agent waves view', async () => {
+    renderPage();
+    await screen.findByText('Pipeline Canvas');
+    fireEvent.click(screen.getByRole('button', { name: /Agent waves/ }));
+    expect(await waitFor(() => card('Wave 1 of 2'))).toBeInTheDocument();
+    expect(card('Wave 2 of 2')).toBeInTheDocument();
+    expect(card('HTML Auditor')).toBeInTheDocument();
+    expect(card('Link Auditor')).toBeInTheDocument();
+    // Selecting an agent keeps the waves view and opens it in the inspector.
+    fireEvent.click(card('Link Auditor'));
+    expect(within(screen.getByRole('tablist').parentElement!).getByText('Link Auditor checks things')).toBeInTheDocument();
+    expect(card('Wave 1 of 2')).toBeInTheDocument();
+  });
+
   it('runs "run from here" for a step', async () => {
     renderPage();
     await screen.findByText('Pipeline Canvas');

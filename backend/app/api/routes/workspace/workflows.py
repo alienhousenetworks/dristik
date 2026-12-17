@@ -95,7 +95,7 @@ class ValidateBody(BaseModel):
 @router.get(S + "/meta")
 def meta(project_id: str, user: UserIdentity = Depends(_read)):
     _project(user, project_id)
-    return {**service.meta(user.org_id), "can": {"edit": True, "approve": _can(user, "patches:approve"), "run_paid_tools": _can(user, "audit:create")}}
+    return {**service.meta(user.org_id), "can": {"edit": _can(user, "audit:create"), "approve": _can(user, "patches:approve"), "run_paid_tools": _can(user, "audit:create")}}
 
 
 def _can(user: UserIdentity, perm: str) -> bool:

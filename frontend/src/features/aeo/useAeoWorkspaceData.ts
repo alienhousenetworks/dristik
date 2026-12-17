@@ -6,6 +6,7 @@ import type {
   AeoAnalyticsPayload,
   AeoHistoryPayload,
   AeoIntelligencePayload,
+  AeoRemediationsPayload,
   AeoReportPayload,
 } from './aeoTypes';
 
@@ -49,11 +50,19 @@ export function useAeoWorkspaceData(opts: {
     retry: false,
   });
 
+  const remediationsQuery = useQuery({
+    queryKey: ['aeo', 'remediations', auditId],
+    queryFn: () => api.get<AeoRemediationsPayload>(`/reports/${auditId}/aeo-remediations`),
+    enabled: hasAudit && section === 'recommendations',
+    retry: false,
+  });
+
   return {
     reportQuery,
     findingsQuery,
     analyticsQuery,
     intelligenceQuery,
     historyQuery,
+    remediationsQuery,
   };
 }

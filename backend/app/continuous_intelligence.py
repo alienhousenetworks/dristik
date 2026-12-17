@@ -103,6 +103,10 @@ class ContinuousIntelligenceStore:
         for r in rows:
             d=dict(r); d["result"]=json.loads(d.pop("result_json") or "{}"); result.append(d)
         return result
+    def get_run(self,org_id,run_id):
+        with self._connect() as c:row=c.execute("SELECT * FROM continuous_audit_runs WHERE org_id=? AND run_id=?",(org_id,run_id)).fetchone()
+        if not row:return None
+        d=dict(row); d["result"]=json.loads(d.pop("result_json") or "{}"); return d
     def update_schedule(self,org_id,pid,enabled):
         with self._connect() as c:cur=c.execute("UPDATE continuous_website_profiles SET schedule_enabled=?,updated_at=? WHERE org_id=? AND profile_id=?",(int(enabled),_now(),org_id,pid));c.commit()
         return self.get_profile(org_id,pid) if cur.rowcount else None

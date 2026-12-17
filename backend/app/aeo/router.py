@@ -4,16 +4,19 @@ Dristik Modular Monolith: AEO HTTP API Router.
 Active endpoints for AEO analytics, intelligence, and historical scorecards.
 (Note: /aeo-report and /export/aeo-*.csv are served by app.reports.pdf_generator.)
 """
+import hashlib
+from typing import Any, Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.identity.access import require_analysis
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.aeo.scoring import AeoMetricsCalculator
-from pydantic import BaseModel
 from app.aeo.analytics_history import aeo_analytics_history_store
 from app.aeo.intelligence import run_aeo_intelligence_from_report
-from app.aeo.remediation_store import aeo_remediation_store
+from app.aeo.remediation_store import PersistedRemediationProposal, aeo_remediation_store
 
 router = APIRouter(prefix="/reports", tags=["AEO Intelligence"])
 
@@ -69,7 +72,7 @@ def get_aeo_analytics_history(
     if not report:
         raise HTTPException(status_code=400, detail="AEO analytics history requires a synthesized report.")
     domain = getattr(report, "domain", None) or getattr(run, "website_url", None)
-    tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None)
+    tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or getattr(user, "user_id", None) or "default"
     history = aeo_analytics_history_store.get_domain_history(domain or "", limit=limit, tenant_id=tenant_id)
     return {
         "analysis_id": analysis_id,
@@ -78,6 +81,16 @@ def get_aeo_analytics_history(
         "history": history,
         "policy": "Only completed audits with persisted scorecards are included; historical data is not backfilled from estimates.",
     }
+
+
+class _CreateRemediationBody(BaseModel):
+    target_url: str
+    finding_id: str = ""
+    remediation_type: str = "CONTENT_DIRECT_ANSWER"
+    priority: str = "HIGH"
+    original_content_hash: str = ""
+    proposed_content: Dict[str, Any] = Field(default_factory=dict)
+    evidence_ids: List[str] = Field(default_factory=list)
 
 
 class _ExecuteRemediationBody(BaseModel):
@@ -90,12 +103,51 @@ class _VerifyRemediationBody(BaseModel):
     verification_note: str = ""
 
 
+def _materialize_report_proposals(run: Any, tenant_id: str, analysis_id: str) -> None:
+    report = getattr(run, "report", None)
+    intel = getattr(report, "aeo_intelligence", None) if report else None
+    if not isinstance(intel, dict):
+        intel = getattr(run, "aeo_intelligence", None)
+    if not isinstance(intel, dict):
+        return
+    plan = intel.get("remediation_plan")
+    raw_proposals = plan.get("proposals") if isinstance(plan, dict) else None
+    if not isinstance(raw_proposals, list):
+        return
+    fallback_url = str(getattr(report, "domain", None) or getattr(run, "website_url", None) or "")
+    for item in raw_proposals:
+        if not isinstance(item, dict):
+            continue
+        target_url = str(item.get("target_url") or fallback_url)
+        finding_id = str(item.get("question_id") or item.get("finding_id") or "")
+        content_hash = str(
+            item.get("original_content_hash")
+            or item.get("content_hash")
+            or hashlib.sha256(f"{analysis_id}:{target_url}:{finding_id}".encode("utf-8")).hexdigest()[:16]
+        )
+        prop = PersistedRemediationProposal(
+            tenant_id=tenant_id,
+            analysis_id=analysis_id,
+            finding_id=finding_id,
+            target_url=target_url,
+            remediation_type=str(item.get("remediation_type") or "CONTENT_DIRECT_ANSWER"),
+            priority=str(item.get("priority") or "HIGH"),
+            original_content_hash=content_hash,
+            proposed_content=dict(item),
+            evidence_ids=[str(e) for e in item.get("evidence_ids", [])] if isinstance(item.get("evidence_ids"), list) else [],
+        )
+        aeo_remediation_store.create_proposal(prop)
+
+
 @router.get("/{analysis_id}/aeo-remediations")
 def list_aeo_remediations(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """List tenant-scoped persistent AEO remediation proposals for an analysis."""
-    require_analysis(analysis_id, user)
+    run = require_analysis(analysis_id, user)
     tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
     proposals = aeo_remediation_store.list_proposals(tenant_id=tenant_id, analysis_id=analysis_id)
+    if not proposals:
+        _materialize_report_proposals(run, tenant_id=tenant_id, analysis_id=analysis_id)
+        proposals = aeo_remediation_store.list_proposals(tenant_id=tenant_id, analysis_id=analysis_id)
     return {
         "analysis_id": analysis_id,
         "total_proposals": len(proposals),
@@ -103,11 +155,41 @@ def list_aeo_remediations(analysis_id: str, user: UserIdentity = Depends(get_cur
     }
 
 
+@router.post("/{analysis_id}/aeo-remediations", status_code=201)
+def create_aeo_remediation(
+    analysis_id: str,
+    body: _CreateRemediationBody,
+    user: UserIdentity = Depends(require_permission("audit:create")),
+):
+    """Create a new tenant-scoped AEO remediation proposal."""
+    require_analysis(analysis_id, user)
+    tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
+    content_hash = body.original_content_hash or hashlib.sha256(
+        f"{analysis_id}:{body.target_url}:{body.finding_id}".encode("utf-8")
+    ).hexdigest()[:16]
+    prop = PersistedRemediationProposal(
+        tenant_id=tenant_id,
+        analysis_id=analysis_id,
+        finding_id=body.finding_id,
+        target_url=body.target_url,
+        remediation_type=body.remediation_type,
+        priority=body.priority,
+        original_content_hash=content_hash,
+        proposed_content=body.proposed_content,
+        evidence_ids=body.evidence_ids,
+    )
+    created = aeo_remediation_store.create_proposal(prop)
+    return created.model_dump()
+
+
 @router.post("/{analysis_id}/aeo-remediations/{proposal_id}/approve")
 def approve_aeo_remediation(analysis_id: str, proposal_id: str, user: UserIdentity = Depends(get_current_user)):
     """Approve a pending AEO remediation proposal for execution."""
     require_analysis(analysis_id, user)
     tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
+    existing = aeo_remediation_store.get_proposal(tenant_id=tenant_id, proposal_id=proposal_id)
+    if not existing or existing.analysis_id != analysis_id:
+        raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     approver = getattr(user, "email", None) or getattr(user, "user_id", None) or "user"
     prop = aeo_remediation_store.approve(tenant_id=tenant_id, proposal_id=proposal_id, approver=str(approver))
     if not prop:
@@ -125,6 +207,9 @@ def execute_aeo_remediation(
     """Execute an approved AEO remediation proposal (GitHub PR / downloadable patch) with stale-hash guard."""
     require_analysis(analysis_id, user)
     tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
+    existing = aeo_remediation_store.get_proposal(tenant_id=tenant_id, proposal_id=proposal_id)
+    if not existing or existing.analysis_id != analysis_id:
+        raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     try:
         prop = aeo_remediation_store.execute(
             tenant_id=tenant_id,
@@ -149,6 +234,9 @@ def verify_aeo_remediation(
     """Record post-execution re-crawl verification outcome for an AEO remediation proposal."""
     require_analysis(analysis_id, user)
     tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
+    existing = aeo_remediation_store.get_proposal(tenant_id=tenant_id, proposal_id=proposal_id)
+    if not existing or existing.analysis_id != analysis_id:
+        raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     prop = aeo_remediation_store.mark_verified(
         tenant_id=tenant_id,
         proposal_id=proposal_id,

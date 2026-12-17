@@ -366,11 +366,22 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
         },
       });
     });
-    sections.forEach((s) =>
-      (phaseDeps.get(s.section_id) ?? new Set<string>()).forEach((d) =>
-        edges.push(edgeFor(d, s.section_id, stats.get(d)?.status ?? 'pending', stats.get(s.section_id)?.status ?? 'pending')),
-      ),
-    );
+    // Draw only direct hand-offs: skip d -> s when s already reaches d through another dependency,
+    // so e.g. Ingestion -> SEO is implied by Ingestion -> Business -> SEO.
+    const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
+      if (from === target) return true;
+      if (seen.has(from)) return false;
+      seen.add(from);
+      return Array.from(phaseDeps.get(from) ?? []).some((d) => reaches(d, target, seen));
+    };
+    sections.forEach((s) => {
+      const deps = Array.from(phaseDeps.get(s.section_id) ?? []);
+      deps
+        .filter((d) => !deps.some((o) => o !== d && reaches(o, d)))
+        .forEach((d) =>
+          edges.push(edgeFor(d, s.section_id, stats.get(d)?.status ?? 'pending', stats.get(s.section_id)?.status ?? 'pending')),
+        );
+    });
     return { nodes, edges };
   }
 

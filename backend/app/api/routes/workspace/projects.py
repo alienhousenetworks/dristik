@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
@@ -154,6 +154,84 @@ def create_project(body: ProjectCreate, user: UserIdentity = Depends(_write)) ->
         device=body.device,
         actor=user.user_id,
     )
+
+
+class OrgAlertStatusBody(BaseModel):
+    status: str = Field(..., pattern="^(open|acknowledged|resolved)$")
+
+
+class OrgAlertRuleBody(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    metric: str = Field(..., min_length=2, max_length=80)
+    threshold: Optional[float] = None
+    webhook_url: Optional[str] = Field(None, max_length=500)
+
+
+@router.get("/alerts")
+def org_list_alerts(
+    status: Optional[str] = Query(None),
+    user: UserIdentity = Depends(_read),
+) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    store = monitoring.get_monitor_store()
+    return {
+        "alerts": store.list_org_alerts(user.org_id, status_filter=status),
+        "rule_labels": monitoring.RULE_LABELS,
+    }
+
+
+@router.get("/alerts/rules")
+def org_list_alert_rules(user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    return {
+        "rules": monitoring.get_monitor_store().list_org_rules(user.org_id),
+        "rule_labels": monitoring.RULE_LABELS,
+    }
+
+
+@router.post("/alerts/rules", status_code=201)
+def org_create_alert_rule(body: OrgAlertRuleBody, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    return _call(
+        monitoring.get_monitor_store().create_org_rule,
+        user.org_id,
+        name=body.name,
+        metric=body.metric,
+        threshold=body.threshold,
+        webhook_url=body.webhook_url,
+        actor=user.user_id,
+    )
+
+
+@router.delete("/alerts/rules/{rule_id}")
+def org_delete_alert_rule(rule_id: str, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    deleted = monitoring.get_monitor_store().delete_org_rule(user.org_id, rule_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Alert rule not found.")
+    return {"deleted": True, "rule_id": rule_id}
+
+
+@router.patch("/alerts/{alert_id}")
+def org_update_alert_status(
+    alert_id: str,
+    body: OrgAlertStatusBody,
+    user: UserIdentity = Depends(_write),
+) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    return _call(monitoring.get_monitor_store().set_org_alert_status, user.org_id, alert_id, body.status, user.user_id)
+
+
+@router.post("/alerts/{alert_id}/ack")
+def org_ack_alert(alert_id: str, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    from app.workspace import monitoring
+
+    return _call(monitoring.get_monitor_store().set_org_alert_status, user.org_id, alert_id, "acknowledged", user.user_id)
 
 
 @router.get("/{project_id}")
@@ -419,9 +497,10 @@ def create_site_key(project_id: str, body: SiteKeyCreate, request: Request,
     return {**created, "snippet": snippet(created["site_key"], _api_base(request))}
 
 
-@router.delete("/{project_id}/site-keys/{site_key}", status_code=204)
-def revoke_site_key(project_id: str, site_key: str, user: UserIdentity = Depends(_manage)) -> None:
+@router.delete("/{project_id}/site-keys/{site_key}", status_code=204, response_model=None)
+def revoke_site_key(project_id: str, site_key: str, user: UserIdentity = Depends(_manage)):
     _call(get_registry().revoke_site_key, user.org_id, project_id, site_key, actor=user.user_id)
+    return Response(status_code=204)
 
 
 @router.get("/{project_id}/ai-traffic")
@@ -559,13 +638,14 @@ async def upload_crawler_log(project_id: str, request: Request, user: UserIdenti
         raise HTTPException(status_code=422, detail="The file could not be decompressed.") from exc
 
 
-@router.delete("/{project_id}/ai-crawlers/logs/{upload_id}", status_code=204)
-def delete_crawler_log(project_id: str, upload_id: str, user: UserIdentity = Depends(_write)) -> None:
+@router.delete("/{project_id}/ai-crawlers/logs/{upload_id}", status_code=204, response_model=None)
+def delete_crawler_log(project_id: str, upload_id: str, user: UserIdentity = Depends(_write)):
     from app.workspace import ai_crawlers
 
     _call(get_registry().get_project, user.org_id, project_id)
     if not ai_crawlers.delete_upload(user.org_id, project_id, upload_id):
         raise HTTPException(status_code=404, detail="Upload not found.")
+    return Response(status_code=204)
 
 
 # ------------------------------------------------------------------ keyword research
@@ -1378,6 +1458,17 @@ def project_save_custom_report(project_id: str, body: CustomReportBody, user: Us
         user_id=user.user_id,
         report_id=body.report_id,
     )
+
+
+@router.delete("/{project_id}/reports/custom/{report_id}")
+def project_delete_custom_report(project_id: str, report_id: str, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    from app.reports import custom_reports
+
+    _call(get_registry().get_project, user.org_id, project_id)
+    deleted = custom_reports.delete_definition(user.org_id, project_id, report_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Report definition not found.")
+    return {"deleted": True, "report_id": report_id}
 
 
 @router.post("/{project_id}/reports/custom/{report_id}/run")

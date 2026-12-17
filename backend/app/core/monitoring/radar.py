@@ -4,6 +4,9 @@ Automates continuous monthly monitoring of saved commercial buyer prompts,
 detects crawl change-log diffs (H1, meta, schema, pricing), calculates citation score deltas,
 and generates regression alerts for ongoing retainer clients.
 """
+import json
+import os
+import sqlite3
 import uuid
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -354,9 +357,71 @@ def evaluate_seo_drift(prev: Dict[str, Any], curr: Dict[str, Any]) -> List[Dict[
 
     return findings
 
+def _default_radar_db_path() -> str:
+    try:
+        from app.workspace.store import get_registry
+        return get_registry().db_path
+    except Exception:
+        return os.getenv("DRISTIK_RADAR_DB", "dristik_radar.db")
+
+
 class RadarService:
-    def __init__(self):
+    def __init__(self, db_path: Optional[str] = None):
+        self._db_path = db_path
         self._subscriptions: Dict[str, RadarSubscription] = {}
+        self._initialized = False
+
+    def _conn(self) -> sqlite3.Connection:
+        path = self._db_path or _default_radar_db_path()
+        conn = sqlite3.connect(path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS radar_subscriptions (
+                subscription_id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_radar_subs_org ON radar_subscriptions(org_id)")
+        return conn
+
+    def _ensure_loaded(self) -> None:
+        if self._initialized:
+            return
+        self._initialized = True
+        try:
+            conn = self._conn()
+            try:
+                rows = conn.execute("SELECT subscription_id, payload_json FROM radar_subscriptions").fetchall()
+                for r in rows:
+                    try:
+                        sub = RadarSubscription.model_validate_json(r["payload_json"])
+                        self._subscriptions[sub.subscription_id] = sub
+                    except Exception:
+                        continue
+            finally:
+                conn.close()
+        except Exception:
+            pass
+
+    def _persist(self, sub: RadarSubscription) -> None:
+        try:
+            conn = self._conn()
+            try:
+                conn.execute(
+                    "INSERT INTO radar_subscriptions (subscription_id, org_id, domain, payload_json, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(subscription_id) DO UPDATE SET payload_json=excluded.payload_json, "
+                    "updated_at=excluded.updated_at",
+                    (sub.subscription_id, sub.org_id, sub.domain, sub.model_dump_json(), datetime.now().isoformat()),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
 
     def create_subscription(
         self,
@@ -367,6 +432,7 @@ class RadarService:
         initial_scores: Optional[Dict[str, float]] = None,
         initial_snapshot: Optional[Dict[str, Any]] = None,
     ) -> RadarSubscription:
+        self._ensure_loaded()
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
             raise ValueError(f"Valid tenant org_id required for radar subscription; '{org_id}' is forbidden.")
         clean_org_id = org_id.strip()
@@ -380,7 +446,7 @@ class RadarService:
 
         sub = RadarSubscription(
             subscription_id=sub_id,
-            org_id=org_id,
+            org_id=clean_org_id,
             target_url=target_url,
             domain=domain,
             plan_id=plan_id,
@@ -391,12 +457,15 @@ class RadarService:
             last_snapshot=initial_snapshot or {}
         )
         self._subscriptions[sub_id] = sub
+        self._persist(sub)
         return sub
 
     def get_subscription(self, subscription_id: str) -> Optional[RadarSubscription]:
+        self._ensure_loaded()
         return self._subscriptions.get(subscription_id)
 
     def list_subscriptions(self, org_id: Optional[str] = None) -> List[RadarSubscription]:
+        self._ensure_loaded()
         if org_id:
             return [s for s in self._subscriptions.values() if s.org_id == org_id]
         return list(self._subscriptions.values())
@@ -407,6 +476,7 @@ class RadarService:
         current_snapshot: Optional[Dict[str, Any]] = None,
         new_scores: Optional[Dict[str, float]] = None,
     ) -> RadarDiffResult:
+        self._ensure_loaded()
         sub = self._subscriptions.get(subscription_id)
         if not sub:
             raise ValueError(f"Subscription {subscription_id} not found.")
@@ -597,6 +667,7 @@ class RadarService:
         sub.last_scores = curr_scores
         sub.last_snapshot = curr_snap
         sub.history.append(diff.model_dump())
+        self._persist(sub)
 
         return diff
 

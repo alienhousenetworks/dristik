@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Link, useNavigate } from '@/lib/projectRouting';
 import { CheckCircle2, Search } from 'lucide-react';
@@ -18,6 +18,7 @@ export function TopicFinderPage() {
   const { project, isLoading, marketCountry } = useActiveProject();
   const seed = params.get('q') ?? '';
   const [draft, setDraft] = useState(seed);
+  useEffect(() => setDraft(seed), [seed]);
   const [onlyGaps, setOnlyGaps] = useState(false);
   const q = useTopicFinder(project?.project_id, seed, params.get('market') ?? marketCountry ?? null);
 
@@ -31,7 +32,7 @@ export function TopicFinderPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Topic Finder" description="Subtopics, questions and what currently ranks for a topic, with what your site already covers." />
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setParams({ q: draft.trim() }); }}>
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setParams({ ...Object.fromEntries(params), q: draft.trim() }); }}>
         <div className="relative flex-1">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-ink-muted" />
           <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Enter a topic, e.g. composting" aria-label="Topic" className="w-full rounded-control border border-line-subtle bg-surface py-2 pl-8 pr-3 text-[13px]" />

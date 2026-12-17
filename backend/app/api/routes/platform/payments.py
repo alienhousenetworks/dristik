@@ -526,6 +526,23 @@ def get_org_credit_balance(
     }
 
 
+@router.get("/history")
+def get_billing_history(
+    limit: int = Query(default=50, ge=1, le=200),
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Returns the authenticated organization's past payment orders and credit ledger transactions."""
+    id_store = get_store()
+    orders = [o.model_dump() for o in get_payment_store().list_orders(user.org_id, limit=limit)]
+    transactions = id_store.list_credit_ledger(user.org_id, limit=limit)
+    return {
+        "org_id": user.org_id,
+        "credit_balance": id_store.get_credit_balance(user.org_id),
+        "orders": orders,
+        "credit_transactions": transactions,
+    }
+
+
 @router.post("/credits/admin-grant")
 def admin_grant_credits(
     req: AdminCreditGrantRequest,

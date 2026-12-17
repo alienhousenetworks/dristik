@@ -1161,3 +1161,186 @@ def get_lab_artifact(content_hash: str, user: UserIdentity = Depends(require_per
         raise HTTPException(status_code=404, detail="Artifact content missing.")
     media = "video/webm" if meta["kind"] == "video" else "image/png"
     return Response(content=data, media_type=media, headers={"Cache-Control": "private, max-age=3600"})
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Visual Events (SQLite-backed DOM event definitions, tenant-scoped)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class CreateVisualEventRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    selector: str = Field(..., min_length=1, max_length=500)
+    event_type: str = Field(default="click", pattern="^(click|submit|scroll|view)$")
+    page_url: str = Field(default="", max_length=2000)
+    funnel_step: str = Field(default="", max_length=200)
+    active: bool = True
+
+
+class UpdateVisualEventRequest(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    selector: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    event_type: Optional[str] = Field(default=None, pattern="^(click|submit|scroll|view)$")
+    page_url: Optional[str] = Field(default=None, max_length=2000)
+    funnel_step: Optional[str] = Field(default=None, max_length=200)
+    active: Optional[bool] = None
+
+
+def _visual_events_conn():
+    import os
+    import sqlite3
+    from app.core.config import data_path
+
+    db_path = data_path("cro_visual_events.db")
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS cro_visual_events (
+            event_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            selector TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            page_url TEXT NOT NULL DEFAULT '',
+            funnel_step TEXT NOT NULL DEFAULT '',
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_cro_ve_org ON cro_visual_events(org_id)")
+    return conn
+
+
+def _row_to_visual_event(row: Any) -> Dict[str, Any]:
+    return {
+        "event_id": row["event_id"],
+        "org_id": row["org_id"],
+        "name": row["name"],
+        "selector": row["selector"],
+        "event_type": row["event_type"],
+        "page_url": row["page_url"],
+        "funnel_step": row["funnel_step"],
+        "active": bool(row["active"]),
+        "created_at": row["created_at"],
+    }
+
+
+@router.get("/visual-events")
+def list_visual_events(user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+    org_id = _tenant(user)
+    with _visual_events_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM cro_visual_events WHERE org_id = ? ORDER BY created_at DESC",
+            (org_id,),
+        ).fetchall()
+    items = [_row_to_visual_event(r) for r in rows]
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/visual-events", status_code=status.HTTP_201_CREATED)
+def create_visual_event(
+    req: CreateVisualEventRequest,
+    user: UserIdentity = Depends(require_permission("audit:create")),
+) -> Dict[str, Any]:
+    import uuid
+
+    org_id = _tenant(user)
+    event_id = f"ve_{uuid.uuid4().hex[:12]}"
+    created_at = datetime.now(timezone.utc).isoformat()
+    with _visual_events_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO cro_visual_events
+            (event_id, org_id, name, selector, event_type, page_url, funnel_step, active, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                org_id,
+                req.name.strip(),
+                req.selector.strip(),
+                req.event_type,
+                req.page_url.strip(),
+                req.funnel_step.strip(),
+                1 if req.active else 0,
+                created_at,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM cro_visual_events WHERE event_id = ? AND org_id = ?",
+            (event_id, org_id),
+        ).fetchone()
+    _audit_log(user, "cro.visual_event.create", "cro_visual_event", event_id, {"name": req.name, "selector": req.selector})
+    return _row_to_visual_event(row)
+
+
+@router.patch("/visual-events/{event_id}")
+def update_visual_event(
+    event_id: str,
+    req: UpdateVisualEventRequest,
+    user: UserIdentity = Depends(require_permission("audit:create")),
+) -> Dict[str, Any]:
+    org_id = _tenant(user)
+    updates: List[str] = []
+    params: List[Any] = []
+    if req.name is not None:
+        updates.append("name = ?")
+        params.append(req.name.strip())
+    if req.selector is not None:
+        updates.append("selector = ?")
+        params.append(req.selector.strip())
+    if req.event_type is not None:
+        updates.append("event_type = ?")
+        params.append(req.event_type)
+    if req.page_url is not None:
+        updates.append("page_url = ?")
+        params.append(req.page_url.strip())
+    if req.funnel_step is not None:
+        updates.append("funnel_step = ?")
+        params.append(req.funnel_step.strip())
+    if req.active is not None:
+        updates.append("active = ?")
+        params.append(1 if req.active else 0)
+
+    with _visual_events_conn() as conn:
+        existing = conn.execute(
+            "SELECT * FROM cro_visual_events WHERE event_id = ? AND org_id = ?",
+            (event_id, org_id),
+        ).fetchone()
+        if not existing:
+            raise HTTPException(status_code=404, detail="Visual event not found.")
+        if updates:
+            params.extend([event_id, org_id])
+            conn.execute(
+                f"UPDATE cro_visual_events SET {', '.join(updates)} WHERE event_id = ? AND org_id = ?",
+                tuple(params),
+            )
+            conn.commit()
+        row = conn.execute(
+            "SELECT * FROM cro_visual_events WHERE event_id = ? AND org_id = ?",
+            (event_id, org_id),
+        ).fetchone()
+    _audit_log(user, "cro.visual_event.update", "cro_visual_event", event_id, req.model_dump(exclude_none=True))
+    return _row_to_visual_event(row)
+
+
+@router.delete("/visual-events/{event_id}")
+def delete_visual_event(
+    event_id: str,
+    user: UserIdentity = Depends(require_permission("audit:create")),
+) -> Dict[str, Any]:
+    org_id = _tenant(user)
+    with _visual_events_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM cro_visual_events WHERE event_id = ? AND org_id = ?",
+            (event_id, org_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Visual event not found.")
+    _audit_log(user, "cro.visual_event.delete", "cro_visual_event", event_id, {})
+    return {"event_id": event_id, "deleted": True}

@@ -166,33 +166,21 @@ class AeoAnalyticsHistoryStore:
     ) -> List[Dict[str, Any]]:
         clean_domain = self._clean_domain(domain)
         bounded_limit = max(1, min(int(limit), 500))
-        clean_tenant = (tenant_id or "").strip() or None
+        clean_tenant = (tenant_id or "").strip() or "default"
 
         if self._pg_url:
             with self._connect_pg() as conn:
                 with conn.cursor() as cur:
-                    if clean_tenant:
-                        cur.execute(
-                            """
-                            SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
-                            FROM aeo_analytics_snapshots
-                            WHERE tenant_id = %s AND domain = %s
-                            ORDER BY captured_at ASC, analysis_id ASC
-                            LIMIT %s
-                            """,
-                            (clean_tenant, clean_domain, bounded_limit),
-                        )
-                    else:
-                        cur.execute(
-                            """
-                            SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
-                            FROM aeo_analytics_snapshots
-                            WHERE domain = %s
-                            ORDER BY captured_at ASC, analysis_id ASC
-                            LIMIT %s
-                            """,
-                            (clean_domain, bounded_limit),
-                        )
+                    cur.execute(
+                        """
+                        SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
+                        FROM aeo_analytics_snapshots
+                        WHERE tenant_id = %s AND domain = %s
+                        ORDER BY captured_at ASC, analysis_id ASC
+                        LIMIT %s
+                        """,
+                        (clean_tenant, clean_domain, bounded_limit),
+                    )
                     rows = cur.fetchall()
             return [
                 {
@@ -207,28 +195,16 @@ class AeoAnalyticsHistoryStore:
             ]
 
         with self._connect_sqlite() as conn:
-            if clean_tenant:
-                rows = conn.execute(
-                    """
-                    SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
-                    FROM aeo_analytics_snapshots
-                    WHERE tenant_id = ? AND domain = ?
-                    ORDER BY captured_at ASC, analysis_id ASC
-                    LIMIT ?
-                    """,
-                    (clean_tenant, clean_domain, bounded_limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
-                    FROM aeo_analytics_snapshots
-                    WHERE domain = ?
-                    ORDER BY captured_at ASC, analysis_id ASC
-                    LIMIT ?
-                    """,
-                    (clean_domain, bounded_limit),
-                ).fetchall()
+            rows = conn.execute(
+                """
+                SELECT analysis_id, tenant_id, domain, captured_at, formula_version, scorecard_json
+                FROM aeo_analytics_snapshots
+                WHERE tenant_id = ? AND domain = ?
+                ORDER BY captured_at ASC, analysis_id ASC
+                LIMIT ?
+                """,
+                (clean_tenant, clean_domain, bounded_limit),
+            ).fetchall()
         return [
             {
                 "analysis_id": row["analysis_id"],

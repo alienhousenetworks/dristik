@@ -2,7 +2,7 @@
 
 Every backend API operation, what it returns, and which frontend code calls it. Endpoints that exist on the backend but no screen calls are listed too, so gaps are visible.
 
-Generated on 2026-12-16 from the running FastAPI app's route table and OpenAPI schema, matched against every API call in `frontend/src` (tests excluded). Paths below are relative to `/api/v1` unless they start with `/` outside it (root routes such as `/health`).
+Generated on 2026-12-16 from the running FastAPI app's route table and OpenAPI schema, matched against every API call in `frontend/src` (tests excluded). **Full endpoint inventory refreshed on 2026-12-17 (1288 live OpenAPI operations across 1155 paths — see [Complete Endpoint Inventory](#complete-endpoint-inventory) below).** Paths below are relative to `/api/v1` unless they start with `/` outside it (root routes such as `/health`).
 
 ## Summary
 
@@ -1742,3 +1742,1710 @@ Called by browsers of third parties, providers, SDKs or ops tooling rather than 
 | PUT | `/scim/v2/Users/{user_id}` | Replace User |
 | GET | `/telemetry/ingest/{source_id}` | Ingest Probe |
 | POST | `/telemetry/ingest/{source_id}` | Ingest Endpoint |
+
+## Complete Endpoint Inventory
+
+Complete list of all **1288 live backend operations** across **1155 paths** extracted directly from `app.openapi()` on 2026-12-17, grouped by OpenAPI tag. Full paths (including `/api/v1` prefix where applicable) are shown.
+
+### AEO Intelligence (7)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/reports/{analysis_id}/aeo-analytics` | Get Aeo Analytics | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/aeo-analytics/history` | Get Aeo Analytics History | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/aeo-intelligence` | Get Aeo Intelligence | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/aeo-remediations` | List Aeo Remediations | JSON (no response model declared) |
+| POST | `/api/v1/reports/{analysis_id}/aeo-remediations/{proposal_id}/approve` | Approve Aeo Remediation | JSON (no response model declared) |
+| POST | `/api/v1/reports/{analysis_id}/aeo-remediations/{proposal_id}/execute` | Execute Aeo Remediation | JSON (no response model declared) |
+| POST | `/api/v1/reports/{analysis_id}/aeo-remediations/{proposal_id}/verify` | Verify Aeo Remediation | JSON (no response model declared) |
+
+### Agency Pitch Workspaces (23)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/agency/branding` | Get Branding | object (map) |
+| PUT | `/api/v1/agency/branding` | Set Branding | object (map) |
+| PUT | `/api/v1/agency/caps` | Set Caps | object (map) |
+| GET | `/api/v1/agency/conversions` | Conversions | object (map) |
+| PUT | `/api/v1/agency/mode` | Set Mode | object (map) |
+| GET | `/api/v1/agency/overview` | Overview | object (map) |
+| GET | `/api/v1/agency/pitches` | Pitches | array (object) |
+| POST | `/api/v1/agency/pitches` | Create Pitch | object (map) |
+| GET | `/api/v1/agency/pitches/{pitch_id}` | Get Pitch | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/convert` | Convert | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/expire` | Expire | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/jobs` | Start Job | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/jobs/{job_id}/cancel` | Cancel Job | object (map) |
+| PUT | `/api/v1/agency/pitches/{pitch_id}/prompts` | Update Prompts | object (map) |
+| GET | `/api/v1/agency/pitches/{pitch_id}/report-preview` | Report Preview | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/reports` | Create Report | object (map) |
+| GET | `/api/v1/agency/pitches/{pitch_id}/reports/{report_id}` | Get Report | object (map) |
+| GET | `/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/pdf` | Report Pdf | JSON (no response model declared) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/revoke` | Revoke Report | object (map) |
+| POST | `/api/v1/agency/pitches/{pitch_id}/reports/{report_id}/rotate` | Rotate Report | object (map) |
+| GET | `/api/v1/public/pitch-reports/{token}` | Public Report | object (map) |
+| GET | `/api/v1/public/pitch-reports/{token}/html` | Public Report Html | text/html |
+| GET | `/api/v1/public/pitch-reports/{token}/pdf` | Public Report Pdf | JSON (no response model declared) |
+
+### Agency White-Labeling (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/tenancy/white-label` | Get White Label Config | JSON (no response model declared) |
+| PUT | `/api/v1/tenancy/white-label` | Update White Label Config | JSON (no response model declared) |
+| POST | `/api/v1/tenancy/white-label/verify-dns` | Verify White Label Dns | JSON (no response model declared) |
+
+### Agent Discovery (2)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/llms-full.txt` | Llms Full Txt Endpoint | JSON (no response model declared) |
+| GET | `/llms.txt` | Llms Txt Endpoint | JSON (no response model declared) |
+
+### Agent Pages (36)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/agent-pages/bot-access` | Bot Access | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/cache-health` | Cache Health | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/candidates` | Candidates | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/compile` | Compile Many | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/delivery` | Delivery | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/deployments` | Deployments | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/edge/keys` | List Keys | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/edge/keys` | Create Key | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/agent-pages/edge/keys/{key_id}` | Revoke Key | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/edge/script` | Edge Script | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/events` | Events | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/pages` | List Pages | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages` | Add Pages | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}` | Delete Page | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}` | Get Page | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}` | Patch Page | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/check` | Check Now | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/compile` | Compile One | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/invalidate` | Invalidate | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/performance` | Page Performance | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/rollback` | Rollback | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/verify` | Verify | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/pages/{page_id}/withdraw` | Withdraw | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/review` | Review Queue | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/agent-pages/settings` | Put Settings | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/simulate` | Simulate | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/tokens` | Tokens | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/versions/{a}/diff/{b}` | Diff | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/versions/{version_id}` | Get Version | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/approve` | Approve | object (map) |
+| GET | `/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/preview` | Preview | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/publish` | Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/agent-pages/versions/{version_id}/reject` | Reject | object (map) |
+
+### Agent Pages Edge (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/axp/edge/page/{version_id}` | Edge Page | JSON (no response model declared) |
+| POST | `/api/v1/axp/edge/resolve` | Edge Resolve | JSON (no response model declared) |
+| GET | `/api/v1/axp/edge/serve` | Edge Serve | JSON (no response model declared) |
+
+### AI Connection Onboarding (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/connect/ai-onboarding/handshake/{connection_id}` | Pair Ai Connection | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-onboarding/kit` | Create Onboarding Kit | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-onboarding/prompt` | Onboarding Prompt | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-onboarding/response` | Submit Ai Response | JSON (no response model declared) |
+| GET | `/api/v1/connect/ai-onboarding/submissions` | List Submissions | JSON (no response model declared) |
+| GET | `/api/v1/connect/ai-onboarding/submissions/{submission_id}` | Get Submission | JSON (no response model declared) |
+
+### AI Crawler Telemetry (25)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/alerts` | List Alerts | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/alerts/evaluate` | Evaluate | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/alerts/{alert_id}/{action}` | Alert Action | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/batches` | List Batches | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/batches/{batch_id}` | Get Batch | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/bots` | Bots Explorer | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/errors` | Errors | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/events` | Events | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/events/{event_id}` | Event | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/performance` | Performance | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/crawler-telemetry/settings` | Put Settings | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/sources` | List Sources | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/sources` | Create Source | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}` | Delete Source | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}` | Patch Source | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/pull` | Pull Now | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/rotate` | Rotate | object (map) |
+| POST | `/api/v1/projects/{project_id}/crawler-telemetry/sources/{source_id}/upload` | Upload | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/summary` | Summary | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/timeline` | Timeline | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/urls` | Urls | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/urls/detail` | Url Detail | object (map) |
+| GET | `/api/v1/projects/{project_id}/crawler-telemetry/verification` | Verification | object (map) |
+
+### AI Crawler Telemetry Ingestion (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/telemetry/firehose/{source_id}` | Firehose | JSON (no response model declared) |
+| GET | `/api/v1/telemetry/ingest/{source_id}` | Ingest Probe | JSON (no response model declared) |
+| POST | `/api/v1/telemetry/ingest/{source_id}` | Ingest Endpoint | JSON (no response model declared) |
+
+### AI Files (24)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/ai-files/deploy/{target}/instructions` | Instructions | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/deploy/{target}/redeploy` | Redeploy | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/deployments` | Deployments | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/integrations` | Integrations | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/keys` | Create Key | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-files/keys/{key_id}` | Revoke Key | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/policy` | Get Policy | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/policy/preview` | Preview Policy | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/releases` | List Releases | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/releases` | Generate | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/releases/{a}/diff/{b}` | Diff | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}` | Get Release | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}/approve` | Approve | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}/files/{name}` | Download | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}/publish` | Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}/reject` | Reject | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/releases/{release_id}/rollback` | Rollback | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/ai-files/settings` | Put Settings | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/validate` | Validate | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-files/validations` | Validations | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-files/webhook-secret` | Webhook Secret | object (map) |
+
+### AI Files Serve (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/ai-files/serve/{name}` | Serve | JSON (no response model declared) |
+
+### AI Readiness (29)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/readiness/bulk` | List Bulk | array (object) |
+| POST | `/api/v1/projects/{project_id}/readiness/bulk` | Start Bulk | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/bulk/{batch_id}` | Get Bulk | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/citation` | Citation Dashboard | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/citation/assess` | Assess | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/citation/assessments` | List Assessments | array (object) |
+| GET | `/api/v1/projects/{project_id}/readiness/citation/assessments/{assessment_id}` | Get Assessment | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/citation/cited` | Cited | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/compare` | List Compare | array (object) |
+| POST | `/api/v1/projects/{project_id}/readiness/compare` | Compare | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/compare/{comparison_id}` | Get Compare | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/drafts` | Grade Draft | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/grade` | Grade Url | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/grades` | List Grades | array (object) |
+| GET | `/api/v1/projects/{project_id}/readiness/grades/{grade_id}` | Get Grade | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/grades/{grade_id}/evidence` | Grade Evidence | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/grades/{grade_id}/reproduce` | Reproduce | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/grades/{grade_id}/source` | Grade Source | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/readiness/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/model` | Model Overview | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/model/train` | Train | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/pages` | Latest Pages | array (object) |
+| GET | `/api/v1/projects/{project_id}/readiness/queue` | Queue | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/queue/export.csv` | Queue Csv | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/readiness/queue/{rec_id}` | Get Rec | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/readiness/queue/{rec_id}` | Patch Rec | object (map) |
+| POST | `/api/v1/projects/{project_id}/readiness/queue/{rec_id}/recheck` | Recheck | object (map) |
+| GET | `/api/v1/projects/{project_id}/readiness/trends` | Trends | object (map) |
+
+### AI Shopping (37)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/shopping/amazon/listings` | List Listings | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/amazon/listings` | Save Listing | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/amazon/listings/import` | Import Listings | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/shopping/amazon/listings/{listing_id}` | Delete Listing | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/amazon/listings/{listing_id}` | Get Listing | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/changes` | List Changes | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/connections` | Catalog Connections | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/duplicates` | List Duplicates | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/catalog/page-checks` | Page Checks | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/products` | List Products | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/products/{product_key}` | Product Detail | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/sources` | List Sources | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/catalog/sources` | Add Source | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id}` | Delete Source | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id}` | Patch Source | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/catalog/sources/{source_id}/sync` | Sync Source | JSON |
+| GET | `/api/v1/projects/{project_id}/shopping/catalog/syncs` | List Syncs | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/competitors` | Competitors | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/health` | Product Health | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/matches` | Matches | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/matches/rematch` | Rematch | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/matches/{row_id}` | Review Match | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/merchants` | Merchants | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/observations` | Observations | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/observations/{obs_id}` | Observation | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/products/compare` | Compare | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/prompts` | List Prompts | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/prompts` | Add Prompt | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/shopping/prompts/{prompt_id}` | Delete Prompt | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/shopping/prompts/{prompt_id}` | Patch Prompt | object (map) |
+| POST | `/api/v1/projects/{project_id}/shopping/run` | Run | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/runs` | List Runs | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/shopping/settings` | Put Settings | object (map) |
+| GET | `/api/v1/projects/{project_id}/shopping/sku-visibility` | Sku Visibility | object (map) |
+
+### AI Visibility (23)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/ai-visibility/citations` | Citation Analytics | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/compare` | Compare | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/competitors` | Competitors | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/engine-comparison` | Engine Comparison | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/engines` | Engines | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo` | Geo | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/observations` | Observations | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/observations/{observation_id}` | Observation | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/prompt-performance` | Prompt Performance | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/prompts` | List Prompts | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/prompts` | Create Prompt | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/prompts/bulk-enable` | Bulk Enable | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/prompts/import` | Import Prompts | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/prompts/suggestions` | Suggestions | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id}` | Archive Prompt | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id}` | Prompt Detail | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/ai-visibility/prompts/{prompt_id}` | Update Prompt | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/run` | Run Now | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/runs` | Runs | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/ai-visibility/settings` | Put Settings | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/trends` | Trends | object (map) |
+
+### AI Visibility: Geography (11)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/capabilities` | Capabilities | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/citation-history` | Citation History | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/cities` | Cities | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/countries` | Countries | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/execution` | Execution | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/locations` | Locations | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/opportunities` | Opportunities | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/geo/opportunities/send-to-studio` | Geo Send To Studio | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/prompts/{prompt_id}` | Prompt Across | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/rankings` | Rankings | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/geo/registry` | Registry | object (map) |
+
+### AI Visibility: Perception (13)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| DELETE | `/api/v1/projects/{project_id}/ai-visibility/perception/claims/{claim_id}/review` | Clear Review | object (map) |
+| PUT | `/api/v1/projects/{project_id}/ai-visibility/perception/claims/{claim_id}/review` | Review Claim | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/competitors` | Competitors | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/dashboard` | Dashboard | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/engines` | Engines | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/evidence` | Evidence | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/heatmap` | Heatmap | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/narratives` | Narratives | object (map) |
+| PUT | `/api/v1/projects/{project_id}/ai-visibility/perception/narratives/status` | Alert Status | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/perception/rules` | Add Rule | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-visibility/perception/rules/{rule_id}` | Delete Rule | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/perception/trends` | Trends | object (map) |
+
+### AI Visibility: Sources (23)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/ai-visibility/citations/history` | Citation History | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/citations/records` | Citation Records | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/citations/retrieval` | Retrieval | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/citations/timeline` | Citation Timeline | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/opportunities` | List Opportunities | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/opportunities/refresh` | Refresh Opportunities | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}` | Opportunity | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}/send-to-studio` | Send To Studio | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/opportunities/{opportunity_id}/status` | Opportunity Status | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/sources/classify` | Classify | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/competitors` | Competitor Sources | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/domains` | Domains | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}` | Domain Detail | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/classification` | Clear Classification | object (map) |
+| PUT | `/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/classification` | Set Classification | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/sources/domains/{domain}/confirm` | Confirm Classification | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/editorial-opportunities` | Editorial | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/events` | Classification Events | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/overview` | Sources Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/ownership` | Ownership | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-visibility/sources/ownership` | Add Ownership | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-visibility/sources/ownership/{domain}` | Remove Ownership | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-visibility/sources/review` | Review | object (map) |
+
+### Analyses (53)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/analyses` | List Analyses | array (object) |
+| POST | `/api/v1/analyses` | Start Analysis | `AnalysisRun` |
+| GET | `/api/v1/analyses/calibration` | Get Agent Calibration | JSON (no response model declared) |
+| DELETE | `/api/v1/analyses/{analysis_id}` | Delete Analysis | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}` | Get Analysis Status | `AnalysisRun` |
+| GET | `/api/v1/analyses/{analysis_id}/adjudication` | Get Adjudication Queue | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/adjudication` | Post Adjudication | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/agent-workforce` | Get Agent Workforce State | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/agents/{agent_id}/io` | Get Agent Io | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/agents/{agent_id}/run` | Run Single Agent | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/checkpoints` | Get Analysis Checkpoints | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/competitor-bakeoff` | Run Competitor Bakeoff | `CompetitorBakeoffResult` |
+| POST | `/api/v1/analyses/{analysis_id}/dynamic-sandbox` | Generate Audit Dynamic Sandbox | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/evidence` | Get Analysis Evidence | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/evidence-explorer` | Get Evidence Explorer | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/evidence-graph` | Get Evidence Graph | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/findings` | Get Analysis Findings | array of `Finding` |
+| POST | `/api/v1/analyses/{analysis_id}/findings/{finding_id}/assign` | Assign Analysis Finding | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/findings/{finding_id}/retest-history` | Get Analysis Finding Retest History | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/graph` | Get Analysis Graph | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/intent-graph` | Get Analysis Intent Graph | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/ki-graph` | Get Ki Graph | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/manifest` | Get Analysis Manifest | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/nodes/{node_id}/plan` | Preview Run Plan | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/nodes/{node_id}/run` | Run Single Graph Node | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/nodes/{node_id}/run-plan` | Run Plan | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/patch-pack/files` | Get Patch Pack Files | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/patch-pack/notion` | Get Patch Pack Notion | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/patch-pack/zip` | Download Patch Pack Zip | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/pause` | Pause Analysis | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/pillars/{pillar_key}/run` | Run Pipeline Pillar Endpoint | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/pipeline-canvas` | Get Pipeline Canvas | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/publication-gate` | Get Publication Gate | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/publication-override` | Record Publication Override | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/re-query` | Run Patch Requery | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/remediation` | Get Analysis Remediation Plan | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/report` | Get Analysis Report | `ExecutiveReport` |
+| POST | `/api/v1/analyses/{analysis_id}/resume` | Resume Analysis | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/run-all` | Run Full Pipeline Again | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/run-all/quote` | Get Full Rerun Quote | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/score-diff` | Get Score Diff | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/score-explanation` | Get Score Explanation | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/sections/{section_id}/run` | Run Pipeline Section Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/simulate-ai-search` | Simulate Ai Search | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/snapshots/{snapshot_id}` | Get Analysis Snapshot | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/stop` | Stop Analysis | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/timeline` | Get Analysis Timeline | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/trace` | Get Pipeline Trace | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/twin` | Get Analysis Digital Twin | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/usage` | Get Analysis Usage | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/visual_intelligence` | Get Visual Intelligence | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/whatsapp-summary` | Get Whatsapp Summary | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{base_analysis_id}/compare/{target_analysis_id}` | Compare Two Analyses | JSON (no response model declared) |
+
+### analytics (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/analytics/collect` | Collect Events | JSON (no response model declared) |
+| GET | `/api/v1/analytics/health` | Analytics Health | JSON (no response model declared) |
+| GET | `/api/v1/analytics/platform-capabilities` | Get Builtin Platform Capabilities | JSON (no response model declared) |
+| GET | `/api/v1/analytics/sdk/dristik-events.js` | Serve Telemetry Sdk | JSON (no response model declared) |
+| GET | `/api/v1/analytics/sdk/snippet` | Get Telemetry Snippet | JSON (no response model declared) |
+
+### Ask AI (22)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/ask-ai/agents` | List Agents | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/approvals` | List Approvals | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/approvals` | Create Approval | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/approvals/{approval_id}/approve` | Approve Action | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/approvals/{approval_id}/reject` | Reject Action | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/artifacts` | List Artifacts | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/artifacts` | Save Artifact | JSON (no response model declared) |
+| DELETE | `/api/v1/projects/{project_id}/ask-ai/artifacts/{artifact_id}` | Delete Artifact | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/artifacts/{artifact_id}` | Get Artifact | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/artifacts/{artifact_id}/refresh` | Refresh Artifact | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/chat` | Ask Ai Chat | `AskAiChatResponse` |
+| GET | `/api/v1/projects/{project_id}/ask-ai/executions` | List Executions | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/executions` | Create Execution | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/executions/{execution_id}/cancel` | Cancel Execution | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/insights` | Get Proactive Insights | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/monitoring` | List Monitoring | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/monitoring` | Create Monitoring | JSON (no response model declared) |
+| DELETE | `/api/v1/projects/{project_id}/ask-ai/monitoring/{rule_id}` | Delete Monitoring | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/sessions` | List Sessions | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/ask-ai/sessions` | Create Session | JSON (no response model declared) |
+| DELETE | `/api/v1/projects/{project_id}/ask-ai/sessions/{session_id}` | Delete Session | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/ask-ai/sessions/{session_id}` | Get Session | JSON (no response model declared) |
+
+### Audit Copilot (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/analyses/{analysis_id}/copilot` | Ask Audit Copilot | `CopilotQueryResponse` |
+
+### Auth (14)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/auth/delete-account` | Delete Account | JSON (no response model declared) |
+| POST | `/api/v1/auth/forgot-password` | Forgot Password | JSON (no response model declared) |
+| POST | `/api/v1/auth/login` | Login | JSON (no response model declared) |
+| POST | `/api/v1/auth/logout` | Logout | JSON (no response model declared) |
+| GET | `/api/v1/auth/me` | Me | JSON (no response model declared) |
+| GET | `/api/v1/auth/oauth/{provider}/authorize` | Oauth Sso Authorize | JSON (no response model declared) |
+| GET | `/api/v1/auth/oauth/{provider}/callback` | Oauth Sso Callback | JSON (no response model declared) |
+| GET | `/api/v1/auth/oauth/{provider}/link` | Oauth Sso Link | JSON (no response model declared) |
+| POST | `/api/v1/auth/oauth/{provider}/unlink` | Oauth Sso Unlink | JSON (no response model declared) |
+| GET | `/api/v1/auth/providers` | Get Auth Providers | JSON (no response model declared) |
+| POST | `/api/v1/auth/refresh` | Refresh Session | JSON (no response model declared) |
+| POST | `/api/v1/auth/reset-password` | Reset Password | JSON (no response model declared) |
+| GET | `/api/v1/auth/sign-in-methods` | Sign In Methods | JSON (no response model declared) |
+| POST | `/api/v1/auth/signup` | Signup | JSON (no response model declared) |
+
+### BI Explorer (29)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/bi/catalog` | Get Catalog | object (map) |
+| GET | `/api/v1/bi/settings` | Get Settings | object (map) |
+| PUT | `/api/v1/bi/settings` | Put Settings | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/coverage` | Coverage | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/dimension-values` | Dimension Values | object (map) |
+| POST | `/api/v1/projects/{project_id}/bi/drill` | Drill | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/exports` | Exports | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/exports` | Create Export | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/exports/{export_id}/download` | Download | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/bi/history` | History | array (object) |
+| GET | `/api/v1/projects/{project_id}/bi/queries` | Queries | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/queries` | Save Query | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/bi/queries/{query_id}` | Delete Query | object (map) |
+| POST | `/api/v1/projects/{project_id}/bi/query` | Run Query | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/reports` | List Reports | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/reports` | Create Report | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/bi/reports/{report_id}` | Delete Report | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/reports/{report_id}` | Get Report | object (map) |
+| PUT | `/api/v1/projects/{project_id}/bi/reports/{report_id}` | Update Report | object (map) |
+| POST | `/api/v1/projects/{project_id}/bi/reports/{report_id}/run` | Run Report | object (map) |
+| POST | `/api/v1/projects/{project_id}/bi/reports/{report_id}/share` | Share Report | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/sessions` | Sessions | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/sessions` | New Session | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/bi/sessions/{session_id}` | Delete Session | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/sessions/{session_id}` | Get Session | object (map) |
+| POST | `/api/v1/projects/{project_id}/bi/sessions/{session_id}/ask` | Ask | object (map) |
+| GET | `/api/v1/projects/{project_id}/bi/shares` | Shares | array (object) |
+| POST | `/api/v1/projects/{project_id}/bi/shares/{share_id}/revoke` | Revoke Share | object (map) |
+| GET | `/api/v1/public/bi-reports/{token}` | Public Report | object (map) |
+
+### Brand Knowledge Vault (33)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/brand-vault/access-log` | Access Log | object (map) |
+| PUT | `/api/v1/projects/{project_id}/brand-vault/alerts/status` | Alert Status | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/alerts/{kind}` | Fc Alerts | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/check-text` | Check Text | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/claims` | List Claims | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims` | Create Claim | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}` | Edit Claim | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/approve` | Approve Claim | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/evidence` | Add Evidence | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/history` | Claim History | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/reject` | Reject Claim | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/retire` | Retire Claim | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/claims/{claim_id}/verify` | Verify Claim | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/documents` | Documents | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/documents` | Upload Document | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/documents/url` | Ingest Url | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/brand-vault/documents/{doc_id}` | Delete Document | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/documents/{doc_id}` | Document | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/factcheck` | Factcheck Dashboard | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/factcheck/results` | Factcheck Results | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/factcheck/run` | Run Factcheck | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/impersonation` | Impersonation List | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/impersonation/candidates` | Impersonation Add | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/impersonation/check` | Impersonation Recheck | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/impersonation/discover` | Impersonation Discover | object (map) |
+| PUT | `/api/v1/projects/{project_id}/brand-vault/impersonation/{candidate_id}/review` | Impersonation Review | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/knowledge` | Get Knowledge | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/overview` | Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/products` | Products | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/profile` | Get Profile | object (map) |
+| PUT | `/api/v1/projects/{project_id}/brand-vault/profile` | Save Profile | object (map) |
+| POST | `/api/v1/projects/{project_id}/brand-vault/profile/approve` | Approve Profile | object (map) |
+| GET | `/api/v1/projects/{project_id}/brand-vault/review` | Review Queue | object (map) |
+
+### Commercial product (10)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/commercial/economics/margin` | Margin | JSON (no response model declared) |
+| POST | `/api/v1/commercial/economics/verified-remediations` | Count Verified | JSON (no response model declared) |
+| GET | `/api/v1/commercial/engines` | List Engine Capabilities | JSON (no response model declared) |
+| POST | `/api/v1/commercial/integrity/seal` | Seal Evidence | JSON (no response model declared) |
+| POST | `/api/v1/commercial/integrity/verify` | Verify Evidence | JSON (no response model declared) |
+| POST | `/api/v1/commercial/measurement/assess` | Assess Visibility Sample | JSON (no response model declared) |
+| POST | `/api/v1/commercial/outcomes/flywheel` | Validate Flywheel | JSON (no response model declared) |
+| GET | `/api/v1/commercial/plans/hypotheses` | Plan Hypotheses | JSON (no response model declared) |
+| POST | `/api/v1/commercial/remediation/policy` | Remediation Policy | JSON (no response model declared) |
+| POST | `/api/v1/commercial/workflow` | Project Workflow | JSON (no response model declared) |
+
+### Contact (2)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/contact` | List Contacts | JSON (no response model declared) |
+| POST | `/api/v1/contact` | Submit Contact | JSON (no response model declared) |
+
+### Content & AEO Production Studio (11)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/content-studio/analyze` | Analyze Live Draft | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/items/{item_id}/approve` | Approve Content Item | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/items/{item_id}/draft` | Generate Draft | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/items/{item_id}/publish` | Publish Content Item | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/items/{item_id}/repurpose` | Repurpose Content Item | JSON (no response model declared) |
+| PATCH | `/api/v1/content-studio/items/{item_id}/schedule` | Update Item Schedule | JSON (no response model declared) |
+| GET | `/api/v1/content-studio/project/{project_id}/decay` | Project Content Decay | JSON (no response model declared) |
+| GET | `/api/v1/content-studio/{analysis_id}` | List Content Items | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/{analysis_id}/calendar` | Generate Content Calendar | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/{analysis_id}/from-aeo-question` | Handoff Aeo Question To Studio | JSON (no response model declared) |
+| POST | `/api/v1/content-studio/{analysis_id}/items` | Create Content Item | JSON (no response model declared) |
+
+### Continuous Website Intelligence (8)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/continuous-intelligence/entitlement` | Get Entitlement | JSON (no response model declared) |
+| GET | `/api/v1/continuous-intelligence/profiles` | List Profiles | JSON (no response model declared) |
+| POST | `/api/v1/continuous-intelligence/profiles` | Save Profile | JSON (no response model declared) |
+| GET | `/api/v1/continuous-intelligence/profiles/{profile_id}` | Get Profile | JSON (no response model declared) |
+| POST | `/api/v1/continuous-intelligence/profiles/{profile_id}/run` | Run Now | JSON (no response model declared) |
+| PATCH | `/api/v1/continuous-intelligence/profiles/{profile_id}/schedule` | Set Schedule | JSON (no response model declared) |
+| GET | `/api/v1/continuous-intelligence/runs` | List Runs | JSON (no response model declared) |
+| GET | `/api/v1/continuous-intelligence/runs/{run_id}` | Get Run | JSON (no response model declared) |
+
+### Conversation Explorer & Query Fanout (19)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/journeys/conversations` | List Conversations | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/conversations` | Create Conversation | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/conversations/suggestions` | Conversation Suggestions | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/journeys/conversations/{cid}` | Delete Conversation | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/conversations/{cid}` | Get Conversation | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/journeys/conversations/{cid}` | Edit Conversation | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/conversations/{cid}/run` | Run Conversation | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/demand` | Demand | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/demand/refresh` | Demand Refresh | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/fanout/collect` | Fanout Collect | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/fanout/competitors` | Fanout Competitors | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/fanout/graph` | Fanout Graph | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/fanout/parents` | Fanout Parents | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/fanout/track` | Track Query | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/meta` | Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/opportunities` | Opportunities | object (map) |
+| POST | `/api/v1/projects/{project_id}/journeys/opportunities/send-to-studio` | Send To Studio | object (map) |
+| PUT | `/api/v1/projects/{project_id}/journeys/opportunities/status` | Opportunity Status | object (map) |
+| GET | `/api/v1/projects/{project_id}/journeys/topics` | Topics | object (map) |
+
+### CRO Enterprise Intelligence (61)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/cro/analytics/attribution` | Get Cro Attribution | object (map) |
+| GET | `/api/v1/cro/analytics/connectors` | List Cro Connectors | object (map) |
+| GET | `/api/v1/cro/analytics/events` | List Cro Analytics Events | object (map) |
+| GET | `/api/v1/cro/analytics/funnels` | List Cro Funnels | object (map) |
+| GET | `/api/v1/cro/analytics/segments` | Get Cro Segments | object (map) |
+| GET | `/api/v1/cro/artifacts/{content_hash}` | Get Lab Artifact | JSON (no response model declared) |
+| GET | `/api/v1/cro/audits` | List Cro Audits | object (map) |
+| POST | `/api/v1/cro/audits` | Create Cro Audit | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}` | Get Cro Audit | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/analytics` | Get Audit Analytics | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/audiences` | Get Audit Audiences | object (map) |
+| POST | `/api/v1/cro/audits/{audit_id}/cancel` | Cancel Cro Audit | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/ctas` | Get Audit Ctas | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/elements` | Get Audit Elements | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/evidence` | Get Audit Evidence | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/findings` | Get Audit Findings | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/forms` | Get Audit Forms | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/funnels` | Get Audit Funnels | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/goals` | Get Audit Goals | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/journeys` | Get Audit Journeys | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/pages` | Get Audit Pages | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/progress` | Stream Cro Audit Progress | JSON (no response model declared) |
+| GET | `/api/v1/cro/audits/{audit_id}/recommendations` | Get Audit Recommendations | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/remediation` | Get Audit Remediation | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/reports` | Get Audit Reports | object (map) |
+| POST | `/api/v1/cro/audits/{audit_id}/resume` | Resume Cro Audit | object (map) |
+| GET | `/api/v1/cro/audits/{audit_id}/scores` | Get Audit Scores | object (map) |
+| POST | `/api/v1/cro/browser-tests/create` | Create Browser Test | object (map) |
+| GET | `/api/v1/cro/browser-tests/{test_id}` | Get Browser Test Results | object (map) |
+| GET | `/api/v1/cro/browser-tests/{test_id}/results` | Get Browser Test Results | object (map) |
+| POST | `/api/v1/cro/business-profiles/create` | Create Business Profile | object (map) |
+| GET | `/api/v1/cro/business-profiles/{profile_id}` | Get Business Profile | object (map) |
+| PUT | `/api/v1/cro/business-profiles/{profile_id}/update` | Update Business Profile | object (map) |
+| GET | `/api/v1/cro/experiments` | List Experiments | object (map) |
+| POST | `/api/v1/cro/experiments/create` | Create Experiment | object (map) |
+| GET | `/api/v1/cro/experiments/{experiment_id}` | Get Experiment | object (map) |
+| POST | `/api/v1/cro/experiments/{experiment_id}/approve` | Approve Experiment | object (map) |
+| GET | `/api/v1/cro/experiments/{experiment_id}/results` | Get Experiment Results | object (map) |
+| POST | `/api/v1/cro/experiments/{experiment_id}/results` | Evaluate Experiment Results | object (map) |
+| POST | `/api/v1/cro/experiments/{experiment_id}/start` | Start Experiment | object (map) |
+| POST | `/api/v1/cro/experiments/{experiment_id}/stop` | Stop Experiment | object (map) |
+| POST | `/api/v1/cro/experiments/{experiment_id}/variants` | Add Experiment Variant | object (map) |
+| POST | `/api/v1/cro/goals/create` | Create Goal | object (map) |
+| GET | `/api/v1/cro/goals/{goal_id}` | Get Goal | object (map) |
+| POST | `/api/v1/cro/goals/{goal_id}/validate` | Validate Goal | object (map) |
+| GET | `/api/v1/cro/monitoring/alerts` | List Monitoring Alerts | object (map) |
+| GET | `/api/v1/cro/monitoring/history` | Get Monitoring History | object (map) |
+| GET | `/api/v1/cro/monitoring/schedules` | List Monitoring Schedules | object (map) |
+| POST | `/api/v1/cro/monitoring/schedules` | Create Monitoring Schedule | object (map) |
+| GET | `/api/v1/cro/remediation/packs` | List Remediation Packs | object (map) |
+| GET | `/api/v1/cro/remediation/tasks` | List Remediation Tasks | object (map) |
+| GET | `/api/v1/cro/remediation/tasks/{task_id}` | Get Remediation Task | object (map) |
+| POST | `/api/v1/cro/remediation/tasks/{task_id}/approve` | Approve Remediation Task | object (map) |
+| POST | `/api/v1/cro/remediation/tasks/{task_id}/deploy` | Deploy Remediation Task | object (map) |
+| POST | `/api/v1/cro/remediation/tasks/{task_id}/verify` | Verify Remediation Task | object (map) |
+| POST | `/api/v1/cro/reports/create` | Create Cro Report | object (map) |
+| GET | `/api/v1/cro/reports/{report_id}` | Get Cro Report | object (map) |
+| GET | `/api/v1/cro/reports/{report_id}/download` | Download Cro Report | JSON (no response model declared) |
+| GET | `/api/v1/cro/test-authorizations` | List Test Authorizations | object (map) |
+| POST | `/api/v1/cro/test-authorizations` | Create Test Authorization | object (map) |
+| DELETE | `/api/v1/cro/test-authorizations/{authorization_id}` | Revoke Test Authorization | object (map) |
+
+### CRO Experimentation (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/cro-experiments/{analysis_id}` | List Cro Experiments | JSON (no response model declared) |
+| POST | `/api/v1/cro-experiments/{analysis_id}` | Create Cro Experiment | JSON (no response model declared) |
+| POST | `/api/v1/cro-experiments/{exp_id}/evaluate` | Evaluate Cro Experiment | JSON (no response model declared) |
+| POST | `/api/v1/cro-experiments/{exp_id}/launch` | Launch Cro Experiment | JSON (no response model declared) |
+| POST | `/api/v1/cro-experiments/{exp_id}/measure` | Measure Cro Experiment | JSON (no response model declared) |
+| POST | `/api/v1/cro-experiments/{exp_id}/promote` | Promote Cro Winner | JSON (no response model declared) |
+
+### Deep Crawls (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/deep-crawls` | List Deep Crawls | JSON (no response model declared) |
+| POST | `/api/v1/deep-crawls` | Create Deep Crawl | JSON (no response model declared) |
+| GET | `/api/v1/deep-crawls/{job_id}` | Get Deep Crawl | JSON (no response model declared) |
+| POST | `/api/v1/deep-crawls/{job_id}/cancel` | Cancel Deep Crawl | JSON (no response model declared) |
+| GET | `/api/v1/deep-crawls/{job_id}/changes` | Deep Crawl Changes | JSON (no response model declared) |
+| GET | `/api/v1/deep-crawls/{job_id}/findings` | Deep Crawl Findings | JSON (no response model declared) |
+
+### Developer Sync Engine (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/remediation/github/create-pr` | Create Github Pr Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/remediation/jira/create-issue` | Create Jira Issue Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/remediation/linear/create-issue` | Create Linear Issue Endpoint | JSON (no response model declared) |
+
+### Dristik Connect Chat (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/connect/chat` | Chat With Connect | JSON (no response model declared) |
+
+### Enterprise API Keys (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/auth/api-keys` | Api List Keys | JSON (no response model declared) |
+| POST | `/api/v1/auth/api-keys` | Api Create Key | JSON (no response model declared) |
+| DELETE | `/api/v1/auth/api-keys/{key_id}` | Api Revoke Key | JSON (no response model declared) |
+
+### Enterprise Audit Contract (13)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/audits/{analysis_id}` | Get Canonical Audit Record | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/assurance` | Get Audit Assurance | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/comparison` | Get Audit Comparison | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/coverage` | Get Audit Coverage | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/evidence` | Get Audit Evidence Manifest | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/findings` | Get Audit Canonical Findings | object (map) |
+| POST | `/api/v1/audits/{analysis_id}/reports` | Generate Audit Deliverables Manifest | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/root-causes` | Get Audit Root Causes | object (map) |
+| GET | `/api/v1/audits/{analysis_id}/scorecard` | Get Audit Scorecard | object (map) |
+| GET | `/api/v1/findings/{finding_id}` | Get Finding Detail | object (map) |
+| POST | `/api/v1/findings/{finding_id}/assign` | Assign Finding Lifecycle | object (map) |
+| POST | `/api/v1/findings/{finding_id}/retest` | Retest Finding Verification | object (map) |
+| GET | `/api/v1/reports/{analysis_id}/validation` | Get Report Validation Gates | object (map) |
+
+### Enterprise Audit Logs (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/audit-logs` | Get Audit Logs | JSON (no response model declared) |
+
+### Enterprise Intelligence (16)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/enterprise/ai-referrals/{domain}` | Get Ai Referrals | object (map) |
+| GET | `/api/v1/enterprise/attribution/{domain}` | Get Conversion Attribution | object (map) |
+| POST | `/api/v1/enterprise/backlinks/{backlink_id}/disavow-review` | Review Backlink Disavow | object (map) |
+| GET | `/api/v1/enterprise/cro/behavioral-agents/{domain}` | Get Behavioral Agent Findings | object (map) |
+| GET | `/api/v1/enterprise/cro/heatmaps/{domain}` | Get Page Heatmap | object (map) |
+| POST | `/api/v1/enterprise/experiments/{experiment_id}/authorize-rollout` | Authorize Experiment Rollout | object (map) |
+| GET | `/api/v1/enterprise/history/compare` | Compare Historical Runs | object (map) |
+| POST | `/api/v1/enterprise/ingest/events` | Ingest Behavioral Event | object (map) |
+| GET | `/api/v1/enterprise/ops/connectors-health` | Ops Connectors Health | object (map) |
+| POST | `/api/v1/enterprise/ops/dlq/{dlq_id}/replay` | Ops Dlq Replay | object (map) |
+| GET | `/api/v1/enterprise/ops/metrics` | Ops Metrics | JSON (no response model declared) |
+| DELETE | `/api/v1/enterprise/privacy/dsar/{subject_id}` | Dsar Delete | object (map) |
+| GET | `/api/v1/enterprise/privacy/dsar/{subject_id}/export` | Dsar Export | object (map) |
+| GET | `/api/v1/enterprise/readiness-34` | Get Readiness 34 | object (map) |
+| POST | `/api/v1/enterprise/reconciliation/evaluate` | Evaluate Reconciliation | object (map) |
+| GET | `/api/v1/enterprise/sdk/dristik-events.js` | Serve Event Sdk | JSON (no response model declared) |
+
+### Enterprise Workspaces (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/workspaces` | List Workspaces | JSON (no response model declared) |
+| POST | `/api/v1/workspaces` | Create Workspace | JSON (no response model declared) |
+| GET | `/api/v1/workspaces/{workspace_id}/domains` | List Domains | JSON (no response model declared) |
+| POST | `/api/v1/workspaces/{workspace_id}/domains` | Add Domain | JSON (no response model declared) |
+| GET | `/api/v1/workspaces/{workspace_id}/domains/{domain_id}/diff` | Get Domain Regression Diff | JSON (no response model declared) |
+| GET | `/api/v1/workspaces/{workspace_id}/domains/{domain_id}/history` | Get Domain History | JSON (no response model declared) |
+
+### enterprise-integrations (55)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/bi-feeds/v1/datasets` | Feed Datasets | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/datasets/{key}/schema` | Feed Schema | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/odata/{project_id}` | Odata Service | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/odata/{project_id}/` | Odata Service | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/odata/{project_id}/$metadata` | Odata Metadata | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/odata/{project_id}/{entity_set}` | Odata Rows | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/projects` | Feed Projects | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/projects/{project_id}/datasets/{key}/rows` | Feed Rows | JSON (no response model declared) |
+| GET | `/api/v1/bi-feeds/v1/whoami` | Feed Whoami | JSON (no response model declared) |
+| GET | `/api/v1/integrations-center/alerts` | Recent Alerts | object (map) |
+| GET | `/api/v1/integrations-center/api-keys` | Api Keys | object (map) |
+| POST | `/api/v1/integrations-center/api-keys` | Create Api Key | object (map) |
+| DELETE | `/api/v1/integrations-center/api-keys/{token_id}` | Revoke Api Key | object (map) |
+| GET | `/api/v1/integrations-center/attribution` | Attribution | object (map) |
+| GET | `/api/v1/integrations-center/bi` | Bi Settings | object (map) |
+| GET | `/api/v1/integrations-center/bi/looker-connector/{name}` | Looker File | JSON (no response model declared) |
+| GET | `/api/v1/integrations-center/connected-clients` | Connected Clients | object (map) |
+| DELETE | `/api/v1/integrations-center/connected-clients/{family_id}` | Revoke Connected Client | object (map) |
+| GET | `/api/v1/integrations-center/connections` | Connections | object (map) |
+| POST | `/api/v1/integrations-center/connections/credentials` | Connect With Credentials | object (map) |
+| POST | `/api/v1/integrations-center/connections/oauth/start` | Oauth Start | object (map) |
+| GET | `/api/v1/integrations-center/connections/{cid}` | Connection | object (map) |
+| PATCH | `/api/v1/integrations-center/connections/{cid}` | Update Connection | object (map) |
+| POST | `/api/v1/integrations-center/connections/{cid}/disconnect` | Disconnect | object (map) |
+| POST | `/api/v1/integrations-center/connections/{cid}/refresh` | Refresh | object (map) |
+| POST | `/api/v1/integrations-center/connections/{cid}/sync` | Sync | object (map) |
+| POST | `/api/v1/integrations-center/connections/{cid}/verify` | Verify | object (map) |
+| GET | `/api/v1/integrations-center/deliveries` | Deliveries | object (map) |
+| GET | `/api/v1/integrations-center/export-log` | Export Log | object (map) |
+| GET | `/api/v1/integrations-center/mcp` | Mcp Settings | object (map) |
+| GET | `/api/v1/integrations-center/monday/{cid}/boards` | Monday Boards | object (map) |
+| GET | `/api/v1/integrations-center/oauth-clients` | Oauth Clients | object (map) |
+| POST | `/api/v1/integrations-center/oauth-clients` | Create Oauth Client | object (map) |
+| DELETE | `/api/v1/integrations-center/oauth-clients/{client_id}` | Disable Oauth Client | object (map) |
+| GET | `/api/v1/integrations-center/oauth/callback` | Oauth Callback | JSON (no response model declared) |
+| GET | `/api/v1/integrations-center/overview` | Overview | object (map) |
+| GET | `/api/v1/integrations-center/records/{entity}` | Records | object (map) |
+| GET | `/api/v1/integrations-center/runs` | Runs | object (map) |
+| GET | `/api/v1/integrations-center/security-log` | Security Log | object (map) |
+| GET | `/api/v1/integrations-center/slack/{cid}/channels` | Slack Channels | object (map) |
+| GET | `/api/v1/integrations-center/subscriptions` | Subscriptions | object (map) |
+| POST | `/api/v1/integrations-center/subscriptions` | Create Subscription | object (map) |
+| DELETE | `/api/v1/integrations-center/subscriptions/{sid}` | Delete Subscription | object (map) |
+| PATCH | `/api/v1/integrations-center/subscriptions/{sid}` | Patch Subscription | object (map) |
+| POST | `/api/v1/integrations-center/subscriptions/{sid}/test` | Test Subscription | object (map) |
+| GET | `/api/v1/integrations-center/tasks` | Tasks | object (map) |
+| POST | `/api/v1/integrations-center/tasks` | Create Task | object (map) |
+| PATCH | `/api/v1/integrations-center/tasks/{link_id}` | Update Task | object (map) |
+| GET | `/api/v1/integrations-center/usage` | Usage | object (map) |
+| GET | `/api/v1/oauth2/authorize` | Authorize | JSON (no response model declared) |
+| GET | `/api/v1/oauth2/consent` | Consent Details | object (map) |
+| POST | `/api/v1/oauth2/consent` | Consent Decision | object (map) |
+| POST | `/api/v1/oauth2/register` | Register | JSON (no response model declared) |
+| POST | `/api/v1/oauth2/revoke` | Revoke | JSON (no response model declared) |
+| POST | `/api/v1/oauth2/token` | Token | JSON (no response model declared) |
+
+### Executive Reports (24)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/reports/{analysis_id}/aeo-report` | Get Complete Aeo Report | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/audit-book` | Get Adaptive Audit Book | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/books` | List Five Main Books | object (map) |
+| GET | `/api/v1/reports/{analysis_id}/cro-report` | Get Complete Cro Report | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/deck-manifest` | Get Presentation Deck Manifest | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/deck.pptx` | Get Presentation Deck Pptx | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/deliverables` | Get Audit Deliverables | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/executive-deck` | Get Executive Deck | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/aeo-brand-facts.csv` | Export Aeo Brand Facts Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/aeo-evidence-ledger.csv` | Export Aeo Evidence Ledger Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/aeo-live-benchmark.csv` | Export Aeo Live Benchmark Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/aeo-question-dataset.csv` | Export Aeo Question Dataset Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/aeo-remediation-tracker.csv` | Export Aeo Remediation Tracker Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/geo-remediation-tracker.csv` | Export Geo Remediation Tracker Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/issue-register.csv` | Export Issue Register Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/remediation-tracker.csv` | Export Remediation Tracker Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/export/urls.csv` | Export Urls Csv | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/geo-report` | Get Complete Geo Report | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/issue-register` | Get Issue Register | object (map) |
+| GET | `/api/v1/reports/{analysis_id}/issue-register/issues/{issue_id}` | Get Issue Register Item | object (map) |
+| GET | `/api/v1/reports/{analysis_id}/sections/{section_key}/pdf` | Get Section Pdf Report | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/sections/{section_key}/pptx` | Get Section Pptx Deck | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/seo-report` | Get Complete Seo Report | JSON (no response model declared) |
+| GET | `/api/v1/reports/{analysis_id}/seo/enterprise` | Get Enterprise Seo Assessment | JSON (no response model declared) |
+
+### External Authority (21)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/external-authority/brand` | Get Brand | object (map) |
+| PUT | `/api/v1/external-authority/brand` | Save Brand | object (map) |
+| GET | `/api/v1/external-authority/competitors` | Get Competitors | object (map) |
+| PUT | `/api/v1/external-authority/competitors` | Save Competitors | object (map) |
+| POST | `/api/v1/external-authority/connect` | Connect Api Key | object (map) |
+| GET | `/api/v1/external-authority/coverage` | Coverage | object (map) |
+| POST | `/api/v1/external-authority/disconnect` | Disconnect | object (map) |
+| GET | `/api/v1/external-authority/findings` | Findings | object (map) |
+| GET | `/api/v1/external-authority/health` | Health | object (map) |
+| GET | `/api/v1/external-authority/jobs` | Jobs | object (map) |
+| GET | `/api/v1/external-authority/jobs/{job_id}` | Job | object (map) |
+| GET | `/api/v1/external-authority/local-business` | Get Local | object (map) |
+| PUT | `/api/v1/external-authority/local-business` | Save Local | object (map) |
+| GET | `/api/v1/external-authority/oauth/callback` | Oauth Callback | JSON (no response model declared) |
+| POST | `/api/v1/external-authority/oauth/start` | Oauth Start | object (map) |
+| GET | `/api/v1/external-authority/properties` | Properties | object (map) |
+| POST | `/api/v1/external-authority/properties/select` | Select Property | object (map) |
+| GET | `/api/v1/external-authority/providers` | List Providers | object (map) |
+| GET | `/api/v1/external-authority/report` | Report | object (map) |
+| GET | `/api/v1/external-authority/snapshots` | Snapshots | object (map) |
+| POST | `/api/v1/external-authority/sync` | Sync | object (map) |
+
+### First-Party Analytics & External Connectors (9)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/integrations/backlinks` | Get Backlinks | JSON (no response model declared) |
+| GET | `/api/v1/integrations/crux/{domain}` | Get Crux Telemetry | object (map) |
+| POST | `/api/v1/integrations/ga4/connect` | Connect Ga4 | JSON (no response model declared) |
+| GET | `/api/v1/integrations/ga4/performance` | Get Ga4 Performance | `Ga4PerformanceSummary` |
+| POST | `/api/v1/integrations/gsc/connect` | Connect Gsc | JSON (no response model declared) |
+| GET | `/api/v1/integrations/gsc/performance` | Get Gsc Performance | object (map) |
+| GET | `/api/v1/integrations/keywords` | Get Keywords | JSON (no response model declared) |
+| GET | `/api/v1/integrations/status` | Get Integrations Status | object (map) |
+| GET | `/api/v1/integrations/telemetry/{domain}` | Get Domain Telemetry | object (map) |
+
+### GEO Content Studio (42)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/outreach/approvals` | Approvals | array (object) |
+| DELETE | `/api/v1/projects/{project_id}/outreach/authorisation` | Revoke | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/authorisation` | Get Authorisation | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/authorisation` | Authorise | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/campaigns` | Campaigns | array (object) |
+| POST | `/api/v1/projects/{project_id}/outreach/campaigns` | Create Campaign | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/campaigns/{campaign_id}/close` | Close Campaign | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/discover` | Discover | object (map) |
+| PUT | `/api/v1/projects/{project_id}/outreach/messages/{message_id}` | Edit Message | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/messages/{message_id}/decide` | Decide Message | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/messages/{message_id}/send` | Send | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/meta` | Outreach Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/prospects` | Prospects | array (object) |
+| GET | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}` | Prospect | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/contacts` | Add Contact | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/decide` | Decide | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/draft` | Draft | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/history` | Prospect History | array (object) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/inspect` | Inspect | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/response` | Response | object (map) |
+| POST | `/api/v1/projects/{project_id}/outreach/prospects/{prospect_id}/verify` | Verify | object (map) |
+| GET | `/api/v1/projects/{project_id}/outreach/results` | Results | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/audit` | Studio Audit | array (object) |
+| GET | `/api/v1/projects/{project_id}/studio/content` | List Content | array (object) |
+| POST | `/api/v1/projects/{project_id}/studio/content` | Create Content | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/content/{content_id}` | Get Content | object (map) |
+| PUT | `/api/v1/projects/{project_id}/studio/content/{content_id}` | Edit Content | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/content/{content_id}/diff` | Diff | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/content/{content_id}/gates` | Run Gates | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/content/{content_id}/generate` | Generate Content | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/content/{content_id}/performance` | Content Performance | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/content/{content_id}/preview` | Preview | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/content/{content_id}/publish` | Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/content/{content_id}/research` | Research Content | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/content/{content_id}/transition` | Transition | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/dashboard` | Studio Dashboard | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/meta` | Studio Meta | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/publishes` | List Publishes | array (object) |
+| POST | `/api/v1/projects/{project_id}/studio/publishes/{publish_id}/cancel` | Cancel Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/publishes/{publish_id}/rollback` | Rollback Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/studio/publishes/{publish_id}/verify` | Verify Publish | object (map) |
+| GET | `/api/v1/projects/{project_id}/studio/review-queue` | Review Queue | array (object) |
+
+### GEO Enterprise Intelligence (53)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/geo/audits` | List Geo Audits | object (map) |
+| POST | `/api/v1/geo/audits` | Create Geo Audit | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}` | Get Geo Audit | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/bundle` | Get Geo Audit Bundle | object (map) |
+| POST | `/api/v1/geo/audits/{audit_id}/cancel` | Cancel Geo Audit | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/citations` | Get Audit Citations | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/competitors` | Get Audit Competitors | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/entities` | Get Audit Entities | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/evidence` | Get Audit Evidence | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/findings` | Get Audit Findings | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/platforms` | Get Audit Platforms | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/progress` | Stream Geo Progress | JSON (no response model declared) |
+| GET | `/api/v1/geo/audits/{audit_id}/prompts` | Get Audit Prompts | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/recommendations` | Get Audit Recommendations | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/remediation` | Get Audit Remediation | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/reports` | Get Audit Reports | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/responses` | Get Audit Responses | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/scores` | Get Audit Scores | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/sources` | Get Audit Sources | object (map) |
+| GET | `/api/v1/geo/audits/{audit_id}/visibility` | Get Audit Visibility | object (map) |
+| POST | `/api/v1/geo/entities/approve` | Approve Brand Entity Fact | object (map) |
+| GET | `/api/v1/geo/experiments` | List Geo Experiments | object (map) |
+| POST | `/api/v1/geo/experiments/create` | Create Geo Experiment | object (map) |
+| GET | `/api/v1/geo/experiments/{experiment_id}` | Get Geo Experiment | object (map) |
+| GET | `/api/v1/geo/experiments/{experiment_id}/results` | Get Geo Experiment Results | object (map) |
+| POST | `/api/v1/geo/experiments/{experiment_id}/results` | Record Geo Experiment Results | object (map) |
+| GET | `/api/v1/geo/findings/{finding_id}` | Get Geo Finding | object (map) |
+| GET | `/api/v1/geo/findings/{finding_id}/tasks` | Get Finding Tasks | object (map) |
+| GET | `/api/v1/geo/monitoring/alerts` | List Monitoring Alerts | object (map) |
+| GET | `/api/v1/geo/monitoring/history` | Get Monitoring History | object (map) |
+| GET | `/api/v1/geo/monitoring/schedules` | List Monitoring Schedules | object (map) |
+| POST | `/api/v1/geo/monitoring/schedules` | Create Monitoring Schedule | object (map) |
+| GET | `/api/v1/geo/platforms/available` | List Available Platforms | object (map) |
+| GET | `/api/v1/geo/platforms/capabilities` | Get Platform Capabilities | object (map) |
+| GET | `/api/v1/geo/platforms/connections` | Get Platform Connections | object (map) |
+| POST | `/api/v1/geo/platforms/connections` | Connect Platform Endpoint | object (map) |
+| DELETE | `/api/v1/geo/platforms/connections/{platform_id}` | Disconnect Platform Endpoint | object (map) |
+| POST | `/api/v1/geo/platforms/test` | Test Platform Connection | object (map) |
+| POST | `/api/v1/geo/prompts/approve` | Approve Prompt Endpoint | object (map) |
+| POST | `/api/v1/geo/prompts/generate` | Generate Prompts Endpoint | object (map) |
+| POST | `/api/v1/geo/prompts/run` | Run Prompt Test Lab | object (map) |
+| POST | `/api/v1/geo/prompts/validate` | Validate Prompt Endpoint | object (map) |
+| GET | `/api/v1/geo/prompts/versions` | List Prompt Versions | object (map) |
+| GET | `/api/v1/geo/remediation/packs` | List Remediation Packs | object (map) |
+| GET | `/api/v1/geo/remediation/tasks` | List Remediation Tasks | object (map) |
+| GET | `/api/v1/geo/remediation/tasks/{task_id}` | Get Remediation Task | object (map) |
+| PATCH | `/api/v1/geo/remediation/tasks/{task_id}` | Update Remediation Task | object (map) |
+| POST | `/api/v1/geo/remediation/tasks/{task_id}/approve` | Approve Remediation Task | object (map) |
+| POST | `/api/v1/geo/remediation/tasks/{task_id}/deploy` | Deploy Remediation Task | object (map) |
+| POST | `/api/v1/geo/remediation/tasks/{task_id}/verify` | Verify Remediation Task | object (map) |
+| POST | `/api/v1/geo/reports/generate` | Generate Geo Report | object (map) |
+| GET | `/api/v1/geo/reports/{report_id}` | Get Geo Report | object (map) |
+| GET | `/api/v1/geo/reports/{report_id}/download` | Download Geo Report | JSON (no response model declared) |
+
+### GEO KPI Analytics (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/geo-analytics` | Get Geo Analytics | object (map) |
+
+### GEO/AEO Pipeline (25)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/geo-pipeline/access-diagnostics` | Access Diagnostics Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/battlecards` | Generate Battlecards Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/citation-gap` | Analyze Citation Gaps Endpoint | `CausalCitationGapReport` |
+| POST | `/api/v1/geo-pipeline/controlled-retrieval` | Controlled Retrieval Endpoint | `ControlledRetrievalReport` |
+| POST | `/api/v1/geo-pipeline/crawler-logs/analyze` | Analyze Crawler Logs Endpoint | `CrawlerLogAnalysis` |
+| POST | `/api/v1/geo-pipeline/demand-mine` | Demand Mine Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/detect-displacements` | Detect Displacements Endpoint | `DisplacementAnalysisResult` |
+| POST | `/api/v1/geo-pipeline/draft-lint` | Draft Lint Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/fanout-cluster` | Generate Fanout Cluster Endpoint | `BenchmarkSuite` |
+| POST | `/api/v1/geo-pipeline/manual-samples/import` | Manual Samples Import Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/offpage-network` | Analyze Offpage Network Endpoint | `OffPageCitationReport` |
+| POST | `/api/v1/geo-pipeline/persona-fanout` | Generate Persona Fanout Endpoint | JSON (no response model declared) |
+| GET | `/api/v1/geo-pipeline/rank-signal/catalog` | Rank Signal Catalog Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/rank-signal/run` | Rank Signal Run Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/remediation-pack` | Generate Remediation Pack Endpoint | `AeoRemediationPack` |
+| POST | `/api/v1/geo-pipeline/run` | Run Geo Pipeline Snapshot | `GeoSnapshotDetail` |
+| POST | `/api/v1/geo-pipeline/sentiment-audit` | Audit Sentiment Endpoint | `HallucinationAuditReport` |
+| POST | `/api/v1/geo-pipeline/share-of-model` | Calculate Share Of Model Endpoint | `ShareOfModelMetric` |
+| GET | `/api/v1/geo-pipeline/snapshots/{snapshot_id}` | Get Geo Snapshot Detail | `GeoSnapshotDetail` |
+| POST | `/api/v1/geo-pipeline/sro/analyze` | Analyze Sro Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/sro/bulk` | Bulk Sro Endpoint | JSON (no response model declared) |
+| GET | `/api/v1/geo-pipeline/tracked-domains` | List Geo Tracked Domains | JSON (no response model declared) |
+| GET | `/api/v1/geo-pipeline/trends` | Get Geo Pipeline Trends | `GeoTrendResponse` |
+| POST | `/api/v1/geo-pipeline/verification/declarative-check` | Declarative Check Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/geo-pipeline/verify-attribution` | Verify Attribution Endpoint | `GeoAttributionReport` |
+
+### Health (2)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/health` | Health Check | JSON (no response model declared) |
+| GET | `/health/ready` | Readiness Check | JSON (no response model declared) |
+
+### Integration Hub (18)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/integrations/admin/platform` | Platform Health | object (map) |
+| POST | `/api/v1/integrations/admin/platform/{provider}/probe` | Probe Platform Key | object (map) |
+| GET | `/api/v1/integrations/catalog` | Get Catalog | object (map) |
+| GET | `/api/v1/integrations/connections` | List Connections | object (map) |
+| POST | `/api/v1/integrations/connections` | Create Connection | object (map) |
+| DELETE | `/api/v1/integrations/connections/{integration_id}` | Delete Connection | object (map) |
+| GET | `/api/v1/integrations/connections/{integration_id}` | Get Connection | object (map) |
+| PUT | `/api/v1/integrations/connections/{integration_id}/credentials` | Update Connection Credentials | object (map) |
+| GET | `/api/v1/integrations/connections/{integration_id}/data` | Pull Connection Data | object (map) |
+| POST | `/api/v1/integrations/connections/{integration_id}/test` | Test Connection | object (map) |
+| GET | `/api/v1/integrations/github-app/start` | Github App Start | object (map) |
+| POST | `/api/v1/integrations/indexnow/generate-key` | Generate Indexnow Key | object (map) |
+| GET | `/api/v1/integrations/oauth/{provider}/start` | Oauth Start | object (map) |
+| GET | `/api/v1/integrations/usage` | Get Usage | object (map) |
+| GET | `/api/v1/integrations/usage/budgets` | Get Budgets | object (map) |
+| PUT | `/api/v1/integrations/usage/budgets` | Put Budget | object (map) |
+| DELETE | `/api/v1/integrations/usage/budgets/{budget_id}` | Remove Budget | Successful Response |
+| GET | `/api/v1/integrations/usage/ledger` | Get Ledger | JSON (no response model declared) |
+
+### Keyword Intelligence & SERP Tracking (8)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/intelligence/keywords` | List Tracked Keywords | array of `TrackedKeyword` |
+| POST | `/api/v1/intelligence/keywords` | Add Tracked Keyword | `TrackedKeyword` |
+| POST | `/api/v1/intelligence/keywords/gap` | Evaluate Keyword Gap | `KeywordGapReport` |
+| GET | `/api/v1/intelligence/keywords/movement-summary` | Get Keyword Movement Summary | `KeywordMovementSummary` |
+| POST | `/api/v1/intelligence/keywords/sync` | Sync Project Keywords | object (map) |
+| DELETE | `/api/v1/intelligence/keywords/{keyword_id}` | Remove Tracked Keyword | object (map) |
+| GET | `/api/v1/intelligence/keywords/{keyword_id}/competitors` | Get Keyword Competitors | array (object) |
+| GET | `/api/v1/intelligence/keywords/{keyword_id}/history` | Get Keyword History | array of `KeywordSerpSnapshot` |
+
+### Live AI Citations (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/intelligence/ai-citations/dynamic-sandbox-100` | Evaluate Dynamic Sandbox 100 | JSON (no response model declared) |
+| GET | `/api/v1/intelligence/ai-citations/live` | Get Live Citations Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/intelligence/ai-citations/query-bank` | Evaluate Query Bank Endpoint | JSON (no response model declared) |
+
+### Managed Agency Fulfillment Desk (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/agency-desk/packets/{packet_id}/revoke` | Revoke Client Approval Packet | JSON (no response model declared) |
+| GET | `/api/v1/agency-desk/portal/{share_token}` | View Client Approval Portal | JSON (no response model declared) |
+| POST | `/api/v1/agency-desk/portal/{share_token}/decide` | Decide Client Approval Packet | JSON (no response model declared) |
+| GET | `/api/v1/agency-desk/queue` | Get Agency Fulfillment Queue | JSON (no response model declared) |
+| POST | `/api/v1/agency-desk/{analysis_id}/packets` | Create Client Approval Packet | JSON (no response model declared) |
+
+### Module Reports (2)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/reports/modules` | List Module Reports | object (map) |
+| GET | `/api/v1/projects/{project_id}/reports/modules/{module}` | Module Report | JSON (no response model declared) |
+
+### oauth-metadata (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/.well-known/oauth-authorization-server` | As Metadata | object (map) |
+| GET | `/.well-known/oauth-protected-resource` | Resource Metadata | object (map) |
+| GET | `/.well-known/oauth-protected-resource/api/v1/mcp` | Resource Metadata | object (map) |
+
+### Off-Page Authority & AI Citation Campaigns (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/authority-growth/targets/{campaign_id}/pitch` | Generate Authority Pitch | JSON (no response model declared) |
+| POST | `/api/v1/authority-growth/targets/{campaign_id}/status` | Update Authority Status | JSON (no response model declared) |
+| GET | `/api/v1/authority-growth/{analysis_id}` | List Authority Targets | JSON (no response model declared) |
+| GET | `/api/v1/authority-growth/{analysis_id}/export.csv` | Export Authority Csv | JSON (no response model declared) |
+| POST | `/api/v1/authority-growth/{analysis_id}/seed` | Seed Authority Targets | JSON (no response model declared) |
+| POST | `/api/v1/authority-growth/{analysis_id}/targets` | Create Authority Target | JSON (no response model declared) |
+
+### Organizations (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/orgs` | List Orgs | JSON (no response model declared) |
+| GET | `/api/v1/orgs/me` | My Org | JSON (no response model declared) |
+| POST | `/api/v1/orgs/me/members` | Invite Member | JSON (no response model declared) |
+| DELETE | `/api/v1/orgs/me/members/{user_id}` | Remove Member | JSON (no response model declared) |
+| PATCH | `/api/v1/orgs/me/members/{user_id}` | Change Role | JSON (no response model declared) |
+
+### Outcome Tracking (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/outcomes/benchmark/table` | Get Benchmark Table | JSON (no response model declared) |
+| GET | `/api/v1/outcomes/due` | List Due Jobs | JSON (no response model declared) |
+| POST | `/api/v1/outcomes/run` | Run Outcome Check | JSON (no response model declared) |
+| POST | `/api/v1/outcomes/schedule` | Schedule Outcomes | JSON (no response model declared) |
+| GET | `/api/v1/outcomes/{analysis_id}` | Get Analysis Outcomes | JSON (no response model declared) |
+
+### Payments & Pricing (10)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/payments/config` | Get Payment Config | JSON (no response model declared) |
+| POST | `/api/v1/payments/create-order` | Create Order | `OrderResponse` |
+| POST | `/api/v1/payments/credits/admin-grant` | Admin Grant Credits | JSON (no response model declared) |
+| GET | `/api/v1/payments/credits/balance` | Get Org Credit Balance | JSON (no response model declared) |
+| POST | `/api/v1/payments/invoice` | Generate Gst Invoice | `GstInvoiceResponse` |
+| GET | `/api/v1/payments/plans` | Get Plans | JSON (no response model declared) |
+| GET | `/api/v1/payments/quote` | Get Audit Quote | JSON (no response model declared) |
+| GET | `/api/v1/payments/tiers` | Get Audit Tiers | JSON (no response model declared) |
+| POST | `/api/v1/payments/verify-payment` | Verify Payment | `VoucherResponse` |
+| POST | `/api/v1/payments/webhooks/razorpay` | Razorpay Webhook | JSON (no response model declared) |
+
+### platform (16)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/platform/ai-usage` | Ai Usage | object (map) |
+| GET | `/api/v1/platform/ai-usage/calls` | Ai Calls | object (map) |
+| GET | `/api/v1/platform/budgets` | Budgets | object (map) |
+| PUT | `/api/v1/platform/budgets` | Put Budget | object (map) |
+| DELETE | `/api/v1/platform/budgets/{budget_id}` | Del Budget | object (map) |
+| GET | `/api/v1/platform/canonical-url` | Canonical | object (map) |
+| GET | `/api/v1/platform/data-health` | Data Health | object (map) |
+| POST | `/api/v1/platform/data-health/run` | Data Health Run | object (map) |
+| GET | `/api/v1/platform/entities` | Entity Overview | object (map) |
+| GET | `/api/v1/platform/evidence/classes` | Evidence Classes | object (map) |
+| GET | `/api/v1/platform/evidence/{kind}` | Evidence Recent | object (map) |
+| GET | `/api/v1/platform/evidence/{kind}/trace` | Evidence Trace | object (map) |
+| GET | `/api/v1/platform/executions` | List Executions | object (map) |
+| GET | `/api/v1/platform/executions/{source}/{eid}` | Get Execution | object (map) |
+| POST | `/api/v1/platform/executions/{source}/{eid}/cancel` | Cancel Execution | object (map) |
+| POST | `/api/v1/platform/executions/{source}/{eid}/retry` | Retry Execution | object (map) |
+
+### Platform Connectors (28)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/connectors` | List Integrations | array of `Integration` |
+| GET | `/api/v1/connectors/audit-events` | Connector Audit Events | JSON (no response model declared) |
+| POST | `/api/v1/connectors/connect` | Connect Platform | `ConnectPlatformResponse` |
+| GET | `/api/v1/connectors/google/oauth/authorize` | Google Oauth Authorize | JSON (no response model declared) |
+| GET | `/api/v1/connectors/google/oauth/callback` | Google Oauth Callback | JSON (no response model declared) |
+| POST | `/api/v1/connectors/google/oauth/quick-connect` | Google Oauth Quick Connect | JSON (no response model declared) |
+| GET | `/api/v1/connectors/google/oauth/status` | Google Oauth Status | JSON (no response model declared) |
+| GET | `/api/v1/connectors/google_analytics/oauth/authorize` | Google Analytics Oauth Authorize | JSON (no response model declared) |
+| GET | `/api/v1/connectors/oauth/callback` | Oauth Callback | text/html |
+| GET | `/api/v1/connectors/oauth/providers` | List Oauth Providers | JSON (no response model declared) |
+| GET | `/api/v1/connectors/oauth/{provider}/authorize` | Oauth Authorize | JSON (no response model declared) |
+| GET | `/api/v1/connectors/registry` | Connector Registry | JSON (no response model declared) |
+| POST | `/api/v1/connectors/webhooks/github` | Receive Github Webhook | JSON (no response model declared) |
+| POST | `/api/v1/connectors/webhooks/slack/{integration_id}` | Receive Slack Webhook | JSON (no response model declared) |
+| POST | `/api/v1/connectors/webhooks/stripe` | Receive Stripe Webhook | JSON (no response model declared) |
+| POST | `/api/v1/connectors/webhooks/telegram/{integration_id}` | Receive Telegram Webhook | JSON (no response model declared) |
+| GET | `/api/v1/connectors/webhooks/whatsapp/{integration_id}` | Verify Whatsapp Webhook | JSON (no response model declared) |
+| POST | `/api/v1/connectors/webhooks/whatsapp/{integration_id}` | Receive Whatsapp Webhook | JSON (no response model declared) |
+| GET | `/api/v1/connectors/wordpress/download-plugin` | Download Wp Bridge Plugin | JSON (no response model declared) |
+| DELETE | `/api/v1/connectors/{integration_id}` | Delete Integration | JSON (no response model declared) |
+| POST | `/api/v1/connectors/{integration_id}/actions` | Execute Connector Action | JSON (no response model declared) |
+| PUT | `/api/v1/connectors/{integration_id}/credentials` | Update Integration Credentials | JSON (no response model declared) |
+| GET | `/api/v1/connectors/{integration_id}/discover` | Discover Integration Structure | object (map) |
+| GET | `/api/v1/connectors/{integration_id}/health` | Check Integration Health | `ConnectorHealth` |
+| POST | `/api/v1/connectors/{integration_id}/reconnect` | Reconnect Integration | JSON (no response model declared) |
+| POST | `/api/v1/connectors/{integration_id}/refresh` | Refresh Integration Credentials | JSON (no response model declared) |
+| GET | `/api/v1/connectors/{integration_id}/resources/{resource}` | Read Connector Resource | JSON (no response model declared) |
+| POST | `/api/v1/connectors/{integration_id}/revoke` | Revoke Integration Credentials | JSON (no response model declared) |
+
+### Platform Meta & Governance (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/meta/scoring-rubric` | Get Scoring Rubric | JSON (no response model declared) |
+
+### Progressive Reports (4)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/analyses/{analysis_id}/phases/{phase_id}/pdf` | Download Consolidated Phase Pdf | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/json` | Get Subphase Contract Json | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/phases/{phase_id}/subphases/{subphase_id}/pdf` | Download Subphase Pdf | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/reports/catalog` | Get Progressive Reports Catalog | JSON (no response model declared) |
+
+### Projects (113)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects` | List Projects | object (map) |
+| POST | `/api/v1/projects` | Create Project | object (map) |
+| GET | `/api/v1/projects/markets/catalogue` | Market Catalogue | object (map) |
+| GET | `/api/v1/projects/{project_id}` | Get Project | object (map) |
+| PATCH | `/api/v1/projects/{project_id}` | Update Project | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-crawlers` | List Crawler Logs | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-crawlers/logs` | Upload Crawler Log | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/ai-crawlers/logs/{upload_id}` | Delete Crawler Log | Successful Response |
+| GET | `/api/v1/projects/{project_id}/ai-search` | Ai Search Report | object (map) |
+| POST | `/api/v1/projects/{project_id}/ai-search/ai-mode` | Ai Mode Check | object (map) |
+| GET | `/api/v1/projects/{project_id}/ai-traffic` | Project Ai Traffic | object (map) |
+| GET | `/api/v1/projects/{project_id}/alerts` | Project Alerts | object (map) |
+| POST | `/api/v1/projects/{project_id}/alerts/evaluate` | Evaluate Project Alerts | object (map) |
+| POST | `/api/v1/projects/{project_id}/alerts/{alert_id}/acknowledge` | Acknowledge Alert | object (map) |
+| POST | `/api/v1/projects/{project_id}/archive` | Archive Project | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/anchors` | Backlink Anchors | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/audit` | Backlink Audit | object (map) |
+| PUT | `/api/v1/projects/{project_id}/backlinks/decisions` | Backlink Decisions | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/disavow.txt` | Backlink Disavow | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/backlinks/gap` | Backlink Gap | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/history` | Backlink History | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/list` | Backlink List | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/referring-domains` | Backlink Referring Domains | object (map) |
+| GET | `/api/v1/projects/{project_id}/backlinks/summary` | Backlink Summary | object (map) |
+| POST | `/api/v1/projects/{project_id}/backlinks/verify` | Backlink Verify | object (map) |
+| PUT | `/api/v1/projects/{project_id}/brand` | Set Brand | object (map) |
+| GET | `/api/v1/projects/{project_id}/competitive/battlecards` | Competitive Battlecards | object (map) |
+| GET | `/api/v1/projects/{project_id}/competitive/choice-share` | Competitive Choice Share | object (map) |
+| GET | `/api/v1/projects/{project_id}/competitive/suggestions` | Competitive Suggestions | object (map) |
+| POST | `/api/v1/projects/{project_id}/competitive/suggestions/reject` | Reject Competitor Suggestion | object (map) |
+| PUT | `/api/v1/projects/{project_id}/competitors` | Set Competitors | object (map) |
+| POST | `/api/v1/projects/{project_id}/content/topics` | Topic Finder | object (map) |
+| GET | `/api/v1/projects/{project_id}/dashboard` | Project Dashboard | object (map) |
+| POST | `/api/v1/projects/{project_id}/default` | Set Default | object (map) |
+| POST | `/api/v1/projects/{project_id}/domains` | Add Domain | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/domains/{domain_id}` | Remove Domain | object (map) |
+| GET | `/api/v1/projects/{project_id}/events` | Project Events | object (map) |
+| GET | `/api/v1/projects/{project_id}/gbp/changes` | Gbp Changes List | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes` | Gbp Change Create | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/gbp/changes/{change_id}` | Gbp Change Edit | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes/{change_id}/approve` | Gbp Change Approve | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes/{change_id}/publish` | Gbp Change Publish | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes/{change_id}/reject` | Gbp Change Reject | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes/{change_id}/rollback` | Gbp Change Rollback | object (map) |
+| POST | `/api/v1/projects/{project_id}/gbp/changes/{change_id}/submit` | Gbp Change Submit | object (map) |
+| GET | `/api/v1/projects/{project_id}/gbp/locations` | Gbp Locations | object (map) |
+| GET | `/api/v1/projects/{project_id}/geo/brand-facts` | Project List Brand Facts | object (map) |
+| POST | `/api/v1/projects/{project_id}/geo/brand-facts` | Project Upsert Brand Fact | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/geo/brand-facts/{fact_id}` | Project Delete Brand Fact | object (map) |
+| GET | `/api/v1/projects/{project_id}/geo/narrative-drivers` | Project Narrative Drivers | object (map) |
+| GET | `/api/v1/projects/{project_id}/geo/pages` | Project Geo Pages | object (map) |
+| GET | `/api/v1/projects/{project_id}/geo/prompts` | Project List Prompts | object (map) |
+| POST | `/api/v1/projects/{project_id}/geo/prompts` | Project Add Prompt | object (map) |
+| POST | `/api/v1/projects/{project_id}/geo/prompts/test` | Project Test Prompt | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/geo/prompts/{prompt_id}` | Project Delete Prompt | object (map) |
+| GET | `/api/v1/projects/{project_id}/geo/shopping-visibility` | Project Shopping Visibility | object (map) |
+| GET | `/api/v1/projects/{project_id}/history/compare` | Compare Project Audits | object (map) |
+| GET | `/api/v1/projects/{project_id}/keywords` | Saved Keywords | object (map) |
+| PATCH | `/api/v1/projects/{project_id}/keywords` | Update Keywords | object (map) |
+| POST | `/api/v1/projects/{project_id}/keywords` | Save Keywords | object (map) |
+| POST | `/api/v1/projects/{project_id}/keywords/gap` | Keyword Gap | object (map) |
+| POST | `/api/v1/projects/{project_id}/keywords/magic` | Keyword Magic | object (map) |
+| GET | `/api/v1/projects/{project_id}/keywords/overview` | Keyword Overview | object (map) |
+| GET | `/api/v1/projects/{project_id}/keywords/strategies` | Project List Strategies | object (map) |
+| POST | `/api/v1/projects/{project_id}/keywords/strategies` | Project Save Strategy | object (map) |
+| POST | `/api/v1/projects/{project_id}/keywords/strategy` | Keyword Strategy | object (map) |
+| GET | `/api/v1/projects/{project_id}/layout` | Get Layout | object (map) |
+| PUT | `/api/v1/projects/{project_id}/layout` | Save Layout | object (map) |
+| POST | `/api/v1/projects/{project_id}/local/geogrid` | Project Run Geogrid | object (map) |
+| GET | `/api/v1/projects/{project_id}/local/overview` | Project Local Overview | object (map) |
+| POST | `/api/v1/projects/{project_id}/markets` | Add Market | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/markets/{market_id}` | Remove Market | object (map) |
+| POST | `/api/v1/projects/{project_id}/markets/{market_id}/default` | Default Market | object (map) |
+| GET | `/api/v1/projects/{project_id}/media` | Media Report | object (map) |
+| POST | `/api/v1/projects/{project_id}/media/check` | Media Check | object (map) |
+| GET | `/api/v1/projects/{project_id}/monitoring` | Monitoring Settings | object (map) |
+| PUT | `/api/v1/projects/{project_id}/monitoring` | Save Monitoring Settings | object (map) |
+| POST | `/api/v1/projects/{project_id}/monitoring/test-webhook` | Test Monitoring Webhook | object (map) |
+| GET | `/api/v1/projects/{project_id}/onboarding` | Project Onboarding | object (map) |
+| GET | `/api/v1/projects/{project_id}/pr/prospects` | Pr Prospects | object (map) |
+| POST | `/api/v1/projects/{project_id}/pr/prospects/add` | Pr Prospects Add | object (map) |
+| POST | `/api/v1/projects/{project_id}/pr/prospects/discover` | Pr Prospects With Links | object (map) |
+| PUT | `/api/v1/projects/{project_id}/properties/{provider}` | Bind Property | object (map) |
+| GET | `/api/v1/projects/{project_id}/rankings` | Rankings | object (map) |
+| POST | `/api/v1/projects/{project_id}/rankings/check` | Rank Check Now | object (map) |
+| PUT | `/api/v1/projects/{project_id}/rankings/settings` | Rank Settings | object (map) |
+| GET | `/api/v1/projects/{project_id}/reports/custom` | Project List Custom Reports | object (map) |
+| POST | `/api/v1/projects/{project_id}/reports/custom` | Project Save Custom Report | object (map) |
+| GET | `/api/v1/projects/{project_id}/reports/custom/{report_id}/pdf` | Project Custom Report Pdf | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/reports/custom/{report_id}/run` | Project Run Custom Report | object (map) |
+| POST | `/api/v1/projects/{project_id}/restore` | Restore Project | object (map) |
+| GET | `/api/v1/projects/{project_id}/search-performance` | Search Performance | object (map) |
+| POST | `/api/v1/projects/{project_id}/search-performance/sync` | Search Performance Sync | object (map) |
+| GET | `/api/v1/projects/{project_id}/seo/competitor-traffic` | Project Competitor Traffic | object (map) |
+| GET | `/api/v1/projects/{project_id}/seo/domain-overview` | Project Domain Overview | object (map) |
+| POST | `/api/v1/projects/{project_id}/seo/on-page-check` | Project On Page Check | object (map) |
+| GET | `/api/v1/projects/{project_id}/seo/organic-research` | Project Organic Research | object (map) |
+| GET | `/api/v1/projects/{project_id}/site-keys` | List Site Keys | object (map) |
+| POST | `/api/v1/projects/{project_id}/site-keys` | Create Site Key | object (map) |
+| DELETE | `/api/v1/projects/{project_id}/site-keys/{site_key}` | Revoke Site Key | Successful Response |
+| GET | `/api/v1/projects/{project_id}/trend` | Project Trend | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/ads` | Warehouse Ads | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/keywords` | Warehouse Keywords | object (map) |
+| POST | `/api/v1/projects/{project_id}/warehouse/keywords/lookup` | Warehouse Keyword Lookup | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/link-intersect` | Warehouse Link Intersect | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/links` | Warehouse Links | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/rankings` | Warehouse Rankings | object (map) |
+| GET | `/api/v1/projects/{project_id}/warehouse/stats` | Warehouse Stats | object (map) |
+| GET | `/api/v1/projects/{project_id}/youtube/channel` | Youtube Channel | object (map) |
+| PUT | `/api/v1/projects/{project_id}/youtube/channel` | Youtube Set Channel | object (map) |
+| POST | `/api/v1/projects/{project_id}/youtube/keyword` | Youtube Keyword | object (map) |
+| POST | `/api/v1/projects/{project_id}/youtube/video-audit` | Youtube Video Audit | object (map) |
+| GET | `/api/v1/search` | Universal Search | object (map) |
+
+### Public Grader (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/public/grade` | Get Grade Public Website | `PublicGradeResult` |
+| POST | `/api/v1/public/grade` | Grade Public Website | `PublicGradeResult` |
+| GET | `/api/v1/public/grade/{domain_slug}` | Get Cached Grade By Slug | `PublicGradeResult` |
+| POST | `/api/v1/public/grader/runs` | Create Grader Run | JSON (no response model declared) |
+| GET | `/api/v1/public/grader/runs/{grade_id}` | Get Grader Run | JSON (no response model declared) |
+
+### Radar & Monthly Pulse (5)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/radar/subscriptions` | List Subscriptions | array of `RadarSubscription` |
+| POST | `/api/v1/radar/subscriptions` | Create Subscription | `RadarSubscription` |
+| GET | `/api/v1/radar/subscriptions/{subscription_id}` | Get Subscription | `RadarSubscription` |
+| GET | `/api/v1/radar/subscriptions/{subscription_id}/latest-diff` | Get Latest Diff | JSON (no response model declared) |
+| POST | `/api/v1/radar/subscriptions/{subscription_id}/pulse` | Run Pulse Check | `RadarDiffResult` |
+
+### Real Performance Data (4)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/integrations/performance/crux` | Crux Endpoint | JSON (no response model declared) |
+| GET | `/api/v1/integrations/performance/google-search` | Google Search Endpoint | JSON (no response model declared) |
+| POST | `/api/v1/integrations/performance/pagespeed` | Pagespeed Endpoint | JSON (no response model declared) |
+| GET | `/api/v1/integrations/performance/status` | Performance Data Status | JSON (no response model declared) |
+
+### Recurring Audits (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/recurring-audits` | List Recurring Audits | JSON (no response model declared) |
+| POST | `/api/v1/recurring-audits` | Create Recurring Audit | JSON (no response model declared) |
+| DELETE | `/api/v1/recurring-audits/{schedule_id}` | Cancel Recurring Audit | Successful Response |
+
+### Remediation & Universal Patches (20)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/remediation/addons` | Get Execution Addons | JSON (no response model declared) |
+| GET | `/api/v1/remediation/download-pack/{analysis_id}` | Download Remediation Patch Pack | JSON (no response model declared) |
+| POST | `/api/v1/remediation/findings/{analysis_id}/{finding_id}/assign` | Assign Finding | JSON (no response model declared) |
+| GET | `/api/v1/remediation/findings/{analysis_id}/{finding_id}/retest-history` | Get Finding Retest History | JSON (no response model declared) |
+| GET | `/api/v1/remediation/growth-board/{analysis_id}` | Get Monthly Growth Board | JSON (no response model declared) |
+| POST | `/api/v1/remediation/outcomes/{job_id}/run` | Run Outcome Attribution Job | JSON (no response model declared) |
+| GET | `/api/v1/remediation/patches/{analysis_id}` | Get Remediation Patches | `PatchesResponse` |
+| POST | `/api/v1/remediation/patches/{patch_id}/apply` | Apply Patch | JSON (no response model declared) |
+| POST | `/api/v1/remediation/patches/{patch_id}/approve` | Approve Patch | `RemediationPatch` |
+| POST | `/api/v1/remediation/patches/{patch_id}/assign` | Assign Patch | `RemediationPatch` |
+| POST | `/api/v1/remediation/patches/{patch_id}/preview` | Preview Patch Deployment | JSON (no response model declared) |
+| POST | `/api/v1/remediation/patches/{patch_id}/reject` | Reject Patch | `RemediationPatch` |
+| POST | `/api/v1/remediation/patches/{patch_id}/rollback` | Rollback Patch | JSON (no response model declared) |
+| POST | `/api/v1/remediation/patches/{patch_id}/verify` | Verify Patch | `VerificationResult` |
+| POST | `/api/v1/remediation/roi-estimate` | Calculate Roi Estimate | `RoiEstimate` |
+| POST | `/api/v1/remediation/sprints` | Create Remediation Sprint | JSON (no response model declared) |
+| GET | `/api/v1/remediation/sprints/{analysis_id}` | List Remediation Sprints | JSON (no response model declared) |
+| POST | `/api/v1/remediation/sprints/{sprint_id}/deploy` | Deploy Remediation Sprint | JSON (no response model declared) |
+| POST | `/api/v1/remediation/verify-all/{analysis_id}` | Verify All Findings Remediation | array of `RemediationVerificationReport` |
+| POST | `/api/v1/remediation/verify-finding` | Verify Finding Remediation | `RemediationVerificationReport` |
+
+### Root (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/` | Root | JSON (no response model declared) |
+
+### SAML SSO (8)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/auth/saml/discover` | Discover | JSON (no response model declared) |
+| GET | `/api/v1/auth/saml/idp` | Get Idp | JSON (no response model declared) |
+| PUT | `/api/v1/auth/saml/idp` | Put Idp | JSON (no response model declared) |
+| PUT | `/api/v1/auth/saml/settings` | Put Settings | JSON (no response model declared) |
+| GET | `/api/v1/auth/saml/sp-info` | Sp Info | JSON (no response model declared) |
+| POST | `/api/v1/auth/saml/{org_id}/acs` | Acs | JSON (no response model declared) |
+| GET | `/api/v1/auth/saml/{org_id}/login` | Login | JSON (no response model declared) |
+| GET | `/api/v1/auth/saml/{org_id}/metadata` | Metadata | JSON (no response model declared) |
+
+### SCIM 2.0 provisioning (16)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/orgs/scim` | Scim Status | JSON (no response model declared) |
+| POST | `/api/v1/orgs/scim/tokens` | Scim Create Token | JSON (no response model declared) |
+| DELETE | `/api/v1/orgs/scim/tokens/{token_id}` | Scim Revoke Token | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/Groups` | List Groups | JSON (no response model declared) |
+| POST | `/api/v1/scim/v2/Groups` | Create Group | JSON (no response model declared) |
+| DELETE | `/api/v1/scim/v2/Groups/{group_id}` | Delete Group | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/Groups/{group_id}` | Get Group | JSON (no response model declared) |
+| PATCH | `/api/v1/scim/v2/Groups/{group_id}` | Patch Group | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/ResourceTypes` | Resource Types | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/ServiceProviderConfig` | Scim Service Provider Config | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/Users` | List Users | JSON (no response model declared) |
+| POST | `/api/v1/scim/v2/Users` | Create User | JSON (no response model declared) |
+| DELETE | `/api/v1/scim/v2/Users/{user_id}` | Delete User | JSON (no response model declared) |
+| GET | `/api/v1/scim/v2/Users/{user_id}` | Get User | JSON (no response model declared) |
+| PATCH | `/api/v1/scim/v2/Users/{user_id}` | Patch User | JSON (no response model declared) |
+| PUT | `/api/v1/scim/v2/Users/{user_id}` | Replace User | JSON (no response model declared) |
+
+### SEO & AI Search Tools (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/tools/ai-crawler-checker` | Ai Crawler Checker | JSON (no response model declared) |
+| POST | `/api/v1/tools/ai-visibility-gap` | Ai Visibility Gap | JSON (no response model declared) |
+| POST | `/api/v1/tools/grounded-content-draft` | Grounded Content Draft | JSON (no response model declared) |
+| POST | `/api/v1/tools/llms-txt-generator` | Llms Txt Generator | JSON (no response model declared) |
+| POST | `/api/v1/tools/llms-txt-validator` | Llms Txt Validator | JSON (no response model declared) |
+| GET | `/api/v1/tools/weekly-checkin` | Weekly Checkin | JSON (no response model declared) |
+
+### SEO Connectors (4)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/seo/connectors` | List Connectors | array of `ConnectorStatus` |
+| GET | `/api/v1/seo/connectors/{provider_id}` | Get Connector | `ConnectorStatus` |
+| POST | `/api/v1/seo/connectors/{provider_id}/connect` | Connect Connector | `ConnectorStatus` |
+| POST | `/api/v1/seo/connectors/{provider_id}/disconnect` | Disconnect Connector | object (map) |
+
+### SEO Orchestrator (7)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/seo/orchestrator/audits` | Start Seo Audit | object (map) |
+| POST | `/api/v1/seo/orchestrator/audits/{audit_id}/cancel` | Cancel Audit | object (map) |
+| GET | `/api/v1/seo/orchestrator/audits/{audit_id}/events` | Stream Audit Events | JSON (no response model declared) |
+| GET | `/api/v1/seo/orchestrator/audits/{audit_id}/link-graph` | Get Internal Link Graph | object (map) |
+| POST | `/api/v1/seo/orchestrator/audits/{audit_id}/resume` | Resume Audit | object (map) |
+| GET | `/api/v1/seo/orchestrator/audits/{audit_id}/status` | Get Audit Status | `AuditStatusResponse` |
+| GET | `/api/v1/seo/orchestrator/reports/{audit_id}/internal-link-graph` | Get Internal Link Graph | object (map) |
+
+### SEO Unified API (23)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/seo/audits` | Start Seo Audit | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}` | Get Audit Overview | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/agents` | Get Agent Execution Results | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/events` | Stream Unified Audit Events | JSON (no response model declared) |
+| GET | `/api/v1/seo/audits/{audit_id}/evidence` | Get Audit Evidence | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/findings` | Get Audit Findings | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/history` | Get Audit History | object (map) |
+| POST | `/api/v1/seo/audits/{audit_id}/monthly-report` | Generate Monthly Seo Report | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/progress` | Get Audit Progress | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/recommendations` | Get Recommendations And Tasks | object (map) |
+| POST | `/api/v1/seo/audits/{audit_id}/reports` | Generate Publication Report | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/scores` | Get Audit Scores | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/tasks` | Get Recommendations And Tasks | object (map) |
+| GET | `/api/v1/seo/audits/{audit_id}/urls` | Get Audit Urls | object (map) |
+| POST | `/api/v1/seo/content-brief/generate` | Generate Content Brief Endpoint | object (map) |
+| POST | `/api/v1/seo/drift/compare` | Compare Seo Drift Endpoint | object (map) |
+| PATCH | `/api/v1/seo/findings/{finding_id}` | Update Finding State | object (map) |
+| POST | `/api/v1/seo/findings/{finding_id}/tasks` | Create Remediation Task | object (map) |
+| POST | `/api/v1/seo/indexnow/submit` | Submit Indexnow Endpoint | object (map) |
+| GET | `/api/v1/seo/monthly-reports/{report_id}` | Get Monthly Seo Report | JSON (no response model declared) |
+| GET | `/api/v1/seo/reports/{report_id}` | Get Report Content | JSON (no response model declared) |
+| PATCH | `/api/v1/seo/tasks/{task_id}` | Update Remediation Task | object (map) |
+| POST | `/api/v1/seo/tasks/{task_id}/verify` | Run Task Verification | object (map) |
+
+### Strategic Commercial Intelligence (15)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/intelligence/agency` | Get Agency Workspace | JSON (no response model declared) |
+| POST | `/api/v1/intelligence/agency/clients` | Add Agency Client | JSON (no response model declared) |
+| DELETE | `/api/v1/intelligence/agency/clients/{client_id}` | Delete Agency Client | JSON (no response model declared) |
+| POST | `/api/v1/intelligence/agency/clients/{client_id}/restore` | Restore Agency Client | JSON (no response model declared) |
+| GET | `/api/v1/intelligence/ai-citations` | Get Real Ai Citations | `AiCitationTrackingDashboard` |
+| GET | `/api/v1/intelligence/competitors` | Get Competitor Benchmark | `CompetitorBenchmarkMatrix` |
+| POST | `/api/v1/intelligence/competitors/benchmark` | Run Live Competitor Benchmark | `CompetitiveBenchmarkResult` |
+| POST | `/api/v1/intelligence/competitors/reject` | Record Competitor Rejection | JSON (no response model declared) |
+| DELETE | `/api/v1/intelligence/competitors/rejections` | Undo Competitor Rejection | JSON (no response model declared) |
+| GET | `/api/v1/intelligence/competitors/rejections` | List Competitor Rejections | JSON (no response model declared) |
+| GET | `/api/v1/intelligence/competitors/report` | Get Unified Competitive Report | `DristikCompetitiveReport` |
+| GET | `/api/v1/intelligence/competitors/suggestions` | Get Competitor Suggestions | JSON (no response model declared) |
+| GET | `/api/v1/intelligence/geo-benchmark` | Run Live Geo Benchmark | `GeoBenchmarkReport` |
+| GET | `/api/v1/intelligence/lead-gen` | Get Commercial Opportunities | array of `CommercialOpportunity` |
+| GET | `/api/v1/intelligence/search-console` | Get Search Console Attribution | `SearchConsoleAttributionReport` |
+
+### Streaming (1)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/analyses/{analysis_id}/stream` | Stream Analysis Progress | JSON (no response model declared) |
+
+### System (14)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| POST | `/api/v1/system/maintenance/cleanup` | Cleanup | JSON (no response model declared) |
+| POST | `/api/v1/system/maintenance/expire-sessions` | Expire Sessions | JSON (no response model declared) |
+| GET | `/api/v1/system/organizations` | Organizations | JSON (no response model declared) |
+| DELETE | `/api/v1/system/organizations/{org_id}` | Delete Organization | JSON (no response model declared) |
+| GET | `/api/v1/system/organizations/{org_id}` | Organization | JSON (no response model declared) |
+| PATCH | `/api/v1/system/organizations/{org_id}/active` | Set Active | JSON (no response model declared) |
+| PATCH | `/api/v1/system/organizations/{org_id}/plan` | Set Plan | JSON (no response model declared) |
+| GET | `/api/v1/system/overview` | Overview | JSON (no response model declared) |
+| GET | `/api/v1/system/plans` | Plans | JSON (no response model declared) |
+| GET | `/api/v1/system/scheduler/status` | Scheduler Status | JSON (no response model declared) |
+| POST | `/api/v1/system/scheduler/trigger` | Trigger Scheduler Tick | JSON (no response model declared) |
+| POST | `/api/v1/system/users/{user_id}/deactivate` | Deactivate User | JSON (no response model declared) |
+| POST | `/api/v1/system/users/{user_id}/password` | Set User Password | JSON (no response model declared) |
+| POST | `/api/v1/system/users/{user_id}/restore` | Restore User | JSON (no response model declared) |
+
+### Universal AI Connect (64)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/ai-connections` | List Ai Connections | JSON (no response model declared) |
+| POST | `/ai-connections` | Create Ai Connection | JSON (no response model declared) |
+| DELETE | `/ai-connections/cleanup-revoked` | Cleanup Revoked Connections | JSON (no response model declared) |
+| POST | `/ai-connections/validate` | Validate Ai Connection | JSON (no response model declared) |
+| DELETE | `/ai-connections/{connection_id}` | Delete Ai Connection | JSON (no response model declared) |
+| GET | `/ai-connections/{connection_id}/activity` | Get Ai Connection Activity | JSON (no response model declared) |
+| POST | `/ai-connections/{connection_id}/revoke` | Revoke Ai Connection | JSON (no response model declared) |
+| POST | `/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
+| POST | `/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
+| GET | `/api/v1/ai-connections` | List Ai Connections | JSON (no response model declared) |
+| POST | `/api/v1/ai-connections` | Create Ai Connection | JSON (no response model declared) |
+| DELETE | `/api/v1/ai-connections/cleanup-revoked` | Cleanup Revoked Connections | JSON (no response model declared) |
+| POST | `/api/v1/ai-connections/validate` | Validate Ai Connection | JSON (no response model declared) |
+| DELETE | `/api/v1/ai-connections/{connection_id}` | Delete Ai Connection | JSON (no response model declared) |
+| GET | `/api/v1/ai-connections/{connection_id}/activity` | Get Ai Connection Activity | JSON (no response model declared) |
+| POST | `/api/v1/ai-connections/{connection_id}/revoke` | Revoke Ai Connection | JSON (no response model declared) |
+| POST | `/api/v1/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
+| POST | `/api/v1/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
+| GET | `/api/v1/capabilities` | List Capabilities | JSON (no response model declared) |
+| GET | `/api/v1/connect/ai-connections` | List Ai Connections | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-connections` | Create Ai Connection | JSON (no response model declared) |
+| DELETE | `/api/v1/connect/ai-connections/cleanup-revoked` | Cleanup Revoked Connections | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-connections/validate` | Validate Ai Connection | JSON (no response model declared) |
+| DELETE | `/api/v1/connect/ai-connections/{connection_id}` | Delete Ai Connection | JSON (no response model declared) |
+| GET | `/api/v1/connect/ai-connections/{connection_id}/activity` | Get Ai Connection Activity | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-connections/{connection_id}/revoke` | Revoke Ai Connection | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
+| POST | `/api/v1/connect/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
+| GET | `/api/v1/connect/artifacts/{artifact_id}` | Get Artifact | JSON (no response model declared) |
+| GET | `/api/v1/connect/capabilities` | List Capabilities | JSON (no response model declared) |
+| GET | `/api/v1/connect/connections` | List Connections | JSON (no response model declared) |
+| POST | `/api/v1/connect/connections` | Create Connection | JSON (no response model declared) |
+| GET | `/api/v1/connect/tasks` | List Tasks | JSON (no response model declared) |
+| POST | `/api/v1/connect/tasks` | Create Task | JSON (no response model declared) |
+| GET | `/api/v1/connect/tasks/{task_id}` | Get Task | JSON (no response model declared) |
+| POST | `/api/v1/connect/tasks/{task_id}/artifacts` | Upload Artifact | JSON (no response model declared) |
+| POST | `/api/v1/connect/tasks/{task_id}/execute-audit` | Execute Task Audit | JSON (no response model declared) |
+| POST | `/api/v1/connect/tasks/{task_id}/messages` | Send Message | JSON (no response model declared) |
+| GET | `/api/v1/mcp` | Mcp Server Info | JSON (no response model declared) |
+| POST | `/api/v1/mcp` | Mcp Json Rpc | JSON (no response model declared) |
+| GET | `/api/v1/mcp/sse` | Mcp Sse | JSON (no response model declared) |
+| GET | `/capabilities` | List Capabilities | JSON (no response model declared) |
+| GET | `/connect/ai-connections` | List Ai Connections | JSON (no response model declared) |
+| POST | `/connect/ai-connections` | Create Ai Connection | JSON (no response model declared) |
+| DELETE | `/connect/ai-connections/cleanup-revoked` | Cleanup Revoked Connections | JSON (no response model declared) |
+| POST | `/connect/ai-connections/validate` | Validate Ai Connection | JSON (no response model declared) |
+| DELETE | `/connect/ai-connections/{connection_id}` | Delete Ai Connection | JSON (no response model declared) |
+| GET | `/connect/ai-connections/{connection_id}/activity` | Get Ai Connection Activity | JSON (no response model declared) |
+| POST | `/connect/ai-connections/{connection_id}/revoke` | Revoke Ai Connection | JSON (no response model declared) |
+| POST | `/connect/ai-connections/{connection_id}/rotate` | Rotate Ai Connection | JSON (no response model declared) |
+| POST | `/connect/ai-connections/{connection_id}/test-message` | Test Ai Connection Message | JSON (no response model declared) |
+| GET | `/connect/artifacts/{artifact_id}` | Get Artifact | JSON (no response model declared) |
+| GET | `/connect/capabilities` | List Capabilities | JSON (no response model declared) |
+| GET | `/connect/connections` | List Connections | JSON (no response model declared) |
+| POST | `/connect/connections` | Create Connection | JSON (no response model declared) |
+| GET | `/connect/tasks` | List Tasks | JSON (no response model declared) |
+| POST | `/connect/tasks` | Create Task | JSON (no response model declared) |
+| GET | `/connect/tasks/{task_id}` | Get Task | JSON (no response model declared) |
+| POST | `/connect/tasks/{task_id}/artifacts` | Upload Artifact | JSON (no response model declared) |
+| POST | `/connect/tasks/{task_id}/execute-audit` | Execute Task Audit | JSON (no response model declared) |
+| POST | `/connect/tasks/{task_id}/messages` | Send Message | JSON (no response model declared) |
+| GET | `/mcp` | Mcp Server Info | JSON (no response model declared) |
+| POST | `/mcp` | Mcp Json Rpc | JSON (no response model declared) |
+| GET | `/mcp/sse` | Mcp Sse | JSON (no response model declared) |
+
+### Universal AI Connect Providers (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/connect/providers` | List Providers | JSON (no response model declared) |
+| POST | `/api/v1/connect/providers` | Create Provider | JSON (no response model declared) |
+| POST | `/api/v1/connect/providers/{provider_id}/invoke` | Invoke Provider | JSON (no response model declared) |
+
+### Visitor Behaviour & Heatmaps (3)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/analyses/{analysis_id}/behavior` | Get Behavior | object (map) |
+| GET | `/api/v1/analyses/{analysis_id}/behavior/heatmap` | Get Heatmap | JSON (no response model declared) |
+| POST | `/api/v1/analyses/{analysis_id}/behavior/refresh` | Refresh Behavior | object (map) |
+
+### Visual Intelligence & Events (6)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/analyses/{analysis_id}/events` | List Execution Events | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/pages/render` | Render Audited Page Iframe | text/html |
+| GET | `/api/v1/analyses/{analysis_id}/visuals` | Get Visual Capture Index | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/visuals/{page_hash}` | Get Page Visual Captures | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/visuals/{page_hash}/{capture_id}` | Get Visual Capture Manifest | JSON (no response model declared) |
+| GET | `/api/v1/analyses/{analysis_id}/visuals/{page_hash}/{capture_id}/assets/{asset_path}` | Get Visual Asset | JSON (no response model declared) |
+
+### Workflows (29)
+
+| Method | Path | What it does | Output |
+|---|---|---|---|
+| GET | `/api/v1/projects/{project_id}/workflows` | List Workflows | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows` | Create | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-approvals` | Approvals | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows-approvals/{approval_id}` | Decide | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-artifacts/{artifact_id}` | Artifact | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-audit` | Audit | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-costs` | Costs | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-events` | List Events | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows-events/detect` | Detect | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows-events/test` | Test Event | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-inbox` | Inbox | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-runs` | List Runs | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows-runs/{run_id}` | Run Detail | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows-runs/{run_id}/{action}` | Control | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/meta` | Meta | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/templates` | List Templates | JSON (no response model declared) |
+| DELETE | `/api/v1/projects/{project_id}/workflows/templates/{template_id}` | Delete Template | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/validate` | Validate Graph | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/{workflow_id}` | Get Workflow | JSON (no response model declared) |
+| PUT | `/api/v1/projects/{project_id}/workflows/{workflow_id}` | Save | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/{workflow_id}/audit` | Workflow Audit | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/publish` | Publish | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/runs` | Start Run | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/save-as-template` | Save As Template | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/{workflow_id}/signing-secret` | Signing Secret | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/status` | Set Status | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/validate` | Check | JSON (no response model declared) |
+| GET | `/api/v1/projects/{project_id}/workflows/{workflow_id}/versions/{version}` | Version | JSON (no response model declared) |
+| POST | `/api/v1/projects/{project_id}/workflows/{workflow_id}/versions/{version}/restore` | Restore | JSON (no response model declared) |

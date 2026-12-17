@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+import os
+import socket
+import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from app.connectors.authority.service import ExternalAuthorityService
@@ -32,6 +36,67 @@ class DristikScheduler:
         self.last_run_at: Optional[str] = None
         self.store = ExternalStore()
         self.service = ExternalAuthorityService(store=self.store)
+        self.owner_id = f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._ensure_lock_table()
+
+    def _ensure_lock_table(self) -> None:
+        with sqlite3.connect(self.store.path, timeout=15) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS scheduler_locks (
+                    lock_name TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )
+            """)
+
+    def _acquire_lock(self, lock_name: str, ttl_seconds: int = 300) -> bool:
+        """Atomically claim a durable lease in SQLite using BEGIN IMMEDIATE."""
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        expires_iso = (now + timedelta(seconds=ttl_seconds)).isoformat()
+        conn = sqlite3.connect(self.store.path, timeout=15, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT owner_id, expires_at FROM scheduler_locks WHERE lock_name = ?",
+                (lock_name,),
+            ).fetchone()
+            if row is None or row["expires_at"] <= now_iso:
+                conn.execute(
+                    """
+                    INSERT INTO scheduler_locks (lock_name, owner_id, expires_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(lock_name) DO UPDATE SET
+                        owner_id = excluded.owner_id,
+                        expires_at = excluded.expires_at
+                    """,
+                    (lock_name, self.owner_id, expires_iso),
+                )
+                conn.execute("COMMIT")
+                return True
+            conn.execute("ROLLBACK")
+            return False
+        except sqlite3.OperationalError as exc:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            logger.warning("Failed to acquire scheduler lock %s: %s", lock_name, exc)
+            return False
+        finally:
+            conn.close()
+
+    def _release_lock(self, lock_name: str) -> None:
+        """Release a lease if still held by this worker."""
+        try:
+            with sqlite3.connect(self.store.path, timeout=15) as conn:
+                conn.execute(
+                    "DELETE FROM scheduler_locks WHERE lock_name = ? AND owner_id = ?",
+                    (lock_name, self.owner_id),
+                )
+        except sqlite3.Error as exc:
+            logger.warning("Failed to release scheduler lock %s: %s", lock_name, exc)
 
     async def start(self) -> None:
         if self._running:
@@ -82,10 +147,31 @@ class DristikScheduler:
     async def tick(self) -> Dict[str, Any]:
         now = datetime.now(timezone.utc)
         today_str = now.date().isoformat()
+        hour_str = now.strftime("%Y-%m-%dT%H")
         week_str = f"{now.year}-W{now.isocalendar()[1]}"
         month_str = f"{now.year}-{now.month:02d}"
         self.last_run_at = now.isoformat()
 
+        if not self._acquire_lock("scheduler_tick", ttl_seconds=max(self.interval * 2, 120)):
+            return {
+                "timestamp": self.last_run_at,
+                "tasks_executed": [],
+                "skipped": "lock_held",
+            }
+
+        try:
+            return await self._run_tick(now, today_str, hour_str, week_str, month_str)
+        finally:
+            self._release_lock("scheduler_tick")
+
+    async def _run_tick(
+        self,
+        now: datetime,
+        today_str: str,
+        hour_str: str,
+        week_str: str,
+        month_str: str,
+    ) -> Dict[str, Any]:
         executed: List[str] = []
 
         # 1. Run due external jobs from external_jobs queue (rate-limit retries, scheduled syncs)
@@ -120,19 +206,20 @@ class DristikScheduler:
             logger.warning("Reservation expiry failed: %s", exc)
 
         # 1b3. Position tracking: due SERP checks (budget-bounded; stops per project when blocked)
-        if getattr(self, "_last_rank_hour", None) != now.strftime("%Y-%m-%dT%H"):
+        if getattr(self, "_last_rank_hour", None) != hour_str and self._acquire_lock(f"hourly:rank:{hour_str}", ttl_seconds=3600):
             try:
                 from app.research.rank_tracking import run_all_due as run_rank_checks
 
                 ranked = await asyncio.to_thread(run_rank_checks)
-                self._last_rank_hour = now.strftime("%Y-%m-%dT%H")
+                self._last_rank_hour = hour_str
                 if ranked:
                     executed.append(f"rank_checks_{ranked}")
             except Exception as exc:
+                self._release_lock(f"hourly:rank:{hour_str}")
                 logger.warning("Rank tracking run failed: %s", exc)
 
         # 1b4. Dristik's own backlink verification (daily; visits known linking pages, no provider spend)
-        if getattr(self, "_last_link_verify_day", None) != today_str:
+        if getattr(self, "_last_link_verify_day", None) != today_str and self._acquire_lock(f"daily:link_verify:{today_str}", ttl_seconds=86400):
             try:
                 from app.research.link_verifier import verify_all_projects
 
@@ -141,6 +228,7 @@ class DristikScheduler:
                 if verified:
                     executed.append(f"link_verifications_{verified}")
             except Exception as exc:
+                self._release_lock(f"daily:link_verify:{today_str}")
                 logger.warning("Link verification run failed: %s", exc)
 
         # 1b5. AI visibility monitoring: due tracked prompts on each engine (hourly; projects that enabled it)
@@ -257,6 +345,19 @@ class DristikScheduler:
                 except Exception as exc:
                     logger.warning("Data health tick failed to start: %s", exc)
 
+        # 1b7h. Custom scheduled reports: hourly check for daily/weekly/monthly custom reports that are due
+        if getattr(self, "_last_cr_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_cr_task", None)
+            if task is None or task.done():
+                try:
+                    from app.reports.custom_reports import dispatch_due_schedules
+
+                    self._cr_task = asyncio.create_task(asyncio.to_thread(dispatch_due_schedules))
+                    self._last_cr_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("custom_reports_tick_started")
+                except Exception as exc:
+                    logger.warning("Custom reports tick failed to start: %s", exc)
+
         # 1b7c. Whole-site index: weekly incremental re-crawl of every site with a deep crawl
         if getattr(self, "_last_dc_day", None) != now.strftime("%Y-%m-%d"):
             task = getattr(self, "_dc_task", None)
@@ -310,8 +411,7 @@ class DristikScheduler:
                     logger.warning("Crawler telemetry jobs failed to start: %s", exc)
 
         # 1c. Project monitoring alerts (hourly; local observations only, no provider calls)
-        hour_str = now.strftime("%Y-%m-%dT%H")
-        if getattr(self, "_last_monitor_hour", None) != hour_str:
+        if getattr(self, "_last_monitor_hour", None) != hour_str and self._acquire_lock(f"hourly:monitor:{hour_str}", ttl_seconds=3600):
             try:
                 from app.workspace.monitoring import run_all_due
 
@@ -320,10 +420,11 @@ class DristikScheduler:
                 if evaluated:
                     executed.append(f"project_monitoring_{evaluated}")
             except Exception as exc:
+                self._release_lock(f"hourly:monitor:{hour_str}")
                 logger.warning("Project monitoring failed: %s", exc)
 
         # 2. Daily SERP Sync (runs once per UTC day)
-        if self._last_serp_day != today_str:
+        if self._last_serp_day != today_str and self._acquire_lock(f"daily:serp_sync:{today_str}", ttl_seconds=86400):
             try:
                 synced = await self._run_daily_serp_sync()
                 self._last_serp_day = today_str
@@ -331,15 +432,17 @@ class DristikScheduler:
                 executed.append(f"daily_serp_sync_{synced}_keywords")
                 logger.info("Completed daily SERP sync: %d keywords processed.", synced)
             except Exception as exc:
+                self._release_lock(f"daily:serp_sync:{today_str}")
                 logger.error("Daily SERP sync failed: %s", exc, exc_info=True)
 
         # 3. Weekly Sync (on Sundays or first check of week)
-        if now.weekday() == 6 and self._last_weekly_week != week_str:
+        if now.weekday() == 6 and self._last_weekly_week != week_str and self._acquire_lock(f"weekly:sync:{week_str}", ttl_seconds=7 * 86400):
             try:
                 await self._run_weekly_sync()
                 self._last_weekly_week = week_str
                 executed.append("weekly_sync")
             except Exception as exc:
+                self._release_lock(f"weekly:sync:{week_str}")
                 logger.error("Weekly sync failed: %s", exc, exc_info=True)
 
         # 5. Subscription-plan eligible monthly website intelligence. The ledger makes
@@ -354,12 +457,13 @@ class DristikScheduler:
             logger.error("Continuous intelligence monthly processing failed: %s", exc, exc_info=True)
 
         # 4. Monthly Backlink Sync (1st day of month)
-        if now.day == 1 and self._last_monthly_month != month_str:
+        if now.day == 1 and self._last_monthly_month != month_str and self._acquire_lock(f"monthly:sync:{month_str}", ttl_seconds=31 * 86400):
             try:
                 await self._run_monthly_sync()
                 self._last_monthly_month = month_str
                 executed.append("monthly_sync")
             except Exception as exc:
+                self._release_lock(f"monthly:sync:{month_str}")
                 logger.error("Monthly sync failed: %s", exc, exc_info=True)
 
         return {

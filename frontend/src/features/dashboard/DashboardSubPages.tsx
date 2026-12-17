@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertTriangle, Bell, Check, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { Link } from '@/lib/projectRouting';
 import { api } from '@/api/client';
 import type { MeasurementStatus } from '@/api/types';
@@ -62,6 +63,13 @@ export function HealthLanesPage() {
       link: '/geo/visibility',
     },
     {
+      label: 'AEO (Answer Engine)',
+      score: latest?.score_aeo ?? null,
+      status: toMeasurementStatus(null, latest?.score_aeo),
+      reason: null,
+      link: '/aeo',
+    },
+    {
       label: 'CRO (Conversion)',
       score: latest?.score_cro ?? null,
       status: toMeasurementStatus(latest?.cro_score_status, latest?.score_cro),
@@ -80,7 +88,7 @@ export function HealthLanesPage() {
         title="Five-Pillar Health Lanes"
         description={
           latest
-            ? `Independent pillar health for ${latest.domain} (${latest.analysis_id}).`
+            ? `Independent pillar health for ${latest.domain} (${latest.analysis_id})${latest.url_coverage ? ` · URL coverage: ${latest.url_coverage}` : ''}.`
             : 'Complete an audit to inspect five-pillar health lanes.'
         }
       />
@@ -139,7 +147,12 @@ export function WorkspaceActivityPage() {
             <li key={idx} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[13px]">
               <div>
                 <span className="font-medium text-ink-primary">{String(ev.action ?? ev.event ?? 'Event')}</span>
-                <span className="ml-2 text-ink-secondary">{String(ev.actor ?? ev.user_email ?? '')}</span>
+                <span className="ml-2 text-ink-secondary">{String(ev.user_id ?? ev.actor ?? ev.user_email ?? '—')}</span>
+                {ev.resource_type || ev.resource_id ? (
+                  <span className="ml-2 font-mono text-[11px] text-ink-muted">
+                    {[ev.resource_type, ev.resource_id].filter(Boolean).map(String).join(':')}
+                  </span>
+                ) : null}
               </div>
               <span className="font-mono text-[11px] text-ink-muted">
                 {String(ev.timestamp ?? ev.created_at ?? '')}
@@ -222,7 +235,18 @@ export function PrioritiesMatrixPage() {
             <tbody className="divide-y divide-line-subtle">
               {actions.map((a, idx) => (
                 <tr key={a.finding_id ?? idx} className="h-[var(--row-height)]">
-                  <td className="px-[var(--cell-px)] font-medium text-ink-primary">{a.title}</td>
+                  <td className="px-[var(--cell-px)] font-medium text-ink-primary">
+                    {a.finding_id ? (
+                      <Link
+                        to={`/findings?finding_id=${encodeURIComponent(a.finding_id)}`}
+                        className="hover:text-accent hover:underline"
+                      >
+                        {a.title}
+                      </Link>
+                    ) : (
+                      a.title
+                    )}
+                  </td>
                   <td className="px-[var(--cell-px)]">
                     {a.severity ? <SeverityBadge severity={a.severity} /> : '—'}
                   </td>
@@ -320,52 +344,254 @@ export function ScoreTrendsPage() {
   );
 }
 
-export function AlertsCenterPage() {
-  const analysesQuery = useAnalysesList(50);
-  if (analysesQuery.isLoading) return <LoadingSkeleton rows={4} />;
-  if (analysesQuery.error) return <ErrorState error={analysesQuery.error} onRetry={() => void analysesQuery.refetch()} />;
+interface OrgAlertItem {
+  alert_id: string;
+  source: string;
+  severity: string;
+  title: string;
+  detail: string;
+  rule?: string | null;
+  domain?: string | null;
+  analysis_id?: string | null;
+  status: 'open' | 'acknowledged' | 'resolved';
+  created_at?: string | null;
+}
 
-  const failedRuns = (analysesQuery.data ?? []).filter(
-    (a) => String(a.status).toLowerCase() === 'failed',
-  );
+interface OrgAlertRule {
+  rule_id: string;
+  name: string;
+  metric: string;
+  threshold?: number | null;
+  webhook_url?: string | null;
+  enabled: boolean;
+}
+
+const ALERT_METRIC_OPTIONS = [
+  { value: 'site_health_drop', label: 'Site health score dropped' },
+  { value: 'ai_visibility_drop', label: 'AI answer presence dropped' },
+  { value: 'search_clicks_drop', label: 'Organic clicks dropped (%)' },
+  { value: 'ai_traffic_drop', label: 'AI-referred visits dropped (%)' },
+  { value: 'audit_execution_failed', label: 'Audit execution failed' },
+];
+
+export function AlertsCenterPage() {
+  const qc = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'acknowledged' | 'resolved'>('all');
+  const [ruleName, setRuleName] = useState('');
+  const [ruleMetric, setRuleMetric] = useState('site_health_drop');
+  const [ruleThreshold, setRuleThreshold] = useState('5');
+  const [ruleWebhook, setRuleWebhook] = useState('');
+
+  const alertsQ = useQuery({
+    queryKey: ['org-alerts', statusFilter],
+    queryFn: () =>
+      api.get<{ alerts: OrgAlertItem[] }>(
+        statusFilter === 'all' ? '/projects/alerts' : `/projects/alerts?status=${statusFilter}`,
+      ),
+  });
+
+  const rulesQ = useQuery({
+    queryKey: ['org-alert-rules'],
+    queryFn: () => api.get<{ rules: OrgAlertRule[] }>('/projects/alerts/rules'),
+  });
+
+  const statusMut = useMutation({
+    mutationFn: ({ alertId, status }: { alertId: string; status: 'open' | 'acknowledged' | 'resolved' }) =>
+      api.patch(`/projects/alerts/${encodeURIComponent(alertId)}`, { status }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['org-alerts'] }),
+  });
+
+  const createRuleMut = useMutation({
+    mutationFn: (body: { name: string; metric: string; threshold?: number; webhook_url?: string }) =>
+      api.post<OrgAlertRule>('/projects/alerts/rules', body),
+    onSuccess: () => {
+      setRuleName('');
+      setRuleWebhook('');
+      void qc.invalidateQueries({ queryKey: ['org-alert-rules'] });
+    },
+  });
+
+  const deleteRuleMut = useMutation({
+    mutationFn: (ruleId: string) => api.delete(`/projects/alerts/rules/${encodeURIComponent(ruleId)}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['org-alert-rules'] }),
+  });
+
+  if (alertsQ.isLoading) return <LoadingSkeleton rows={4} />;
+  if (alertsQ.error) return <ErrorState error={alertsQ.error} onRetry={() => void alertsQ.refetch()} />;
+
+  const alerts = alertsQ.data?.alerts ?? [];
+  const rules = rulesQ.data?.rules ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <PageHeader
         title="Operational Alerts"
-        description="Real execution failures, critical findings, and integrity blockers — no fabricated notification API."
+        description="Real execution failures, monitoring regressions, and custom alert rules with webhook delivery."
       />
-      {failedRuns.length === 0 ? (
+
+      <div className="flex flex-wrap items-center gap-2">
+        {(['all', 'open', 'acknowledged', 'resolved'] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setStatusFilter(tab)}
+            className={`rounded-control border px-3 py-1 text-xs capitalize transition ${
+              statusFilter === tab
+                ? 'border-accent bg-accent/15 font-medium text-accent'
+                : 'border-line-subtle bg-surface text-ink-secondary hover:text-ink-primary'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {alerts.length === 0 ? (
         <EmptyState
-          title="No failed executions in recent audits"
-          description="Failed runs, regressions, and publication blockers will surface here automatically."
+          title="No alerts matching this filter"
+          description="Failed runs, regressions, and triggered monitoring rules will surface here automatically."
         />
       ) : (
         <ul className="space-y-2">
-          {failedRuns.map((run) => (
+          {alerts.map((alert) => (
             <li
-              key={run.analysis_id}
-              className="flex items-center justify-between gap-3 rounded-card border border-[var(--sev-critical)]/30 bg-surface p-4"
+              key={alert.alert_id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-subtle bg-surface p-4"
             >
-              <div className="flex items-center gap-2.5">
-                <AlertTriangle className="h-4 w-4 text-[var(--sev-critical)]" />
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--sev-critical)]" />
                 <div>
-                  <div className="text-[13px] font-semibold text-ink-primary">
-                    Execution failed · {run.domain}
+                  <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink-primary">
+                    <span>{alert.title}</span>
+                    <span className="rounded-full border border-line-subtle bg-elevated px-2 py-0.5 text-[10px] font-medium uppercase text-ink-secondary">
+                      {alert.status}
+                    </span>
                   </div>
-                  <div className="font-mono text-[11px] text-ink-muted">{run.analysis_id}</div>
+                  {alert.detail ? <div className="mt-0.5 text-xs text-ink-secondary">{alert.detail}</div> : null}
+                  {alert.analysis_id ? (
+                    <div className="mt-0.5 font-mono text-[11px] text-ink-muted">{alert.analysis_id}</div>
+                  ) : null}
                 </div>
               </div>
-              <Link
-                to={`/execution/${run.analysis_id}`}
-                className="text-[12px] font-medium text-accent hover:underline"
-              >
-                Inspect failure →
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                {alert.analysis_id ? (
+                  <Link
+                    to={`/execution/${alert.analysis_id}`}
+                    className="text-[12px] font-medium text-accent hover:underline"
+                  >
+                    Inspect →
+                  </Link>
+                ) : null}
+                {alert.status !== 'acknowledged' && alert.status !== 'resolved' ? (
+                  <button
+                    type="button"
+                    disabled={statusMut.isPending}
+                    onClick={() => statusMut.mutate({ alertId: alert.alert_id, status: 'acknowledged' })}
+                    className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2.5 py-1 text-xs text-ink-primary hover:border-accent"
+                  >
+                    <Check className="h-3 w-3" /> Ack
+                  </button>
+                ) : null}
+                {alert.status !== 'resolved' ? (
+                  <button
+                    type="button"
+                    disabled={statusMut.isPending}
+                    onClick={() => statusMut.mutate({ alertId: alert.alert_id, status: 'resolved' })}
+                    className="inline-flex items-center gap-1 rounded-control bg-accent px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3 w-3" /> Resolve
+                  </button>
+                ) : null}
+              </div>
             </li>
           ))}
         </ul>
       )}
+
+      <div className="space-y-3 rounded-card border border-line-subtle bg-surface p-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink-primary">
+          <Bell className="h-4 w-4 text-accent" /> Alert Rules
+        </div>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
+          <input
+            value={ruleName}
+            onChange={(e) => setRuleName(e.target.value)}
+            placeholder="Rule name (e.g. Health drop > 5)"
+            aria-label="Rule name"
+            className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs text-ink-primary"
+          />
+          <select
+            value={ruleMetric}
+            onChange={(e) => setRuleMetric(e.target.value)}
+            aria-label="Metric"
+            className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs text-ink-primary"
+          >
+            {ALERT_METRIC_OPTIONS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            value={ruleThreshold}
+            onChange={(e) => setRuleThreshold(e.target.value)}
+            placeholder="Threshold"
+            aria-label="Threshold"
+            className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs text-ink-primary"
+          />
+          <input
+            value={ruleWebhook}
+            onChange={(e) => setRuleWebhook(e.target.value)}
+            placeholder="Webhook URL (optional)"
+            aria-label="Webhook URL"
+            className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-xs text-ink-primary"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={ruleName.trim().length < 2 || createRuleMut.isPending}
+          onClick={() =>
+            createRuleMut.mutate({
+              name: ruleName.trim(),
+              metric: ruleMetric,
+              threshold: ruleThreshold ? Number(ruleThreshold) : undefined,
+              webhook_url: ruleWebhook.trim() || undefined,
+            })
+          }
+          className="inline-flex items-center gap-1.5 rounded-control bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5" /> Add rule
+        </button>
+        {createRuleMut.error ? <ErrorState error={createRuleMut.error} /> : null}
+
+        {rules.length > 0 ? (
+          <div className="divide-y divide-line-subtle pt-2">
+            {rules.map((r) => (
+              <div key={r.rule_id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <div className="text-xs font-medium text-ink-primary">{r.name}</div>
+                  <div className="text-[11px] text-ink-secondary">
+                    metric: {r.metric}
+                    {r.threshold != null ? ` · threshold: ${r.threshold}` : ''}
+                    {r.webhook_url ? ` · webhook: ${r.webhook_url}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={deleteRuleMut.isPending}
+                  onClick={() => deleteRuleMut.mutate(r.rule_id)}
+                  className="inline-flex items-center gap-1 rounded-control border border-line-subtle px-2 py-1 text-xs text-ink-secondary hover:text-[var(--sev-critical)]"
+                >
+                  <Trash2 className="h-3 w-3" /> Delete
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-xs text-ink-muted">No custom alert rules configured yet.</div>
+        )}
+      </div>
     </div>
   );
 }

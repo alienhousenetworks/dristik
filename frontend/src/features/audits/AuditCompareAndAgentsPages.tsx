@@ -156,24 +156,34 @@ export function AgentOrchestrationPage() {
         <ErrorState error={graphQuery.error} onRetry={() => void graphQuery.refetch()} />
       ) : graphQuery.data ? (
         <div className="space-y-4">
-          {Array.isArray(graphQuery.data.nodes) && graphQuery.data.nodes.length > 0 ? (
-            <NodeEdgeGraphView
-              nodes={(graphQuery.data.nodes as Array<Record<string, unknown>>).map((n, i) => ({
-                id: String(n.id ?? n.agent_id ?? i),
-                label: String(n.label ?? n.name ?? n.id ?? `Node ${i + 1}`),
-                type: String(n.stage ?? n.wave ?? n.type ?? 'agent'),
-              }))}
-              edges={
-                Array.isArray(graphQuery.data.edges)
-                  ? (graphQuery.data.edges as Array<Record<string, unknown>>).map((e) => ({
-                      source: String(e.source ?? e.from ?? ''),
-                      target: String(e.target ?? e.to ?? ''),
-                      relation: e.relation ? String(e.relation) : undefined,
-                    }))
+          {(() => {
+            const rawNodes = graphQuery.data.nodes;
+            const nodeList = (
+              Array.isArray(rawNodes)
+                ? rawNodes
+                : rawNodes && typeof rawNodes === 'object'
+                  ? Object.values(rawNodes as Record<string, unknown>)
                   : []
-              }
-            />
-          ) : null}
+            ) as Array<Record<string, unknown>>;
+            if (nodeList.length === 0) return null;
+            const nodes = nodeList.map((n, i) => ({
+              id: String(n.id ?? n.agent_id ?? i),
+              label: String(n.label ?? n.name ?? n.id ?? `Node ${i + 1}`),
+              type: String(n.stage ?? n.wave ?? n.type ?? 'agent'),
+            }));
+            const edges = Array.isArray(graphQuery.data.edges)
+              ? (graphQuery.data.edges as Array<Record<string, unknown>>).map((e) => ({
+                  source: String(e.source ?? e.from ?? ''),
+                  target: String(e.target ?? e.to ?? ''),
+                  relation: e.relation ? String(e.relation) : undefined,
+                }))
+              : nodeList.flatMap((n, i) => {
+                  const target = String(n.id ?? n.agent_id ?? i);
+                  const deps = Array.isArray(n.dependencies) ? n.dependencies : [];
+                  return deps.map((dep) => ({ source: String(dep), target }));
+                });
+            return <NodeEdgeGraphView nodes={nodes} edges={edges} />;
+          })()}
           <StructuredRecordGrid data={graphQuery.data} />
         </div>
       ) : (

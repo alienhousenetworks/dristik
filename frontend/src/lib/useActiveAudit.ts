@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useAnalysesList, type AnalysisSummary } from '@/features/dashboard/api';
+import { useAnalysesList, type AnalysesRefetchInterval, type AnalysisSummary } from '@/features/dashboard/api';
 import { useUiStore } from '@/stores/uiStore';
 
 /**
  * Single source of truth for the active audit across all workspace views.
  * Priority: explicitId (route param) -> ?audit= query param -> persisted uiStore.context.auditId -> latest completed -> first audit.
  */
-export function useActiveAudit(explicitId?: string | null, limit = 50, options?: { refetchInterval?: number | false }) {
+export function useActiveAudit(explicitId?: string | null, limit = 50, options?: { refetchInterval?: AnalysesRefetchInterval }) {
   const [params, setParams] = useSearchParams();
   const queryAuditId = params.get('audit');
   const storedAuditId = useUiStore((s) => s.context.auditId);

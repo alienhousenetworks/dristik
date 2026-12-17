@@ -20,7 +20,7 @@ from app.domain.scoring.displayed_score import (
     displayed_composite,
     rating_for_displayed,
 )
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.orchestration.orchestrator import orchestrator
 from app.report_finding_registry import (
@@ -47,6 +47,10 @@ class FindingRetestRequest(BaseModel):
     observed_after: Optional[str] = Field(default=None, description="Observed DOM/header state after fix")
     verification_command_output: Optional[str] = Field(default=None, description="Output of the verification command or check")
     verified_by: Optional[str] = Field(default="automated_retest", description="Verifier identifier")
+
+
+class DeliverableRequest(BaseModel):
+    deliverable_type: Optional[str] = None
 
 
 def _extract_crawl_urls(run: AnalysisRun) -> Dict[str, Any]:
@@ -584,6 +588,23 @@ def get_audit_comparison(
                 == target_domain
             )
         ]
+        if not candidates:
+            repo = getattr(orchestrator, "repository", None)
+            if repo is not None:
+                try:
+                    repo_runs = repo.list_runs(org_id=user.org_id)
+                except Exception:
+                    repo_runs = []
+                candidates = [
+                    r for r in repo_runs
+                    if r.analysis_id != analysis_id
+                    and Authorizer.can_access_org(user, r.org_id)
+                    and r.report is not None
+                    and (
+                        (getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", "")).lower()
+                        == target_domain
+                    )
+                ]
         if candidates:
             candidates.sort(key=lambda r: getattr(r, "created_at", datetime.min), reverse=True)
             baseline_run = candidates[0]
@@ -656,6 +677,7 @@ def get_audit_comparison(
 @router.post("/audits/{analysis_id}/reports")
 def generate_audit_deliverables_manifest(
     analysis_id: str,
+    payload: Optional[DeliverableRequest] = None,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Returns the 5 enterprise report deliverables and ticket export pack for the audit."""
@@ -674,22 +696,30 @@ def generate_audit_deliverables_manifest(
         }
         for f, t in zip(findings, tickets)
     ]
+    all_deliverables = {
+        "master_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
+        "seo_audit_pdf": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
+        "geo_audit_pdf": f"/api/v1/reports/{analysis_id}/geo-report?format=pdf&download=true",
+        "aeo_audit_pdf": f"/api/v1/reports/{analysis_id}/aeo-report?format=pdf&download=true",
+        "cro_audit_pdf": f"/api/v1/reports/{analysis_id}/cro-report?format=pdf&download=true",
+        "executive_deck_pptx": f"/api/v1/reports/{analysis_id}/deck.pptx",
+        "executive_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
+        "technical_audit_workbook": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
+        "books_catalog": f"/api/v1/reports/{analysis_id}/books",
+        "developer_ticket_pack_count": len(tickets),
+        "verification_checklist_count": len(checklist),
+        "machine_readable_audit_json": f"/api/v1/audits/{analysis_id}",
+    }
+    requested_type = payload.deliverable_type if payload else None
+    deliverables = (
+        {requested_type: all_deliverables[requested_type]}
+        if requested_type and requested_type in all_deliverables
+        else all_deliverables
+    )
     return {
         "audit_id": analysis_id,
-        "deliverables": {
-            "master_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
-            "seo_audit_pdf": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
-            "geo_audit_pdf": f"/api/v1/reports/{analysis_id}/geo-report?format=pdf&download=true",
-            "aeo_audit_pdf": f"/api/v1/reports/{analysis_id}/aeo-report?format=pdf&download=true",
-            "cro_audit_pdf": f"/api/v1/reports/{analysis_id}/cro-report?format=pdf&download=true",
-            "executive_deck_pptx": f"/api/v1/reports/{analysis_id}/deck.pptx",
-            "executive_audit_pdf": f"/api/v1/reports/{analysis_id}/audit-book?format=pdf&download=true",
-            "technical_audit_workbook": f"/api/v1/reports/{analysis_id}/seo-report?format=pdf&download=true",
-            "books_catalog": f"/api/v1/reports/{analysis_id}/books",
-            "developer_ticket_pack_count": len(tickets),
-            "verification_checklist_count": len(checklist),
-            "machine_readable_audit_json": f"/api/v1/audits/{analysis_id}",
-        },
+        "requested_deliverable_type": requested_type,
+        "deliverables": deliverables,
         "developer_tickets": tickets,
         "verification_checklist": checklist,
     }
@@ -723,7 +753,7 @@ async def get_finding_detail(
 def assign_finding_lifecycle(
     finding_id: str,
     req: FindingAssignRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """
     Updates finding ownership and lifecycle state.
@@ -776,7 +806,7 @@ def assign_finding_lifecycle(
 def retest_finding_verification(
     finding_id: str,
     req: FindingRetestRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """
     Records independent retest verification for a finding.

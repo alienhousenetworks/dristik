@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.connectors import catalog as cat
@@ -649,11 +649,12 @@ def put_budget(body: BudgetBody, user: UserIdentity = Depends(_billing_admin)) -
     return {"budgets": gateway.budget_status(org_id)}
 
 
-@router.delete("/usage/budgets/{budget_id}", status_code=204)
-def remove_budget(budget_id: str, user: UserIdentity = Depends(_billing_admin)) -> None:
+@router.delete("/usage/budgets/{budget_id}", status_code=204, response_class=Response)
+def remove_budget(budget_id: str, user: UserIdentity = Depends(_billing_admin)) -> Response:
     org_id = require_org_context(user)
     if not gateway.delete_budget(org_id, budget_id):
         raise HTTPException(status_code=404, detail="Budget not found.")
+    return Response(status_code=204)
 
 
 @router.get("/usage/ledger")

@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -79,6 +80,7 @@ def run_geogrid(
     radius_km: float = 5.0,
     language_code: str = "en",
     zoom: int = 14,
+    timeout_seconds: float = 45.0,
 ) -> Dict[str, Any]:
     """Run localized Google Maps rank checks across an N x N coordinate grid."""
     kw = (keyword or "").strip()
@@ -114,8 +116,42 @@ def run_geogrid(
                 rank = int(r)
         return {**pt, "status": "MEASURED", "rank": rank, "in_local_pack": bool(rank and rank <= 3), "top_competitors": top_comps}
 
-    with ThreadPoolExecutor(max_workers=min(5, len(points))) as pool:
-        cells = list(pool.map(_probe, points))
+    deadline = time.monotonic() + max(timeout_seconds, 1.0)
+    results_by_idx: Dict[int, Dict[str, Any]] = {}
+    pool = ThreadPoolExecutor(max_workers=min(5, len(points)))
+    try:
+        future_to_idx = {pool.submit(_probe, pt): idx for idx, pt in enumerate(points)}
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            for fut in as_completed(future_to_idx, timeout=remaining):
+                idx = future_to_idx[fut]
+                pt = points[idx]
+                try:
+                    results_by_idx[idx] = fut.result(timeout=0)
+                except Exception as exc:
+                    results_by_idx[idx] = {
+                        **pt,
+                        "status": "TIMEOUT" if isinstance(exc, (TimeoutError, FuturesTimeoutError)) else "ERROR",
+                        "reason": str(exc) or "Geo-grid probe failed.",
+                        "rank": None,
+                        "top_competitors": [],
+                    }
+        except (TimeoutError, FuturesTimeoutError):
+            pass
+        for fut, idx in future_to_idx.items():
+            if idx not in results_by_idx:
+                fut.cancel()
+                results_by_idx[idx] = {
+                    **points[idx],
+                    "status": "TIMEOUT",
+                    "reason": f"Geo-grid probe exceeded {int(timeout_seconds)}s overall deadline.",
+                    "rank": None,
+                    "top_competitors": [],
+                }
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+    cells = [results_by_idx[i] for i in range(len(points))]
 
     measured = [c for c in cells if c["status"] == "MEASURED"]
     if not measured:

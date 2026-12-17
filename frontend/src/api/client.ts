@@ -105,17 +105,19 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return (await response.json()) as T;
 }
 
+type CallOptions = Omit<RequestOptions, 'method' | 'body' | 'query'>;
+
 export const api = {
-  get: <T>(path: string, query?: RequestOptions['query']) =>
-    apiRequest<T>(path, { method: 'GET', query }),
-  post: <T>(path: string, body?: unknown, query?: RequestOptions['query']) =>
-    apiRequest<T>(path, { method: 'POST', body, query }),
-  put: <T>(path: string, body?: unknown) =>
-    apiRequest<T>(path, { method: 'PUT', body }),
-  patch: <T>(path: string, body?: unknown) =>
-    apiRequest<T>(path, { method: 'PATCH', body }),
-  upload: <T>(path: string, file: Blob, headers?: Record<string, string>) =>
-    apiRequest<T>(path, { method: 'POST', body: file, headers }),
-  delete: <T>(path: string) =>
-    apiRequest<T>(path, { method: 'DELETE' }),
+  get: <T>(path: string, query?: RequestOptions['query'], options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'GET', query }),
+  post: <T>(path: string, body?: unknown, query?: RequestOptions['query'], options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'POST', body, query }),
+  put: <T>(path: string, body?: unknown, options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'PUT', body }),
+  patch: <T>(path: string, body?: unknown, options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'PATCH', body }),
+  upload: <T>(path: string, file: Blob, headers?: Record<string, string>, options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'POST', body: file, headers }),
+  delete: <T>(path: string, options?: CallOptions) =>
+    apiRequest<T>(path, { ...options, method: 'DELETE' }),
 };

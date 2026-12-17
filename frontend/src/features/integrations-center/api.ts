@@ -62,7 +62,7 @@ export function errText(err: unknown): string {
 
 const B = '/integrations-center';
 const KEY = ['ig'];
-export const useOverview = () => useQuery({ queryKey: [...KEY, 'overview'], queryFn: () => api.get<Overview>(`${B}/overview`), refetchInterval: 30_000 });
+export const useOverview = () => useQuery({ queryKey: [...KEY, 'overview'], queryFn: () => api.get<Overview>(`${B}/overview`), refetchInterval: 30_000, refetchIntervalInBackground: false });
 export const useRuns = (cid?: string) => useQuery({ queryKey: [...KEY, 'runs', cid ?? 'all'], queryFn: () => api.get<{ runs: Run[] }>(`${B}/runs`,
   cid ? { connection_id: cid } : undefined) });
 export const useKeys = () => useQuery({ queryKey: [...KEY, 'keys'], queryFn: () => api.get<{ keys: ApiKey[]; scopes: string[] }>(`${B}/api-keys`) });

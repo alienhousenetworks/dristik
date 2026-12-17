@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urljoin, urlparse
@@ -33,6 +34,8 @@ from app.cro.models import (
 from app.db.cro_schema import CROStore
 
 logger = logging.getLogger("dristik.cro.browser_testing")
+
+_PLAYWRIGHT_SEMAPHORE = asyncio.Semaphore(max(1, int(os.getenv("PLAYWRIGHT_MAX_CONCURRENCY", "4"))))
 
 CRO_VIEWPORTS: Dict[str, Tuple[int, int]] = {
     "desktop": (1440, 900),
@@ -777,7 +780,7 @@ class CROBrowserTestingEngine:
                     "mobile_sticky_atc_detected": False,
                     "cart_cleaned_up": True,
                 }
-                async with async_playwright() as pw:
+                async with _PLAYWRIGHT_SEMAPHORE, async_playwright() as pw:
                     browser = await pw.chromium.launch(headless=True)
                     context = await browser.new_context(viewport={"width": 390, "height": 844})
                     pw_page = await context.new_page()

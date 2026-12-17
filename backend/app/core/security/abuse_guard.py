@@ -35,6 +35,10 @@ RULES: List[Tuple[str, Optional[frozenset], Tuple[str, ...], int]] = [
 EXEMPT_PREFIXES = ("/analytics/collect", "/enterprise/ingest/", "/telemetry/", "/connectors/webhooks/",
                    "/payments/webhooks/", "/scim/v2/", "/axp/edge/")
 
+# Heavy compute / fan-out endpoints capped tighter than api_default.
+HEAVY_PATH_MARKERS = ("/local/geogrid", "/deck", "/audit-book", "/pdf")
+HEAVY_LIMIT_PER_MIN = 30
+
 _WINDOW = 60.0
 _MAX_KEYS = 100_000
 
@@ -91,6 +95,10 @@ def match_rule(method: str, path: str) -> Optional[Tuple[str, int]]:
     if sub is None or any(sub.startswith(p) for p in EXEMPT_PREFIXES):
         return None
     for name, methods, prefixes, per_min in RULES:
+        if name == "api_default" and any(
+            sub.startswith(m) or sub.endswith(m) or f"{m}/" in sub for m in HEAVY_PATH_MARKERS
+        ):
+            return "heavy_compute", max(1, int(HEAVY_LIMIT_PER_MIN * _scale()))
         if methods is not None and method not in methods:
             continue
         if any(sub.startswith(p) for p in prefixes):

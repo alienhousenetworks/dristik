@@ -6,6 +6,7 @@ findings, pages, scores, and evidence items using AgentToolBus.
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -16,6 +17,7 @@ from app.api.routes.audits.analyses import _get_org_run
 from app.core.config import settings
 from app.core.inference.model_router import ModelRouter
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/analyses", tags=["Audit Copilot"])
 
 
@@ -104,8 +106,8 @@ async def ask_audit_copilot(
                     matched_findings=top_findings,
                     mode="AI_COPILOT",
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Copilot LLM call failed, falling back to grounded search: %s", exc)
 
     if top_findings:
         lines = [f"Found {len(top_findings)} relevant finding(s) for {report.domain}:"]
