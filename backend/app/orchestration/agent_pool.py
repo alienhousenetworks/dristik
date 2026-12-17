@@ -32,6 +32,11 @@ logger = logging.getLogger("dristik.agent_pool")
 ProgressCb = Optional[Callable[[str, int, str, Dict[str, Any]], Awaitable[None]]]
 
 
+def _analysis_id_of(blackboard: CognitiveBlackboard) -> str:
+    """The analysis a blackboard belongs to (blackboards carry it as run_id)."""
+    return str(getattr(blackboard, "analysis_id", "") or getattr(blackboard, "run_id", "") or "")
+
+
 def topological_waves(definitions: Dict[str, AgentDefinition]) -> List[List[str]]:
     """Build deterministic Kahn waves and fail closed on invalid dependencies."""
     ids = list(definitions.keys())
@@ -221,7 +226,7 @@ class AgentPool:
                 return await self._run_one(aid, blackboard)
 
         from app.orchestration.agent_execution_ledger import persist_agent_execution
-        analysis_id = str(getattr(blackboard, "analysis_id", "") or "")
+        analysis_id = _analysis_id_of(blackboard)
         failed_dep_statuses = {"error", "failed", "unavailable", "skipped_dependency"}
 
         for wave_index, full_wave in enumerate(self.waves):
@@ -459,6 +464,8 @@ class AgentPool:
         for aid in dict.fromkeys(agent_ids):
             groups[wave_of[aid]].append(aid)
 
+        from app.orchestration.agent_execution_ledger import persist_agent_execution
+
         for wave_idx in sorted(groups):
             wave = groups[wave_idx]
             packed = await asyncio.gather(*[_gated(aid) for aid in wave], return_exceptions=True)
@@ -468,6 +475,7 @@ class AgentPool:
                 else:
                     payload = validate_agent_result(aid, payload)
                 blackboard.blackboard_state.setdefault("agent_results", {})[aid] = payload
+                persist_agent_execution(_analysis_id_of(blackboard), aid, payload)
                 status = payload.get("status")
                 if status in {"error", "failed"}:
                     summary["errors"] += 1
@@ -481,7 +489,38 @@ class AgentPool:
         return summary
 
     async def _run_one(self, agent_id: str, blackboard: CognitiveBlackboard) -> Dict[str, Any]:
+        """Run one specialist inside a trace scope so its input, model calls, logs and output are replayable."""
+        import time as _time
+        from app.core.inference.llm_client import use_live_llm_context
+        from app.orchestration import pipeline_trace
+
         agent = self.agents[agent_id]
+        analysis_id = _analysis_id_of(blackboard)
+        node_id = pipeline_trace.node_for_agent(agent_id)
+        try:
+            input_snapshot = pipeline_trace.agent_input_snapshot(agent, blackboard)
+        except Exception as exc:
+            input_snapshot = {"error": f"input snapshot unavailable: {exc}"}
+        started = _time.monotonic()
+        with pipeline_trace.trace_scope(analysis_id, node_id=node_id, agent_id=agent_id), use_live_llm_context(
+            agent_id=agent_id, agent_name=agent.definition.agent_name, sub_phase_id=node_id
+        ):
+            pipeline_trace.record(analysis_id, "agent.started", node_id=node_id, agent_id=agent_id, payload={"input": input_snapshot})
+            result = await self._run_one_inner(agent_id, agent, blackboard)
+            pipeline_trace.record(
+                analysis_id,
+                "agent.finished",
+                node_id=node_id,
+                agent_id=agent_id,
+                payload={
+                    "status": (result or {}).get("status"),
+                    "duration_ms": int((_time.monotonic() - started) * 1000),
+                    "output": pipeline_trace.agent_output_snapshot(result or {}),
+                },
+            )
+        return result
+
+    async def _run_one_inner(self, agent_id: str, agent: Any, blackboard: CognitiveBlackboard) -> Dict[str, Any]:
         active_prov = ""
         if hasattr(self.model_router, "client") and hasattr(self.model_router.client, "provider"):
             active_prov = self.model_router.client.provider or ""

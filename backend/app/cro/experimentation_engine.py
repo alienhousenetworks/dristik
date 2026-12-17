@@ -530,3 +530,103 @@ class ExperimentationEngine:
 
 
 experimentation_engine = ExperimentationEngine()
+
+
+# ── Enterprise Statistical Methods (Phase 4) ────────────────────────────────
+
+def wilson_confidence_interval(successes: int, trials: int, z: float = 1.959964) -> Dict[str, float]:
+    """Wilson score confidence interval for a binomial proportion."""
+    if trials <= 0:
+        return {"rate": 0.0, "lower": 0.0, "upper": 0.0}
+    p = successes / trials
+    denom = 1.0 + (z * z) / trials
+    center = (p + (z * z) / (2.0 * trials)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * trials)) / trials)) / denom
+    return {
+        "rate": round(p, 6),
+        "lower": round(max(0.0, center - half), 6),
+        "upper": round(min(1.0, center + half), 6),
+    }
+
+
+def holm_bonferroni_adjust(p_values: List[float], alpha: float = 0.05) -> List[Dict[str, Any]]:
+    """Holm-Bonferroni step-down multiple-comparison adjustment."""
+    m = len(p_values)
+    indexed = sorted(enumerate(p_values), key=lambda kv: kv[1])
+    adjusted = [0.0] * m
+    running_max = 0.0
+    for rank, (orig_idx, p) in enumerate(indexed):
+        adj = min(1.0, max(running_max, p * (m - rank)))
+        running_max = adj
+        adjusted[orig_idx] = round(adj, 6)
+    return [
+        {"index": i, "raw_p": p_values[i], "adjusted_p": adjusted[i], "significant": adjusted[i] < alpha}
+        for i in range(m)
+    ]
+
+
+def msprt_two_proportion(
+    control_conv: int,
+    control_n: int,
+    variant_conv: int,
+    variant_n: int,
+    *,
+    tau_sq: float = 0.01,
+    alpha: float = 0.05,
+) -> Dict[str, Any]:
+    """Mixture Sequential Probability Ratio Test (mSPRT) for always-valid peeking."""
+    if control_n <= 0 or variant_n <= 0:
+        return {"always_valid_p": 1.0, "likelihood_ratio": 1.0, "significant": False}
+    p0 = control_conv / control_n
+    p1 = variant_conv / variant_n
+    diff = p1 - p0
+    var = (p0 * (1.0 - p0)) / control_n + (p1 * (1.0 - p1)) / variant_n
+    if var <= 0:
+        return {"always_valid_p": 1.0, "likelihood_ratio": 1.0, "significant": False}
+    ratio = math.sqrt(var / (var + tau_sq)) * math.exp((diff * diff * tau_sq) / (2.0 * var * (var + tau_sq)))
+    always_valid_p = min(1.0, 1.0 / max(ratio, 1e-12))
+    return {
+        "lift_absolute": round(diff, 6),
+        "likelihood_ratio": round(ratio, 4),
+        "always_valid_p": round(always_valid_p, 6),
+        "significant": always_valid_p < alpha,
+    }
+
+
+def cuped_adjust(
+    control_y: List[float],
+    control_x: List[float],
+    variant_y: List[float],
+    variant_x: List[float],
+) -> Dict[str, Any]:
+    """CUPED variance reduction using pre-experiment covariate X."""
+    if len(control_y) < 2 or len(variant_y) < 2 or len(control_y) != len(control_x) or len(variant_y) != len(variant_x):
+        return {"status": "insufficient_data"}
+    all_x = control_x + variant_x
+    all_y = control_y + variant_y
+    n = len(all_x)
+    mean_x = sum(all_x) / n
+    mean_y = sum(all_y) / n
+    var_x = sum((x - mean_x) ** 2 for x in all_x) / (n - 1)
+    if var_x <= 0:
+        return {"status": "zero_covariate_variance"}
+    cov_xy = sum((x - mean_x) * (y - mean_y) for x, y in zip(all_x, all_y)) / (n - 1)
+    theta = cov_xy / var_x
+
+    adj_c = [y - theta * (x - mean_x) for y, x in zip(control_y, control_x)]
+    adj_v = [y - theta * (x - mean_x) for y, x in zip(variant_y, variant_x)]
+
+    raw_var = sum((y - mean_y) ** 2 for y in all_y) / (n - 1)
+    adj_all = adj_c + adj_v
+    adj_mean = sum(adj_all) / n
+    adj_var = sum((y - adj_mean) ** 2 for y in adj_all) / (n - 1)
+    reduction_pct = round((1.0 - (adj_var / raw_var)) * 100.0, 2) if raw_var > 0 else 0.0
+
+    return {
+        "status": "computed",
+        "theta": round(theta, 6),
+        "control_adjusted_mean": round(sum(adj_c) / len(adj_c), 6),
+        "variant_adjusted_mean": round(sum(adj_v) / len(adj_v), 6),
+        "adjusted_lift": round((sum(adj_v) / len(adj_v)) - (sum(adj_c) / len(adj_c)), 6),
+        "variance_reduction_pct": reduction_pct,
+    }

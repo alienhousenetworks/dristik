@@ -129,6 +129,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Evidence Library', to: '/evidence' },
       { label: 'Evidence Graph', to: '/evidence/graph' },
       { label: 'AI Agents Workforce', to: '/agents' },
+      { label: 'Pipeline Canvas', to: '/agents/pipeline-canvas' },
       { label: 'Agent Failures', to: '/agents/failures' },
       { label: 'Integrity & Verification', to: '/evidence/integrity' },
     ],

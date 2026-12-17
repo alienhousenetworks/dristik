@@ -1798,6 +1798,184 @@ def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: UserId
     return JSONResponse(status_code=202, content=res)
 
 
+# ---------------------------------------------------------------------------
+# Pipeline Canvas: phases -> steps -> specialists, with replayable traces
+# ---------------------------------------------------------------------------
+
+_CANVAS_TERMINAL = ("completed", "failed", "stopped", "cancelled")
+
+
+def _running_agents(analysis_id: str) -> set:
+    """Specialists whose latest trace event is a start with no finish yet."""
+    from app.orchestration.pipeline_trace import load_events
+    last: Dict[str, str] = {}
+    for ev in load_events(analysis_id, kinds=["agent.started", "agent.finished"], limit=800, latest=True):
+        if ev.get("agent_id"):
+            last[ev["agent_id"]] = ev["kind"]
+    return {aid for aid, kind in last.items() if kind == "agent.started"}
+
+
+@router.get("/{analysis_id}/pipeline-canvas")
+def get_pipeline_canvas(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
+    """
+    Everything the Pipeline Canvas draws: the 7 phases, their steps (with live status and DAG
+    prerequisites), the specialist agents inside each step (definition, wave, status, whether it can
+    run now and what blocks it), and the current trace cursor for live polling.
+    """
+    run = _get_org_run(analysis_id, user)
+    from app.orchestration.pipeline_dag import NODE_AGENT_MAP
+    from app.orchestration.pipeline_trace import load_events, node_for_agent
+    from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
+    from app.orchestration.agent_pool import topological_waves
+    from app.orchestration.runtime.task_cards import task_card_for
+
+    graph = orchestrator.get_pipeline_graph(analysis_id)
+    results = orchestrator.agent_results_for(analysis_id)
+    running = _running_agents(analysis_id)
+    run_terminal = str(run.status or "").lower() in _CANVAS_TERMINAL
+    wave_of = {aid: idx for idx, wave in enumerate(topological_waves(SPECIALIST_AGENTS_V3)) for aid in wave}
+
+    agents: Dict[str, Any] = {}
+    for agent_id, defn in SPECIALIST_AGENTS_V3.items():
+        res = results.get(agent_id) or {}
+        status_value = "running" if agent_id in running else (res.get("status") or ("not_executed" if run_terminal else "pending"))
+        missing = orchestrator.agent_missing_prerequisites(analysis_id, agent_id, results)
+        allowed = list(defn.allowed_models or [])
+        agents[agent_id] = {
+            "agent_id": agent_id,
+            "agent_name": defn.agent_name,
+            "domain": defn.domain,
+            "description": defn.description,
+            "capabilities": list(defn.capabilities or []),
+            "allowed_models": allowed,
+            "execution_mode": "deterministic" if allowed == ["deterministic"] else ("hybrid" if "deterministic" in allowed else "model"),
+            "dependencies": list(defn.dependencies or []),
+            "required_evidence": list(defn.required_evidence or []),
+            "forbidden_operations": list(defn.forbidden_operations or []),
+            "token_budget": defn.token_budget,
+            "timeout_sec": defn.timeout_sec,
+            "risk_level": str(defn.risk_level),
+            "wave": wave_of.get(agent_id),
+            "node_id": node_for_agent(agent_id),
+            "task_card": task_card_for(agent_id),
+            "status": status_value,
+            "mode": res.get("mode"),
+            "claims_count": len(res.get("claims") or []),
+            "unavailable_reason": res.get("unavailable_reason"),
+            "missing_dependencies": missing["steps"] + missing["agents"],
+            "can_run_separately": not (missing["steps"] or missing["agents"]) and agent_id not in running,
+        }
+
+    latest = load_events(analysis_id, limit=1, latest=True)
+    return {
+        "analysis_id": analysis_id,
+        "website_url": run.website_url,
+        "run_status": str(run.status or ""),
+        "can_execute": Authorizer.can_perform(user, "mission:create"),
+        "graph": graph,
+        "node_agents": NODE_AGENT_MAP,
+        "agents": agents,
+        "total_agents": len(SPECIALIST_AGENTS_V3),
+        "total_waves": (max(wave_of.values()) + 1) if wave_of else 0,
+        "trace_cursor": latest[0]["seq"] if latest else 0,
+    }
+
+
+@router.get("/{analysis_id}/trace")
+def get_pipeline_trace(
+    analysis_id: str,
+    since: int = 0,
+    node_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+    kinds: Optional[str] = None,
+    limit: int = 500,
+    latest: bool = False,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """
+    Replayable trace events (step input/output, specialist input/output, model prompts, thinking and
+    responses, captured logs). Poll with `since=<cursor>` for live updates.
+    """
+    _get_org_run(analysis_id, user)
+    from app.orchestration.pipeline_trace import load_events
+    kind_list = [k.strip() for k in kinds.split(",") if k.strip()] if kinds else None
+    events = load_events(analysis_id, since=since, node_id=node_id, agent_id=agent_id, kinds=kind_list, limit=limit, latest=latest)
+    return {
+        "analysis_id": analysis_id,
+        "events": events,
+        "cursor": events[-1]["seq"] if events else since,
+    }
+
+
+@router.get("/{analysis_id}/agents/{agent_id}/io")
+def get_agent_io(analysis_id: str, agent_id: str, user: UserIdentity = Depends(get_current_user)):
+    """Latest input, model calls and output recorded for one specialist, plus its prompt templates."""
+    _get_org_run(analysis_id, user)
+    from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
+    from app.orchestration.runtime.task_cards import task_card_for
+    from app.orchestration.pipeline_trace import load_events
+    from app.core.inference.prompt_compiler import load_prompt
+    if agent_id not in SPECIALIST_AGENTS_V3:
+        raise HTTPException(status_code=404, detail=f"Specialist '{agent_id}' not found.")
+    events = load_events(analysis_id, agent_id=agent_id, limit=400, latest=True)
+    # Keep only the most recent execution (from its last agent.started onward).
+    starts = [i for i, ev in enumerate(events) if ev["kind"] == "agent.started"]
+    if starts:
+        events = events[starts[-1]:]
+    started = next((ev for ev in events if ev["kind"] == "agent.started"), None)
+    finished = next((ev for ev in reversed(events) if ev["kind"] == "agent.finished"), None)
+    durable = orchestrator.agent_results_for(analysis_id).get(agent_id)
+    try:
+        system_template = load_prompt("specialist_system", required=False)
+    except Exception:
+        system_template = ""
+    return {
+        "analysis_id": analysis_id,
+        "agent_id": agent_id,
+        "input": (started or {}).get("payload", {}).get("input"),
+        "started_at": (started or {}).get("created_at"),
+        "finished_at": (finished or {}).get("created_at"),
+        "output": (finished or {}).get("payload", {}).get("output"),
+        "duration_ms": (finished or {}).get("payload", {}).get("duration_ms"),
+        "result": durable,
+        "llm_calls": [ev for ev in events if ev["kind"].startswith("llm.")],
+        "logs": [ev for ev in events if ev["kind"] == "logs"],
+        "prompt_templates": {"specialist_system": system_template, "task_card": task_card_for(agent_id)},
+    }
+
+
+@router.post("/{analysis_id}/agents/{agent_id}/run")
+def run_single_agent(analysis_id: str, agent_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+    """Run one specialist on its own once its step prerequisites and upstream specialists have results."""
+    _get_org_run(analysis_id, user)
+    res = orchestrator.enqueue_pipeline_agent(analysis_id, agent_id)
+    if not res.get("success"):
+        raise HTTPException(status_code=_enqueue_error_status(res), detail=res.get("error", f"Specialist '{agent_id}' could not be executed."))
+    return JSONResponse(status_code=202, content=res)
+
+
+@router.get("/{analysis_id}/nodes/{node_id}/plan")
+def preview_run_plan(analysis_id: str, node_id: str, mode: str = "downstream", user: UserIdentity = Depends(get_current_user)):
+    """Preview the steps 'run up to here' (mode=upstream) or 'run from here' (mode=downstream) would execute."""
+    _get_org_run(analysis_id, user)
+    try:
+        return orchestrator.pipeline_plan(analysis_id, node_id, mode)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{analysis_id}/nodes/{node_id}/run-plan")
+def run_plan(analysis_id: str, node_id: str, mode: str = "downstream", user: UserIdentity = Depends(require_permission("mission:create"))):
+    """Run every step up to (mode=upstream) or from (mode=downstream) this step, in DAG order."""
+    _get_org_run(analysis_id, user)
+    res = orchestrator.enqueue_pipeline_plan(analysis_id, node_id, mode)
+    if not res.get("success"):
+        raise HTTPException(status_code=_enqueue_error_status(res), detail=res.get("error", "Plan could not be executed."))
+    return JSONResponse(status_code=202, content=res)
+
+
 @router.get("/{analysis_id}/agent-workforce")
 def get_agent_workforce_state(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """

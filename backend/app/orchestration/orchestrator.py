@@ -4932,7 +4932,8 @@ class AnalysisOrchestrator:
         await self._emit_event(analysis_id, "specialist_execution", 50, f"Executing step: {node_title}")
 
         try:
-            with self._tenant_scope(ctx):
+            from app.orchestration.pipeline_trace import trace_scope
+            with self._tenant_scope(ctx), trace_scope(analysis_id, node_id=node_id):
                 outcome = await self._execute_node(analysis_id, node_id, blackboard, ctx)
         except Exception as err:
             logger.error("Standalone step %s failed for %s: %s", node_id, analysis_id, err, exc_info=True)
@@ -4957,16 +4958,20 @@ class AnalysisOrchestrator:
         await self._emit_event(analysis_id, "specialist_execution", 65, f"Step '{node_title}' finished. {summary}".strip())
         return {"success": True, "node_id": node_id, "status": "completed", "summary": summary}
 
-    async def _execute_node(
-        self, analysis_id: str, node_id: str, blackboard: CognitiveBlackboard, ctx: Dict[str, Any]
-    ) -> Dict[str, Any]:
+    def _node_env(self, blackboard: CognitiveBlackboard, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        """Tier, tier features and a page-budgeted model router for a standalone step or agent run."""
         from app.domain.commercial.tiers import get_tier_spec, normalize_tier_id
         tier_id = normalize_tier_id(ctx["audit_tier"], default="premium")
         tier_features = get_tier_spec(tier_id).features
         model_router = ModelRouter(telemetry_tracker=TelemetryTracker())
         if blackboard.pages:
             model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
-        env = {"tier_id": tier_id, "tier_features": tier_features, "model_router": model_router}
+        return {"tier_id": tier_id, "tier_features": tier_features, "model_router": model_router}
+
+    async def _execute_node(
+        self, analysis_id: str, node_id: str, blackboard: CognitiveBlackboard, ctx: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        env = self._node_env(blackboard, ctx)
 
         handler_name = self._SPECIAL_NODE_HANDLERS.get(node_id)
         if handler_name:
@@ -5336,6 +5341,11 @@ class AnalysisOrchestrator:
                 try:
                     if kind == "section":
                         result = await self.run_pipeline_section(analysis_id, target_id)
+                    elif kind == "agent":
+                        result = await self.run_pipeline_agent(analysis_id, target_id)
+                    elif kind == "plan":
+                        mode, _, plan_node = target_id.partition(":")
+                        result = await self.run_pipeline_plan(analysis_id, plan_node, mode)
                     else:
                         result = await self.run_pipeline_node(analysis_id, target_id)
                     self._record_job_result(analysis_id, label, result or {"success": False, "error": "No result returned."})
@@ -5457,6 +5467,202 @@ class AnalysisOrchestrator:
             "executed_nodes": executed_nodes,
             "deferred_nodes": deferred_nodes,
         }
+
+    # ------------------------------------------------------------------
+    # Pipeline Canvas: single-agent runs and run-from-here / run-up-to-here plans
+    # ------------------------------------------------------------------
+
+    _FAILED_AGENT_STATUSES = frozenset({"error", "failed"})
+
+    def agent_results_for(self, analysis_id: str) -> Dict[str, Dict[str, Any]]:
+        """Durable specialist results merged with the live blackboard (live wins)."""
+        from app.orchestration.agent_execution_ledger import load_agent_executions
+        durable = load_agent_executions(analysis_id)
+        blackboard = self.blackboards.get(analysis_id)
+        live = (blackboard.blackboard_state.get("agent_results") if blackboard else {}) or {}
+        return {**durable, **live}
+
+    def agent_missing_prerequisites(
+        self, analysis_id: str, agent_id: str, results: Optional[Dict[str, Dict[str, Any]]] = None
+    ) -> Dict[str, List[str]]:
+        """Steps and specialists that must finish before this specialist may run on its own."""
+        from app.orchestration.pipeline_trace import node_for_agent
+        defn = SPECIALIST_AGENTS_V3[agent_id]
+        node_id = node_for_agent(agent_id)
+        controller = get_pipeline_controller(analysis_id)
+        missing_steps = controller.get_missing_dependencies(node_id) if node_id else []
+        results = results if results is not None else self.agent_results_for(analysis_id)
+        missing_agents = [
+            dep for dep in (defn.dependencies or [])
+            if dep not in results or str((results.get(dep) or {}).get("status") or "") in self._FAILED_AGENT_STATUSES
+        ]
+        return {"steps": missing_steps, "agents": missing_agents}
+
+    def enqueue_pipeline_agent(self, analysis_id: str, agent_id: str) -> Dict[str, Any]:
+        """Accept a single-specialist run without waiting for its model calls."""
+        if agent_id not in SPECIALIST_AGENTS_V3:
+            return {"success": False, "error": f"Specialist '{agent_id}' not found."}
+        missing = self.agent_missing_prerequisites(analysis_id, agent_id)
+        if missing["steps"] or missing["agents"]:
+            return {
+                "success": False,
+                "error": self._missing_message(agent_id, missing),
+                "missing_dependencies": missing["steps"] + missing["agents"],
+            }
+        status = self._queue_pipeline_job(analysis_id, "agent", agent_id)
+        if status == "full_run_active":
+            return {"success": False, "code": "FULL_RUN_ACTIVE", "error": self._FULL_RUN_ACTIVE_ERROR}
+        return {"success": True, "status": status, "agent_id": agent_id}
+
+    @staticmethod
+    def _missing_message(agent_id: str, missing: Dict[str, List[str]]) -> str:
+        parts = []
+        if missing["steps"]:
+            parts.append("steps " + ", ".join(missing["steps"]))
+        if missing["agents"]:
+            parts.append("specialists " + ", ".join(missing["agents"]))
+        return f"Prerequisites not met for specialist '{agent_id}'. Finish first: {'; '.join(parts)}."
+
+    async def run_pipeline_agent(self, analysis_id: str, agent_id: str) -> Dict[str, Any]:
+        """Execute one specialist standalone. Fails closed on unmet prerequisites; never marks its step completed."""
+        from app.orchestration.pipeline_trace import node_for_agent, trace_scope
+        if agent_id not in SPECIALIST_AGENTS_V3:
+            return {"success": False, "agent_id": agent_id, "error": f"Specialist '{agent_id}' not found."}
+        defn = SPECIALIST_AGENTS_V3[agent_id]
+        node_id = node_for_agent(agent_id) or "node_crawl"
+        controller = get_pipeline_controller(analysis_id)
+
+        missing = self.agent_missing_prerequisites(analysis_id, agent_id)
+        if missing["steps"] or missing["agents"]:
+            msg = self._missing_message(agent_id, missing)
+            controller.log_activity(node_id, "warning", "agent.blocked", msg, details={"agent_id": agent_id, **missing})
+            return {"success": False, "agent_id": agent_id, "error": msg}
+
+        ctx = self._run_context(analysis_id)
+        if not ctx["website_url"]:
+            return {"success": False, "agent_id": agent_id, "error": f"Analysis run '{analysis_id}' not found."}
+        if not ctx["org_id"] or ctx["org_id"].lower() in FORBIDDEN_TENANT_IDENTIFIERS:
+            return {"success": False, "agent_id": agent_id, "error": "A valid tenant is required to execute this specialist."}
+
+        blackboard = self._rehydrate_blackboard(analysis_id, ctx["website_url"])
+        # Give the specialist the upstream results earlier runs produced (the rebuilt blackboard has none).
+        live_results = blackboard.blackboard_state.setdefault("agent_results", {})
+        for aid, rec in self.agent_results_for(analysis_id).items():
+            live_results.setdefault(aid, rec)
+
+        controller.log_activity(node_id, "running", "agent.manual_run", f"Running specialist '{defn.agent_name}' ({agent_id}) independently...", details={"agent_id": agent_id})
+        try:
+            with self._tenant_scope(ctx), trace_scope(analysis_id, node_id=node_id):
+                env = self._node_env(blackboard, ctx)
+                await self._run_node_agents([agent_id], blackboard, ctx, env)
+        except Exception as err:
+            logger.error("Standalone specialist %s failed for %s: %s", agent_id, analysis_id, err, exc_info=True)
+            controller.log_activity(node_id, "error", "agent.manual_failed", f"Specialist '{defn.agent_name}' failed: {err}", details={"agent_id": agent_id})
+            return {"success": False, "agent_id": agent_id, "error": str(err)}
+
+        result = blackboard.blackboard_state.get("agent_results", {}).get(agent_id) or {}
+        try:
+            self.repository.persist_claims(analysis_id, blackboard.claim_registry.get_all())
+        except Exception as pe:
+            logger.warning("Could not persist claims after specialist %s for %s: %s", agent_id, analysis_id, pe)
+        status = str(result.get("status") or "unknown")
+        claims = len(result.get("claims") or [])
+        reason = result.get("unavailable_reason")
+        level = "success" if status == "completed" else ("warning" if status in ("partial", "skipped", "unavailable", "unmeasured") else "error")
+        controller.log_activity(
+            node_id, level, "agent.manual_complete",
+            f"Specialist '{defn.agent_name}' finished: {status}, {claims} claim(s)" + (f" ({reason})" if reason else ""),
+            details={"agent_id": agent_id, "status": status, "claims": claims},
+        )
+        return {"success": status not in self._FAILED_AGENT_STATUSES, "agent_id": agent_id, "status": status, "claims": claims, "error": reason if status in self._FAILED_AGENT_STATUSES else None}
+
+    @staticmethod
+    def _node_topological_order() -> List[str]:
+        """Every pipeline step in dependency order (registry order breaks ties)."""
+        order: List[str] = []
+        indeg = {nid: len([d for d in n.dependencies if d in NODES_REGISTRY]) for nid, n in NODES_REGISTRY.items()}
+        children: Dict[str, List[str]] = {nid: [] for nid in NODES_REGISTRY}
+        for nid, n in NODES_REGISTRY.items():
+            for d in n.dependencies:
+                if d in children:
+                    children[d].append(nid)
+        ready = [nid for nid in NODES_REGISTRY if indeg[nid] == 0]
+        while ready:
+            nid = ready.pop(0)
+            order.append(nid)
+            for c in children[nid]:
+                indeg[c] -= 1
+                if indeg[c] == 0:
+                    ready.append(c)
+        order.extend(nid for nid in NODES_REGISTRY if nid not in order)  # cycles: keep registry order
+        return order
+
+    def pipeline_plan(self, analysis_id: str, node_id: str, mode: str) -> Dict[str, Any]:
+        """Steps a run-up-to-here (upstream) or run-from-here (downstream) request executes, in order."""
+        if node_id not in NODES_REGISTRY:
+            raise LookupError(f"Step '{node_id}' not found.")
+        if mode not in ("upstream", "downstream"):
+            raise ValueError("mode must be 'upstream' or 'downstream'.")
+        controller = get_pipeline_controller(analysis_id)
+        controller.refresh_from_store()
+        selected = {node_id}
+        if mode == "upstream":
+            stack = [node_id]
+            while stack:
+                for dep in NODES_REGISTRY[stack.pop()].dependencies:
+                    if dep in NODES_REGISTRY and dep not in selected and controller.get_node_status(dep) != GraphNodeStatus.COMPLETED:
+                        selected.add(dep)
+                        stack.append(dep)
+        else:
+            changed = True
+            while changed:
+                changed = False
+                for nid, n in NODES_REGISTRY.items():
+                    if nid not in selected and any(d in selected for d in n.dependencies):
+                        selected.add(nid)
+                        changed = True
+        ordered = [nid for nid in self._node_topological_order() if nid in selected]
+        runnable = [nid for nid in ordered if nid not in PIPELINE_ONLY_NODES]
+        deferred = [nid for nid in ordered if nid in PIPELINE_ONLY_NODES]
+        blocked = sorted({
+            dep for nid in runnable for dep in NODES_REGISTRY[nid].dependencies
+            if dep not in selected and controller.get_node_status(dep) != GraphNodeStatus.COMPLETED
+        })
+        # A deferred (pipeline-only) step cannot satisfy a later step in the same plan.
+        blocked += [d for d in deferred if any(d in NODES_REGISTRY[n].dependencies for n in runnable)]
+        return {"node_id": node_id, "mode": mode, "steps": runnable, "deferred": deferred, "blocked_by": blocked}
+
+    def enqueue_pipeline_plan(self, analysis_id: str, node_id: str, mode: str) -> Dict[str, Any]:
+        try:
+            plan = self.pipeline_plan(analysis_id, node_id, mode)
+        except (LookupError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
+        if not plan["steps"]:
+            return {"success": False, "code": "FULL_PIPELINE_REQUIRED", "error": "Every step in this plan only runs inside a full pipeline execution. Use Run All.", "plan": plan}
+        if plan["blocked_by"]:
+            return {"success": False, "error": f"Steps outside this plan must complete first: {', '.join(plan['blocked_by'])}", "missing_dependencies": plan["blocked_by"], "plan": plan}
+        status = self._queue_pipeline_job(analysis_id, "plan", f"{mode}:{node_id}")
+        if status == "full_run_active":
+            return {"success": False, "code": "FULL_RUN_ACTIVE", "error": self._FULL_RUN_ACTIVE_ERROR}
+        return {"success": True, "status": status, "plan": plan}
+
+    async def run_pipeline_plan(self, analysis_id: str, node_id: str, mode: str) -> Dict[str, Any]:
+        """Run a plan's steps in dependency order; stop at the first failure."""
+        try:
+            plan = self.pipeline_plan(analysis_id, node_id, mode)
+        except (LookupError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
+        controller = get_pipeline_controller(analysis_id)
+        label = "Run up to" if mode == "upstream" else "Run from"
+        controller.log_activity(node_id, "info", "plan.started", f"{label} '{NODES_REGISTRY[node_id].title}': {len(plan['steps'])} step(s)", details=plan)
+        executed = []
+        for nid in plan["steps"]:
+            res = await self.run_pipeline_node(analysis_id, nid)
+            executed.append({"node_id": nid, "result": res})
+            if not res.get("success"):
+                controller.log_activity(nid, "error", "plan.failed", f"{label} '{NODES_REGISTRY[node_id].title}' stopped at '{NODES_REGISTRY[nid].title}': {res.get('error')}")
+                return {"success": False, "failed_node": nid, "error": res.get("error"), "executed_nodes": executed, "deferred_nodes": plan["deferred"]}
+        return {"success": True, "executed_nodes": executed, "deferred_nodes": plan["deferred"]}
 
     # ------------------------------------------------------------------
     # Full pipeline re-run ("Run All")

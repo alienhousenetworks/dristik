@@ -181,6 +181,13 @@ export function LiveAuditStudioPage() {
             Open Report
           </Link>
 
+          <Link
+            to={`/execution/${id}/canvas`}
+            className="rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-[12px] font-medium text-ink-primary hover:bg-canvas"
+          >
+            Pipeline Canvas
+          </Link>
+
           {id ? (
             <DeleteAuditButton
               analysisId={id}

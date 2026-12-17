@@ -419,10 +419,21 @@ class CROAuditOrchestrator:
                     all_snaps.extend(snaps)
                 ctx.interaction_tests = all_tests
                 ctx.elements = all_elements
-                browser_status = "MEASURED" if (self.use_live_browser and len(all_tests) > 0) else "NOT_TESTED"
+                playwright_tests = [t for t in all_tests if t.execution_mode == "playwright_live"]
+                static_tests = [t for t in all_tests if t.execution_mode != "playwright_live"]
+                if playwright_tests:
+                    browser_status = "BROWSER_VERIFIED"
+                elif static_tests:
+                    browser_status = "STATIC_INSPECTED"
+                else:
+                    browser_status = "NOT_TESTED"
                 self.events.emit(
                     "cro.browser_test.completed",
                     {
+                        "browser_status": browser_status,
+                        "playwright_tests": len(playwright_tests),
+                        "static_fallback_tests": len(static_tests),
+                        "screenshots_captured": len(all_snaps),
                         "tests_count": len(all_tests),
                         "elements_count": len(all_elements),
                         "snapshots_count": len(all_snaps),

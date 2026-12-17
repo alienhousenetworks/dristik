@@ -72,17 +72,18 @@ def cro_ten_dimension_scorecard_svg(dimensions: List[Dict[str, Any]]) -> str:
 
 
 def cro_journey_flow_svg(stages: Optional[List[Dict[str, Any]]] = None) -> str:
-    """Renders the visual journey flow: Entry -> Discovery -> Evaluation -> Action -> Conversion."""
-    default_stages = [
-        {"num": "01", "name": "Landing / Entry", "desc": "First impression & headline hook", "friction": "LOW"},
-        {"num": "02", "name": "Category Discovery", "desc": "Find relevant offer / browse", "friction": "LOW"},
-        {"num": "03", "name": "Product Details", "desc": "Evaluate specs, pricing & proof", "friction": "MEDIUM"},
-        {"num": "04", "name": "Lead Form / Cart", "desc": "Initiate conversion transaction", "friction": "HIGH"},
-        {"num": "05", "name": "Conversion", "desc": "Qualified lead / Booking / Order", "friction": "LOW"},
-    ]
-    st_list = stages or default_stages
+    """Renders the visual journey flow from measured/discovered stages only (no fabricated defaults)."""
+    st_list = stages or []
     width = 720
     height = 140
+    if not st_list:
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">'
+            f'<rect width="{width}" height="{height}" fill="#f8fafc" stroke="#e2e8f0" rx="8"/>'
+            f'<text x="16" y="24" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#0f172a">VISUAL USER CONVERSION JOURNEY MAP</text>'
+            f'<text x="16" y="76" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">No measured or discovered journey stages available (NOT_MEASURED).</text>'
+            f'</svg>'
+        )
     step_w = 120
     gap = 22
     start_x = 16
@@ -120,11 +121,20 @@ def cro_journey_flow_svg(stages: Optional[List[Dict[str, Any]]] = None) -> str:
     return "".join(svg_parts)
 
 
-def cro_cta_contrast_matrix_svg(high_intent: int = 4, exploratory: int = 6, passive: int = 2) -> str:
-    """Renders visual breakdown of CTA intent and contrast status."""
+def cro_cta_contrast_matrix_svg(high_intent: int = 0, exploratory: int = 0, passive: int = 0) -> str:
+    """Renders visual breakdown of CTA intent and contrast status (zero-fake when no CTAs observed)."""
     width = 720
     height = 130
-    total = max(1, high_intent + exploratory + passive)
+    raw_total = high_intent + exploratory + passive
+    if raw_total <= 0:
+        return (
+            f'<svg viewBox="0 0 {width} {height}" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg">'
+            f'<rect width="{width}" height="{height}" fill="#ffffff" stroke="#e2e8f0" rx="8"/>'
+            f'<text x="16" y="24" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#0f172a">CTA ACTION INTENT &amp; PROMINENCE DISTRIBUTION</text>'
+            f'<text x="16" y="72" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">No CTAs observed in audit evidence (NOT_MEASURED).</text>'
+            f'</svg>'
+        )
+    total = raw_total
 
     w_hi = (high_intent / total) * 680
     w_ex = (exploratory / total) * 680

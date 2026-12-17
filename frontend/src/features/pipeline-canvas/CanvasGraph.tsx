@@ -1,0 +1,580 @@
+import { memo, useMemo, type ReactNode } from 'react';
+import {
+  Background,
+  Controls,
+  Handle,
+  MarkerType,
+  MiniMap,
+  Position,
+  ReactFlow,
+  ReactFlowProvider,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { ArrowUpRight, Bot, Code2, Cpu, FastForward, Layers, Loader2, Lock, Play, SkipForward } from 'lucide-react';
+import { cn } from '@/lib/cn';
+import type { CanvasAgent, CanvasNode, CanvasPayload } from './api';
+import { TONE_COLOR, formatMs, shortAgentId, statusLabel, statusTone, type StatusTone } from './format';
+
+/* ------------------------------------------------------------------ model */
+
+export type Level = { kind: 'phases' } | { kind: 'phase'; sectionId: string } | { kind: 'step'; nodeId: string };
+export type Selection = { kind: 'phase' | 'step' | 'agent'; id: string } | null;
+
+export interface CanvasActions {
+  canExecute: boolean;
+  pendingKey: string | null;
+  onSelect: (sel: Selection) => void;
+  onOpen: (level: Level) => void;
+  onRun: (kind: 'section' | 'node' | 'agent', id: string) => void;
+  onRunPlan: (nodeId: string, mode: 'upstream' | 'downstream') => void;
+}
+
+interface PipeData extends Record<string, unknown> {
+  kind: 'phase' | 'step' | 'agent' | 'executor' | 'ghost';
+  id: string;
+  title: string;
+  subtitle: string;
+  status: string;
+  tone: StatusTone;
+  meta: string[];
+  icon: 'phase' | 'step' | 'model' | 'hybrid' | 'code' | 'ghost';
+  progress?: number;
+  runnable: boolean;
+  blockedReason?: string;
+  canDrill: boolean;
+  selected: boolean;
+  pending: boolean;
+  actions: CanvasActions;
+  drill?: Level;
+  ghostTarget?: Level;
+}
+
+/* ------------------------------------------------------------------ node card */
+
+const ICONS = { phase: Layers, step: Cpu, model: Bot, hybrid: Bot, code: Code2, ghost: ArrowUpRight };
+
+const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
+  const d = data;
+  const color = TONE_COLOR[d.tone];
+  const Icon = ICONS[d.icon];
+  const isGhost = d.kind === 'ghost';
+  const runKind = d.kind === 'phase' ? 'section' : d.kind === 'agent' ? 'agent' : 'node';
+
+  return (
+    <div
+      className={cn(
+        'group relative w-[248px] rounded-[10px] border bg-surface text-left shadow-sm transition-shadow',
+        d.selected ? 'ring-2 ring-accent ring-offset-1 ring-offset-canvas' : 'hover:shadow-md',
+        isGhost && 'border-dashed opacity-70',
+      )}
+      style={{ borderColor: isGhost ? 'var(--border-strong)' : color }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (d.canDrill && d.drill) d.actions.onOpen(d.drill);
+        if (isGhost && d.ghostTarget) d.actions.onOpen(d.ghostTarget);
+      }}
+    >
+      <Handle type="target" position={Position.Left} className="!h-2 !w-2 !border-0" style={{ background: color }} />
+      <div className="h-1 rounded-t-[10px]" style={{ background: isGhost ? 'transparent' : color, opacity: d.tone === 'idle' ? 0.35 : 1 }} />
+      <div className="px-3 pb-2.5 pt-2">
+        <div className="flex items-start gap-2">
+          <span
+            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md"
+            style={{ background: `color-mix(in srgb, ${color} 14%, transparent)`, color }}
+          >
+            {d.tone === 'running' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12.5px] font-semibold leading-tight text-ink-primary" title={d.title}>
+              {d.title}
+            </div>
+            <div className="truncate font-mono text-[10px] text-ink-muted" title={d.subtitle}>
+              {d.subtitle}
+            </div>
+          </div>
+          {!isGhost && d.kind !== 'executor' ? (
+            <div className="flex shrink-0 items-center gap-0.5 opacity-80 group-hover:opacity-100">
+              {d.kind === 'step' && d.actions.canExecute ? (
+                <>
+                  <IconButton
+                    title="Run up to here (unfinished upstream steps, then this one)"
+                    onClick={() => d.actions.onRunPlan(d.id, 'upstream')}
+                    disabled={d.pending}
+                  >
+                    <SkipForward className="h-3 w-3" />
+                  </IconButton>
+                  <IconButton
+                    title="Run from here (this step and everything downstream)"
+                    onClick={() => d.actions.onRunPlan(d.id, 'downstream')}
+                    disabled={d.pending || !d.runnable}
+                  >
+                    <FastForward className="h-3 w-3" />
+                  </IconButton>
+                </>
+              ) : null}
+              {d.actions.canExecute ? (
+                d.runnable ? (
+                  <IconButton title={`Run this ${d.kind}`} onClick={() => d.actions.onRun(runKind, d.id)} disabled={d.pending} primary>
+                    {d.pending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                  </IconButton>
+                ) : (
+                  <span title={d.blockedReason} className="flex h-6 w-6 items-center justify-center text-ink-muted">
+                    <Lock className="h-3 w-3" />
+                  </span>
+                )
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1">
+          {!isGhost ? (
+            <span
+              className="rounded px-1.5 py-[1px] font-mono text-[9.5px] font-semibold uppercase tracking-wide"
+              style={{ color, background: `color-mix(in srgb, ${color} 12%, transparent)` }}
+            >
+              {statusLabel(d.status)}
+            </span>
+          ) : null}
+          {d.meta.map((m) => (
+            <span key={m} className="rounded bg-canvas px-1.5 py-[1px] font-mono text-[9.5px] text-ink-secondary">
+              {m}
+            </span>
+          ))}
+        </div>
+
+        {typeof d.progress === 'number' ? (
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-canvas">
+            <div className="h-full rounded-full transition-all" style={{ width: `${d.progress}%`, background: color }} />
+          </div>
+        ) : null}
+
+        {d.canDrill ? (
+          <div className="mt-1.5 text-[9.5px] text-ink-muted opacity-0 transition-opacity group-hover:opacity-100">
+            Double-click to open
+          </div>
+        ) : null}
+      </div>
+      <Handle type="source" position={Position.Right} className="!h-2 !w-2 !border-0" style={{ background: color }} />
+    </div>
+  );
+});
+
+function IconButton({
+  children,
+  title,
+  onClick,
+  disabled,
+  primary,
+}: {
+  children: ReactNode;
+  title: string;
+  onClick: () => void;
+  disabled?: boolean;
+  primary?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      className={cn(
+        'nodrag flex h-6 w-6 items-center justify-center rounded-md border transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        primary
+          ? 'border-accent bg-accent text-white hover:bg-accent-hover'
+          : 'border-line-subtle bg-elevated text-ink-secondary hover:border-accent hover:text-accent',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+const nodeTypes = { pipe: PipeNode };
+
+/* ------------------------------------------------------------------ aggregation */
+
+export function aggregateStatus(statuses: string[]): string {
+  if (statuses.length === 0) return 'pending';
+  const tones = statuses.map(statusTone);
+  if (tones.includes('running')) return 'running';
+  if (tones.includes('failed')) return 'failed';
+  if (tones.every((t) => t === 'ok')) return 'completed';
+  if (tones.some((t) => t === 'ok' || t === 'warn')) return 'partial';
+  const s = statuses.map((x) => x.toLowerCase());
+  if (s.every((x) => x === 'skipped')) return 'skipped';
+  return 'pending';
+}
+
+function sectionStats(data: CanvasPayload, sectionId: string) {
+  const sec = data.graph.sections.find((s) => s.section_id === sectionId);
+  const nodes = (sec?.node_ids ?? []).map((id) => data.graph.nodes[id]).filter((n): n is CanvasNode => Boolean(n));
+  const done = nodes.filter((n) => ['completed', 'skipped'].includes(n.status)).length;
+  const agents = nodes.reduce((acc, n) => acc + (data.node_agents[n.node_id]?.length ?? 0), 0);
+  return { nodes, done, agents, status: aggregateStatus(nodes.map((n) => n.status)) };
+}
+
+/** Longest-path depth of each id among `ids`, following deps that are inside the set. */
+function depthWithin(ids: string[], depsOf: (id: string) => string[]): Map<string, number> {
+  const set = new Set(ids);
+  const memo = new Map<string, number>();
+  const visit = (id: string, guard: Set<string>): number => {
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    if (guard.has(id)) return 0;
+    guard.add(id);
+    const deps = depsOf(id).filter((d) => set.has(d));
+    const depth = deps.length ? Math.max(...deps.map((d) => visit(d, guard) + 1)) : 0;
+    guard.delete(id);
+    memo.set(id, depth);
+    return depth;
+  };
+  ids.forEach((id) => visit(id, new Set()));
+  return memo;
+}
+
+/* ------------------------------------------------------------------ layouts */
+
+const COL_W = 300;
+const ROW_H = 132;
+type XY = { x: number; y: number };
+
+function groupBy(ids: string[], colOf: (id: string) => number): Map<number, string[]> {
+  const cols = new Map<number, string[]>();
+  ids.forEach((id) => {
+    const c = colOf(id);
+    cols.set(c, [...(cols.get(c) ?? []), id]);
+  });
+  return cols;
+}
+
+function columnLayout(columns: Map<number, string[]>, offsetCol = 0): Map<string, XY> {
+  const pos = new Map<string, XY>();
+  const tallest = Math.max(1, ...Array.from(columns.values()).map((c) => c.length));
+  const sortedCols = Array.from(columns.keys()).sort((a, b) => a - b);
+  sortedCols.forEach((col, ci) => {
+    const items = columns.get(col) ?? [];
+    const yOffset = ((tallest - items.length) * ROW_H) / 2;
+    items.forEach((id, row) => pos.set(id, { x: (ci + offsetCol) * COL_W, y: yOffset + row * ROW_H }));
+  });
+  return pos;
+}
+
+const at = (pos: Map<string, XY>, id: string): XY => pos.get(id) ?? { x: 0, y: 0 };
+
+function edgeFor(source: string, target: string, sourceStatus: string, targetStatus: string): Edge {
+  const tone = statusTone(sourceStatus);
+  const running = statusTone(targetStatus) === 'running';
+  const color = running ? TONE_COLOR.running : tone === 'ok' ? TONE_COLOR.ok : 'var(--border-strong)';
+  return {
+    id: `${source}->${target}`,
+    source,
+    target,
+    type: 'smoothstep',
+    animated: running,
+    style: { stroke: color, strokeWidth: running ? 2 : 1.4 },
+    markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+  };
+}
+
+function stepBlockedReason(n: CanvasNode, nodes: Record<string, CanvasNode>): string | undefined {
+  if (n.pipeline_only) return 'Runs only inside a full pipeline execution (Run All).';
+  if (n.missing_dependencies.length) return `Waiting for: ${n.missing_dependencies.map((m) => nodes[m]?.title ?? m).join(', ')}`;
+  if (n.status === 'running') return 'Already running';
+  return undefined;
+}
+
+function buildGraph(data: CanvasPayload, level: Level, selection: Selection, actions: CanvasActions) {
+  const nodes: Node<PipeData>[] = [];
+  const edges: Edge[] = [];
+  const g = data.graph;
+  const isSel = (kind: string, id: string) => selection?.kind === kind && selection.id === id;
+  const pending = (key: string) => actions.pendingKey === key;
+
+  if (level.kind === 'phases') {
+    const sections = [...g.sections].sort((a, b) => a.order - b.order);
+    const sectionOf = new Map<string, string>();
+    sections.forEach((s) => s.node_ids.forEach((n) => sectionOf.set(n, s.section_id)));
+    const phaseDeps = new Map<string, Set<string>>();
+    sections.forEach((s) => {
+      const deps = new Set<string>();
+      s.node_ids.forEach((nid) =>
+        (g.nodes[nid]?.dependencies ?? []).forEach((d) => {
+          const ds = sectionOf.get(d);
+          if (ds && ds !== s.section_id) deps.add(ds);
+        }),
+      );
+      phaseDeps.set(s.section_id, deps);
+    });
+    const ids = sections.map((s) => s.section_id);
+    const depth = depthWithin(ids, (id) => Array.from(phaseDeps.get(id) ?? []));
+    const pos = columnLayout(groupBy(ids, (id) => depth.get(id) ?? 0));
+    const stats = new Map(sections.map((s) => [s.section_id, sectionStats(data, s.section_id)]));
+    sections.forEach((s) => {
+      const st = stats.get(s.section_id) ?? sectionStats(data, s.section_id);
+      nodes.push({
+        id: s.section_id,
+        type: 'pipe',
+        position: at(pos, s.section_id),
+        data: {
+          kind: 'phase',
+          id: s.section_id,
+          title: s.title,
+          subtitle: s.description,
+          status: st.status,
+          tone: statusTone(st.status),
+          meta: [`${st.done}/${st.nodes.length} steps`, `${st.agents} agents`],
+          icon: 'phase',
+          progress: st.nodes.length ? Math.round((st.done / st.nodes.length) * 100) : 0,
+          runnable: true,
+          canDrill: true,
+          drill: { kind: 'phase', sectionId: s.section_id },
+          selected: isSel('phase', s.section_id),
+          pending: pending(`section:${s.section_id}`),
+          actions,
+        },
+      });
+    });
+    sections.forEach((s) =>
+      (phaseDeps.get(s.section_id) ?? new Set<string>()).forEach((d) =>
+        edges.push(edgeFor(d, s.section_id, stats.get(d)?.status ?? 'pending', stats.get(s.section_id)?.status ?? 'pending')),
+      ),
+    );
+    return { nodes, edges };
+  }
+
+  if (level.kind === 'phase') {
+    const sec = g.sections.find((s) => s.section_id === level.sectionId);
+    const steps = (sec?.node_ids ?? []).map((id) => g.nodes[id]).filter((n): n is CanvasNode => Boolean(n));
+    const ids = steps.map((n) => n.node_id);
+    const external = Array.from(new Set(steps.flatMap((n) => n.dependencies).filter((d) => !ids.includes(d))))
+      .map((d) => g.nodes[d])
+      .filter((n): n is CanvasNode => Boolean(n));
+    const depth = depthWithin(ids, (id) => g.nodes[id]?.dependencies ?? []);
+    const pos = columnLayout(groupBy(ids, (id) => depth.get(id) ?? 0), external.length ? 1 : 0);
+    const extPos = columnLayout(new Map([[0, external.map((n) => n.node_id)]]));
+
+    external.forEach((n) => {
+      nodes.push({
+        id: n.node_id,
+        type: 'pipe',
+        position: at(extPos, n.node_id),
+        data: {
+          kind: 'ghost',
+          id: n.node_id,
+          title: n.title,
+          subtitle: `from ${n.section_title}`,
+          status: n.status,
+          tone: statusTone(n.status),
+          meta: [statusLabel(n.status)],
+          icon: 'ghost',
+          runnable: false,
+          canDrill: false,
+          ghostTarget: { kind: 'phase', sectionId: n.section_id },
+          selected: isSel('step', n.node_id),
+          pending: false,
+          actions,
+        },
+      });
+    });
+
+    steps.forEach((n) => {
+      const agentCount = data.node_agents[n.node_id]?.length ?? 0;
+      nodes.push({
+        id: n.node_id,
+        type: 'pipe',
+        position: at(pos, n.node_id),
+        data: {
+          kind: 'step',
+          id: n.node_id,
+          title: n.title,
+          subtitle: n.agent_name,
+          status: n.status,
+          tone: statusTone(n.status),
+          meta: [
+            agentCount ? `${agentCount} agents` : 'code step',
+            ...(n.claims_count ? [`${n.claims_count} claims`] : []),
+            ...(n.duration_ms ? [formatMs(n.duration_ms)] : []),
+            ...(n.pipeline_only ? ['run-all only'] : []),
+          ],
+          icon: agentCount ? 'step' : 'code',
+          runnable: n.can_run_separately,
+          blockedReason: stepBlockedReason(n, g.nodes),
+          canDrill: true,
+          drill: { kind: 'step', nodeId: n.node_id },
+          selected: isSel('step', n.node_id),
+          pending: pending(`node:${n.node_id}`),
+          actions,
+        },
+      });
+    });
+    steps.forEach((n) =>
+      n.dependencies.forEach((d) => {
+        const dep = g.nodes[d];
+        if (dep) edges.push(edgeFor(d, n.node_id, dep.status, n.status));
+      }),
+    );
+    return { nodes, edges };
+  }
+
+  // level.kind === 'step'
+  const step = g.nodes[level.nodeId];
+  if (!step) return { nodes, edges };
+  const agents = (data.node_agents[level.nodeId] ?? []).map((a) => data.agents[a]).filter((a): a is CanvasAgent => Boolean(a));
+
+  if (agents.length === 0) {
+    nodes.push({
+      id: `exec:${step.node_id}`,
+      type: 'pipe',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: 'executor',
+        id: step.node_id,
+        title: step.agent_name,
+        subtitle: 'Code executor — no AI specialists in this step',
+        status: step.status,
+        tone: statusTone(step.status),
+        meta: [step.output_summary ?? 'no output yet'],
+        icon: 'code',
+        runnable: false,
+        canDrill: false,
+        selected: isSel('step', step.node_id),
+        pending: false,
+        actions,
+      },
+    });
+    return { nodes, edges };
+  }
+
+  const ids = agents.map((a) => a.agent_id);
+  const external = Array.from(new Set(agents.flatMap((a) => a.dependencies).filter((d) => !ids.includes(d))))
+    .map((d) => data.agents[d])
+    .filter((a): a is CanvasAgent => Boolean(a));
+  const pos = columnLayout(groupBy(ids, (id) => data.agents[id]?.wave ?? 0), external.length ? 1 : 0);
+  const extPos = columnLayout(new Map([[0, external.map((a) => a.agent_id)]]));
+
+  external.forEach((ag) => {
+    const owner = ag.node_id ? g.nodes[ag.node_id] : undefined;
+    nodes.push({
+      id: ag.agent_id,
+      type: 'pipe',
+      position: at(extPos, ag.agent_id),
+      data: {
+        kind: 'ghost',
+        id: ag.agent_id,
+        title: ag.agent_name,
+        subtitle: `from ${owner?.title ?? ag.node_id ?? 'another step'}`,
+        status: ag.status,
+        tone: statusTone(ag.status),
+        meta: [statusLabel(ag.status)],
+        icon: 'ghost',
+        runnable: false,
+        canDrill: false,
+        ghostTarget: ag.node_id ? { kind: 'step', nodeId: ag.node_id } : undefined,
+        selected: isSel('agent', ag.agent_id),
+        pending: false,
+        actions,
+      },
+    });
+  });
+
+  agents.forEach((ag) => {
+    nodes.push({
+      id: ag.agent_id,
+      type: 'pipe',
+      position: at(pos, ag.agent_id),
+      data: {
+        kind: 'agent',
+        id: ag.agent_id,
+        title: ag.agent_name,
+        subtitle: shortAgentId(ag.agent_id),
+        status: ag.status,
+        tone: statusTone(ag.status),
+        meta: [
+          `wave ${(ag.wave ?? 0) + 1}`,
+          ag.execution_mode === 'deterministic' ? 'code' : ag.execution_mode === 'hybrid' ? 'code + AI' : 'AI',
+          ...(ag.claims_count ? [`${ag.claims_count} claims`] : []),
+        ],
+        icon: ag.execution_mode === 'deterministic' ? 'code' : ag.execution_mode === 'hybrid' ? 'hybrid' : 'model',
+        runnable: ag.can_run_separately,
+        blockedReason:
+          ag.status === 'running' ? 'Already running' : ag.missing_dependencies.length ? `Waiting for: ${ag.missing_dependencies.join(', ')}` : undefined,
+        canDrill: false,
+        selected: isSel('agent', ag.agent_id),
+        pending: pending(`agent:${ag.agent_id}`),
+        actions,
+      },
+    });
+  });
+  agents.forEach((ag) =>
+    ag.dependencies.forEach((d) => {
+      const dep = data.agents[d];
+      if (dep) edges.push(edgeFor(d, ag.agent_id, dep.status, ag.status));
+    }),
+  );
+  return { nodes, edges };
+}
+
+/* ------------------------------------------------------------------ component */
+
+export function CanvasGraph({
+  data,
+  level,
+  selection,
+  actions,
+}: {
+  data: CanvasPayload;
+  level: Level;
+  selection: Selection;
+  actions: CanvasActions;
+}) {
+  const { nodes, edges } = useMemo(() => buildGraph(data, level, selection, actions), [data, level, selection, actions]);
+  const levelKey = level.kind === 'phases' ? 'phases' : level.kind === 'phase' ? level.sectionId : level.nodeId;
+
+  return (
+    <ReactFlowProvider>
+      <ReactFlow
+        key={levelKey}
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        fitView
+        fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
+        minZoom={0.15}
+        maxZoom={1.8}
+        nodesConnectable={false}
+        nodesDraggable
+        elementsSelectable={false}
+        onNodeClick={(_, node) => {
+          const d = node.data as PipeData;
+          if (d.kind === 'phase') actions.onSelect({ kind: 'phase', id: d.id });
+          else if (d.kind === 'agent') actions.onSelect({ kind: 'agent', id: d.id });
+          else if (d.kind === 'ghost') actions.onSelect(level.kind === 'step' ? { kind: 'agent', id: d.id } : { kind: 'step', id: d.id });
+          else actions.onSelect({ kind: 'step', id: d.id });
+        }}
+        onPaneClick={() => actions.onSelect(null)}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background gap={22} size={1.2} color="var(--border-subtle)" />
+        <Controls showInteractive={false} position="bottom-left" />
+        <MiniMap
+          pannable
+          zoomable
+          position="bottom-right"
+          className="!bg-surface"
+          nodeColor={(n) => TONE_COLOR[(n.data as PipeData).tone]}
+          maskColor="color-mix(in srgb, var(--bg-canvas) 70%, transparent)"
+        />
+      </ReactFlow>
+    </ReactFlowProvider>
+  );
+}

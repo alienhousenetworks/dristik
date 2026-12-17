@@ -337,7 +337,12 @@ class CroScoringEngine:
 
         raw_scores: Dict[str, Tuple[Optional[float], str, List[str], List[str]]] = {
             "value_prop": (round(value_prop_score, 1), "HEURISTIC", ["Headline evaluated against 6 buyer questions"], []),
-            "visual_hierarchy": (round(visual_score, 1) if visual_score is not None else 78.0, "AUTOMATED_TEST", ["Evaluated across viewport profiles"], []),
+            "visual_hierarchy": (
+                round(visual_score, 1) if visual_score is not None else None,
+                "AUTOMATED_TEST" if visual_score is not None else "UNMEASURED",
+                ["Evaluated across viewport profiles"] if visual_score is not None else [],
+                [] if visual_score is not None else ["Visual inspection not executed"],
+            ),
             "cta_effectiveness": (round(cta_score, 1), "AUTOMATED_TEST", ["Analyzed button intent, placement, and contrast"], []),
             "nav_journey": (round(journey_score, 1), "AUTOMATED_TEST", ["Conversion path graph computed"], [f"{journey_defects_count} path defect(s) detected"] if journey_defects_count else []),
             "forms_leadgen": (round(form_score, 1), "AUTOMATED_TEST", ["Evaluated input labels, autocomplete, and field load"], []),

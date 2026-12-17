@@ -35,6 +35,10 @@ export function AuditSelector() {
       navigate(`/audits/${nextId}/overview`, { replace: true });
       return;
     }
+    if (/^\/execution\/[^/]+\/canvas$/.test(pathname)) {
+      navigate(`/execution/${nextId}/canvas`, { replace: true });
+      return;
+    }
     const execMatch = pathname.match(/^\/execution\/([^/]+)$/);
     if (execMatch) {
       navigate(`/execution/${nextId}`, { replace: true });

@@ -52,6 +52,30 @@ EVIDENCE_CLAIM_BOUNDARIES: Dict[str, str] = {
 }
 
 
+class EvidenceStatus(str, Enum):
+    NOT_CONFIGURED = "NOT_CONFIGURED"
+    NOT_CONNECTED = "NOT_CONNECTED"
+    NOT_TESTED = "NOT_TESTED"
+    STATIC_INSPECTED = "STATIC_INSPECTED"
+    BROWSER_VERIFIED = "BROWSER_VERIFIED"
+    MEASURED = "MEASURED"
+    DERIVED = "DERIVED"
+    FAILED = "FAILED"
+
+
+class EvidenceProvenance(BaseModel):
+    evidence_id: str = Field(default_factory=lambda: _new_id("ev"))
+    source_url: Optional[str] = None
+    collected_at: str = Field(default_factory=_utc_now)
+    collection_method: str = "static_dom"
+    measurement_status: EvidenceStatus = EvidenceStatus.STATIC_INSPECTED
+    evidence_type: EvidenceSourceType = EvidenceSourceType.HEURISTIC_OBSERVATION
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    reproducibility_ref: Optional[str] = None
+    fallback_used: bool = False
+    failure_reason: Optional[str] = None
+
+
 class CROBusinessModelType(str, Enum):
     ECOMMERCE = "ecommerce"
     SAAS = "saas"

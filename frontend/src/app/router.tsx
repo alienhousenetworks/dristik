@@ -143,6 +143,9 @@ const AgentVerificationPage = lazy(() =>
     default: m.AgentVerificationPage,
   })),
 );
+const PipelineCanvasPage = lazy(() =>
+  import('@/features/pipeline-canvas/PipelineCanvasPage').then((m) => ({ default: m.PipelineCanvasPage })),
+);
 const LiveAuditStudioPage = lazy(() =>
   import('@/features/live-audit/LiveAuditStudioPage').then((m) => ({ default: m.LiveAuditStudioPage })),
 );
@@ -378,6 +381,8 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
   '/audits/:id/root-causes': withSuspense(<RootCauseExplorerPage />),
   '/audits/:id/assurance': withSuspense(<AuditAssurancePage />),
   '/execution/:id': withSuspense(<LiveAuditStudioPage />),
+  '/execution/:id/canvas': withSuspense(<PipelineCanvasPage />),
+  '/agents/pipeline-canvas': withSuspense(<PipelineCanvasPage />),
   '/agents': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),
   '/agents/directory': withSuspense(<AgentsWorkforcePage defaultFilter="all" />),
   '/agents/orchestration': withSuspense(<AgentOrchestrationPage />),

@@ -49,11 +49,14 @@ class VisualUxTester:
             raw_html = pages_metadata[0].get("raw_html") or pages_metadata[0].get("html") or ""
 
         now_iso = datetime.now(timezone.utc).isoformat()
+        rendered_evidence = (dom_evidence or {}).get("rendered_evidence")
         res = VisualInspector.inspect(
             url=website_url or f"https://{domain}",
             html=raw_html,
             inspected_at=now_iso,
+            rendered_evidence=rendered_evidence,
         )
+        has_rendered = bool(rendered_evidence)
 
         viewports_dict: Dict[str, ViewportInspection] = {}
         for vp_name, vp_state in res.viewports.items():
@@ -68,7 +71,7 @@ class VisualUxTester:
                     "navigation_state": vp_state.navigation_state,
                 },
                 detected_defects=[d.get("defect", str(d)) if isinstance(d, dict) else str(d) for d in vp_state.defects],
-                screenshot_url=None,
+                screenshot_url=(rendered_evidence or {}).get("screenshot_url") if isinstance(rendered_evidence, dict) else None,
                 dom_anchors=vp_state.sticky_cta_texts,
             )
 
@@ -79,7 +82,8 @@ class VisualUxTester:
             overall_visual_ux_score=res.overall_visual_ux_score,
             critical_visual_defects=res.critical_visual_defects,
             combined_intelligence={
-                "status": "measured",
+                "status": "browser_verified" if has_rendered else "static_inspected",
+                "render_mode": "playwright" if has_rendered else "static_dom_only",
                 "website_url": website_url,
                 "domain": domain,
                 "sticky_ctas": res.sticky_ctas,

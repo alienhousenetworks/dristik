@@ -109,7 +109,21 @@ def use_correlation_id(correlation_id: Optional[str]):
         _CORRELATION_ID.reset(token)
 
 
+_LLM_OBSERVERS: List[Callable[[Dict[str, Any]], None]] = []
+
+
+def register_llm_observer(observer: Callable[[Dict[str, Any]], None]) -> None:
+    """Register a process-wide observer that receives every live LLM telemetry event (e.g. the pipeline trace)."""
+    if observer not in _LLM_OBSERVERS:
+        _LLM_OBSERVERS.append(observer)
+
+
 def _emit_live_llm_event(payload: Dict[str, Any]) -> None:
+    for observer in list(_LLM_OBSERVERS):
+        try:
+            observer(payload)
+        except Exception:
+            pass
     sink = _LIVE_LLM_SINK.get()
     if sink is None:
         return

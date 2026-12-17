@@ -111,7 +111,7 @@ class CROBrowserTestingEngine:
                 )
                 return [blocked_test], [], []
 
-        if use_live_browser and BrowserRenderService.is_available() and not raw_html:
+        if use_live_browser and BrowserRenderService.is_available():
             try:
                 return await self._run_live_playwright(
                     tenant_id=tenant_id,
@@ -124,9 +124,21 @@ class CROBrowserTestingEngine:
                     timeout_ms=timeout_ms,
                 )
             except Exception as exc:
-                logger.warning("Playwright CRO test fallback to static DOM for %s: %s", page.url, exc)
+                logger.warning("Playwright CRO test failed for %s; falling back to static DOM: %s", page.url, exc)
+                tests, els, snaps = self._run_static_dom_inspection(
+                    tenant_id=tenant_id,
+                    audit_id=audit_id,
+                    page=page,
+                    raw_html=raw_html or "",
+                    viewports=viewports,
+                    safe_mode=safe_mode,
+                    auth_context=auth_context,
+                )
+                for t in tests:
+                    t.observations.append(f"playwright_fallback_used: {type(exc).__name__}: {exc}")
+                return tests, els, snaps
 
-        # Deterministic static DOM fallback (honestly labeled static_dom_only)
+        # Deterministic static DOM inspection (explicitly labeled static_dom_only)
         return self._run_static_dom_inspection(
             tenant_id=tenant_id,
             audit_id=audit_id,

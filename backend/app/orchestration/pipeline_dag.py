@@ -26,6 +26,14 @@ def _store():
     return pipeline_state_store
 
 
+def _trace(analysis_id: str, kind: str, node_id: str, payload: Dict[str, Any]) -> None:
+    try:
+        from app.orchestration.pipeline_trace import record
+        record(analysis_id, kind, node_id=node_id, payload=payload)
+    except Exception:
+        pass
+
+
 class GraphNodeStatus(str, Enum):
     PENDING = "pending"
     READY = "ready"
@@ -859,6 +867,10 @@ class PipelineExecutionController:
         )
         self.activity_log.append(event)
         _store().append_activity(self.analysis_id, event.to_dict())
+        _trace(self.analysis_id, "node.log", node_id, {
+            "level": status, "action": action, "message": summary,
+            "details": details or {}, "cost_delta_usd": cost_delta_usd,
+        })
         # Limit in-memory rolling buffer to 250 items
         if len(self.activity_log) > 250:
             self.activity_log = self.activity_log[-250:]
@@ -914,6 +926,7 @@ class PipelineExecutionController:
             if findings_count:
                 st.findings_count = findings_count
         st.updated_at = now_iso
+        self._trace_node_status(node_id, st)
         _store().save_node(self.analysis_id, {
             "node_id": node_id,
             "status": st.status.value,
@@ -926,6 +939,39 @@ class PipelineExecutionController:
             "findings_count": st.findings_count,
             "output_summary": st.output_summary,
         })
+
+    def _trace_node_status(self, node_id: str, st: "NodeExecutionState") -> None:
+        """Record a step's input when it starts and its output when it ends (Pipeline Canvas replay)."""
+        if st.status == GraphNodeStatus.RUNNING:
+            node = NODES_REGISTRY.get(node_id)
+            upstream = []
+            for dep in (node.dependencies if node else []):
+                dep_st = self.nodes_state.get(dep)
+                upstream.append({
+                    "node_id": dep,
+                    "title": NODES_REGISTRY[dep].title if dep in NODES_REGISTRY else dep,
+                    "status": dep_st.status.value if dep_st else "pending",
+                    "output_summary": dep_st.output_summary if dep_st else None,
+                    "evidence_count": dep_st.evidence_count if dep_st else 0,
+                    "claims_count": dep_st.claims_count if dep_st else 0,
+                })
+            _trace(self.analysis_id, "node.started", node_id, {"input": {
+                "upstream": upstream,
+                "agents": list(NODE_AGENT_MAP.get(node_id, [])),
+                "executor": node.agent_name if node else None,
+            }})
+        elif st.status in (GraphNodeStatus.COMPLETED, GraphNodeStatus.FAILED, GraphNodeStatus.SKIPPED, GraphNodeStatus.PAUSED):
+            _trace(self.analysis_id, "node.finished", node_id, {
+                "status": st.status.value,
+                "duration_ms": st.duration_ms,
+                "output": {
+                    "output_summary": st.output_summary,
+                    "error_message": st.error_message,
+                    "evidence_count": st.evidence_count,
+                    "claims_count": st.claims_count,
+                    "findings_count": st.findings_count,
+                },
+            })
 
     def are_dependencies_met(self, node_id: str) -> bool:
         """Returns True if every required dependency for node_id is in COMPLETED state."""

@@ -72,12 +72,14 @@ export const ROUTE_REGISTRY: RouteRegistryEntry[] = [
 
   // Module 03 — Live Audit Studio & Execution
   { path: '/execution/:id', title: 'Live Audit Studio', description: 'Three-panel live execution, Playwright website inspector, and evidence panel.', group: 'execution', status: 'B', phase: 'P1', apiSource: '/analyses/{id}, SSE /stream, /events, /visuals' },
+  { path: '/execution/:id/canvas', title: 'Pipeline Canvas', description: 'Interactive phase → step → agent canvas for one audit: run any phase, step or agent under DAG rules and inspect its input, prompt, model thinking, output and logs.', group: 'execution', status: 'B', phase: 'P1', apiSource: '/analyses/{id}/pipeline-canvas, /trace, /agents/{agent}/io, /agents/{agent}/run, /nodes/{node}/run-plan' },
 
   // Module 04 — AI Agents
   { path: '/agents/workflows', title: 'Workflows & Reasoning Agents', description: 'No-code marketing workflows: gallery, visual builder, agent configuration with permitted tools and limits, live execution monitor, node inspector, run history, approval inbox, cost dashboard and template manager; scheduled, manual and event-triggered runs with retries, checkpoints and resume.', group: 'agents', status: 'B', phase: 'P1', apiSource: '/projects/{id}/workflows*' },
   { path: '/agents', title: 'AI Agent Workforce', description: 'Audit-scoped agent overview and runtime counts.', group: 'agents', status: 'B', phase: 'P1', apiSource: '/analyses/{id}/agent-workforce, /capabilities' },
   { path: '/agents/directory', title: 'Agent Directory', description: 'Searchable audit-scoped agent directory.', group: 'agents', status: 'B', phase: 'P1', apiSource: 'Audit agent-workforce (no global catalog)' },
   { path: '/agents/orchestration', title: 'Orchestration Topology', description: 'Read-only stages, waves, and agent DAG.', group: 'agents', status: 'B', phase: 'P1', apiSource: '/analyses/{id}/graph' },
+  { path: '/agents/pipeline-canvas', title: 'Pipeline Canvas', description: 'Interactive phase → step → agent canvas for the active audit: run nodes under DAG rules and inspect input, prompt, thinking, output and logs.', group: 'agents', status: 'B', phase: 'P1', apiSource: '/analyses/{id}/pipeline-canvas, /trace' },
   { path: '/agents/failures', title: 'Agent Failures', description: 'Triage failed and unavailable agents.', group: 'agents', status: 'B', phase: 'P1', apiSource: 'agent_calls errors, unavailable_reason' },
   { path: '/agents/verification', title: 'Adversarial Verification', description: 'Reviewed, demoted, and held findings.', group: 'agents', status: 'B', phase: 'P2', apiSource: 'adversarial_reviewed, held_from_executive' },
   { path: '/agents/providers', title: 'AI Providers', description: 'Provider validation, test-message, and credential lifecycle.', group: 'agents', status: 'B', phase: 'P1', apiSource: '/connect/providers, /connect/ai-connections' },

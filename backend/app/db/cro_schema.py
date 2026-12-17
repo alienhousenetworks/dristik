@@ -439,6 +439,49 @@ CREATE TABLE IF NOT EXISTS cro_connectors (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cro_conn_tenant ON cro_connectors(tenant_id, provider);
+
+CREATE TABLE IF NOT EXISTS cro_jobs (
+    job_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    audit_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    stage TEXT NOT NULL DEFAULT 'queued',
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cro_jobs_tenant_audit ON cro_jobs(tenant_id, audit_id);
+
+CREATE TABLE IF NOT EXISTS cro_job_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id TEXT NOT NULL,
+    audit_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cro_job_events_audit ON cro_job_events(tenant_id, audit_id, seq);
+
+CREATE TABLE IF NOT EXISTS cro_behavioral_events (
+    event_id TEXT PRIMARY KEY,
+    tenant_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    anonymous_id TEXT NOT NULL,
+    event_name TEXT NOT NULL,
+    page_url TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'first_party',
+    device_type TEXT,
+    utm_source TEXT,
+    is_returning INTEGER NOT NULL DEFAULT 0,
+    properties_json TEXT NOT NULL DEFAULT '{}',
+    occurred_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cro_be_tenant_domain ON cro_behavioral_events(tenant_id, domain, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_cro_be_session ON cro_behavioral_events(tenant_id, session_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_cro_be_event_name ON cro_behavioral_events(tenant_id, domain, event_name);
 """
 
 # PostgreSQL DDL mirrors the SQLite schema cleanly (TEXT/JSONB/TIMESTAMPTZ)
@@ -513,6 +556,109 @@ class CROStore:
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
+
+    # ── Durable Jobs & Cross-Process SSE Events ─────────────────────────────
+    def save_job(
+        self,
+        *,
+        job_id: str,
+        tenant_id: str,
+        audit_id: str,
+        status: str,
+        stage: str = "queued",
+        cancel_requested: bool = False,
+        error_message: Optional[str] = None,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        now = self._now()
+        payload_json = json.dumps(payload or {})
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO cro_jobs
+                (job_id, tenant_id, audit_id, status, stage, cancel_requested, error_message, payload_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    status=excluded.status,
+                    stage=excluded.stage,
+                    cancel_requested=MAX(cro_jobs.cancel_requested, excluded.cancel_requested),
+                    error_message=COALESCE(excluded.error_message, cro_jobs.error_message),
+                    payload_json=excluded.payload_json,
+                    updated_at=excluded.updated_at
+                """,
+                (job_id, tenant_id, audit_id, status, stage, int(cancel_requested), error_message, payload_json, now, now),
+            )
+            conn.commit()
+        return {"job_id": job_id, "audit_id": audit_id, "status": status, "stage": stage, "cancel_requested": cancel_requested}
+
+    def get_job(self, tenant_id: str, audit_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM cro_jobs WHERE tenant_id = ? AND audit_id = ? ORDER BY updated_at DESC LIMIT 1",
+                (tenant_id, audit_id),
+            ).fetchone()
+        if not row:
+            return None
+        return {
+            "job_id": row["job_id"],
+            "tenant_id": row["tenant_id"],
+            "audit_id": row["audit_id"],
+            "status": row["status"],
+            "stage": row["stage"],
+            "cancel_requested": bool(row["cancel_requested"]),
+            "error_message": row["error_message"],
+            "payload": json.loads(row["payload_json"] or "{}"),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def request_job_cancel(self, tenant_id: str, audit_id: str) -> bool:
+        now = self._now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE cro_jobs SET cancel_requested = 1, updated_at = ? WHERE tenant_id = ? AND audit_id = ?",
+                (now, tenant_id, audit_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def is_job_cancelled(self, tenant_id: str, audit_id: str) -> bool:
+        job = self.get_job(tenant_id, audit_id)
+        return bool(job and job.get("cancel_requested"))
+
+    def append_job_event(self, tenant_id: str, audit_id: str, event_type: str, payload: Dict[str, Any]) -> int:
+        now = self._now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO cro_job_events (tenant_id, audit_id, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (tenant_id, audit_id, event_type, json.dumps(payload), now),
+            )
+            conn.commit()
+            return int(cur.lastrowid or 0)
+
+    def list_job_events(self, tenant_id: str, audit_id: str, after_seq: int = 0, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT seq, event_type, payload_json, created_at
+                FROM cro_job_events
+                WHERE tenant_id = ? AND audit_id = ? AND seq > ?
+                ORDER BY seq ASC LIMIT ?
+                """,
+                (tenant_id, audit_id, after_seq, limit),
+            ).fetchall()
+        return [
+            {
+                "seq": r["seq"],
+                "event": r["event_type"],
+                "data": json.loads(r["payload_json"] or "{}"),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
 
     # ── Snapshots (backed by CAS) ───────────────────────────────────────────
     def persist_snapshot(
