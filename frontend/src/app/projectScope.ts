@@ -60,6 +60,7 @@ const PROJECT_PREFIXES = [
   '/evidence',
   '/reports',
   '/bi',
+  '/ask-ai',
   '/competitors',
   '/remediation',
   '/intelligence',
