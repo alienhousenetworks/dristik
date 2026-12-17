@@ -53,7 +53,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
     section: activeSectionId,
   });
 
-  const CORE_SECTION_IDS = new Set<AeoSectionId>([
+  const CORE_SECTION_IDS = new Set<string>([
     'overview',
     'questions',
     'extractability',
@@ -83,7 +83,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
 
   const workspaceEpistemicClass = useMemo(() => {
     const aiRows = (data.reportQuery.data?.dynamic_sandbox_evaluations ?? []).length;
-    if (aiRows > 0) return 'AI_ASSISTED';
+    if (aiRows > 0) return 'AI_INFERRED';
     return 'PYTHON_VERIFIED';
   }, [data.reportQuery.data]);
 
