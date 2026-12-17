@@ -20,7 +20,7 @@ import { TONE_COLOR, formatMs, shortAgentId, statusLabel, statusTone, type Statu
 
 /* ------------------------------------------------------------------ model */
 
-export type Level = { kind: 'phases' } | { kind: 'phase'; sectionId: string } | { kind: 'step'; nodeId: string };
+export type Level = { kind: 'phases' } | { kind: 'waves' } | { kind: 'phase'; sectionId: string } | { kind: 'step'; nodeId: string };
 export type Selection = { kind: 'phase' | 'step' | 'agent' | 'worker'; id: string } | null;
 
 export interface CanvasActions {
@@ -52,6 +52,9 @@ interface PipeData extends Record<string, unknown> {
   ghostTarget?: Level;
   /** Workers run through their step: the Run button runs this step. */
   runStepId?: string;
+  /** Names listed on the card (a step's agents). */
+  chips?: string[];
+  compact?: boolean;
 }
 
 /* ------------------------------------------------------------------ node card */
@@ -70,7 +73,8 @@ const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
   return (
     <div
       className={cn(
-        'group relative w-[248px] rounded-[10px] border bg-surface text-left shadow-sm transition-shadow',
+        'group relative rounded-[10px] border bg-surface text-left shadow-sm transition-shadow',
+        d.compact ? 'w-[230px]' : 'w-[248px]',
         d.selected ? 'ring-2 ring-accent ring-offset-1 ring-offset-canvas' : 'hover:shadow-md',
         isGhost && 'border-dashed opacity-70',
         d.kind === 'worker' && 'rounded-[6px]',
@@ -150,6 +154,17 @@ const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
             </span>
           ))}
         </div>
+
+        {d.chips?.length ? (
+          <ul className="mt-1.5 space-y-[1px] border-t border-line-subtle pt-1.5">
+            {d.chips.slice(0, 8).map((c) => (
+              <li key={c} className="truncate text-[10.5px] leading-snug text-ink-secondary" title={c}>
+                • {c}
+              </li>
+            ))}
+            {d.chips.length > 8 ? <li className="text-[10px] text-ink-muted">+{d.chips.length - 8} more · double-click to open</li> : null}
+          </ul>
+        ) : null}
 
         {typeof d.progress === 'number' ? (
           <div className="mt-2 h-1 overflow-hidden rounded-full bg-canvas">
@@ -340,6 +355,7 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
           tone: statusTone(st.status),
           meta: [`${st.done}/${st.nodes.length} steps`, `${st.agents} agents`, ...(st.workers ? [`${st.workers} workers`] : [])],
           icon: 'phase',
+          chips: st.nodes.map((n) => `${n.title} — ${data.node_agents[n.node_id]?.length ?? 0} agents`),
           progress: st.nodes.length ? Math.round((st.done / st.nodes.length) * 100) : 0,
           runnable: true,
           canDrill: true,
@@ -357,6 +373,8 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
     );
     return { nodes, edges };
   }
+
+  if (level.kind === 'waves') return buildWaves(data, selection, actions);
 
   if (level.kind === 'phase') {
     const sec = g.sections.find((s) => s.section_id === level.sectionId);
@@ -416,6 +434,10 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
             ...(n.pipeline_only ? ['run-all only'] : []),
           ],
           icon: agentCount ? 'step' : 'code',
+          chips: [
+            ...(data.node_agents[n.node_id] ?? []).map((a) => data.agents[a]?.agent_name ?? a),
+            ...(data.node_workers?.[n.node_id] ?? []).map((w) => `${data.workers?.[w]?.name ?? w} (worker)`),
+          ],
           runnable: n.can_run_separately,
           blockedReason: stepBlockedReason(n, g.nodes),
           canDrill: true,
@@ -543,6 +565,154 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
   return { nodes, edges };
 }
 
+/** Short phase label: the acronym in brackets, else the title without its number. */
+export function phaseLabel(title: string): string {
+  const paren = /\(([^)]+)\)/.exec(title);
+  if (paren?.[1]) return paren[1].split(/\s/)[0] ?? paren[1];
+  return title.replace(/^\d+\.\s*/, '').split(/\s+[&,]\s+|,/)[0] ?? title;
+}
+
+const WAVE_ROW_H = 104;
+
+/**
+ * The real execution flow: phases with no specialists before the agents, all specialists in their
+ * dependency waves (left to right), then the phases that run after them. Selecting an agent draws
+ * its upstream and downstream dependencies.
+ */
+function buildWaves(data: CanvasPayload, selection: Selection, actions: CanvasActions) {
+  const nodes: Node<PipeData>[] = [];
+  const edges: Edge[] = [];
+  const g = data.graph;
+  const sections = [...g.sections].sort((a, b) => a.order - b.order);
+  const sectionOfNode = new Map<string, (typeof sections)[number]>();
+  sections.forEach((s) => s.node_ids.forEach((n) => sectionOfNode.set(n, s)));
+  const agents = Object.values(data.agents);
+  const sectionOf = (a: CanvasAgent) => (a.node_id ? sectionOfNode.get(a.node_id) : undefined);
+  const agentSections = new Set(agents.map((a) => sectionOf(a)?.section_id).filter(Boolean));
+  const maxAgentOrder = Math.max(0, ...agents.map((a) => sectionOf(a)?.order ?? 0));
+  const before = sections.filter((s) => !agentSections.has(s.section_id) && s.order < maxAgentOrder && s.order === Math.min(...sections.map((x) => x.order)));
+  const after = sections.filter((s) => !agentSections.has(s.section_id) && s.order > maxAgentOrder);
+
+  const waveCols = new Map<number, CanvasAgent[]>();
+  agents.forEach((a) => {
+    const w = a.wave ?? 0;
+    waveCols.set(w, [...(waveCols.get(w) ?? []), a]);
+  });
+  const waveIds = Array.from(waveCols.keys()).sort((a, b) => a - b);
+  const tallest = Math.max(1, ...Array.from(waveCols.values()).map((c) => c.length));
+  const midY = ((tallest - 1) * WAVE_ROW_H) / 2;
+
+  const phaseCard = (s: (typeof sections)[number], col: number) => {
+    const st = sectionStats(data, s.section_id);
+    nodes.push({
+      id: s.section_id,
+      type: 'pipe',
+      position: { x: col * COL_W, y: midY },
+      data: {
+        kind: 'phase',
+        id: s.section_id,
+        title: s.title,
+        subtitle: 'no specialist agents · double-click to open',
+        status: st.status,
+        tone: statusTone(st.status),
+        meta: [`${st.nodes.length} steps`, `${st.workers} workers`],
+        icon: 'phase',
+        chips: st.nodes.map((n) => n.title),
+        runnable: true,
+        canDrill: true,
+        drill: { kind: 'phase', sectionId: s.section_id },
+        selected: selection?.kind === 'phase' && selection.id === s.section_id,
+        pending: actions.pendingKey === `section:${s.section_id}`,
+        actions,
+      },
+    });
+  };
+
+  let col = 0;
+  const chain: string[] = [];
+  before.forEach((s) => {
+    phaseCard(s, col++);
+    chain.push(s.section_id);
+  });
+  waveIds.forEach((w) => {
+    const list = (waveCols.get(w) ?? []).sort(
+      (a, b) => (sectionOf(a)?.order ?? 99) - (sectionOf(b)?.order ?? 99) || a.agent_name.localeCompare(b.agent_name),
+    );
+    const head = `wave:${w}`;
+    const phases = Array.from(new Set(list.map((a) => phaseLabel(sectionOf(a)?.title ?? '?'))));
+    nodes.push({
+      id: head,
+      type: 'pipe',
+      position: { x: col * COL_W, y: -WAVE_ROW_H * 1.5 },
+      data: {
+        kind: 'executor',
+        id: head,
+        title: `Wave ${w + 1} of ${waveIds.length}`,
+        subtitle: `${list.length} agents run in parallel`,
+        status: aggregateStatus(list.map((a) => a.status)),
+        tone: statusTone(aggregateStatus(list.map((a) => a.status))),
+        meta: phases.slice(0, 4),
+        icon: 'step',
+        runnable: false,
+        canDrill: false,
+        selected: false,
+        pending: false,
+        actions,
+        compact: true,
+      },
+    });
+    const yOff = ((tallest - list.length) * WAVE_ROW_H) / 2;
+    list.forEach((a, row) => {
+      const sec = sectionOf(a);
+      nodes.push({
+        id: a.agent_id,
+        type: 'pipe',
+        position: { x: col * COL_W, y: yOff + row * WAVE_ROW_H },
+        data: {
+          kind: 'agent',
+          id: a.agent_id,
+          title: a.agent_name,
+          subtitle: shortAgentId(a.agent_id),
+          status: a.status,
+          tone: statusTone(a.status),
+          meta: [phaseLabel(sec?.title ?? '?'), a.execution_mode === 'deterministic' ? 'code' : a.execution_mode === 'hybrid' ? 'code + AI' : 'AI'],
+          icon: a.execution_mode === 'deterministic' ? 'code' : a.execution_mode === 'hybrid' ? 'hybrid' : 'model',
+          runnable: a.can_run_separately,
+          blockedReason: a.status === 'running' ? 'Already running' : a.missing_dependencies.length ? `Waiting for: ${a.missing_dependencies.join(', ')}` : undefined,
+          canDrill: false,
+          selected: selection?.kind === 'agent' && selection.id === a.agent_id,
+          pending: actions.pendingKey === `agent:${a.agent_id}`,
+          actions,
+          compact: true,
+        },
+      });
+    });
+    chain.push(head);
+    col++;
+  });
+  after.forEach((s) => {
+    phaseCard(s, col++);
+    chain.push(s.section_id);
+  });
+  // The overall flow: phase → wave 1 → … → wave N → later phases.
+  chain.forEach((id, i) => {
+    const prev = chain[i - 1];
+    if (prev) edges.push({ ...edgeFor(prev, id, 'pending', 'pending'), style: { stroke: 'var(--border-strong)', strokeWidth: 1.2, strokeDasharray: '5 4' } });
+  });
+  // Dependencies of the selected agent (upstream and downstream).
+  if (selection?.kind === 'agent' && data.agents[selection.id]) {
+    const sel = data.agents[selection.id]!;
+    sel.dependencies.forEach((d) => {
+      const dep = data.agents[d];
+      if (dep) edges.push(edgeFor(d, sel.agent_id, dep.status, sel.status));
+    });
+    agents
+      .filter((a) => a.dependencies.includes(sel.agent_id))
+      .forEach((a) => edges.push(edgeFor(sel.agent_id, a.agent_id, sel.status, a.status)));
+  }
+  return { nodes, edges };
+}
+
 export function workersOf(data: CanvasPayload, nodeId: string): CanvasWorker[] {
   return (data.node_workers?.[nodeId] ?? [])
     .map((w) => data.workers?.[w])
@@ -610,7 +780,7 @@ export function CanvasGraph({
   actions: CanvasActions;
 }) {
   const { nodes, edges } = useMemo(() => buildGraph(data, level, selection, actions), [data, level, selection, actions]);
-  const levelKey = level.kind === 'phases' ? 'phases' : level.kind === 'phase' ? level.sectionId : level.nodeId;
+  const levelKey = level.kind === 'phases' || level.kind === 'waves' ? level.kind : level.kind === 'phase' ? level.sectionId : level.nodeId;
 
   return (
     <ReactFlowProvider>
@@ -632,6 +802,7 @@ export function CanvasGraph({
           else if (d.kind === 'agent') actions.onSelect({ kind: 'agent', id: d.id });
           else if (d.kind === 'worker') actions.onSelect({ kind: 'worker', id: d.id });
           else if (d.kind === 'ghost') actions.onSelect(level.kind === 'step' ? { kind: 'agent', id: d.id } : { kind: 'step', id: d.id });
+          else if (d.kind === 'executor' && level.kind === 'waves') return;
           else actions.onSelect({ kind: 'step', id: d.id });
         }}
         onPaneClick={() => actions.onSelect(null)}

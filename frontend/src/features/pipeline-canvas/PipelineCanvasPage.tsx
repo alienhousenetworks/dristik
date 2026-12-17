@@ -72,6 +72,7 @@ export function PipelineCanvasPage() {
       setSelection(sel);
       if (!sel || !data) return;
       // Bring the selected item onto the canvas when it lives on another level.
+      if (level.kind === 'waves' && (sel.kind === 'agent' || sel.kind === 'phase')) return;
       if (sel.kind === 'agent') {
         const nodeId = data.agents[sel.id]?.node_id;
         if (nodeId && !(level.kind === 'step' && level.nodeId === nodeId)) setLevel({ kind: 'step', nodeId });
@@ -193,6 +194,36 @@ export function PipelineCanvasPage() {
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1fr)_420px]">
         <div className="relative flex min-h-[420px] flex-col overflow-hidden rounded-card border border-line-subtle bg-canvas">
           <nav className="flex items-center gap-1 border-b border-line-subtle bg-surface px-3 py-2 text-[12px]" aria-label="Canvas level">
+            <div className="mr-2 inline-flex overflow-hidden rounded-control border border-line-subtle" role="group" aria-label="Canvas view">
+              {(
+                [
+                  ['phases', 'Phases & steps'],
+                  ['waves', `Agent waves (${data.total_waves})`],
+                ] as const
+              ).map(([kind, label]) => {
+                const active = kind === 'waves' ? level.kind === 'waves' : level.kind !== 'waves';
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setLevel({ kind });
+                      setSelection(null);
+                    }}
+                    className={cn('px-2 py-0.5 text-[11.5px]', active ? 'bg-accent text-white' : 'bg-elevated text-ink-secondary hover:text-ink-primary')}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {level.kind === 'waves' ? (
+              <span className="text-[11.5px] text-ink-muted">
+                All {data.total_agents} specialists in the order they run · click one to see what it depends on
+              </span>
+            ) : (
+            <>
             <button
               type="button"
               onClick={() => {
@@ -225,6 +256,8 @@ export function PipelineCanvasPage() {
                 <span className="px-1.5 py-0.5 font-semibold text-ink-primary">{stepNode.title}</span>
               </>
             ) : null}
+            </>
+            )}
             <div className="ml-auto hidden items-center gap-3 text-[10.5px] text-ink-muted md:flex">
               {(
                 [
