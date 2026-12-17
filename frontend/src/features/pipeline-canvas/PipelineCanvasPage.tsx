@@ -137,7 +137,7 @@ export function PipelineCanvasPage() {
             <span className="truncate text-[13px] text-ink-secondary">· {data.website_url}</span>
           </div>
           <p className="mt-0.5 font-mono text-[10.5px] text-ink-muted">
-            {data.graph.sections.length} phases · {data.graph.total_nodes} steps · {data.total_agents} agents in {data.total_waves} waves · audit {data.analysis_id}
+            {data.graph.sections.length} phases · {data.graph.total_nodes} steps · {data.total_agents} agents in {data.total_waves} waves · {data.total_workers ?? 0} workers · audit {data.analysis_id}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

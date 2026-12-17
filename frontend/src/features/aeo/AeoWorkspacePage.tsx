@@ -53,10 +53,26 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
     section: activeSectionId,
   });
 
+  const CORE_SECTION_IDS = new Set<AeoSectionId>([
+    'overview',
+    'questions',
+    'extractability',
+    'completeness',
+    'recommendations',
+    'exports',
+  ]);
+  const visibleSections = useMemo(
+    () => (engineMode === 'Core' ? AEO_SECTIONS.filter((s) => CORE_SECTION_IDS.has(s.id)) : AEO_SECTIONS),
+    [engineMode]
+  );
+
   const aeoFindings = useMemo(() => {
     const all = data.findingsQuery.data ?? [];
     if (activeSection.findingKeywords.length === 0) return [];
     return all.filter((f) => {
+      // Prefer explicit backend section_id / specialist_id / category match before keyword fallback
+      const explicitTag = String((f as Record<string, unknown>).section_id || (f as Record<string, unknown>).specialist_id || '').toLowerCase();
+      if (explicitTag && explicitTag === activeSection.id.toLowerCase()) return true;
       const hay = [f.pillar, f.category, f.title, f.rule_id, f.description]
         .filter(Boolean)
         .join(' ')
@@ -64,6 +80,12 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
       return activeSection.findingKeywords.some((kw) => hay.includes(kw));
     });
   }, [data.findingsQuery.data, activeSection]);
+
+  const workspaceEpistemicClass = useMemo(() => {
+    const aiRows = (data.reportQuery.data?.dynamic_sandbox_evaluations ?? []).length;
+    if (aiRows > 0) return 'AI_ASSISTED';
+    return 'PYTHON_VERIFIED';
+  }, [data.reportQuery.data]);
 
   const navigatePreservingAudit = (targetPath: string) => {
     const qs = params.toString();
@@ -111,7 +133,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
               ))}
             </div>
             <EngineChip engine={engineMode} />
-            <ProvenanceBadge epistemicClass="PYTHON_VERIFIED" />
+            <ProvenanceBadge epistemicClass={workspaceEpistemicClass} />
                       </div>
         }
       />
@@ -122,7 +144,7 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
         className="flex flex-wrap gap-1 border-b border-line-subtle pb-3"
         role="tablist"
       >
-        {AEO_SECTIONS.map((s) => {
+        {visibleSections.map((s) => {
           const active = s.id === activeSectionId;
           return (
             <button

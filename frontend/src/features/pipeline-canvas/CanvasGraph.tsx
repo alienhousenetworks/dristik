@@ -13,15 +13,15 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ArrowUpRight, Bot, Code2, Cpu, FastForward, Layers, Loader2, Lock, Play, SkipForward } from 'lucide-react';
+import { ArrowUpRight, Bot, Code2, Cpu, FastForward, Layers, Loader2, Lock, Play, SkipForward, Wrench } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import type { CanvasAgent, CanvasNode, CanvasPayload } from './api';
+import type { CanvasAgent, CanvasNode, CanvasPayload, CanvasWorker } from './api';
 import { TONE_COLOR, formatMs, shortAgentId, statusLabel, statusTone, type StatusTone } from './format';
 
 /* ------------------------------------------------------------------ model */
 
 export type Level = { kind: 'phases' } | { kind: 'phase'; sectionId: string } | { kind: 'step'; nodeId: string };
-export type Selection = { kind: 'phase' | 'step' | 'agent'; id: string } | null;
+export type Selection = { kind: 'phase' | 'step' | 'agent' | 'worker'; id: string } | null;
 
 export interface CanvasActions {
   canExecute: boolean;
@@ -33,14 +33,14 @@ export interface CanvasActions {
 }
 
 interface PipeData extends Record<string, unknown> {
-  kind: 'phase' | 'step' | 'agent' | 'executor' | 'ghost';
+  kind: 'phase' | 'step' | 'agent' | 'worker' | 'executor' | 'ghost';
   id: string;
   title: string;
   subtitle: string;
   status: string;
   tone: StatusTone;
   meta: string[];
-  icon: 'phase' | 'step' | 'model' | 'hybrid' | 'code' | 'ghost';
+  icon: 'phase' | 'step' | 'model' | 'hybrid' | 'code' | 'ghost' | 'worker';
   progress?: number;
   runnable: boolean;
   blockedReason?: string;
@@ -50,11 +50,13 @@ interface PipeData extends Record<string, unknown> {
   actions: CanvasActions;
   drill?: Level;
   ghostTarget?: Level;
+  /** Workers run through their step: the Run button runs this step. */
+  runStepId?: string;
 }
 
 /* ------------------------------------------------------------------ node card */
 
-const ICONS = { phase: Layers, step: Cpu, model: Bot, hybrid: Bot, code: Code2, ghost: ArrowUpRight };
+const ICONS = { phase: Layers, step: Cpu, model: Bot, hybrid: Bot, code: Code2, ghost: ArrowUpRight, worker: Wrench };
 
 const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
   const d = data;
@@ -62,6 +64,8 @@ const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
   const Icon = ICONS[d.icon];
   const isGhost = d.kind === 'ghost';
   const runKind = d.kind === 'phase' ? 'section' : d.kind === 'agent' ? 'agent' : 'node';
+  const runId = d.runStepId ?? d.id;
+  const runTitle = d.kind === 'worker' ? 'Run this worker (runs its step)' : `Run this ${d.kind}`;
 
   return (
     <div
@@ -69,6 +73,7 @@ const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
         'group relative w-[248px] rounded-[10px] border bg-surface text-left shadow-sm transition-shadow',
         d.selected ? 'ring-2 ring-accent ring-offset-1 ring-offset-canvas' : 'hover:shadow-md',
         isGhost && 'border-dashed opacity-70',
+        d.kind === 'worker' && 'rounded-[6px]',
       )}
       style={{ borderColor: isGhost ? 'var(--border-strong)' : color }}
       onDoubleClick={(e) => {
@@ -117,7 +122,7 @@ const PipeNode = memo(function PipeNode({ data }: NodeProps<Node<PipeData>>) {
               ) : null}
               {d.actions.canExecute ? (
                 d.runnable ? (
-                  <IconButton title={`Run this ${d.kind}`} onClick={() => d.actions.onRun(runKind, d.id)} disabled={d.pending} primary>
+                  <IconButton title={runTitle} onClick={() => d.actions.onRun(runKind, runId)} disabled={d.pending} primary>
                     {d.pending ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
                   </IconButton>
                 ) : (
@@ -220,7 +225,8 @@ function sectionStats(data: CanvasPayload, sectionId: string) {
   const nodes = (sec?.node_ids ?? []).map((id) => data.graph.nodes[id]).filter((n): n is CanvasNode => Boolean(n));
   const done = nodes.filter((n) => ['completed', 'skipped'].includes(n.status)).length;
   const agents = nodes.reduce((acc, n) => acc + (data.node_agents[n.node_id]?.length ?? 0), 0);
-  return { nodes, done, agents, status: aggregateStatus(nodes.map((n) => n.status)) };
+  const workers = nodes.reduce((acc, n) => acc + (data.node_workers?.[n.node_id]?.length ?? 0), 0);
+  return { nodes, done, agents, workers, status: aggregateStatus(nodes.map((n) => n.status)) };
 }
 
 /** Longest-path depth of each id among `ids`, following deps that are inside the set. */
@@ -332,7 +338,7 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
           subtitle: s.description,
           status: st.status,
           tone: statusTone(st.status),
-          meta: [`${st.done}/${st.nodes.length} steps`, `${st.agents} agents`],
+          meta: [`${st.done}/${st.nodes.length} steps`, `${st.agents} agents`, ...(st.workers ? [`${st.workers} workers`] : [])],
           icon: 'phase',
           progress: st.nodes.length ? Math.round((st.done / st.nodes.length) * 100) : 0,
           runnable: true,
@@ -389,6 +395,7 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
 
     steps.forEach((n) => {
       const agentCount = data.node_agents[n.node_id]?.length ?? 0;
+      const workerCount = data.node_workers?.[n.node_id]?.length ?? 0;
       nodes.push({
         id: n.node_id,
         type: 'pipe',
@@ -401,7 +408,9 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
           status: n.status,
           tone: statusTone(n.status),
           meta: [
-            agentCount ? `${agentCount} agents` : 'code step',
+            ...(agentCount ? [`${agentCount} agents`] : []),
+            ...(workerCount ? [`${workerCount} workers`] : []),
+            ...(!agentCount && !workerCount ? ['code step'] : []),
             ...(n.claims_count ? [`${n.claims_count} claims`] : []),
             ...(n.duration_ms ? [formatMs(n.duration_ms)] : []),
             ...(n.pipeline_only ? ['run-all only'] : []),
@@ -430,8 +439,9 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
   const step = g.nodes[level.nodeId];
   if (!step) return { nodes, edges };
   const agents = (data.node_agents[level.nodeId] ?? []).map((a) => data.agents[a]).filter((a): a is CanvasAgent => Boolean(a));
+  const workers = workersOf(data, level.nodeId);
 
-  if (agents.length === 0) {
+  if (agents.length === 0 && workers.length === 0) {
     nodes.push({
       id: `exec:${step.node_id}`,
       type: 'pipe',
@@ -452,6 +462,11 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
         actions,
       },
     });
+    return { nodes, edges };
+  }
+
+  if (agents.length === 0) {
+    addWorkerLane(nodes, edges, data, step, workers, 0, selection, actions);
     return { nodes, edges };
   }
 
@@ -521,7 +536,64 @@ function buildGraph(data: CanvasPayload, level: Level, selection: Selection, act
       if (dep) edges.push(edgeFor(d, ag.agent_id, dep.status, ag.status));
     }),
   );
+  if (workers.length) {
+    const bottom = Math.max(0, ...Array.from(pos.values()).map((p) => p.y), ...Array.from(extPos.values()).map((p) => p.y));
+    addWorkerLane(nodes, edges, data, step, workers, bottom + ROW_H * 1.4, selection, actions);
+  }
   return { nodes, edges };
+}
+
+export function workersOf(data: CanvasPayload, nodeId: string): CanvasWorker[] {
+  return (data.node_workers?.[nodeId] ?? [])
+    .map((w) => data.workers?.[w])
+    .filter((w): w is CanvasWorker => Boolean(w))
+    .sort((a, b) => a.order - b.order);
+}
+
+const WORKER_MODE_LABEL: Record<CanvasWorker['mode'], string> = { code: 'code', ai: 'AI', hybrid: 'code + AI' };
+
+/** The step's pipeline workers as a left-to-right chain, in the order the pipeline runs them. */
+function addWorkerLane(
+  nodes: Node<PipeData>[],
+  edges: Edge[],
+  data: CanvasPayload,
+  step: CanvasNode,
+  workers: CanvasWorker[],
+  y: number,
+  selection: Selection,
+  actions: CanvasActions,
+) {
+  const stepBlocked = stepBlockedReason(step, data.graph.nodes);
+  workers.forEach((w, i) => {
+    nodes.push({
+      id: w.worker_id,
+      type: 'pipe',
+      position: { x: i * COL_W, y },
+      data: {
+        kind: 'worker',
+        id: w.worker_id,
+        title: w.name,
+        subtitle: w.worker_id,
+        status: w.status,
+        tone: statusTone(w.status),
+        meta: [
+          `#${i + 1} in step`,
+          WORKER_MODE_LABEL[w.mode] ?? w.mode,
+          ...(w.duration_ms ? [formatMs(w.duration_ms)] : []),
+        ],
+        icon: w.mode === 'code' ? 'code' : w.mode === 'ai' ? 'model' : 'worker',
+        runnable: step.can_run_separately,
+        blockedReason: stepBlocked ? `Runs inside “${step.title}”. ${stepBlocked}` : undefined,
+        canDrill: false,
+        selected: selection?.kind === 'worker' && selection.id === w.worker_id,
+        pending: actions.pendingKey === `node:${step.node_id}`,
+        actions,
+        runStepId: step.node_id,
+      },
+    });
+    const prev = workers[i - 1];
+    if (prev) edges.push(edgeFor(prev.worker_id, w.worker_id, prev.status, w.status));
+  });
 }
 
 /* ------------------------------------------------------------------ component */
@@ -558,6 +630,7 @@ export function CanvasGraph({
           const d = node.data as PipeData;
           if (d.kind === 'phase') actions.onSelect({ kind: 'phase', id: d.id });
           else if (d.kind === 'agent') actions.onSelect({ kind: 'agent', id: d.id });
+          else if (d.kind === 'worker') actions.onSelect({ kind: 'worker', id: d.id });
           else if (d.kind === 'ghost') actions.onSelect(level.kind === 'step' ? { kind: 'agent', id: d.id } : { kind: 'step', id: d.id });
           else actions.onSelect({ kind: 'step', id: d.id });
         }}

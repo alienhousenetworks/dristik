@@ -181,7 +181,7 @@ def test_canvas_endpoint_describes_phases_steps_and_all_agents(monkeypatch):
     try:
         get_pipeline_controller(aid).mark_node_status("node_crawl", GraphNodeStatus.COMPLETED, output_summary="3 pages")
         body = client.get(f"/api/v1/analyses/{aid}/pipeline-canvas").json()
-        assert len(body["graph"]["sections"]) == 7
+        assert len(body["graph"]["sections"]) == 11
         assert body["total_agents"] == len(SPECIALIST_AGENTS_V3) == len(body["agents"])
         assert body["can_execute"] is True
         assert body["trace_cursor"] > 0
@@ -217,3 +217,135 @@ def test_viewers_see_the_canvas_but_cannot_run(monkeypatch):
     finally:
         app.dependency_overrides.clear()
         remove_pipeline_controller(aid)
+
+
+# ---------------------------------------------------------------------------
+# Pipeline workers (engines, gates, non-registry agents) and the 11-phase layout
+# ---------------------------------------------------------------------------
+from app.orchestration.pipeline_dag import SECTIONS_REGISTRY, WORKER_INDEX, WORKER_NODE, WORKERS_REGISTRY  # noqa: E402
+
+
+def test_eleven_phases_cover_post_pillar_work_in_dependency_order():
+    ordered = [s.section_id for s in sorted(SECTIONS_REGISTRY, key=lambda s: s.order)]
+    assert ordered == [
+        "sec_ingestion", "sec_business_identity", "sec_seo", "sec_geo", "sec_aeo", "sec_cro",
+        "sec_synthesis", "sec_copywriting", "sec_remediation", "sec_reporting", "sec_monitoring",
+    ]
+    sectioned = [nid for s in SECTIONS_REGISTRY for nid in s.node_ids]
+    assert len(sectioned) == len(set(sectioned)), "a step belongs to exactly one phase"
+    phase_of = {nid: s.order for s in SECTIONS_REGISTRY for nid in s.node_ids}
+    # A step never depends on a step in a later phase.
+    for nid in sectioned:
+        for dep in NODES_REGISTRY[nid].dependencies:
+            if dep in phase_of:
+                assert phase_of[dep] <= phase_of[nid], f"{nid} depends on later {dep}"
+    assert set(NODE_AGENT_MAP["node_copywriting_fleet"]) == {
+        "copywriting.seo.v3", "copywriting.geo.v3", "copywriting.cro.v3", "copywriting.clarity.v3", "copywriting.section.v3",
+    }
+
+
+def test_every_worker_belongs_to_a_known_step_with_a_unique_id():
+    ids = [w.worker_id for ws in WORKERS_REGISTRY.values() for w in ws]
+    assert len(ids) == len(set(ids)) == len(WORKER_INDEX)
+    assert all(i.startswith("worker.") for i in ids)
+    assert not set(ids) & set(SPECIALIST_AGENTS_V3)
+    for node_id, workers in WORKERS_REGISTRY.items():
+        assert node_id in NODES_REGISTRY
+        for w in workers:
+            assert WORKER_NODE[w.worker_id] == node_id
+            assert w.mode in {"code", "ai", "hybrid"} and w.description
+
+
+def test_worker_span_records_input_logs_model_calls_and_output():
+    aid = _aid()
+    log = logging.getLogger("dristik.test_canvas_worker")
+    log.setLevel(logging.INFO)
+    span = pipeline_trace.start_worker(aid, "node_adversarial_critic", "critic", {"claims": 12})
+    log.info("cross-examining claims")
+    llm_client._emit_live_llm_event({"event_type": "llm_call.started", "call_id": "w1", "system_prompt": "be strict", "user_prompt": "claims"})
+    llm_client._emit_live_llm_event({"event_type": "llm_call.completed", "call_id": "w1", "thinking": "claim 3 is weak", "content": "{}"})
+    span.done(summary="Audited 12 claims", result={"rejected_claims": ["c3"]})
+    events = pipeline_trace.load_events(aid, agent_id="worker.critic")
+    by_kind = {e["kind"]: e for e in events}
+    assert by_kind["agent.started"]["payload"]["input"] == {"claims": 12}
+    assert by_kind["agent.started"]["node_id"] == "node_adversarial_critic"
+    assert by_kind["llm.completed"]["payload"]["thinking"] == "claim 3 is weak"
+    out = by_kind["agent.finished"]["payload"]["output"]
+    assert out["summary"] == "Audited 12 claims" and out["status"] == "completed"
+    assert out["observations"]["rejected_claims"] == {"count": 1, "first": ["c3"]}
+    lines = [ln["message"] for e in events if e["kind"] == "logs" for ln in e["payload"]["lines"]]
+    assert "cross-examining claims" in lines
+    # Once closed, nothing more is attributed to the worker.
+    log.info("after the span")
+    assert pipeline_trace.load_events(aid, agent_id="worker.critic") == events
+
+
+def test_a_span_abandoned_by_a_caught_error_is_closed_when_the_next_worker_starts():
+    aid = _aid()
+    pipeline_trace.start_worker(aid, "node_aeo_qa_readiness", "question_sandbox")
+    nxt = pipeline_trace.start_worker(aid, "node_adversarial_critic", "critic")
+    stale = [e for e in pipeline_trace.load_events(aid, agent_id="worker.question_sandbox") if e["kind"] == "agent.finished"]
+    assert stale and stale[0]["payload"]["status"] == "error"
+    nxt.done(summary="ok")
+    nxt.done(summary="closing twice is a no-op")
+    finished = [e for e in pipeline_trace.load_events(aid, agent_id="worker.critic") if e["kind"] == "agent.finished"]
+    assert len(finished) == 1
+
+
+def test_spans_guard_closes_spans_left_open_by_an_exception():
+    aid = _aid()
+    try:
+        with pipeline_trace.spans_guard(aid):
+            pipeline_trace.start_worker(aid, "node_crawl", "crawler")
+            raise RuntimeError("crawl blew up")
+    except RuntimeError:
+        pass
+    finished = [e for e in pipeline_trace.load_events(aid, agent_id="worker.crawler") if e["kind"] == "agent.finished"]
+    assert finished and finished[0]["payload"]["status"] == "error"
+
+
+def test_worker_span_without_an_audit_id_records_nothing():
+    span = pipeline_trace.start_worker(None, "node_crawl", "crawler")
+    span.done(summary="ignored")
+    assert span.closed
+
+
+def test_canvas_lists_workers_with_trace_status_and_io(monkeypatch):
+    aid = _aid()
+    client, app = _client(monkeypatch, "ADMIN")
+    try:
+        span = pipeline_trace.start_worker(aid, "node_crawl", "crawler", {"max_pages": 3})
+        span.done(summary="3 pages crawled", result={"total_pages": 3})
+        pipeline_trace.start_worker(aid, "node_dom_extraction", "evidence_graph")  # never finished
+        body = client.get(f"/api/v1/analyses/{aid}/pipeline-canvas").json()
+        assert body["total_workers"] == len(WORKER_INDEX) == len(body["workers"])
+        assert body["node_workers"]["node_crawl"] == ["worker.crawler"]
+        crawler = body["workers"]["worker.crawler"]
+        assert crawler["status"] == "completed" and crawler["summary"] == "3 pages crawled"
+        assert crawler["node_id"] == "node_crawl" and crawler["mode"]
+        # The run is terminal (completed) so an unfinished span means it stopped there.
+        assert body["workers"]["worker.evidence_graph"]["status"] == "error"
+        assert body["workers"]["worker.manifest_seal"]["status"] == "not_executed"
+
+        io = client.get(f"/api/v1/analyses/{aid}/agents/worker.crawler/io").json()
+        assert io["input"] == {"max_pages": 3}
+        assert io["output"]["summary"] == "3 pages crawled"
+        assert io["worker"]["node_id"] == "node_crawl" and io["prompt_templates"]["task_card"] is None
+        assert client.get(f"/api/v1/analyses/{aid}/agents/worker.nope/io").status_code == 404
+    finally:
+        pipeline_trace.close_open_spans(aid)
+        app.dependency_overrides.clear()
+        remove_pipeline_controller(aid)
+
+
+def test_outcome_monitoring_runs_standalone_and_post_pillar_steps_stay_pipeline_only():
+    from app.orchestration.orchestrator import AnalysisOrchestrator
+    handlers = AnalysisOrchestrator._SPECIAL_NODE_HANDLERS
+    assert handlers["node_outcome_monitoring"] == "_node_outcome_monitoring"
+    for nid in ("node_ai_remediation", "node_code_patch_pack", "node_action_roadmap", "node_claim_ledger",
+                "node_report_documents", "node_final_report_assembly", "node_manifest_seal"):
+        assert nid in PIPELINE_ONLY_NODES
+    # Every sectioned step can run standalone, through its specialists, or is explicitly pipeline-only.
+    for s in SECTIONS_REGISTRY:
+        for nid in s.node_ids:
+            assert nid in handlers or nid in NODE_AGENT_MAP or nid in PIPELINE_ONLY_NODES, nid

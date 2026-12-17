@@ -262,9 +262,13 @@ def run_aeo_intelligence_suite(
         empirical_catalog={"products": list(products or [])},
         pages_content_map=pages_content_map,
     )
+    discovered_sources = ThirdPartyCredibilityEngine.discover_external_sources(
+        brand_name=brand_name or domain,
+        domain=domain,
+    )
     credibility_report = ThirdPartyCredibilityEngine.build_credibility_graph(
         claims=extracted_claims,
-        external_sources=None,
+        external_sources=discovered_sources or None,
     )
 
     # Remediation plan for unanswered and partially answered questions

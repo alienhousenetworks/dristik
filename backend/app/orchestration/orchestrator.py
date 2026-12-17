@@ -122,6 +122,7 @@ from app.seo.competitive.bakeoff import CommercialBakeoffEngine
 from app.seo.competitive.benchmark import build_competitor_seo_parity_matrix
 from app.seo.business.understanding import BusinessUnderstandingOrchestrator
 from app.orchestration.integrity_gate import integrity_gate
+from app.orchestration.pipeline_trace import start_worker as _wspan, spans_guard as _spans_guard
 from app.orchestration.pipeline_dag import (
     get_pipeline_controller,
     GraphNodeStatus,
@@ -690,7 +691,7 @@ class AnalysisOrchestrator:
             except RuntimeError:
                 pass
 
-        with use_tenant_context(clean_org), use_correlation_id(analysis_id), ai_context(clean_org, feature="site_audit", execution_id=analysis_id), use_live_llm_sink(_live_llm_sink):
+        with use_tenant_context(clean_org), use_correlation_id(analysis_id), ai_context(clean_org, feature="site_audit", execution_id=analysis_id), use_live_llm_sink(_live_llm_sink), _spans_guard(analysis_id):
             return await self._execute_analysis_pipeline_scoped(
                 run=run,
                 analysis_id=analysis_id,
@@ -1461,6 +1462,8 @@ class AnalysisOrchestrator:
                 return
 
             # 1. Mission Director Initialization
+            controller.mark_node_status("node_mission_planning", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_mission_planning", "mission_director", {"target_url": website_url, "max_pages": crawl_limit, "audit_type": "standard_growth"})
             mission_state = self.mission_director.create_mission(
                 target_url=website_url,
                 org_id=run.org_id,
@@ -1468,6 +1471,7 @@ class AnalysisOrchestrator:
                 audit_type="standard_growth",
                 max_pages=crawl_limit,
             )
+            _ws.done(summary="Mission created for audit type standard_growth", result=mission_state)
 
             # 2. Level 0: Ingestion & Multi-Page Crawl
             model_router.set_active_stage("crawl_and_ingest", "Crawl & Ingestion")
@@ -1526,6 +1530,7 @@ class AnalysisOrchestrator:
 
                 deep_plan = await self._deep_crawl_plan(run.org_id, website_url, crawl_limit)
                 blackboard.blackboard_state["deep_crawl_plan"] = deep_plan
+                _ws = _wspan(analysis_id, "node_crawl", "crawler", {"target_url": website_url, "max_pages": crawl_limit, "js_render_mode": js_render_mode, "crawl_depth": crawl_depth, "excluded_paths": excluded_paths})
                 manifest = await self.crawler.crawl_site_and_analyze(
                     target_url=website_url,
                     evidence_store=blackboard.evidence_store,
@@ -1543,6 +1548,7 @@ class AnalysisOrchestrator:
                     audit_tier=tier_id,
                     audit_depth=audit_depth,
                 )
+                _ws.done(summary=f"{len(manifest.pages)} pages crawled", result={"total_pages": len(manifest.pages), "urls": [p.url for p in manifest.pages[:25]], "crawl_health": getattr(manifest, "crawl_health", None)})
                 self._record_deep_crawl_sample(manifest, deep_plan)
                 blackboard.pages = manifest.pages
                 blackboard.crawl_manifest = manifest
@@ -1581,7 +1587,9 @@ class AnalysisOrchestrator:
             controller.mark_node_status("node_dom_extraction", GraphNodeStatus.RUNNING)
             controller.log_activity("node_dom_extraction", "running", "dom.populate", f"Extracting DOM AST & headings for {domain}...")
 
+            _ws = _wspan(analysis_id, "node_dom_extraction", "evidence_graph", {"pages": len(manifest.pages)})
             self._populate_evidence_graph(blackboard, manifest, website_url)
+            _ws.done(summary=f"{blackboard.evidence_store.count()} observations, {len(blackboard.evidence_graph.nodes)} graph nodes")
             model_router.set_active_stage("deterministic_analysis", "Deterministic Analysis & External Evidence")
 
             controller.mark_node_status("node_dom_extraction", GraphNodeStatus.COMPLETED, evidence_count=blackboard.evidence_store.count(), output_summary=f"{blackboard.evidence_store.count()} observations")
@@ -1667,7 +1675,9 @@ class AnalysisOrchestrator:
             )
             ext_items = []
             try:
+                _ws = _wspan(analysis_id, "node_dns_ssl_headers", "external_evidence", {"domain": domain})
                 ext_items = await enricher.enrich_domain(domain, blackboard.evidence_store)
+                _ws.done(summary=f"{len(ext_items)} external evidence items", result=ext_items)
                 logger.info(f"External evidence enrichment yielded {len(ext_items)} items for {domain}")
                 # Durable Checkpoint 2: External Evidence Plane complete
                 self.repository.persist_evidence_items(analysis_id, blackboard.evidence_store.get_all())
@@ -1683,6 +1693,7 @@ class AnalysisOrchestrator:
                 controller.log_activity("node_dns_ssl_headers", "success", "external.complete", f"Enriched {len(ext_items)} external evidence items")
             except Exception as enrich_err:
                 logger.warning(f"External evidence enrichment encountered error: {enrich_err}")
+                _ws.fail(enrich_err)
                 controller.mark_node_status("node_dns_ssl_headers", GraphNodeStatus.FAILED, error_message=str(enrich_err))
                 controller.log_activity("node_dns_ssl_headers", "warning", "external.warning", f"External enrichment note: {enrich_err}")
 
@@ -1766,18 +1777,24 @@ class AnalysisOrchestrator:
             mission_caps = self.mission_director.select_capabilities_for_mission(mission_state)
 
             # 4. Formulate Pre-Reasoning Hypotheses
+            _ws = _wspan(analysis_id, "node_mission_planning", "hypothesis_seed", {"domain": domain, "pages": len(manifest.pages), "capabilities": mission_caps})
             initial_hypotheses = self.hypothesis_engine.generate_initial_hypotheses(domain, manifest.pages)
+            _ws.done(summary=f"{len(initial_hypotheses or [])} hypotheses pre-registered", result=initial_hypotheses)
+            controller.mark_node_status("node_mission_planning", GraphNodeStatus.COMPLETED, output_summary=f"{len(initial_hypotheses or [])} hypotheses")
             mission_state.hypotheses = initial_hypotheses
 
             # 5. Execute Level 0 Deterministic Technical Foundation ($0 inference)
             controller.mark_node_status("node_schema_ld_json", GraphNodeStatus.RUNNING)
             controller.log_activity("node_schema_ld_json", "running", "schema.wave", "Executing Deterministic Technical, DOM & Schema Capabilities ($0 inference)...")
             await self._emit_event(analysis_id, "deterministic_analysis", 38, "Executing Deterministic Technical, DOM & Schema Capabilities ($0 inference)...")
+            _ws = _wspan(analysis_id, "node_schema_ld_json", "capability_wave", {"capabilities": mission_caps.get("tier_1_deterministic"), "pages": len(manifest.pages)})
             await team_orchestrator.execute_capability_wave(mission_caps["tier_1_deterministic"], manifest, blackboard)
+            _ws.done(summary=f"{len(mission_caps.get('tier_1_deterministic') or [])} code-only capabilities executed")
             controller.mark_node_status("node_schema_ld_json", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_schema_ld_json", "success", "schema.complete", "Deterministic technical & schema capabilities completed ($0 inference)")
 
             # Stage 1: Execute all 18 deterministic Python analyzers ($0.00) BEFORE Business Understanding & Specialist DAG
+            _ws = _wspan(analysis_id, "node_schema_ld_json", "deterministic_analyzers", {"pages": len(manifest.pages) if manifest else 0})
             eval_pages = (manifest.pages if manifest else None) or blackboard.pages or []
             det_bundle = await self._run_deterministic_analyzers(
                 eval_pages=eval_pages,
@@ -1792,6 +1809,7 @@ class AnalysisOrchestrator:
                 "deterministic.analyzers.complete",
                 f"Stage-1 deterministic analyzers completed ({len(det_bundle['deterministic_findings'])} raw findings ready for AI review)",
             )
+            _ws.done(summary=f"{len(det_bundle['deterministic_findings'])} raw findings", result=[getattr(f, "title", None) or str(f) for f in det_bundle["deterministic_findings"][:20]])
 
             if await _check_pause():
                 return
@@ -1801,6 +1819,7 @@ class AnalysisOrchestrator:
             controller.log_activity("node_entity_resolution", "running", "entity.resolve", f"Resolving canonical entity for {domain}...")
 
             from app.seo.business.entity_resolver import UniversalEntityResolver
+            _ws = _wspan(analysis_id, "node_entity_resolution", "entity_resolver", {"website_url": website_url, "pages": len(manifest.pages)})
             blackboard.resolved_entity = UniversalEntityResolver.resolve_from_evidence(
                 website_url=website_url,
                 pages=manifest.pages,
@@ -1813,6 +1832,7 @@ class AnalysisOrchestrator:
             if blackboard.resolved_entity and blackboard.resolved_entity.name:
                 blackboard.evidence_store.add_observation("business_name", blackboard.resolved_entity.name, source="html", url=website_url)
 
+            _ws.done(summary=f"Canonical entity: {getattr(blackboard.resolved_entity, 'name', None) or 'unresolved'}", result=blackboard.resolved_entity)
             controller.mark_node_status("node_entity_resolution", GraphNodeStatus.COMPLETED, output_summary=blackboard.resolved_entity.name if blackboard.resolved_entity else None)
             controller.log_activity("node_entity_resolution", "success", "entity.complete", f"Canonical entity resolved: {blackboard.resolved_entity.name if blackboard.resolved_entity else domain}")
 
@@ -1832,7 +1852,9 @@ class AnalysisOrchestrator:
                 "Resolving business identity from crawled evidence...",
             )
             biz_understanding = BusinessUnderstandingOrchestrator(model_router)
+            _ws = _wspan(analysis_id, "node_icp_offer_profile", "business_understanding", {"declared_site_type": getattr(blackboard, "user_declared_site_type", None), "pages": len(blackboard.pages or [])})
             semantic_rep = await biz_understanding.execute_business_understanding(blackboard)
+            _ws.done(summary=f"Industry: {getattr(blackboard.business_profile, 'industry', None) or 'unknown'}; {len(blackboard.identity_contradictions or [])} identity contradiction(s)", result=blackboard.business_profile)
             controller.mark_node_status("node_icp_offer_profile", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_icp_offer_profile", "success", "icp.complete", "Extracted buyer ICP and core value proposition")
 
@@ -1964,7 +1986,7 @@ class AnalysisOrchestrator:
                 ap_sec = next((s for s in SECTIONS_REGISTRY if s.section_id == ap_sec_id), None)
                 if ap_sec:
                     for nid in ap_sec.node_ids:
-                        if nid not in ("node_seo_page_intelligence", "node_aeo_search_simulation"):
+                        if nid in NODE_AGENT_MAP:
                             controller.mark_node_status(nid, GraphNodeStatus.RUNNING)
 
             for w_node in ["node_specialist_wave_1", "node_specialist_wave_2", "node_specialist_wave_3", "node_specialist_wave_4"]:
@@ -2022,6 +2044,8 @@ class AnalysisOrchestrator:
                     controller.log_activity(sub_node, "info", f"specialist.{aid or 'agent'}", message, details=data)
                 await self._emit_event(analysis_id, stage, progress, message, data)
 
+            _copy_active = effective_pillars is None or "seo" in effective_pillars
+            controller.mark_node_status("node_copywriting_fleet", GraphNodeStatus.RUNNING if _copy_active else GraphNodeStatus.SKIPPED)
             t_pool_start = time.perf_counter()
             from app.orchestration.agent_pool import LIVE_DATA_AGENTS
 
@@ -2037,6 +2061,9 @@ class AnalysisOrchestrator:
                 exclude=LIVE_DATA_AGENTS,
             )
             pool_elapsed_ms = max(50, int((time.perf_counter() - t_pool_start) * 1000))
+            if _copy_active:
+                _copy_done = sum(1 for a in NODE_AGENT_MAP["node_copywriting_fleet"] if ((pool_summary or {}).get("results") or {}).get(a, {}).get("status") in ("completed", "partial"))
+                controller.mark_node_status("node_copywriting_fleet", GraphNodeStatus.COMPLETED, output_summary=f"{_copy_done} of {len(NODE_AGENT_MAP['node_copywriting_fleet'])} copywriters ran")
             pillar_dur_ms = max(10, int(pool_elapsed_ms / 4))
 
             for w_node in ["node_specialist_wave_1", "node_specialist_wave_2", "node_specialist_wave_3", "node_specialist_wave_4"]:
@@ -2047,7 +2074,7 @@ class AnalysisOrchestrator:
                 ap_sec = next((s for s in SECTIONS_REGISTRY if s.section_id == ap_sec_id), None)
                 if ap_sec:
                     for nid in ap_sec.node_ids:
-                        if nid not in ("node_seo_page_intelligence", "node_aeo_search_simulation"):
+                        if nid in NODE_AGENT_MAP:
                             controller.mark_node_status(nid, GraphNodeStatus.COMPLETED, claims_count=len(blackboard.claim_registry.get_all()))
 
             controller.log_activity(
@@ -2243,12 +2270,15 @@ class AnalysisOrchestrator:
                     {"evaluating_queries": 6}
                 )
                 try:
+                    _ws = _wspan(analysis_id, "node_aeo_search_simulation", "search_simulator", {"queries": 6})
                     await team_orchestrator.worker_simulator.execute_task("ai_search_simulation", blackboard)
+                    _ws.done(summary=f"{len(getattr(blackboard, 'ai_search_evaluations', None) or [])} simulated evaluations", result=getattr(blackboard, "ai_search_evaluations", None))
                     controller.mark_node_status("node_aeo_search_simulation", GraphNodeStatus.COMPLETED)
                     controller.mark_node_status("node_ai_search_simulation", GraphNodeStatus.COMPLETED)
                     controller.log_activity("node_aeo_search_simulation", "success", "ai_sim.complete", "Completed AI search queries simulation with citations")
                 except Exception as sim_err:
                     logger.error("AI Search simulation error: %s", sim_err)
+                    _ws.fail(sim_err)
                     controller.mark_node_status("node_aeo_search_simulation", GraphNodeStatus.FAILED, error_message=str(sim_err))
                     controller.mark_node_status("node_ai_search_simulation", GraphNodeStatus.FAILED, error_message=str(sim_err))
                     controller.log_activity("node_aeo_search_simulation", "warning", "ai_sim.error", f"Simulation note: {sim_err}")
@@ -2300,6 +2330,11 @@ class AnalysisOrchestrator:
                             deterministic_findings.append(f)
             except Exception as aeo_sel_err:
                 logger.info("AEO question pre-pass skipped: %s", type(aeo_sel_err).__name__)
+            if should_run_geo_live:
+                controller.mark_node_status("node_geo_live_visibility", GraphNodeStatus.RUNNING)
+                _vis_ws = _wspan(analysis_id, "node_geo_live_visibility", "ai_visibility_monitor", {"domain": domain, "questions": len(aeo_live_questions or [])})
+            else:
+                controller.mark_node_status("node_geo_live_visibility", GraphNodeStatus.SKIPPED)
             if should_run_geo_live:
                 try:
                     from app.geo.audit_monitor import run_audit_visibility
@@ -2370,6 +2405,9 @@ class AnalysisOrchestrator:
 
             blackboard.blackboard_state["geo_benchmark_report"] = geo_bench_report
             blackboard.blackboard_state["ai_citation_dashboard"] = ai_citation_dash
+            if should_run_geo_live:
+                _vis_ws.done(summary=visibility_detail or "Live AI visibility could not be measured", result={"measured": visibility_measured, "citation_score": live_citation_score, "scorecard": ai_visibility_scorecard, "citation_dashboard": ai_citation_dash}, status="completed" if visibility_measured else "partial")
+                controller.mark_node_status("node_geo_live_visibility", GraphNodeStatus.COMPLETED, output_summary=(f"Citation score {live_citation_score:.0f}/100" if visibility_measured else "Not measured"))
             # Hand the live monitor's scorecard to the specialists (it used to stay in a local variable).
             blackboard.ai_visibility_scorecard = ai_visibility_scorecard
             blackboard.blackboard_state["ai_visibility_scorecard"] = (
@@ -2450,6 +2488,8 @@ class AnalysisOrchestrator:
             blackboard.agent_readiness = agent_readiness
 
             from app.seo.competitive.evidence_graph import competitive_evidence_graph_engine
+            controller.mark_node_status("node_competitive_intelligence", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_competitive_intelligence", "competitive_graph", {"domain": domain, "competitors": list(getattr(blackboard.business_profile, "competitors", None) or [])})
             comp_graph_res = competitive_evidence_graph_engine.build_graph(
                 target_profile=blackboard.business_profile,
                 target_domain=domain,
@@ -2457,6 +2497,8 @@ class AnalysisOrchestrator:
                 observatory_records=(ai_visibility_scorecard.observatory_records if ai_visibility_scorecard else []),
             )
 
+            _ws.done(summary="Competitive evidence graph built", result=comp_graph_res)
+            _ws = _wspan(analysis_id, "node_competitive_intelligence", "competitive_report", {"domain": domain, "pages": len(eval_pages or [])})
             from app.seo.competitive.engine import competitive_intelligence_engine
             comp_report_obj = competitive_intelligence_engine.build_competitive_report(
                 target_domain=domain,
@@ -2467,6 +2509,8 @@ class AnalysisOrchestrator:
                 observatory_records=(ai_visibility_scorecard.observatory_records if ai_visibility_scorecard else []),
                 audit_id=analysis_id,
             )
+            _ws.done(summary="Competitive report built", result=comp_report_obj)
+            controller.mark_node_status("node_competitive_intelligence", GraphNodeStatus.COMPLETED)
             # Hand a compact competitive brief to the page copywriter (Stage 4).
             try:
                 from app.crawl.copy_analysis_brief import compact_competitive_brief
@@ -2556,6 +2600,7 @@ class AnalysisOrchestrator:
 
                     model_router.set_active_stage("aeo_sandbox", "100-Question Dynamic AEO Sandbox & Hybrid RAG")
                     eval_pages_for_kg = eval_pages or blackboard.pages or []
+                    _ws = _wspan(analysis_id, "node_aeo_qa_readiness", "question_sandbox", {"pages": len(eval_pages_for_kg), "questions": tier_features.aeo_question_count})
                     if not getattr(blackboard, "dynamic_sandbox_evaluations", None):
                         sandbox_engine = DynamicQuestionSandboxEngine(model_router=model_router)
                         blackboard.dynamic_sandbox_evaluations = await sandbox_engine.generate_and_evaluate_100_questions(
@@ -2565,6 +2610,7 @@ class AnalysisOrchestrator:
                             profile=blackboard.business_profile,
                         )
 
+                    _ws.done(summary=f"{len(blackboard.dynamic_sandbox_evaluations or [])} buyer questions evaluated", result=blackboard.dynamic_sandbox_evaluations)
                     brand_for_kg = blackboard.resolved_entity.name if blackboard.resolved_entity else domain
                     kg = WebsiteKnowledgeGraph(brand=brand_for_kg, domain=domain)
                     kg.build_from_pages(eval_pages_for_kg)
@@ -2588,10 +2634,13 @@ class AnalysisOrchestrator:
                         )
                         sim_list.append(sim_obj)
 
+                    _ws = _wspan(analysis_id, "node_geo_live_visibility", "visibility_index", {"grounded_simulations": len(sim_list)})
                     dims = AiVisibilityIndexCalculator().compute(kg, sim_list)
+                    _ws.done(summary="AI visibility index computed", result=dims)
                     five_dim_visibility = dims.model_dump()
                 except Exception as kie_err:
                     logger.info("KIE Graph / Sandbox assembly note: %s", kie_err)
+                    _ws.fail(kie_err)
 
             # Populate preliminary blackboard.findings BEFORE PageIntelligenceAgent so per-page
             # copywriting sees verified SEO/GEO/AEO/CRO findings & AEO 100-Q gaps.
@@ -2628,7 +2677,9 @@ class AnalysisOrchestrator:
                 )
                 t_page_start = time.perf_counter()
                 page_agent = PageIntelligenceAgent(model_router)
+                _ws = _wspan(analysis_id, "node_seo_page_intelligence", "page_intelligence", {"pages": len(manifest.pages), "findings": len(blackboard.findings or []), "page_cap": tier_features.copywriting_page_cap})
                 await page_agent.run(blackboard)
+                _ws.done(summary=f"Page reports for {len(getattr(blackboard, 'page_reports', None) or [])} page(s)", result=getattr(blackboard, "page_reports", None))
                 page_elapsed_ms = max(50, int((time.perf_counter() - t_page_start) * 1000))
                 copy_dur_ms = max(10, int(page_elapsed_ms / 6))
                 controller.mark_node_status("node_seo_page_intelligence", GraphNodeStatus.COMPLETED)
@@ -2700,7 +2751,9 @@ class AnalysisOrchestrator:
 
             if tier_features.critic_mode != "none":
                 try:
+                    _ws = _wspan(analysis_id, "node_adversarial_critic", "critic", {"claims": len(blackboard.claim_registry.get_all()), "mode": tier_features.critic_mode})
                     critic_res = await team_orchestrator.worker_critic.execute_task("34_adversarial_verification", blackboard)
+                    _ws.done(summary=f"Audited {critic_res.get('total_audited', 0)} claims: {len(critic_res.get('rejected_claims') or [])} rejected, {len(critic_res.get('deflated_claims') or [])} deflated", result={k: critic_res.get(k) for k in ("verified_claims", "rejected_claims", "deflated_claims", "contradictions", "total_audited")})
                     blackboard.blackboard_state["critic_gate"] = {
                         "status": "completed",
                         "mode": tier_features.critic_mode,
@@ -2713,6 +2766,7 @@ class AnalysisOrchestrator:
                     }
                 except Exception as critic_err:
                     logger.error("Mandatory CognitiveCriticWorker gate failed for %s: %s", analysis_id, critic_err)
+                    _ws.fail(critic_err)
                     blackboard.blackboard_state["critic_gate"] = {
                         "status": "failed",
                         "error": str(critic_err),
@@ -2731,10 +2785,12 @@ class AnalysisOrchestrator:
             controller.log_activity("node_integrity_gate", "running", "integrity.gate", "Enforcing Zero-Fake Evidence cryptographic provenance...")
 
             current_claims = blackboard.claim_registry.get_all()
+            _ws = _wspan(analysis_id, "node_integrity_gate", "integrity_gate", {"claims": len(current_claims), "evidence": blackboard.evidence_store.count()})
             gate_res = integrity_gate.validate_claims_and_evidence(
                 current_claims, blackboard.evidence_store, blackboard.claim_registry
             )
             blackboard.blackboard_state["integrity_gate"] = gate_res.model_dump()
+            _ws.done(summary="Integrity gate passed", result=gate_res)
             controller.mark_node_status("node_integrity_gate", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_integrity_gate", "success", "integrity.complete", "Zero-Fake Evidence integrity gate passed")
 
@@ -2763,6 +2819,7 @@ class AnalysisOrchestrator:
             try:
                 from app.orchestration.cognition.contradiction_engine import ContradictionEngine
                 contra_engine = ContradictionEngine()
+                _ws = _wspan(analysis_id, "node_adversarial_critic", "contradiction_engine", {"claims": len(blackboard.claim_registry.get_all())})
                 claim_contradictions = contra_engine.detect_contradictions(
                     blackboard.claim_registry.get_all()
                 )
@@ -2771,8 +2828,10 @@ class AnalysisOrchestrator:
                     "conflicts_detected": len(claim_contradictions or []),
                     "conflicts": claim_contradictions[:20],
                 }
+                _ws.done(summary=f"{len(claim_contradictions or [])} contradictions", result=claim_contradictions)
             except Exception as ce_err:
                 logger.warning("ContradictionEngine gate note for %s: %s", analysis_id, ce_err)
+                _ws.fail(ce_err)
                 blackboard.blackboard_state["contradiction_report"] = {
                     "status": "error",
                     "error": str(ce_err),
@@ -2782,7 +2841,9 @@ class AnalysisOrchestrator:
             controller.log_activity("node_adversarial_critic", "success", "critic.complete", "Adversarial cross-examination complete")
 
             # Detect uncorroborated marketing claims (Evidence Gaps)
+            _ws = _wspan(analysis_id, "node_adversarial_critic", "gap_detector", {"claims": len(current_claims)})
             evidence_gaps = self.gap_detector.detect_gaps(current_claims, blackboard.evidence_store, blackboard.pages)
+            _ws.done(summary=f"{len(evidence_gaps)} evidence gaps", result=evidence_gaps)
             blackboard.blackboard_state["evidence_gaps"] = [g.model_dump() for g in evidence_gaps]
 
             if await _check_pause():
@@ -2795,6 +2856,7 @@ class AnalysisOrchestrator:
             model_router.set_active_stage("causal_reasoning", "Causal Reasoning & Bottlenecks")
             model_router.set_active_sub_stage("causal_bottlenecks", "Causal Graph & Bottleneck Isolation")
             await self._emit_event(analysis_id, "specialist_execution", 88, "Causal Reasoning Engine isolating primary root-cause growth bottlenecks...")
+            _ws = _wspan(analysis_id, "node_causal_bottlenecks", "causal_engine", {"claims": len(current_claims)})
             bottlenecks = await self.causal_engine.analyze_root_causes_ai(
                 claims=current_claims,
                 business_profile=blackboard.business_profile,
@@ -2802,19 +2864,24 @@ class AnalysisOrchestrator:
                 model_router=model_router,
             )
             blackboard.blackboard_state["root_causes"] = [b.model_dump() for b in bottlenecks]
+            _ws.done(summary=f"{len(bottlenecks)} root-cause bottlenecks", result=bottlenecks)
             controller.mark_node_status("node_causal_bottlenecks", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_causal_bottlenecks", "success", "causal.complete", f"Isolated {len(bottlenecks)} primary growth bottlenecks")
 
             # Update Hypotheses & Opportunities with accumulated evidence
+            _ws = _wspan(analysis_id, "node_causal_bottlenecks", "hypothesis_evaluator", {"hypotheses": len(initial_hypotheses or [])})
             evaluated_hypotheses = self.hypothesis_engine.evaluate_hypotheses_against_evidence(
                 initial_hypotheses, current_claims, blackboard.evidence_store
             )
             mission_state.hypotheses = evaluated_hypotheses
+            _ws.done(summary=f"{len(evaluated_hypotheses or [])} hypotheses evaluated", result=evaluated_hypotheses)
 
+            _ws = _wspan(analysis_id, "node_causal_bottlenecks", "opportunity_detector", {"claims": len(current_claims)})
             opportunities = self.opportunity_detector.detect_opportunities(
                 blackboard.business_profile, blackboard.pages, current_claims
             )
             blackboard.blackboard_state["opportunities"] = [o.model_dump() for o in opportunities]
+            _ws.done(summary=f"{len(opportunities)} opportunities", result=opportunities)
 
             if await _check_pause():
                 return
@@ -2822,7 +2889,9 @@ class AnalysisOrchestrator:
             # -----------------------------------------------------------------
             # Stage 6: Authoritative Finding Deduplication & Executive Narrative
             # -----------------------------------------------------------------
+            _ws = _wspan(analysis_id, "node_honest_scoring", "decision_engine", {"claims": len(current_claims), "deterministic_findings": len(deterministic_findings)})
             raw_findings = self.decision_engine.synthesize_findings(current_claims, blackboard.evidence_store)
+            _ws.done(summary=f"{len(raw_findings)} findings synthesised from claims", result=[getattr(f, "title", None) for f in raw_findings[:20]])
             if cro_finding is not None:
                 raw_findings = [f for f in raw_findings if f.finding_id != "find_cro_001"]
                 raw_findings.append(cro_finding)
@@ -2936,7 +3005,9 @@ class AnalysisOrchestrator:
             run.status = AnalysisStage.EXECUTIVE_SYNTHESIS
             await self._emit_event(analysis_id, "executive_synthesis", 90, "Synthesizer compiling C-Suite narrative from verified specialist claims...")
             if not blackboard.executive_narrative.get("story_summary"):
+                _ws = _wspan(analysis_id, "node_executive_narrative", "synthesizer", {"findings": len(final_findings)})
                 await team_orchestrator.worker_synthesizer.execute_task("synthesis", blackboard)
+                _ws.done(summary="Executive story written", result=blackboard.executive_narrative)
             controller.mark_node_status("node_executive_narrative", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_executive_narrative", "success", "narrative.complete", "Executive narrative synthesis completed")
 
@@ -2978,6 +3049,7 @@ class AnalysisOrchestrator:
                 if isinstance(avg_ttfb_ms, (int, float)) and avg_ttfb_ms > 0:
                     cwv_data_val = {"ttfb": float(avg_ttfb_ms) / 1000.0}
 
+            _ws = _wspan(analysis_id, "node_honest_scoring", "scoring_engine", {"findings": len(final_findings), "live_citation_score": live_citation_score})
             overall_scores = self.scoring_engine.calculate_scores(
                 findings=final_findings,
                 business_profile=blackboard.business_profile,
@@ -3015,6 +3087,7 @@ class AnalysisOrchestrator:
                 pages=eval_pages_val,
             )
             blackboard.honest_scores = honest_scores
+            _ws.done(summary=f"Overall {overall_scores.overall_score:.0f}/100 ({overall_scores.grade})", result={"scores": overall_scores, "honest_scores": honest_scores})
             scoring_methodology_appendix = self.scoring_engine.build_scoring_methodology_appendix(
                 scores=overall_scores,
                 honest_scores=honest_scores,
@@ -3030,6 +3103,7 @@ class AnalysisOrchestrator:
             blackboard.blackboard_state["readability_score"] = readability_val
 
             # Calibrated Confidence
+            _ws = _wspan(analysis_id, "node_honest_scoring", "confidence_engine", {"claims": len(current_claims)})
             confidence_result = self.confidence_engine.calculate_confidence(
                 claims=current_claims,
                 evidence_store=blackboard.evidence_store,
@@ -3038,6 +3112,7 @@ class AnalysisOrchestrator:
             )
             overall_scores.overall_confidence = confidence_result.confidence_score
             overall_scores.evidence_coverage = confidence_result.evidence_coverage
+            _ws.done(summary=f"Confidence {confidence_result.confidence_score}", result=confidence_result)
 
             controller.mark_node_status("node_honest_scoring", GraphNodeStatus.COMPLETED)
             controller.log_activity("node_honest_scoring", "success", "scoring.complete", f"Honest scores computed: Overall {overall_scores.overall_score:.0f}/100 ({overall_scores.grade})")
@@ -3071,12 +3146,14 @@ class AnalysisOrchestrator:
             timeline.record_audit(analysis_id, overall_scores, final_findings)
 
             # Narrative Synthesis
+            _ws = _wspan(analysis_id, "node_executive_narrative", "narrative_generator", {"findings": len(final_findings)})
             narrative_data = self.narrative_gen.build_narrative(
                 business_profile=blackboard.business_profile,
                 findings=final_findings,
                 scores=overall_scores,
                 synthesizer_output=blackboard.executive_narrative
             )
+            _ws.done(summary="Report narrative assembled", result=narrative_data)
 
             try:
                 from app.domain.scoring.displayed_score import align_story_score, displayed_composite
@@ -3225,6 +3302,8 @@ class AnalysisOrchestrator:
 
             # Evaluate regressions against historical cryptographic snapshots
             from app.core.monitoring.regression_detector import regression_detector
+            controller.mark_node_status("node_regression_check", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_regression_check", "regression_detector", {"domain": domain, "historical_snapshots": len(getattr(twin, "historical_snapshots", None) or [])})
             reg_report = regression_detector.evaluate_audit_run(
                 domain=domain,
                 current_scores=overall_scores,
@@ -3234,14 +3313,20 @@ class AnalysisOrchestrator:
                 historical_snapshots=twin.historical_snapshots,
             )
             twin.historical_snapshots = reg_report.historical_timeline
+            _ws.done(summary="Regression check complete", result=reg_report)
+            controller.mark_node_status("node_regression_check", GraphNodeStatus.COMPLETED)
 
             # Run Visual UX Inspection across Desktop, Tablet, and Mobile viewports
             from app.cro.visual_ux_tester import visual_ux_tester
+            controller.mark_node_status("node_cro_visual_ux", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_cro_visual_ux", "visual_ux", {"website_url": website_url})
             visual_ux_rep = visual_ux_tester.inspect_website_visual_ux(
                 domain=domain,
                 website_url=website_url,
                 dom_evidence=evidence_ledger_map,
             )
+            _ws.done(summary="Visual UX inspected across desktop, tablet and mobile", result=visual_ux_rep)
+            controller.mark_node_status("node_cro_visual_ux", GraphNodeStatus.COMPLETED)
 
             # Synthesize Lifecycle Revenue Intelligence with genuine provider connection states
             from app.connectors.lifecycle_revenue import lifecycle_service
@@ -3260,12 +3345,16 @@ class AnalysisOrchestrator:
                 and c.get("status") == "CONNECTED"
                 for c in coverage_rows
             )
+            controller.mark_node_status("node_lifecycle_revenue", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_lifecycle_revenue", "lifecycle", {"gsc_connected": gsc_conn, "ga4_connected": ga4_conn, "crm_connected": crm_conn})
             lifecycle_rep = lifecycle_service.synthesize_lifecycle_intelligence(
                 domain=domain,
                 gsc_connected=gsc_conn,
                 ga4_connected=ga4_conn,
                 crm_connected=crm_conn,
             )
+            _ws.done(summary="Lifecycle revenue signals synthesised", result=lifecycle_rep)
+            controller.mark_node_status("node_lifecycle_revenue", GraphNodeStatus.COMPLETED)
 
             # Synthesize first-class Evidence Taxonomy & Epistemic Hierarchy report
             from app.domain.evidence.taxonomy import generate_evidence_taxonomy_report
@@ -3337,6 +3426,10 @@ class AnalysisOrchestrator:
                 # most important ones. Safe by construction: mutating requests and analytics collection are
                 # blocked, and form submit probes run with every request blocked.
                 cro_browser_summary: Optional[Dict[str, Any]] = None
+                _cro_lab_span = None
+                if (effective_pillars is None or "cro" in effective_pillars) and eval_pages:
+                    controller.mark_node_status("node_cro_conversion_lab", GraphNodeStatus.RUNNING)
+                    _cro_lab_span = _wspan(analysis_id, "node_cro_conversion_lab", "conversion_lab", {"pages": len(eval_pages)})
                 if (effective_pillars is None or "cro" in effective_pillars) and eval_pages:
                     try:
                         from app.core.config import data_path
@@ -3498,8 +3591,17 @@ class AnalysisOrchestrator:
             except Exception as cro_intel_err:
                 logger.info("CRO intelligence rebuild kept the pre-analytics snapshot: %s", cro_intel_err)
 
+            _cro_lab_span = locals().get("_cro_lab_span")
+            if _cro_lab_span is not None:
+                _cro_lab_span.done(summary="Conversion lab finished", result=locals().get("cro_browser_summary"))
+                controller.mark_node_status("node_cro_conversion_lab", GraphNodeStatus.COMPLETED)
+            else:
+                controller.mark_node_status("node_cro_conversion_lab", GraphNodeStatus.SKIPPED)
+
             # Pre-synthesize chapter narratives for enterprise audit book
             chapter_narratives_map: Dict[str, Dict[str, Any]] = {}
+            controller.mark_node_status("node_report_documents", GraphNodeStatus.RUNNING)
+            _book_ws = _wspan(analysis_id, "node_report_documents", "book_narratives", {"findings": len(final_findings)})
             try:
                 from app.reports.agentic_chapter_synthesizer import AgenticChapterSynthesizer
                 from app.seo.reporting.seo_book_renderer import CORE_CHAPTERS, AGENT_ROUTING_MAP
@@ -3539,6 +3641,7 @@ class AnalysisOrchestrator:
                     chapter_narratives_map[ch_num] = narr
             except Exception as ch_synth_err:
                 logger.info("Chapter narratives pre-synthesis note: %s", ch_synth_err)
+            _book_ws.done(summary=f"{len(chapter_narratives_map) // 2} chapter narratives", status="completed" if chapter_narratives_map else "partial")
 
             from app.reports.evidence_ledger import merge_finding_evidence
             merge_finding_evidence(evidence_ledger_map, final_findings)
@@ -3574,6 +3677,8 @@ class AnalysisOrchestrator:
             from app.remediation.ai_remediation_synthesizer import AiRemediationSynthesizer
             from app.remediation.patch_engine import patch_engine
 
+            controller.mark_node_status("node_ai_remediation", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_ai_remediation", "ai_remediation", {"findings": len(all_strategic_findings), "pages": len(eval_pages or []), "competitors": competitor_ctx.get("domains")})
             ai_remediator = AiRemediationSynthesizer(model_router)
             ai_code_patches, ai_rem_patches = await ai_remediator.synthesize_patches(
                 findings=all_strategic_findings,
@@ -3584,6 +3689,8 @@ class AnalysisOrchestrator:
                 competitor_context=competitor_ctx,
             )
 
+            _ws.done(summary=f"{len(ai_code_patches)} AI code patches, {len(ai_rem_patches)} AI remediation patches", result={"code_patches": [p.title for p in ai_code_patches[:20]], "remediation_patches": len(ai_rem_patches)})
+            _ws = _wspan(analysis_id, "node_ai_remediation", "remediation_planner", {"findings": len(all_strategic_findings)})
             remediation_plan = self.remediation_planner.build_remediation_plan(
                 findings=all_strategic_findings,
                 business_profile=blackboard.business_profile,
@@ -3592,6 +3699,8 @@ class AnalysisOrchestrator:
                 competitor_context=competitor_ctx,
             )
             # AI-synthesized tech-stack-aware patches take priority; append deterministic fallback patches for uncovered targets
+            _ws.done(summary=f"{len(remediation_plan.patches)} deterministic patches", result=remediation_plan)
+            controller.mark_node_status("node_ai_remediation", GraphNodeStatus.COMPLETED, output_summary=f"{len(ai_code_patches)} AI patches")
             seen_cp_titles = {p.title.strip().lower() for p in ai_code_patches}
             merged_code_patches = list(ai_code_patches) + [
                 p for p in remediation_plan.patches if p.title.strip().lower() not in seen_cp_titles
@@ -3599,6 +3708,7 @@ class AnalysisOrchestrator:
             remediation_plan.patches = merged_code_patches
             blackboard.code_patches = merged_code_patches
 
+            _ws = _wspan(analysis_id, "node_code_patch_pack", "patch_engine", {"findings": len(all_strategic_findings)})
             det_remediation_patches = patch_engine.generate_patches(
                 findings=all_strategic_findings,
                 business_profile=blackboard.business_profile,
@@ -3619,6 +3729,7 @@ class AnalysisOrchestrator:
                 p for p in det_remediation_patches if (p.finding_id, p.target_file) not in seen_rp_fids
             ]
             blackboard.remediation_patches = remediation_patches
+            _ws.done(summary=f"{len(merged_code_patches)} code patches, {len(remediation_patches)} remediation patches", result={"code_patches": [p.title for p in merged_code_patches[:25]]})
 
             controller.mark_node_status("node_code_patch_pack", GraphNodeStatus.COMPLETED)
             controller.log_activity(
@@ -3628,6 +3739,8 @@ class AnalysisOrchestrator:
                 f"Generated {len(merged_code_patches)} code patches ({len(ai_code_patches)} AI) and {len(remediation_patches)} remediation patches"
             )
 
+            controller.mark_node_status("node_action_roadmap", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_action_roadmap", "roadmap_ai", {"findings": len(all_strategic_findings)})
             ai_roadmap_res = await ai_remediator.synthesize_roadmap(
                 findings=all_strategic_findings,
                 business_profile=blackboard.business_profile,
@@ -3636,7 +3749,10 @@ class AnalysisOrchestrator:
             )
             if ai_roadmap_res is not None:
                 r7, r30, r90, top_10_plan = ai_roadmap_res
+                _ws.done(summary="AI roadmap written", result={"7_days": r7, "30_days": r30, "90_days": r90, "top_10": top_10_plan})
             else:
+                _ws.skip("AI roadmap unavailable; deterministic roadmap builder used")
+                _ws = _wspan(analysis_id, "node_action_roadmap", "roadmap_builder", {"findings": len(all_strategic_findings)})
                 r7, r30, r90 = self.roadmap_builder.build_roadmap(all_strategic_findings, blackboard.executive_narrative)
                 top_10_plan = self.roadmap_builder.build_top_10_actions(
                     all_strategic_findings,
@@ -3648,6 +3764,8 @@ class AnalysisOrchestrator:
             blackboard.roadmap_7_days = r7
             blackboard.roadmap_30_days = r30
             blackboard.roadmap_90_days = r90
+            _ws.done(summary=f"Roadmap: {len(r7 or [])}/{len(r30 or [])}/{len(r90 or [])} items (7/30/90 days)", result={"top_10": top_10_plan})
+            controller.mark_node_status("node_action_roadmap", GraphNodeStatus.COMPLETED, output_summary=f"{len(r7 or [])}/{len(r30 or [])}/{len(r90 or [])} roadmap items")
 
             if "twin" in locals() and twin is not None:
                 twin.update_from_mission(
@@ -3893,11 +4011,15 @@ class AnalysisOrchestrator:
             # Phase 2 — Build Claim Ledger with strict source provenance
             from app.domain.evidence.claim_ledger import ClaimLedgerBuilder
             ledger_builder = ClaimLedgerBuilder(run_id=analysis_id)
+            controller.mark_node_status("node_claim_ledger", GraphNodeStatus.RUNNING)
+            _ws = _wspan(analysis_id, "node_claim_ledger", "claim_ledger", {"findings": len(getattr(report, "findings", None) or [])})
             report.claim_ledger = ledger_builder.build_ledger(
                 report=report,
                 store=blackboard.evidence_store,
                 derived_metrics=derived_intel_metrics,
             )
+            _ws.done(summary="Claim ledger built", result=report.claim_ledger)
+            controller.mark_node_status("node_claim_ledger", GraphNodeStatus.COMPLETED)
 
             # -------------------------------------------------------------
             # Stage 4A: Page-Level Dossiers & Assessment Compilation
@@ -3991,6 +4113,7 @@ class AnalysisOrchestrator:
                     )
                     from app.seo.reporting.seo_book_renderer import CORE_CHAPTERS as _SEO_CORE_CHAPTERS
 
+                    _ws = _wspan(analysis_id, "node_report_documents", "deck_agents", {"mode": tier_features.report_documents_mode})
                     doc_narrs, overall_narr_mode, narr_tier = await narrate_all_documents(
                         report=report,
                         model_router=model_router,
@@ -4005,18 +4128,23 @@ class AnalysisOrchestrator:
                         report.chapter_narratives,
                         _SEO_CORE_CHAPTERS,
                     )
+                    _ws.done(summary=f"{len(doc_narrs or {})} report documents narrated ({overall_narr_mode})", result=list((doc_narrs or {}).keys()))
                     report.telemetry = telemetry_tracker.get_data()
                 except Exception as narr7b_err:
                     logger.warning("Stage 7b AI report narrative synthesis note: %s", narr7b_err)
+                    _ws.fail(narr7b_err)
             else:
                 report.narrative_mode = "deterministic_fallback"
                 report.narrative_tier = tier_id
+            controller.mark_node_status("node_report_documents", GraphNodeStatus.COMPLETED, output_summary=str(report.narrative_mode))
 
             # -------------------------------------------------------------
             # Enforce VALIDATION GATE with Certified Zero-Fake Check
             # -------------------------------------------------------------
             from app.reports.validation_gate import ValidationGate
+            _ws = _wspan(analysis_id, "node_final_report_assembly", "validation_gate", {"findings": len(getattr(report, "findings", None) or [])})
             report, gate_result = ValidationGate.enforce_gate(report, manifest=manifest)
+            _ws.done(summary="Validation gate passed" if gate_result.is_valid else f"Validation gate failed: {', '.join(gate_result.failed_checks)}", status="completed" if gate_result.is_valid else "failed", result={"failed_checks": getattr(gate_result, "failed_checks", None)})
             if not gate_result.is_valid:
                 logger.error(f"VALIDATION GATE FAILED for run {analysis_id}:\n{gate_result.summary()}")
                 run.status = AnalysisStage.FAILED
@@ -4210,9 +4338,15 @@ class AnalysisOrchestrator:
                 return
 
             try:
+                controller.mark_node_status("node_manifest_seal", GraphNodeStatus.RUNNING)
+                _ws = _wspan(analysis_id, "node_manifest_seal", "manifest_seal", {"evidence": blackboard.evidence_store.count()})
                 seal_manifest(run_manifest, snapshots=blackboard.evidence_store.snapshots)
+                _ws.done(summary="Evidence manifest sealed")
+                controller.mark_node_status("node_manifest_seal", GraphNodeStatus.COMPLETED)
             except Exception as seal_err:
                 logger.exception("Manifest sealing failed for %s", analysis_id)
+                _ws.fail(seal_err)
+                controller.mark_node_status("node_manifest_seal", GraphNodeStatus.FAILED, error_message=type(seal_err).__name__)
                 # A report must never remain certified when its evidence manifest could
                 # not be sealed. The report may already have been written, so persist an
                 # explicit downgrade together with the failed terminal state.
@@ -4288,13 +4422,18 @@ class AnalysisOrchestrator:
 
             try:
                 from app.domain.commercial.store import get_outcome_store
+                controller.mark_node_status("node_outcome_monitoring", GraphNodeStatus.RUNNING)
+                _ws = _wspan(analysis_id, "node_outcome_monitoring", "outcome_scheduler", {"website_url": website_url, "horizons_days": [30, 60, 90]})
                 get_outcome_store().schedule(
                     analysis_id=analysis_id,
                     website_url=website_url,
                     org_id=getattr(run, "org_id", None),
                 )
+                _ws.done(summary="Rechecks scheduled at 30, 60 and 90 days")
+                controller.mark_node_status("node_outcome_monitoring", GraphNodeStatus.COMPLETED, output_summary="30/60/90-day rechecks scheduled")
             except Exception as schedule_err:
                 logger.warning("Outcome monitoring schedule failed for %s: %s", analysis_id, type(schedule_err).__name__)
+                controller.mark_node_status("node_outcome_monitoring", GraphNodeStatus.FAILED, error_message=type(schedule_err).__name__)
 
             # ── Progressive Reporting: Phase 5 — Remediation ────────────────────
             try:
@@ -4886,7 +5025,41 @@ class AnalysisOrchestrator:
         "node_integrity_gate": "_node_integrity_gate",
         "node_causal_bottlenecks": "_node_causal_bottlenecks",
         "node_honest_scoring": "_node_honest_scoring",
+        "node_outcome_monitoring": "_node_outcome_monitoring",
     }
+    # The worker each standalone handler runs as, so a single-step run shows it on the canvas.
+    _STANDALONE_WORKER: Dict[str, str] = {
+        "node_crawl": "crawler",
+        "node_dom_extraction": "evidence_graph",
+        "node_dns_ssl_headers": "external_evidence",
+        "node_schema_ld_json": "deterministic_analyzers",
+        "node_entity_resolution": "entity_resolver",
+        "node_seo_page_intelligence": "page_intelligence",
+        "node_page_intelligence": "page_intelligence",
+        "node_aeo_search_simulation": "search_simulator",
+        "node_ai_search_simulation": "search_simulator",
+        "node_adversarial_critic": "critic",
+        "node_integrity_gate": "integrity_gate",
+        "node_causal_bottlenecks": "causal_engine",
+        "node_honest_scoring": "scoring_engine",
+        "node_outcome_monitoring": "outcome_scheduler",
+    }
+
+    async def _node_outcome_monitoring(
+        self, analysis_id: str, node_id: str, blackboard: CognitiveBlackboard, ctx: Dict[str, Any], env: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Schedule (or re-schedule) the 30/60/90-day outcome rechecks for this audit."""
+        from app.domain.commercial.store import get_outcome_store
+        run = self.get_run(analysis_id)
+        website_url = getattr(run, "website_url", None) or ctx.get("website_url")
+        if not website_url:
+            raise RuntimeError("The audit has no website URL to monitor.")
+        get_outcome_store().schedule(
+            analysis_id=analysis_id,
+            website_url=website_url,
+            org_id=getattr(run, "org_id", None) or ctx.get("org_id"),
+        )
+        return {"summary": "Outcome rechecks scheduled at 30, 60 and 90 days", "claims": []}
 
     async def run_pipeline_node(self, analysis_id: str, node_id: str) -> Dict[str, Any]:
         """Execute one DAG step standalone with the audit's tenant, tier, pillar and crawl settings.
@@ -4975,7 +5148,24 @@ class AnalysisOrchestrator:
 
         handler_name = self._SPECIAL_NODE_HANDLERS.get(node_id)
         if handler_name:
-            return await getattr(self, handler_name)(analysis_id, node_id, blackboard, ctx, env)
+            worker_key = self._STANDALONE_WORKER.get(node_id)
+            if not worker_key:
+                return await getattr(self, handler_name)(analysis_id, node_id, blackboard, ctx, env)
+            span_node = {"node_ai_search_simulation": "node_aeo_search_simulation", "node_page_intelligence": "node_seo_page_intelligence"}.get(node_id, node_id)
+            span = _wspan(analysis_id, span_node, worker_key, {
+                "standalone": True,
+                "pages": len(blackboard.pages or []),
+                "claims": len(blackboard.claim_registry.get_all()),
+                "tier": env.get("tier_id"),
+            })
+            try:
+                result = await getattr(self, handler_name)(analysis_id, node_id, blackboard, ctx, env)
+            except Exception as exc:
+                span.fail(exc)
+                raise
+            summary = (result or {}).get("summary") if isinstance(result, dict) else None
+            span.done(summary=summary, result={k: v for k, v in (result or {}).items() if k != "claims"} if isinstance(result, dict) else result)
+            return result
         if node_id in NODE_AGENT_MAP:
             return await self._run_node_agents(NODE_AGENT_MAP[node_id], blackboard, ctx, env)
         if node_id in LEGACY_WAVE_NODE_RANGES:
@@ -5112,7 +5302,14 @@ class AnalysisOrchestrator:
         if ctx.get("site_type") and not blackboard.user_declared_site_type:
             blackboard.user_declared_site_type = ctx["site_type"]
             blackboard.user_declared_site_type_notes = ctx.get("declared_site_type_notes")
-        await BusinessUnderstandingOrchestrator(env["model_router"]).execute_business_understanding(blackboard)
+        span = _wspan(analysis_id, node_id, "business_understanding", {"standalone": True, "pages": len(blackboard.pages or []), "declared_site_type": blackboard.user_declared_site_type})
+        try:
+            await BusinessUnderstandingOrchestrator(env["model_router"]).execute_business_understanding(blackboard)
+        except Exception as exc:
+            span.fail(exc)
+            raise
+        span.done(summary=f"Industry: {getattr(blackboard.business_profile, 'industry', None) or 'unknown'}", result=blackboard.business_profile)
+        span = _wspan(analysis_id, node_id, "business_intelligence_layer", {"pages": len(blackboard.pages or [])})
         try:
             from app.orchestration.business_intelligence.runtime_bridge import run_business_intelligence_into_blackboard
             await run_business_intelligence_into_blackboard(
@@ -5121,8 +5318,10 @@ class AnalysisOrchestrator:
                 model_router=env["model_router"],
                 org_id=str(ctx.get("org_id") or ""),
             )
+            span.done(summary="Business profile handed to the business specialists", result=blackboard.blackboard_state.get("business_layer_report_handoff"))
         except Exception as exc:
             logger.warning("BusinessIntelligenceLayer bridge skipped for %s: %s", analysis_id, exc)
+            span.done(status="unavailable", reason=f"Layer skipped: {exc}")
         # Agents 0-5 ran with AI once in the layer above. Here they make no model call: each one
         # turns the layer's validated findings (business_layer_report_handoff) into its report
         # results and adds its non-AI checks. business.intent.v3 is not in the layer and keeps its

@@ -161,28 +161,32 @@ SECTION_TO_PILLAR: Dict[str, str] = {
     "sec_geo": "geo",
     "sec_aeo": "aeo",
     "sec_cro": "cro",
+    # Page copywriting is part of the SEO pillar (the full pipeline skips it when SEO is excluded).
+    "sec_copywriting": "seo",
 }
 
-# Canonical registry of all 7 sections (Foundation, Business Identity, SEO, GEO, AEO, CRO, Synthesis)
+# Canonical registry of all 11 sections, in pipeline order: foundation, business, the four
+# pillars, then the work that consumes them (copywriting, verification, remediation, reporting,
+# monitoring).
 SECTIONS_REGISTRY: List[GraphSectionDef] = [
     GraphSectionDef(
         section_id="sec_ingestion",
         title="1. Ingestion & Multi-Page Crawl",
-        description="Crawls the target domain, extracts clean HTML, and populates raw DOM evidence.",
+        description="Plans the mission, crawls the target domain, extracts clean HTML, and populates raw DOM and external evidence.",
         order=1,
-        node_ids=["node_crawl", "node_dom_extraction", "node_dns_ssl_headers"],
+        node_ids=["node_mission_planning", "node_crawl", "node_dom_extraction", "node_dns_ssl_headers"],
     ),
     GraphSectionDef(
         section_id="sec_business_identity",
         title="2. Business Understanding & Entity Grounding",
-        description="Resolves canonical entity, industry classification, ICP, and value proposition.",
+        description="Resolves canonical entity, industry classification, ICP, value proposition and the competitive landscape.",
         order=2,
-        node_ids=["node_entity_resolution", "node_icp_offer_profile"],
+        node_ids=["node_entity_resolution", "node_icp_offer_profile", "node_competitive_intelligence"],
     ),
     GraphSectionDef(
         section_id="sec_seo",
         title="3. Search Engine Optimization (SEO)",
-        description="Technical crawlability, indexability, on-page architecture, schema AST, and page rewrites.",
+        description="Technical crawlability, indexability, on-page architecture and schema AST.",
         order=3,
         node_ids=[
             "node_schema_ld_json",
@@ -190,18 +194,18 @@ SECTIONS_REGISTRY: List[GraphSectionDef] = [
             "node_seo_technical_health",
             "node_seo_onpage_content",
             "node_seo_schema_ast",
-            "node_seo_page_intelligence",
         ],
     ),
     GraphSectionDef(
         section_id="sec_geo",
         title="4. Generative Engine Optimization (GEO)",
-        description="Entity knowledge graphs, Wikidata grounding, local/multi-location signals, and brand presence.",
+        description="Entity knowledge graphs, Wikidata grounding, local signals, LLM footprint and live AI visibility.",
         order=4,
         node_ids=[
             "node_geo_entity_grounding",
             "node_geo_local_signals",
             "node_geo_llm_footprint",
+            "node_geo_live_visibility",
         ],
     ),
     GraphSectionDef(
@@ -218,18 +222,20 @@ SECTIONS_REGISTRY: List[GraphSectionDef] = [
     GraphSectionDef(
         section_id="sec_cro",
         title="6. Conversion Rate Optimization (CRO & UX)",
-        description="Funnel friction, primary CTA hierarchy, value proposition clarity, trust proof, and form ergonomics.",
+        description="Funnel friction, CTA hierarchy, value clarity, trust proof, form ergonomics, visual UX and live conversion tests.",
         order=6,
         node_ids=[
             "node_cro_cta_visibility",
             "node_cro_value_clarity",
             "node_cro_trust_and_forms",
+            "node_cro_visual_ux",
+            "node_cro_conversion_lab",
         ],
     ),
     GraphSectionDef(
         section_id="sec_synthesis",
-        title="7. Executive Synthesis, Scoring & Patches",
-        description="Computes honest multi-pillar scores, synthesizes C-suite narrative, and builds production code patch pack.",
+        title="7. Verification, Scoring & Narrative",
+        description="Adversarial verification of every claim, integrity gate, root causes, honest multi-pillar scores and the executive narrative.",
         order=7,
         node_ids=[
             "node_adversarial_critic",
@@ -237,9 +243,35 @@ SECTIONS_REGISTRY: List[GraphSectionDef] = [
             "node_causal_bottlenecks",
             "node_honest_scoring",
             "node_executive_narrative",
-            "node_code_patch_pack",
-            "node_final_report_assembly",
         ],
+    ),
+    GraphSectionDef(
+        section_id="sec_copywriting",
+        title="8. Copywriting & Page Intelligence",
+        description="Turns the verified findings and executive strategy into rewritten copy: five specialist copywriters, plus page-by-page SEO and copy reports.",
+        order=8,
+        node_ids=["node_copywriting_fleet", "node_seo_page_intelligence"],
+    ),
+    GraphSectionDef(
+        section_id="sec_remediation",
+        title="9. Remediation & Action Roadmaps",
+        description="AI remediation plan, ready-to-install code patches, and the 7/30/90-day roadmap with the top 10 actions.",
+        order=9,
+        node_ids=["node_ai_remediation", "node_code_patch_pack", "node_action_roadmap"],
+    ),
+    GraphSectionDef(
+        section_id="sec_reporting",
+        title="10. Reporting, Validation & Sealing",
+        description="Claim ledger, report books and decks, the validation gate, and the cryptographic seal of the published report.",
+        order=10,
+        node_ids=["node_claim_ledger", "node_report_documents", "node_final_report_assembly", "node_manifest_seal"],
+    ),
+    GraphSectionDef(
+        section_id="sec_monitoring",
+        title="11. Monitoring & Outcomes",
+        description="Regression against earlier runs, lifecycle revenue signals, and outcome rechecks scheduled at 30, 60 and 90 days.",
+        order=11,
+        node_ids=["node_regression_check", "node_lifecycle_revenue", "node_outcome_monitoring"],
     ),
 ]
 
@@ -563,6 +595,81 @@ NODES_REGISTRY: Dict[str, DAGNode] = {
 # Standalone (manual) execution contract
 # ---------------------------------------------------------------------------
 
+
+def _node(node_id: str, title: str, description: str, agent_name: str, dependencies: List[str]) -> DAGNode:
+    return DAGNode(node_id=node_id, section_id="", section_title="", title=title, description=description,
+                   agent_name=agent_name, dependencies=dependencies)
+
+
+# Steps that the full pipeline always ran but that had no node of their own. Their section is set
+# from SECTIONS_REGISTRY below. Only new steps depend on them, so audits recorded before they
+# existed keep every original step runnable.
+NODES_REGISTRY.update({
+    "node_mission_planning": _node(
+        "node_mission_planning", "Mission Planning & Hypotheses",
+        "Sets the audit objective, budget and capability lists, then pre-registers testable hypotheses from the crawled pages.",
+        "MissionDirector", []),
+    "node_competitive_intelligence": _node(
+        "node_competitive_intelligence", "Competitive Intelligence Layer",
+        "Builds the competitive evidence graph and competitive report from the business profile, crawled pages and observatory records.",
+        "CompetitiveIntelligenceEngine", ["node_icp_offer_profile"]),
+    "node_geo_live_visibility": _node(
+        "node_geo_live_visibility", "Live AI Visibility & Citation Tracking",
+        "Asks live AI engines unbranded buyer questions and measures how often the brand is cited; computes the AI visibility index.",
+        "AiCitationTracker", ["node_icp_offer_profile"]),
+    "node_cro_visual_ux": _node(
+        "node_cro_visual_ux", "Visual UX Inspection",
+        "Inspects rendered pages across desktop, tablet and mobile viewports for layout and usability problems.",
+        "VisualUxInspector", ["node_dom_extraction"]),
+    "node_cro_conversion_lab": _node(
+        "node_cro_conversion_lab", "Conversion Lab & Tag Manager",
+        "Static conversion discovery on every page, authorised live Playwright tests on key pages, and inspection of published tag containers.",
+        "ConversionLab", ["node_cro_cta_visibility"]),
+    "node_copywriting_fleet": _node(
+        "node_copywriting_fleet", "Specialist Copywriting Fleet",
+        "Five copywriters (SEO, GEO, CRO, clarity, section) rewrite copy from the verified findings, the executive strategy and the business profile.",
+        "CopywritingSpecialists", ["node_icp_offer_profile", "node_seo_onpage_content", "node_executive_narrative"]),
+    "node_ai_remediation": _node(
+        "node_ai_remediation", "AI Remediation Plan",
+        "Synthesises tech-stack-aware fixes for every strategic finding across SEO, GEO, AEO, CRO and competitors, with deterministic fallbacks.",
+        "AiRemediationSynthesizer", ["node_honest_scoring"]),
+    "node_action_roadmap": _node(
+        "node_action_roadmap", "7/30/90-Day Roadmap & Top 10 Actions",
+        "Sequences the fixes into 7, 30 and 90-day roadmaps and a top-10 action plan ranked by impact.",
+        "RoadmapBuilder", ["node_ai_remediation"]),
+    "node_claim_ledger": _node(
+        "node_claim_ledger", "Claim Ledger",
+        "Records every published claim with its source provenance so each statement in the report is traceable.",
+        "ClaimLedgerBuilder", ["node_honest_scoring"]),
+    "node_report_documents": _node(
+        "node_report_documents", "Report Books & Decks",
+        "Writes chapter narratives for the audit books and the five PDF reports and slide decks (deck agents).",
+        "ReportDocumentAgents", ["node_executive_narrative"]),
+    "node_manifest_seal": _node(
+        "node_manifest_seal", "Cryptographic Seal",
+        "Seals the evidence manifest and canonical scorecard so any later edit, insertion or removal is detectable.",
+        "ManifestSealer", ["node_final_report_assembly"]),
+    "node_regression_check": _node(
+        "node_regression_check", "Regression Check",
+        "Compares this run with earlier snapshots of the domain and flags regressions.",
+        "RegressionDetector", ["node_honest_scoring"]),
+    "node_lifecycle_revenue": _node(
+        "node_lifecycle_revenue", "Lifecycle Revenue Signals",
+        "Synthesises lifecycle revenue intelligence using the real connection state of GSC, GA4 and CRM.",
+        "LifecycleService", ["node_honest_scoring"]),
+    "node_outcome_monitoring": _node(
+        "node_outcome_monitoring", "Outcome Monitoring (30/60/90 days)",
+        "Schedules rechecks of this audit's findings at 30, 60 and 90 days to measure what changed after fixes.",
+        "OutcomeScheduler", ["node_final_report_assembly"]),
+})
+
+# Every sectioned step takes its section id and title from SECTIONS_REGISTRY (single source of truth).
+for _sec in SECTIONS_REGISTRY:
+    for _nid in _sec.node_ids:
+        NODES_REGISTRY[_nid].section_id = _sec.section_id
+        NODES_REGISTRY[_nid].section_title = _sec.title
+
+
 # Steps whose output only becomes customer-visible through the full pipeline's
 # report assembly, validation gate and cryptographic seal. Running them in
 # isolation would mark them "completed" without changing the published report,
@@ -571,6 +678,20 @@ PIPELINE_ONLY_NODES: Set[str] = {
     "node_executive_narrative",
     "node_code_patch_pack",
     "node_final_report_assembly",
+    # Steps whose output only exists inside a full run (live engine queries, report assembly,
+    # sealing). Running them alone could not change the published report.
+    "node_mission_planning",
+    "node_competitive_intelligence",
+    "node_geo_live_visibility",
+    "node_cro_visual_ux",
+    "node_cro_conversion_lab",
+    "node_ai_remediation",
+    "node_action_roadmap",
+    "node_claim_ledger",
+    "node_report_documents",
+    "node_manifest_seal",
+    "node_regression_check",
+    "node_lifecycle_revenue",
 }
 
 # Every runtime specialist in SPECIALIST_AGENTS_V3 is owned by exactly one
@@ -712,11 +833,138 @@ NODE_AGENT_MAP: Dict[str, List[str]] = {
     # their output is only published through a full pipeline run.
     "node_executive_narrative": [
         "strategy.executive.v3",
+    ],
+    # 7. Copywriting
+    "node_copywriting_fleet": [
         "copywriting.seo.v3",
         "copywriting.geo.v3",
         "copywriting.cro.v3",
         "copywriting.clarity.v3",
         "copywriting.section.v3",
+    ],
+}
+
+
+class WorkerDef:
+    """An engine, gate or agent the pipeline runs inside a step that is not a runtime specialist."""
+
+    def __init__(self, worker_id: str, name: str, mode: str, description: str):
+        self.worker_id = worker_id  # trace id: "worker.<name>"
+        self.name = name
+        self.mode = mode  # "code" | "ai" | "hybrid"
+        self.description = description
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"worker_id": self.worker_id, "name": self.name, "mode": self.mode, "description": self.description}
+
+
+def _w(key: str, name: str, mode: str, description: str) -> WorkerDef:
+    return WorkerDef(f"worker.{key}", name, mode, description)
+
+
+# Workers per step, in the order the pipeline runs them. Traced with pipeline_trace.worker_run.
+WORKERS_REGISTRY: Dict[str, List[WorkerDef]] = {
+    "node_mission_planning": [
+        _w("mission_director", "Mission Director", "code", "Creates the mission: objective, page budget and the capability lists for this audit type."),
+        _w("hypothesis_seed", "Hypothesis Engine", "code", "Pre-registers testable hypotheses from the crawled pages before any reasoning starts."),
+    ],
+    "node_crawl": [
+        _w("crawler", "Crawler Service", "code", "SSRF-checked crawl with httpx; Playwright or Firecrawl when HTML is thin. Fetches robots.txt and sitemaps."),
+    ],
+    "node_dom_extraction": [
+        _w("evidence_graph", "Evidence Graph Builder", "code", "Writes site, page and heading nodes; every observation is stored with a SHA-256 hash and selector."),
+    ],
+    "node_dns_ssl_headers": [
+        _w("external_evidence", "External Evidence Enricher", "code", "DNS, TLS, security headers and CrUX field data for the domain."),
+    ],
+    "node_schema_ld_json": [
+        _w("capability_wave", "Tier-1 Capability Wave", "code", "Code-only pre-pass: discovery, indexability, links, performance, security, assets, mobile, schema, Open Graph, readability."),
+        _w("deterministic_analyzers", "Deterministic Analyzers", "code", "18 Python analyzers producing raw findings for the AI specialists to review."),
+    ],
+    "node_entity_resolution": [
+        _w("entity_resolver", "Universal Entity Resolver", "code", "Sets the canonical business name and industry from the crawled pages."),
+    ],
+    "node_icp_offer_profile": [
+        _w("business_understanding", "Business Understanding Orchestrator", "ai", "Compares the declared site type with the detected one and can raise an identity contradiction."),
+        _w("business_intelligence_layer", "Business Intelligence Layer", "ai", "One AI pass that profiles business model, ICP, offering and intent for the business specialists. Runs when this step is run on its own; a full run uses Business Understanding only."),
+    ],
+    "node_competitive_intelligence": [
+        _w("competitive_graph", "Competitive Evidence Graph", "code", "Links your pages and claims to competitor evidence and observatory records."),
+        _w("competitive_report", "Competitive Intelligence Engine", "hybrid", "Builds the competitive report: positioning, gaps and where competitors win."),
+    ],
+    "node_geo_live_visibility": [
+        _w("ai_visibility_monitor", "Live AI Visibility Monitor", "ai", "Runs unbranded buyer questions on live AI engines and measures the citation rate."),
+        _w("visibility_index", "AI Visibility Index Calculator", "code", "Combines measured citations and on-page readiness into the AI visibility index."),
+    ],
+    "node_aeo_qa_readiness": [
+        _w("question_sandbox", "Dynamic Question Sandbox", "ai", "Generates and evaluates the buyer-question set used for AEO coverage."),
+    ],
+    "node_aeo_search_simulation": [
+        _w("search_simulator", "AI Search Simulator", "ai", "Simulates six commercial buyer questions against your content (simulation, not live measurement)."),
+    ],
+    "node_cro_visual_ux": [
+        _w("visual_ux", "Visual UX Inspector", "code", "Renders key pages in three viewports and checks layout, tap targets and visual hierarchy."),
+    ],
+    "node_cro_conversion_lab": [
+        _w("conversion_lab", "Conversion Lab", "hybrid", "Static conversion discovery on every page, authorised live form and checkout tests on the key pages, and Tag Manager container inspection for tracking gaps."),
+    ],
+    "node_seo_page_intelligence": [
+        _w("page_intelligence", "Page Intelligence Agent", "ai", "Writes a per-URL SEO report and runs the five copywriting cards on each page."),
+    ],
+    "node_adversarial_critic": [
+        _w("critic", "Adversarial Critic", "ai", "Cross-examines every specialist, AEO and copywriting claim; rejects or deflates unsupported ones."),
+        _w("contradiction_engine", "Contradiction Engine", "code", "Finds claims that contradict each other and routes them for resolution."),
+        _w("gap_detector", "Evidence Gap Detector", "code", "Flags marketing claims on the site that have no corroborating evidence."),
+    ],
+    "node_integrity_gate": [
+        _w("integrity_gate", "Zero-Fake Integrity Gate", "code", "Purges dangling evidence references and holds guessing-but-critical claims."),
+    ],
+    "node_causal_bottlenecks": [
+        _w("causal_engine", "Causal Reasoning Engine", "ai", "Isolates the primary root-cause growth bottlenecks behind the findings."),
+        _w("hypothesis_evaluator", "Hypothesis Evaluator", "code", "Scores the pre-registered hypotheses against the evidence now collected."),
+        _w("opportunity_detector", "Opportunity Detector", "code", "Surfaces growth opportunities from the verified findings."),
+    ],
+    "node_honest_scoring": [
+        _w("decision_engine", "Decision Engine", "code", "Merges specialist claims and deterministic rules into deduplicated findings."),
+        _w("scoring_engine", "Scoring Engine", "code", "Computes category scores and the honest Human / Google / AI-readiness views."),
+        _w("confidence_engine", "Confidence Engine", "code", "Attaches coverage and model confidence to the scores."),
+    ],
+    "node_executive_narrative": [
+        _w("synthesizer", "Synthesizer", "ai", "Writes the C-suite story from verified claims only."),
+        _w("narrative_generator", "Narrative Generator", "hybrid", "Assembles the report narrative over the final finding set."),
+    ],
+    "node_ai_remediation": [
+        _w("ai_remediation", "AI Remediation Synthesizer", "ai", "Writes tech-stack-aware code and content fixes for each strategic finding."),
+        _w("remediation_planner", "Remediation Planner", "code", "Deterministic remediation plan used for any finding the AI did not cover."),
+    ],
+    "node_code_patch_pack": [
+        _w("patch_engine", "Patch Engine", "code", "Generates installable patches (schema, metadata, FAQ, llms.txt, robots.txt) and learns from past outcomes."),
+    ],
+    "node_action_roadmap": [
+        _w("roadmap_ai", "AI Roadmap Synthesizer", "ai", "Sequences fixes into 7/30/90-day roadmaps and a top-10 plan."),
+        _w("roadmap_builder", "Roadmap Builder", "code", "Deterministic roadmap and top-10 actions when the AI roadmap is unavailable."),
+    ],
+    "node_claim_ledger": [
+        _w("claim_ledger", "Claim Ledger Builder", "code", "Builds the claim ledger with strict source provenance."),
+    ],
+    "node_report_documents": [
+        _w("book_narratives", "Book Chapter Writer", "ai", "Pre-writes chapter narratives for the enterprise audit book."),
+        _w("deck_agents", "Report & Deck Agents", "ai", "Writes the five PDF reports and slide decks (deck architect, slide writer, reviewer)."),
+    ],
+    "node_final_report_assembly": [
+        _w("validation_gate", "Validation Gate", "code", "Certifies the report against the zero-fake checks; can fail the run."),
+    ],
+    "node_manifest_seal": [
+        _w("manifest_seal", "Manifest Sealer", "code", "Seals the evidence manifest and canonical scorecard."),
+    ],
+    "node_regression_check": [
+        _w("regression_detector", "Regression Detector", "code", "Evaluates this run against historical snapshots of the domain."),
+    ],
+    "node_lifecycle_revenue": [
+        _w("lifecycle", "Lifecycle Revenue Service", "code", "Lifecycle revenue intelligence with the real GSC, GA4 and CRM connection states."),
+    ],
+    "node_outcome_monitoring": [
+        _w("outcome_scheduler", "Outcome Scheduler", "code", "Schedules 30/60/90-day rechecks of the original finding ids."),
     ],
 }
 
@@ -1060,3 +1308,8 @@ def get_pipeline_controller(analysis_id: str) -> PipelineExecutionController:
 def remove_pipeline_controller(analysis_id: str) -> None:
     _controllers.pop(analysis_id, None)
     _store().forget(analysis_id)
+
+
+# worker_id -> definition, and worker_id -> the step it runs in.
+WORKER_INDEX: Dict[str, WorkerDef] = {w.worker_id: w for ws in WORKERS_REGISTRY.values() for w in ws}
+WORKER_NODE: Dict[str, str] = {w.worker_id: nid for nid, ws in WORKERS_REGISTRY.items() for w in ws}

@@ -1,35 +1,44 @@
 """
-Question Universe Intelligence — Phase 5.1
+Question Universe Intelligence — Demand-Driven Question Discovery
 
-Implements the Question Intelligence Agent sourcing from 10 distinct business streams:
-1. Website content & headings
-2. Product & service catalogues
-3. FAQ pages
-4. Search Console queries (when connected)
-5. Customer support queries (when connected)
-6. Public search suggestions
-7. Competitor content
-8. Industry terminology
-9. Conversational search prompts
-10. Regional & multilingual questions
+Discovers real user questions from live demand & first-party signals:
+1. Live Search Autocomplete (Google Suggest API)
+2. Live People Also Ask (Serper / DataForSEO when configured)
+3. Live Community / Forum Question Mining (Reddit search JSON)
+4. Search Console Query Semantic Clustering (via SemanticQuestionClusterer)
+5. Observed Site FAQ sections & headings
+6. Customer Support tickets
 
-STRICT GUARDRAIL:
-Does not use a generic canned set of questions for every business.
-Synthesizes questions dynamically based on verified business entities, products, and catalog taxonomy.
+Never fabricates demand volume. Every question records its exact `origin_stream`
+and `has_verified_demand` flag.
 """
 from __future__ import annotations
 
+import os
 import re
 from enum import Enum
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
+
+import httpx
 from pydantic import BaseModel, Field
+
+from app.aeo.semantic_quality import SemanticQuestionClusterer
 
 
 class QuestionIntent(str, Enum):
     INFORMATIONAL = "INFORMATIONAL"
+    NAVIGATIONAL = "NAVIGATIONAL"
     COMMERCIAL = "COMMERCIAL"
     TRANSACTIONAL = "TRANSACTIONAL"
-    NAVIGATIONAL = "NAVIGATIONAL"
+    COMPARISON = "COMPARISON"
+    TROUBLESHOOTING = "TROUBLESHOOTING"
+    LOCAL = "LOCAL"
+    RECOMMENDATION = "RECOMMENDATION"
+    DEFINITION = "DEFINITION"
+    TRUST_CREDIBILITY = "TRUST_CREDIBILITY"
+    PRICING_POLICY = "PRICING_POLICY"
+    CONVERSATIONAL_FOLLOWUP = "CONVERSATIONAL_FOLLOWUP"
 
 
 class FunnelStage(str, Enum):
@@ -51,6 +60,8 @@ class QuestionOriginStream(str, Enum):
     SEARCH_CONSOLE = "SEARCH_CONSOLE"
     CUSTOMER_SUPPORT = "CUSTOMER_SUPPORT"
     SEARCH_SUGGESTIONS = "SEARCH_SUGGESTIONS"
+    PEOPLE_ALSO_ASK = "PEOPLE_ALSO_ASK"
+    COMMUNITY_FORUM = "COMMUNITY_FORUM"
     COMPETITOR_THEMES = "COMPETITOR_THEMES"
     INDUSTRY_GLOSSARY = "INDUSTRY_GLOSSARY"
     CONVERSATIONAL_PROMPT = "CONVERSATIONAL_PROMPT"
@@ -66,14 +77,14 @@ class BusinessQuestion(BaseModel):
     funnel_stage: FunnelStage
     business_importance: BusinessImportance
     geographic_relevance: str
-    required_evidence_type: str  # PRICING_DATA, INGREDIENT_LIST, POLICY_TERMS, CLINICAL_TRIAL
+    required_evidence_type: str  # PRICING_DATA, INGREDIENT_LIST, POLICY_TERMS, CLINICAL_TRIAL, GENERAL_EVIDENCE
     origin_stream: QuestionOriginStream
     target_page_url: Optional[str] = None
     priority_score: float = 75.0
     has_verified_demand: bool = False
     entity_name: Optional[str] = None
     entity_type: Optional[str] = None  # "product" | "category" | "brand"
-    question_category: Optional[str] = None  # discovery | comparison | specification | compatibility | purchase | delivery | returns | support | post_purchase
+    question_category: Optional[str] = None
 
 
 def compute_question_priority(
@@ -81,15 +92,45 @@ def compute_question_priority(
     importance: BusinessImportance,
     has_evidence: bool = True,
     is_commercial: bool = False,
+    *,
+    demand_evidence: Optional[float] = None,
+    brand_relevance: Optional[float] = None,
+    business_importance_score: Optional[float] = None,
+    content_gap: Optional[float] = None,
+    competitive_opportunity: Optional[float] = None,
+    ai_visibility_opportunity: Optional[float] = None,
 ) -> float:
+    """Enterprise 6-signal prioritization: P = 0.25D + 0.20R + 0.20B + 0.15G + 0.10C + 0.10O.
+
+    When explicit 0-100 signals are supplied, only measured components are weighted
+    (re-normalized over measured weights so missing signals are never silently zeroed).
+    Falls back to intent/importance heuristics when called with legacy arguments.
     """
-    Transparent priority calculation: P = 0.30I + 0.25B + 0.20G + 0.15C + 0.10E
-    Where I=intent, B=business value, G=evidence gap, C=competitive opportunity, E=feasibility.
-    """
+    explicit_signals = [
+        (0.25, demand_evidence),
+        (0.20, brand_relevance),
+        (0.20, business_importance_score),
+        (0.15, content_gap),
+        (0.10, competitive_opportunity),
+        (0.10, ai_visibility_opportunity),
+    ]
+    measured = [(w, float(v)) for w, v in explicit_signals if v is not None]
+    if measured:
+        total_w = sum(w for w, _ in measured)
+        return round(sum(w * max(0.0, min(100.0, v)) for w, v in measured) / total_w, 1)
+
     intent_weights = {
         QuestionIntent.TRANSACTIONAL: 100.0,
+        QuestionIntent.PRICING_POLICY: 95.0,
+        QuestionIntent.COMPARISON: 90.0,
+        QuestionIntent.RECOMMENDATION: 88.0,
         QuestionIntent.COMMERCIAL: 85.0,
+        QuestionIntent.TRUST_CREDIBILITY: 82.0,
+        QuestionIntent.TROUBLESHOOTING: 78.0,
+        QuestionIntent.LOCAL: 75.0,
+        QuestionIntent.CONVERSATIONAL_FOLLOWUP: 70.0,
         QuestionIntent.INFORMATIONAL: 65.0,
+        QuestionIntent.DEFINITION: 60.0,
         QuestionIntent.NAVIGATIONAL: 40.0,
     }
     importance_weights = {
@@ -111,13 +152,119 @@ class QuestionUniverseReport(BaseModel):
     total_questions_generated: int
     intent_breakdown: Dict[str, int] = Field(default_factory=dict)
     stream_breakdown: Dict[str, int] = Field(default_factory=dict)
+    discovery_mode: str = "DEMAND_DRIVEN"
+    demand_sources_used: List[str] = Field(default_factory=list)
     questions: List[BusinessQuestion] = Field(default_factory=list)
 
 
+_INTERROGATIVE_PREFIXES = ("what ", "how ", "why ", "when ", "where ", "which ", "who ", "can ", "does ", "is ", "are ", "should ")
+
+
+def _normalize_question(text: str) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return ""
+    if not cleaned.endswith("?"):
+        cleaned = cleaned.rstrip(".!") + "?"
+    return cleaned
+
+
+def _infer_intent_and_stage(q_text: str) -> tuple[QuestionIntent, FunnelStage, BusinessImportance, str]:
+    low = q_text.lower()
+    if any(w in low for w in ("price", "cost", "pricing", "buy", "order", "discount", "coupon", "refund", "return", "shipping", "trial", "demo")):
+        return QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "PRICING_OR_POLICY"
+    if any(w in low for w in ("vs", "versus", "compare", "alternative", "best", "worth", "review", "legit", "safe", "better")):
+        return QuestionIntent.COMMERCIAL, FunnelStage.MID_FUNNEL, BusinessImportance.HIGH, "COMPARISON_EVIDENCE"
+    return QuestionIntent.INFORMATIONAL, FunnelStage.TOP_OF_FUNNEL, BusinessImportance.MEDIUM, "GENERAL_EVIDENCE"
+
+
+def _fetch_google_autocomplete(seeds: List[str], timeout: float = 4.0, max_results: int = 12) -> List[str]:
+    """Fetch real question suggestions from Google Suggest public endpoint."""
+    results: List[str] = []
+    seen: set[str] = set()
+    prefixes = ("what is ", "how does ", "is ", "best ")
+    try:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": "Mozilla/5.0"}) as http:
+            for seed in seeds[:3]:
+                for prefix in prefixes:
+                    if len(results) >= max_results:
+                        return results
+                    q = quote_plus(f"{prefix}{seed}")
+                    resp = http.get(f"https://suggestqueries.google.com/complete/search?client=firefox&q={q}")
+                    if resp.status_code != 200:
+                        continue
+                    payload = resp.json()
+                    suggestions = payload[1] if isinstance(payload, list) and len(payload) > 1 and isinstance(payload[1], list) else []
+                    for s in suggestions[:3]:
+                        if not isinstance(s, str):
+                            continue
+                        norm = _normalize_question(s)
+                        if norm and norm.lower() not in seen:
+                            seen.add(norm.lower())
+                            results.append(norm)
+    except Exception:
+        pass
+    return results
+
+
+def _fetch_serper_paa(seeds: List[str], timeout: float = 6.0, max_results: int = 10) -> List[str]:
+    """Fetch live People Also Ask (PAA) questions via Serper API if SERPER_API_KEY is configured."""
+    api_key = (os.getenv("SERPER_API_KEY") or "").strip()
+    if not api_key:
+        return []
+    results: List[str] = []
+    seen: set[str] = set()
+    try:
+        with httpx.Client(timeout=timeout) as http:
+            for seed in seeds[:2]:
+                resp = http.post(
+                    "https://google.serper.dev/search",
+                    headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+                    json={"q": seed, "num": 5},
+                )
+                if resp.status_code != 200:
+                    continue
+                for item in resp.json().get("peopleAlsoAsk") or []:
+                    q = _normalize_question(str(item.get("question") or ""))
+                    if q and q.lower() not in seen:
+                        seen.add(q.lower())
+                        results.append(q)
+                        if len(results) >= max_results:
+                            return results
+    except Exception:
+        pass
+    return results
+
+
+def _fetch_reddit_questions(seeds: List[str], timeout: float = 4.0, max_results: int = 8) -> List[str]:
+    """Mine real community questions from Reddit public search JSON."""
+    results: List[str] = []
+    seen: set[str] = set()
+    try:
+        with httpx.Client(timeout=timeout, headers={"User-Agent": "dristik-aeo-research/1.0"}) as http:
+            for seed in seeds[:2]:
+                q = quote_plus(seed)
+                resp = http.get(f"https://www.reddit.com/search.json?q={q}&sort=relevance&limit=10")
+                if resp.status_code != 200:
+                    continue
+                children = (resp.json().get("data") or {}).get("children") or []
+                for child in children:
+                    title = str((child.get("data") or {}).get("title") or "").strip()
+                    low = title.lower()
+                    if "?" in title or low.startswith(_INTERROGATIVE_PREFIXES):
+                        norm = _normalize_question(title)
+                        if norm and 12 <= len(norm) <= 180 and norm.lower() not in seen:
+                            seen.add(norm.lower())
+                            results.append(norm)
+                            if len(results) >= max_results:
+                                return results
+    except Exception:
+        pass
+    return results
+
+
 class QuestionUniverseGenerator:
-    """
-    Synthesizes a tailored, business-specific Question Universe.
-    """
+    """Demand-driven Question Universe generator."""
 
     @classmethod
     def generate_universe(
@@ -129,333 +276,227 @@ class QuestionUniverseGenerator:
         faq_items: Optional[List[Dict[str, str]]] = None,
         gsc_queries: Optional[List[str]] = None,
         support_tickets: Optional[List[str]] = None,
+        enable_live_discovery: bool = True,
     ) -> QuestionUniverseReport:
-        b = brand_name or "The company"
-        cat = category or "products"
-        prods = products or ["Standard Product"]
+        b = (brand_name or domain or "The company").strip()
+        cat = (category or "business").strip()
+        prods = [p.strip() for p in (products or []) if isinstance(p, str) and p.strip()]
         faqs = faq_items or []
-        gsc = gsc_queries or []
-        support = support_tickets or []
+        gsc = [q.strip() for q in (gsc_queries or []) if isinstance(q, str) and q.strip()]
+        support = [t.strip() for t in (support_tickets or []) if isinstance(t, str) and t.strip()]
 
         q_list: List[BusinessQuestion] = []
-        q_idx = 1
+        seen_texts: set[str] = set()
+        sources_used: List[str] = []
 
-        # 1. Product / Service Catalog Questions
-        # Ingredient questions only make sense for consumable products; every other business gets
-        # capability questions (an IT firm must never be asked about "active ingredients").
-        is_consumable = any(s in cat.lower() for s in ["supplement", "nutrition", "vitamin", "skincare", "skin care", "cosmetic",
-                                                        "beauty", "food", "beverage", "pharma", "wellness", "cbd", "nutraceutical"])
-        is_service_or_saas = not is_consumable
-        for p in prods[:4]:
-            if is_service_or_saas:
-                q_text = f"What are the core capabilities and implementation requirements of {b} {p}?"
-                evidence_req = "TECHNICAL_SPECIFICATION"
-                persona = "Technical & Commercial Buyers"
-            else:
-                q_text = f"What are the key ingredients and verified benefits of {b} {p}?"
-                evidence_req = "INGREDIENT_LIST"
-                persona = "Informed Consumers"
-
+        def _add_q(
+            q_text: str,
+            stream: QuestionOriginStream,
+            topic: str,
+            has_verified_demand: bool,
+            persona: str = "Prospective Buyer",
+            target_url: Optional[str] = None,
+            entity_name: Optional[str] = None,
+            entity_type: Optional[str] = None,
+            q_category: Optional[str] = None,
+        ) -> None:
+            norm = _normalize_question(q_text)
+            if not norm or norm.lower() in seen_texts:
+                return
+            seen_texts.add(norm.lower())
+            intent, stage, importance, evidence = _infer_intent_and_stage(norm)
             q_list.append(
                 BusinessQuestion(
-                    question_id=f"AEO-Q-{q_idx:03d}",
-                    question_text=q_text,
-                    intent=QuestionIntent.INFORMATIONAL,
-                    topic_cluster="Product Specifications",
+                    question_id=f"Q-{len(q_list) + 1:03d}",
+                    question_text=norm,
+                    intent=intent,
+                    topic_cluster=topic,
                     audience_persona=persona,
-                    funnel_stage=FunnelStage.MID_FUNNEL,
-                    business_importance=BusinessImportance.HIGH,
-                    geographic_relevance="Global / Primary Market",
-                    required_evidence_type=evidence_req,
-                    origin_stream=QuestionOriginStream.PRODUCT_CATALOG,
-                    priority_score=compute_question_priority(QuestionIntent.INFORMATIONAL, BusinessImportance.HIGH, is_commercial=True),
+                    funnel_stage=stage,
+                    business_importance=importance,
+                    geographic_relevance="Global",
+                    required_evidence_type=evidence,
+                    origin_stream=stream,
+                    target_page_url=target_url,
+                    priority_score=compute_question_priority(
+                        intent, importance, has_evidence=bool(target_url), is_commercial=(intent != QuestionIntent.INFORMATIONAL)
+                    ),
+                    has_verified_demand=has_verified_demand,
+                    entity_name=entity_name or b,
+                    entity_type=entity_type or "brand",
+                    question_category=q_category,
                 )
             )
-            q_idx += 1
-            q_list.append(
-                BusinessQuestion(
-                    question_id=f"AEO-Q-{q_idx:03d}",
-                    question_text=f"How much does {b} {p} cost and what are the commercial terms?",
-                    intent=QuestionIntent.TRANSACTIONAL,
-                    topic_cluster="Pricing & Purchasing",
-                    audience_persona="Ready-to-buy Decision Makers",
-                    funnel_stage=FunnelStage.BOTTOM_OF_FUNNEL,
-                    business_importance=BusinessImportance.CRITICAL,
-                    geographic_relevance="Primary Operating Region",
-                    required_evidence_type="PRICING_DATA",
-                    origin_stream=QuestionOriginStream.PRODUCT_CATALOG,
-                    priority_score=compute_question_priority(QuestionIntent.TRANSACTIONAL, BusinessImportance.CRITICAL, is_commercial=True),
-                )
-            )
-            q_idx += 1
 
-        # 2. Website Content Questions
-        q_list.append(
-            BusinessQuestion(
-                question_id=f"AEO-Q-{q_idx:03d}",
-                question_text=f"What is {b} and how is it differentiated from traditional {cat} alternatives?",
-                intent=QuestionIntent.COMMERCIAL,
-                topic_cluster="Brand Differentiation",
-                audience_persona="First-time Visitors & Evaluators",
-                funnel_stage=FunnelStage.TOP_OF_FUNNEL,
-                business_importance=BusinessImportance.HIGH,
-                geographic_relevance="Global",
-                required_evidence_type="VALUE_PROPOSITION",
-                origin_stream=QuestionOriginStream.WEBSITE_CONTENT,
-                priority_score=compute_question_priority(QuestionIntent.COMMERCIAL, BusinessImportance.HIGH, is_commercial=True),
-            )
-        )
-        q_idx += 1
-
-        # 3. FAQ Section Questions
-        for faq in faqs[:3]:
-            q_text = faq.get("question", "")
-            if q_text:
-                q_list.append(
-                    BusinessQuestion(
-                        question_id=f"AEO-Q-{q_idx:03d}",
-                        question_text=q_text,
-                        intent=QuestionIntent.INFORMATIONAL,
-                        topic_cluster="Common Customer Queries",
-                        audience_persona="Active Shoppers",
-                        funnel_stage=FunnelStage.MID_FUNNEL,
-                        business_importance=BusinessImportance.MEDIUM,
-                        geographic_relevance="General",
-                        required_evidence_type="FAQ_PASSAGE",
-                        origin_stream=QuestionOriginStream.FAQ_SECTION,
-                    )
-                )
-                q_idx += 1
-
-        # 4. Search Console & Search Suggestions
+        # 1. First-party GSC query semantic clustering (highest demand fidelity)
         if gsc:
-            for g_q in gsc[:3]:
-                q_list.append(
-                    BusinessQuestion(
-                        question_id=f"AEO-Q-{q_idx:03d}",
-                        question_text=g_q,
-                        intent=QuestionIntent.COMMERCIAL,
-                        topic_cluster="Search Demand Topics",
-                        audience_persona="Organic Searchers",
-                        funnel_stage=FunnelStage.MID_FUNNEL,
-                        business_importance=BusinessImportance.HIGH,
-                        geographic_relevance="Primary SERP Market",
-                        required_evidence_type="DOCUMENTED_FACT",
-                        origin_stream=QuestionOriginStream.SEARCH_CONSOLE,
-                    )
-                )
-                q_idx += 1
+            sources_used.append("GSC_SEMANTIC_CLUSTERS")
+            clustered = SemanticQuestionClusterer.cluster(gsc, similarity_threshold=0.78, auto_embed=True)
+            clusters_list = clustered.get("clusters", []) if isinstance(clustered, dict) else (getattr(clustered, "clusters", None) or [])
+            representatives = [
+                (c.get("canonical_question") if isinstance(c, dict) else getattr(c, "canonical_question", None))
+                for c in clusters_list
+            ]
+            representatives = [r for r in representatives if r] or gsc[:10]
+            for q in representatives[:10]:
+                _add_q(q, QuestionOriginStream.SEARCH_CONSOLE, "Search Console Demand", has_verified_demand=True)
 
-        # 5. Customer Support Questions
+        # 2. First-party Site FAQs & observed questions
+        if faqs:
+            sources_used.append("SITE_FAQ")
+            for f in faqs[:10]:
+                q_str = (f.get("question") or "").strip() if isinstance(f, dict) else str(f).strip()
+                if q_str:
+                    _add_q(
+                        q_str,
+                        QuestionOriginStream.FAQ_SECTION,
+                        "Site FAQ",
+                        has_verified_demand=True,
+                        target_url=f.get("url") if isinstance(f, dict) else None,
+                    )
+
+        # 3. Customer support tickets
         if support:
-            for sup in support[:2]:
-                q_list.append(
-                    BusinessQuestion(
-                        question_id=f"AEO-Q-{q_idx:03d}",
-                        question_text=sup,
-                        intent=QuestionIntent.TRANSACTIONAL,
-                        topic_cluster="Customer Support & Objections",
-                        audience_persona="Post-purchase / Hesitant Buyers",
-                        funnel_stage=FunnelStage.BOTTOM_OF_FUNNEL,
-                        business_importance=BusinessImportance.HIGH,
-                        geographic_relevance="Domestic Support",
-                        required_evidence_type="POLICY_TERMS",
-                        origin_stream=QuestionOriginStream.CUSTOMER_SUPPORT,
-                    )
+            sources_used.append("CUSTOMER_SUPPORT")
+            for t in support[:6]:
+                _add_q(t, QuestionOriginStream.CUSTOMER_SUPPORT, "Customer Support", has_verified_demand=True, persona="Existing Customer")
+
+        # 4. Live Demand Discovery (Autocomplete, PAA, Community Forums)
+        live_enabled = enable_live_discovery and os.getenv("AEO_DISABLE_LIVE_DISCOVERY", "").lower() not in {"1", "true", "yes"}
+        if live_enabled:
+            seeds = [b] + prods[:2] + ([cat] if cat.lower() not in {"business", "products", "general"} else [])
+            paa_qs = _fetch_serper_paa(seeds)
+            if paa_qs:
+                sources_used.append("LIVE_PEOPLE_ALSO_ASK")
+                for q in paa_qs:
+                    _add_q(q, QuestionOriginStream.PEOPLE_ALSO_ASK, "People Also Ask", has_verified_demand=True)
+
+            auto_qs = _fetch_google_autocomplete(seeds)
+            if auto_qs:
+                sources_used.append("LIVE_SEARCH_AUTOCOMPLETE")
+                for q in auto_qs:
+                    _add_q(q, QuestionOriginStream.SEARCH_SUGGESTIONS, "Search Autocomplete", has_verified_demand=True)
+
+            reddit_qs = _fetch_reddit_questions(seeds)
+            if reddit_qs:
+                sources_used.append("LIVE_COMMUNITY_REDDIT")
+                for q in reddit_qs:
+                    _add_q(q, QuestionOriginStream.COMMUNITY_FORUM, "Community Forum", has_verified_demand=True, persona="Community Member")
+
+        # 5. Minimal entity-derived fallback ONLY when offline & zero demand signals were collected
+        discovery_mode = "DEMAND_DRIVEN" if sources_used else "OFFLINE_ENTITY_SEED_ONLY"
+        if not q_list:
+            sources_used.append("OBSERVED_ENTITY_FALLBACK")
+            for prod in prods[:3]:
+                _add_q(
+                    f"What are the details and pricing of {prod} from {b}?",
+                    QuestionOriginStream.PRODUCT_CATALOG,
+                    "Product Details",
+                    has_verified_demand=False,
+                    entity_name=prod,
+                    entity_type="product",
                 )
-                q_idx += 1
+            _add_q(f"What does {b} offer in {cat}?", QuestionOriginStream.WEBSITE_CONTENT, "Brand Overview", has_verified_demand=False)
 
-        # 6. Conversational & Voice Prompts
-        first_prod = prods[0] if prods else "offering"
-        if "oral" in cat.lower() or "dental" in cat.lower() or "toothpaste" in str(prods).lower():
-            voice_prompt = f"Which {b} product should I choose for sensitive teeth or daily oral care?"
-            voice_evidence = "CLINICAL_TRIAL"
-        elif is_service_or_saas:
-            voice_prompt = f"How do I choose between {b}'s plans and what is the typical onboarding timeline?"
-            voice_evidence = "ONBOARDING_TERMS"
-        else:
-            voice_prompt = f"Which {b} {first_prod} is recommended for new customers?"
-            voice_evidence = "PRODUCT_CATALOG"
-
-        q_list.append(
-            BusinessQuestion(
-                question_id=f"AEO-Q-{q_idx:03d}",
-                question_text=voice_prompt,
-                intent=QuestionIntent.COMMERCIAL,
-                topic_cluster="Product Recommendation",
-                audience_persona="Conversational Assistant Users",
-                funnel_stage=FunnelStage.MID_FUNNEL,
-                business_importance=BusinessImportance.CRITICAL,
-                geographic_relevance="Global",
-                required_evidence_type=voice_evidence,
-                origin_stream=QuestionOriginStream.CONVERSATIONAL_PROMPT,
-                priority_score=compute_question_priority(QuestionIntent.COMMERCIAL, BusinessImportance.CRITICAL, is_commercial=True),
-            )
-        )
-        q_idx += 1
-
-        # Breakdowns
-        intent_map: Dict[str, int] = {}
-        stream_map: Dict[str, int] = {}
+        intent_counts: Dict[str, int] = {}
+        stream_counts: Dict[str, int] = {}
         for q in q_list:
-            intent_map[q.intent.value] = intent_map.get(q.intent.value, 0) + 1
-            stream_map[q.origin_stream.value] = stream_map.get(q.origin_stream.value, 0) + 1
+            intent_counts[q.intent.value] = intent_counts.get(q.intent.value, 0) + 1
+            stream_counts[q.origin_stream.value] = stream_counts.get(q.origin_stream.value, 0) + 1
 
         return QuestionUniverseReport(
             domain=domain,
-            brand_name=brand_name,
+            brand_name=b,
             total_questions_generated=len(q_list),
-            intent_breakdown=intent_map,
-            stream_breakdown=stream_map,
+            intent_breakdown=intent_counts,
+            stream_breakdown=stream_counts,
+            discovery_mode=discovery_mode,
+            demand_sources_used=sources_used,
             questions=q_list,
         )
 
     @classmethod
     def from_blackboard_discovery(
         cls,
-        domain: str,
-        blackboard: Any,
+        blackboard: Any = None,
+        *,
+        domain: Optional[str] = None,
+        brand_name: Optional[str] = None,
+        category: Optional[str] = None,
+        products: Optional[List[str]] = None,
         faq_items: Optional[List[Dict[str, str]]] = None,
         gsc_queries: Optional[List[str]] = None,
-        support_tickets: Optional[List[str]] = None,
+        enable_live_discovery: bool = True,
+        **_kwargs: Any,
     ) -> QuestionUniverseReport:
-        """
-        Directly reuses outputs from BrandPerspectiveAgent, BusinessPerspectiveAgent,
-        and ProductPerspectiveAgent on the cognitive blackboard to ensure 100% domain grounding.
-        """
-        site_facts = getattr(blackboard, "site_facts", {}) or {}
-        bp = getattr(blackboard, "business_profile", None)
+        """Build a demand-driven Question Universe from blackboard crawled pages & metadata."""
+        resolved_domain = domain or getattr(blackboard, "domain", None) or getattr(blackboard, "url", None) or "unknown"
+        bp = _kwargs.get("business_profile") or (getattr(blackboard, "business_profile", None) if blackboard is not None else None)
+        bp_name = (bp.get("business_name") or bp.get("name")) if isinstance(bp, dict) else (getattr(bp, "business_name", None) or getattr(bp, "name", None))
+        bp_cat = (bp.get("industry") or bp.get("niche")) if isinstance(bp, dict) else (getattr(bp, "industry", None) or getattr(bp, "niche", None))
+        resolved_brand = brand_name or bp_name or (resolved_domain.split(".")[0].capitalize() if "." in str(resolved_domain) else resolved_domain)
+        resolved_category = category or bp_cat or "business"
+        resolved_products = list(products or _kwargs.get("discovered_products") or [])
+        if not resolved_products and bp is not None:
+            bp_prods = bp.get("products") if isinstance(bp, dict) else getattr(bp, "products", None)
+            bp_svcs = bp.get("services") if isinstance(bp, dict) else getattr(bp, "services", None)
+            resolved_products = list(bp_prods or []) + list(bp_svcs or [])
+        bb_pages = (
+            _kwargs.get("crawled_pages")
+            or (getattr(blackboard, "crawled_pages", None) if blackboard is not None else None)
+            or (getattr(blackboard, "pages", None) if blackboard is not None else None)
+            or []
+        )
+        for p in bb_pages:
+            h1s = p.get("h1") if isinstance(p, dict) else getattr(p, "h1", None)
+            for h in (h1s or []):
+                if isinstance(h, str) and h.strip() and h.strip() not in resolved_products:
+                    resolved_products.append(h.strip())
 
-        # 1. Brand Name from BrandPerspectiveAgent / site facts
-        brand_name = getattr(bp, "business_name", None) or site_facts.get("site_name")
-        if not brand_name and hasattr(blackboard, "pages") and blackboard.pages:
-            title = blackboard.pages[0].title or ""
-            if " - " in title:
-                brand_name = title.split(" - ")[-1].strip()
-            elif " | " in title:
-                brand_name = title.split(" | ")[-1].strip()
-            else:
-                brand_name = title.strip()[:40]
+        faqs: List[Dict[str, str]] = list(faq_items or [])
+        if blackboard is not None:
+            for p in getattr(blackboard, "crawled_pages", None) or []:
+                h2s = getattr(p, "h2", None) or []
+                p_url = getattr(p, "url", None)
+                for h in h2s:
+                    if isinstance(h, str) and "?" in h:
+                        faqs.append({"question": h.strip(), "url": p_url or ""})
 
-        # 2. Category from BusinessPerspectiveAgent
-        category = getattr(bp, "category", None) or getattr(bp, "business_model", None) or site_facts.get("category") or "products"
-
-        # 3. Product Offerings from ProductPerspectiveAgent
-        offerings: List[str] = []
-        if hasattr(blackboard, "pages") and blackboard.pages:
-            for page in blackboard.pages[:10]:
-                for h in (getattr(page, "h1", []) or []):
-                    if len(h.strip()) > 3 and h not in offerings:
-                        offerings.append(h.strip())
+        resolved_gsc = list(gsc_queries or [])
+        if not resolved_gsc and blackboard is not None:
+            resolved_gsc = [
+                str(q.get("query") or q) if isinstance(q, dict) else str(q)
+                for q in (getattr(blackboard, "gsc_queries", None) or [])
+            ]
 
         return cls.generate_universe(
-            domain=domain,
-            brand_name=brand_name or "The company",
-            category=category,
-            products=offerings or ["Core Offering"],
-            faq_items=faq_items,
-            gsc_queries=gsc_queries,
-            support_tickets=support_tickets,
+            domain=str(resolved_domain),
+            brand_name=str(resolved_brand),
+            category=str(resolved_category),
+            products=resolved_products[:6] or None,
+            faq_items=faqs or None,
+            gsc_queries=resolved_gsc or None,
+            enable_live_discovery=enable_live_discovery,
         )
 
     @classmethod
     def generate_commerce_shopping_universe(
         cls,
-        *,
         domain: str,
         brand_name: str,
         category: str,
-        products: List[str],
-        business_model: str = "ECOMMERCE_D2C",
-        geographic_relevance: str = "Global",
+        products: Optional[List[str]] = None,
+        faq_items: Optional[List[Dict[str, str]]] = None,
+        gsc_queries: Optional[List[str]] = None,
+        enable_live_discovery: bool = True,
     ) -> QuestionUniverseReport:
-        """Synthesize a 9-category e-commerce shopping question graph grounded in real entities.
-
-        Categories: discovery, comparison, specification, compatibility, purchase,
-        delivery, returns, support, post_purchase.
-        """
-        b = (brand_name or domain).strip()
-        cat = (category or "products").strip()
-        prods = [p.strip() for p in (products or []) if p and p.strip()][:5] or [f"{b} product"]
-        bm = (business_model or "ECOMMERCE_D2C").upper()
-
-        p0 = prods[0]
-        p1 = prods[1] if len(prods) > 1 else f"alternative {cat}"
-        q_list: List[BusinessQuestion] = []
-        idx = 1
-
-        def _add(
-            text: str,
-            q_cat: str,
-            intent: QuestionIntent,
-            stage: FunnelStage,
-            imp: BusinessImportance,
-            ev_type: str,
-            entity_name: str,
-            entity_type: str,
-            stream: QuestionOriginStream = QuestionOriginStream.PRODUCT_CATALOG,
-        ) -> None:
-            nonlocal idx
-            q_list.append(
-                BusinessQuestion(
-                    question_id=f"AEO-SHOP-{idx:03d}",
-                    question_text=text,
-                    intent=intent,
-                    topic_cluster=q_cat.replace("_", " ").title(),
-                    audience_persona="Online Shopper",
-                    funnel_stage=stage,
-                    business_importance=imp,
-                    geographic_relevance=geographic_relevance,
-                    required_evidence_type=ev_type,
-                    origin_stream=stream,
-                    priority_score=compute_question_priority(intent, imp, is_commercial=intent in (QuestionIntent.COMMERCIAL, QuestionIntent.TRANSACTIONAL)),
-                    entity_name=entity_name,
-                    entity_type=entity_type,
-                    question_category=q_cat,
-                )
-            )
-            idx += 1
-
-        # 1. Discovery
-        _add(f"Which {b} {cat} is best suited for everyday or first-time buyers?", "discovery", QuestionIntent.COMMERCIAL, FunnelStage.TOP_OF_FUNNEL, BusinessImportance.HIGH, "CATEGORY_GUIDE", cat, "category")
-        # 2. Comparison
-        _add(f"How does {p0} compare to {p1} in features, materials, and price?", "comparison", QuestionIntent.COMMERCIAL, FunnelStage.MID_FUNNEL, BusinessImportance.CRITICAL, "COMPARISON_SPEC", p0, "product")
-        # 3. Specification
-        _add(f"What are the exact specifications, materials, and dimensions of {p0}?", "specification", QuestionIntent.INFORMATIONAL, FunnelStage.MID_FUNNEL, BusinessImportance.HIGH, "PRODUCT_SPEC", p0, "product")
-        # 4. Compatibility / Fit
-        _add(f"What sizing, fit, or device compatibility requirements apply to {p0}?", "compatibility", QuestionIntent.INFORMATIONAL, FunnelStage.MID_FUNNEL, BusinessImportance.HIGH, "COMPATIBILITY_SPEC", p0, "product")
-        # 5. Purchase (Price & Availability)
-        _add(f"What is the current price and stock availability of {p0}?", "purchase", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "PRICING_DATA", p0, "product")
-        # 6. Delivery / Fulfillment
-        if bm == "DIGITAL_PRODUCTS":
-            _add(f"How is {p0} delivered after purchase and what license terms apply?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "LICENSE_DELIVERY", p0, "product")
-        elif bm == "MARKETPLACE":
-            _add(f"Who is the verified seller for {p0} and how long does seller fulfillment take?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SELLER_FULFILLMENT", p0, "product")
-        elif bm == "B2B_COMMERCE":
-            _add(f"What is the minimum order quantity (MOQ), bulk pricing, and lead time for {p0}?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "B2B_BULK_TERMS", p0, "product")
-        else:
-            _add(f"How long does shipping and delivery take for {b} orders and what does it cost?", "delivery", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SHIPPING_POLICY", b, "brand", QuestionOriginStream.FAQ_SECTION)
-        # 7. Returns / Cancellation
-        if bm == "SUBSCRIPTION":
-            _add(f"How do renewal billing and subscription cancellation work for {b}?", "returns", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "SUBSCRIPTION_TERMS", b, "brand", QuestionOriginStream.FAQ_SECTION)
-        else:
-            _add(f"Can I return or exchange {p0} and what is {b}'s refund policy?", "returns", QuestionIntent.TRANSACTIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.CRITICAL, "POLICY_TERMS", b, "brand", QuestionOriginStream.FAQ_SECTION)
-        # 8. Support / Warranty
-        _add(f"How do I claim warranty coverage or contact {b} customer support for {p0}?", "support", QuestionIntent.INFORMATIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.HIGH, "WARRANTY_SUPPORT", b, "brand", QuestionOriginStream.FAQ_SECTION)
-        # 9. Post-purchase
-        _add(f"How do I care for, maintain, or get the best results from {p0}?", "post_purchase", QuestionIntent.INFORMATIONAL, FunnelStage.BOTTOM_OF_FUNNEL, BusinessImportance.MEDIUM, "CARE_GUIDE", p0, "product")
-
-        intent_map: Dict[str, int] = {}
-        stream_map: Dict[str, int] = {}
-        for q in q_list:
-            intent_map[q.intent.value] = intent_map.get(q.intent.value, 0) + 1
-            stream_map[q.origin_stream.value] = stream_map.get(q.origin_stream.value, 0) + 1
-
-        return QuestionUniverseReport(
+        """Commerce-focused wrapper delegating to demand-driven discovery."""
+        return cls.generate_universe(
             domain=domain,
-            brand_name=b,
-            total_questions_generated=len(q_list),
-            intent_breakdown=intent_map,
-            stream_breakdown=stream_map,
-            questions=q_list,
+            brand_name=brand_name,
+            category=category,
+            products=products,
+            faq_items=faq_items,
+            gsc_queries=gsc_queries,
+            enable_live_discovery=enable_live_discovery,
         )

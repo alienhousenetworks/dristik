@@ -253,6 +253,17 @@ export function AeoExtendedSections(props: AeoExtendedProps) {
   // 14. Recommendations
   if (section.id === 'recommendations') {
     const graphRecs = intelligence?.question_page_graph?.remediation_recommendations ?? [];
+    const proposals = ((intelligence as Record<string, unknown> | undefined)?.remediation_plan as {
+      proposals?: Array<{
+        question_id?: string;
+        question_text?: string;
+        target_url?: string;
+        grounding_status?: string;
+        deployable?: boolean;
+        proposed_html_block?: string;
+        proposed_faq_jsonld?: Record<string, unknown> | string | null;
+      }>;
+    } | undefined)?.proposals ?? [];
     const compRecs = (intelligence?.answer_completeness ?? [])
       .filter((c) => Boolean(c.remediation_note))
       .map((c) => ({
@@ -272,12 +283,48 @@ export function AeoExtendedSections(props: AeoExtendedProps) {
       <AeoSectionFrame section={section} engineMode={engineMode}>
         <KpiGrid
           stats={[
+            { label: 'Deployable Patches', value: proposals.filter((p) => p.deployable).length },
             { label: 'AEO Findings', value: findings.length },
-            { label: 'Graph Remediations', value: graphRecs.length },
             { label: 'Answer Fixes', value: compRecs.length },
-            { label: 'Section Updates', value: sandboxRecs.length },
+            { label: 'Graph Remediations', value: graphRecs.length },
           ]}
         />
+        {proposals.length > 0 && (
+          <DataTableCard
+            title="Actionable HTML & FAQPage JSON-LD Remediation Patches"
+            count={proposals.length}
+            columns={['Question', 'Target Page', 'Grounding', 'Deployable Patch']}
+            rows={proposals.slice(0, 15).map((p, idx) => {
+              const jsonLdStr = p.proposed_faq_jsonld
+                ? typeof p.proposed_faq_jsonld === 'string'
+                  ? p.proposed_faq_jsonld
+                  : JSON.stringify(p.proposed_faq_jsonld, null, 2)
+                : '';
+              const patchBundle = [p.proposed_html_block || '', jsonLdStr].filter(Boolean).join('\n\n');
+              return [
+                <span key={`q-${idx}`} className="font-medium">{p.question_text || p.question_id || 'Question'}</span>,
+                <span key={`u-${idx}`} className="font-mono text-[11px] break-all text-ink-secondary">{p.target_url || 'Sitewide'}</span>,
+                <span key={`g-${idx}`} className="font-mono text-[11px]">{p.grounding_status || (p.deployable ? 'GROUNDED' : 'NEEDS_FACTS')}</span>,
+                <div key={`a-${idx}`} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!patchBundle}
+                    onClick={() => {
+                      if (patchBundle && typeof navigator !== 'undefined' && navigator.clipboard) {
+                        void navigator.clipboard.writeText(patchBundle);
+                      }
+                    }}
+                    className="rounded-control border border-line-subtle px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
+                  >
+                    {p.deployable ? 'Copy HTML + JSON-LD' : 'Copy Fact Brief'}
+                  </button>
+                </div>,
+              ];
+            })}
+            emptyTitle="No remediation patches"
+            emptyDescription="Grounded HTML and JSON-LD patches appear here when unanswered questions are detected."
+          />
+        )}
         <DataTableCard
           title="Prioritized AEO Remediation Actions"
           count={findings.length + compRecs.length + sandboxRecs.length + graphRecs.length}

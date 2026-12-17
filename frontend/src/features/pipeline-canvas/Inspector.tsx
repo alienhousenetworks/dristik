@@ -14,10 +14,11 @@ import {
   Play,
   SkipForward,
   Terminal as TerminalIcon,
+  Wrench,
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { useAgentIo, useTrace, type CanvasAgent, type CanvasNode, type CanvasPayload, type CanvasSection, type TraceEvent } from './api';
+import { useAgentIo, useTrace, type CanvasAgent, type CanvasNode, type CanvasPayload, type CanvasSection, type CanvasWorker, type TraceEvent } from './api';
 import type { CanvasActions, Selection } from './CanvasGraph';
 import { aggregateStatus } from './CanvasGraph';
 import {
@@ -581,7 +582,17 @@ function AgentInspector({
   );
 }
 
-function AgentOutput({ output, durationMs, finishedAt }: { output: Record<string, unknown>; durationMs?: number; finishedAt?: string }) {
+function AgentOutput({
+  output,
+  durationMs,
+  finishedAt,
+  showClaims = true,
+}: {
+  output: Record<string, unknown>;
+  durationMs?: number;
+  finishedAt?: string;
+  showClaims?: boolean;
+}) {
   const claims = (output.claims as Array<Record<string, unknown>>) ?? [];
   const observations = output.observations as Record<string, unknown> | undefined;
   return (
@@ -589,13 +600,15 @@ function AgentOutput({ output, durationMs, finishedAt }: { output: Record<string
       <KeyVals
         rows={[
           ['Status', <StatusChip key="s" status={String(output.status ?? 'unknown')} />],
-          ['Mode', String(output.mode ?? '—')],
+          ...(output.summary ? ([['Summary', String(output.summary)]] as [string, ReactNode][]) : []),
+          ...(output.mode ? ([['Mode', String(output.mode)]] as [string, ReactNode][]) : []),
           ['Finished', formatTime(finishedAt)],
           ['Duration', formatMs(durationMs)],
-          ['Claims', String(output.claims_count ?? claims.length)],
+          ...(showClaims ? ([['Claims', String(output.claims_count ?? claims.length)]] as [string, ReactNode][]) : []),
           ...(output.unavailable_reason ? ([['Reason', String(output.unavailable_reason)]] as [string, ReactNode][]) : []),
         ]}
       />
+      {showClaims ? (
       <Block title="Claims produced">
         {claims.length ? (
           <div className="space-y-1.5">
@@ -616,12 +629,182 @@ function AgentOutput({ output, durationMs, finishedAt }: { output: Record<string
           <p className="text-[12px] text-ink-muted">No claims.</p>
         )}
       </Block>
+      ) : null}
       {observations && Object.keys(observations).length ? (
-        <Block title="Observations">
+        <Block title={showClaims ? 'Observations' : 'Result'}>
           <Json value={observations} />
         </Block>
       ) : null}
     </>
+  );
+}
+
+
+/* ------------------------------------------------------------------ worker */
+
+const WORKER_RUNS_AS: Record<CanvasWorker['mode'], string> = {
+  code: 'Code only (no AI)',
+  ai: 'AI model',
+  hybrid: 'Code, with AI where the tier allows',
+};
+
+function WorkerInspector({
+  data,
+  worker,
+  auditId,
+  live,
+  actions,
+  tab,
+  setTab,
+}: {
+  data: CanvasPayload;
+  worker: CanvasWorker;
+  auditId: string;
+  live: boolean;
+  actions: CanvasActions;
+  tab: Tab;
+  setTab: (t: Tab) => void;
+}) {
+  const { events, loading } = useTrace(auditId, { agentId: worker.worker_id }, live);
+  const lastRun = useMemo(() => latestExecution(events, 'agent.started'), [events]);
+  const started = lastRun.find((e) => e.kind === 'agent.started');
+  const finished = [...lastRun].reverse().find((e) => e.kind === 'agent.finished');
+  const calls = useMemo(() => groupLlmCalls(lastRun), [lastRun]);
+  const lines = useMemo(() => toTerminalLines(events), [events]);
+  const input = started?.payload.input as Record<string, unknown> | undefined;
+  const output = finished?.payload.output as Record<string, unknown> | undefined;
+  const step = data.graph.nodes[worker.node_id];
+  const siblings = (data.node_workers?.[worker.node_id] ?? []).map((id) => data.workers?.[id]).filter((w): w is CanvasWorker => Boolean(w));
+  const stepBlocked = step
+    ? step.pipeline_only
+      ? 'Its step runs only inside a full pipeline execution (Run All).'
+      : step.missing_dependencies.length
+        ? `Its step is waiting for: ${step.missing_dependencies.map((m) => data.graph.nodes[m]?.title ?? m).join(', ')}`
+        : step.status === 'running'
+          ? 'Its step is already running'
+          : undefined
+    : 'Unknown step';
+
+  return (
+    <Shell
+      kindLabel="Worker"
+      title={worker.name}
+      subtitle={worker.worker_id}
+      status={worker.status}
+      onClose={() => actions.onSelect(null)}
+      tab={tab}
+      setTab={setTab}
+      tabs={['about', 'input', 'prompt', 'thinking', 'output', 'logs']}
+      runBar={
+        step ? (
+          <div className="space-y-1.5">
+            <p className="text-[11px] text-ink-muted">A worker runs as part of its step. Running it runs “{step.title}”.</p>
+            <RunBar actions={actions} kind="node" id={step.node_id} runnable={step.can_run_separately} blockedReason={stepBlocked} />
+          </div>
+        ) : null
+      }
+    >
+      {tab === 'about' ? (
+        <>
+          <Block title="What it does">
+            <p className="text-[12.5px] leading-relaxed text-ink-primary">{worker.description}</p>
+          </Block>
+          <KeyVals
+            rows={[
+              [
+                'Step',
+                step ? (
+                  <button
+                    key="step"
+                    type="button"
+                    onClick={() => actions.onSelect({ kind: 'step', id: step.node_id })}
+                    className="text-accent hover:underline"
+                  >
+                    {step.title}
+                  </button>
+                ) : (
+                  worker.node_id
+                ),
+              ],
+              ['Runs as', WORKER_RUNS_AS[worker.mode] ?? worker.mode],
+              ['Order', `${worker.order + 1} of ${siblings.length} in this step`],
+              ['Last update', formatTime(worker.updated_at ?? undefined)],
+              ['Duration', formatMs(worker.duration_ms ?? undefined)],
+            ]}
+          />
+          {siblings.length > 1 ? (
+            <Block title="Workers in this step (run order)">
+              <div className="flex flex-wrap gap-1">
+                {siblings.map((w) => (
+                  <button
+                    key={w.worker_id}
+                    type="button"
+                    onClick={() => actions.onSelect({ kind: 'worker', id: w.worker_id })}
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] hover:border-accent hover:text-accent',
+                      w.worker_id === worker.worker_id ? 'border-accent text-accent' : 'border-line-subtle bg-canvas text-ink-secondary',
+                    )}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: TONE_COLOR[statusTone(w.status)] }} />
+                    {w.name}
+                  </button>
+                ))}
+              </div>
+            </Block>
+          ) : null}
+          {worker.summary || worker.unavailable_reason ? (
+            <Block title="Latest result">
+              <p className="text-[12px] text-ink-primary">{worker.summary ?? worker.unavailable_reason}</p>
+            </Block>
+          ) : null}
+        </>
+      ) : null}
+
+      {tab === 'input' ? (
+        loading && !started ? (
+          <Loader2 className="h-4 w-4 animate-spin text-ink-muted" />
+        ) : input ? (
+          <>
+            <KeyVals rows={[['Started', formatTime(started?.created_at)]]} />
+            <Block title="What it received">
+              <Json value={input} />
+            </Block>
+          </>
+        ) : (
+          <Empty>No input recorded yet. Run its step, or a full audit, to capture what this worker receives.</Empty>
+        )
+      ) : null}
+
+      {tab === 'prompt' ? (
+        <PromptView
+          calls={calls}
+          fallback={
+            <Empty>
+              {worker.mode === 'code'
+                ? 'This worker runs code only and sends no prompt to a model.'
+                : 'No model call recorded for this worker in this run yet. Prompts appear here once it calls a model.'}
+            </Empty>
+          }
+        />
+      ) : null}
+
+      {tab === 'thinking' ? (
+        <ThinkingView
+          calls={calls}
+          emptyText={worker.mode === 'code' ? 'Code-only worker: there is no model reasoning to show.' : 'No model call recorded for this worker yet.'}
+        />
+      ) : null}
+
+      {tab === 'output' ? (
+        output ? (
+          <AgentOutput output={output} durationMs={finished?.payload.duration_ms} finishedAt={finished?.created_at} showClaims={false} />
+        ) : (
+          <Empty>{worker.status === 'running' ? 'Still running…' : 'No output yet.'}</Empty>
+        )
+      ) : null}
+
+      {tab === 'logs' ? <TerminalView lines={lines} height="h-[calc(100vh-360px)] min-h-[280px]" /> : null}
+    </Shell>
   );
 }
 
@@ -646,6 +829,7 @@ function StepInspector({
 }) {
   const { events } = useTrace(auditId, { nodeId: node.node_id }, live, 600);
   const agentIds = data.node_agents[node.node_id] ?? [];
+  const workerIds = data.node_workers?.[node.node_id] ?? [];
   const lastRun = useMemo(() => latestExecution(events, 'node.started'), [events]);
   const started = lastRun.find((e) => e.kind === 'node.started');
   const finished = [...lastRun].reverse().find((e) => e.kind === 'node.finished');
@@ -681,7 +865,8 @@ function StepInspector({
             rows={[
               ['Executor', node.agent_name],
               ['Phase', node.section_title],
-              ['Specialists', agentIds.length ? `${agentIds.length} AI / code specialists` : 'None (code step)'],
+              ['Specialists', agentIds.length ? `${agentIds.length} AI / code specialists` : 'None'],
+              ['Workers', workerIds.length ? `${workerIds.length} engines / gates / pipeline agents` : 'None'],
               ['Run mode', node.pipeline_only ? 'Full pipeline only' : 'Can run on its own'],
             ]}
           />
@@ -719,6 +904,26 @@ function StepInspector({
                       <span className="truncate text-[11.5px] text-ink-primary">{data.agents[a]?.agent_name ?? a}</span>
                     </span>
                     <StatusChip status={data.agents[a]?.status ?? 'pending'} />
+                  </button>
+                ))}
+              </div>
+            </Block>
+          ) : null}
+          {workerIds.length ? (
+            <Block title="Workers in this step (run order)">
+              <div className="space-y-1">
+                {workerIds.map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => actions.onSelect({ kind: 'worker', id: w })}
+                    className="flex w-full items-center justify-between gap-2 rounded border border-line-subtle px-2 py-1 text-left hover:border-accent"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <Wrench className="h-3 w-3 shrink-0 text-ink-muted" />
+                      <span className="truncate text-[11.5px] text-ink-primary">{data.workers?.[w]?.name ?? w}</span>
+                    </span>
+                    <StatusChip status={data.workers?.[w]?.status ?? 'pending'} />
                   </button>
                 ))}
               </div>
@@ -948,7 +1153,7 @@ export function Inspector({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
         <Info className="h-5 w-5 text-ink-muted" />
-        <p className="text-[13px] font-medium text-ink-primary">Select a phase, step or agent</p>
+        <p className="text-[13px] font-medium text-ink-primary">Select a phase, step, agent or worker</p>
         <p className="text-[12px] text-ink-muted">
           Click a card to see what it does, its input, the prompt sent, the model’s thinking, its output and its logs. Double-click a phase or step to open it.
         </p>
@@ -959,6 +1164,11 @@ export function Inspector({
     const agent = data.agents[selection.id];
     if (!agent) return null;
     return <AgentInspector key={selKey} data={data} agent={agent} auditId={auditId} live={live} actions={actions} tab={tab} setTab={setTab} />;
+  }
+  if (selection.kind === 'worker') {
+    const worker = data.workers?.[selection.id];
+    if (!worker) return null;
+    return <WorkerInspector key={selKey} data={data} worker={worker} auditId={auditId} live={live} actions={actions} tab={tab} setTab={setTab} />;
   }
   if (selection.kind === 'step') {
     const node = data.graph.nodes[selection.id];

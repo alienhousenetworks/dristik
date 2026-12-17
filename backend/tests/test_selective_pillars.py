@@ -20,7 +20,7 @@ def test_pillar_sections_registry():
         "aeo": "sec_aeo",
         "cro": "sec_cro",
     }
-    assert len(SECTIONS_REGISTRY) == 7
+    assert len(SECTIONS_REGISTRY) == 11
 
     # Verify each pillar has a dedicated section with nodes
     for pillar, sec_id in PILLAR_TO_SECTION.items():
@@ -90,7 +90,7 @@ async def test_orchestrator_section_pillar_alias():
     # Check that nodes are recognized in the graph state
     graph_state = controller.get_full_graph_state()
     assert "sections" in graph_state
-    assert len(graph_state["sections"]) == 7
+    assert len(graph_state["sections"]) == 11
     sec_ids = [s["section_id"] for s in graph_state["sections"]]
     assert "sec_seo" in sec_ids
     assert "sec_geo" in sec_ids

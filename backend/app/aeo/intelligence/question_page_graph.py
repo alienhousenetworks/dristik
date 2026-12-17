@@ -1,15 +1,9 @@
 """
-Question-to-Page Graph & Anomaly Intelligence — Phase 5.2
+Question-to-Page Graph & Anomaly Intelligence — Semantic Retrieval + LLM Verification
 
-Builds a directed graph linking questions to relevant pages:
-- Node attributes: Question ID, Target URL, Answer passage, Supporting evidence, Coverage status, Completeness, Factual confidence.
-- Anomaly Detection:
-  1. UNANSWERED: Question lacks matching answer passage.
-  2. PARTIAL: Answer passage exists but omits key factual attributes.
-  3. COMPETING_PAGES: Multiple URLs providing conflicting answers for the same query.
-  4. INCORRECT_MAPPING: Question mapped to an irrelevant page.
-  5. OUTDATED_ANSWER: Answer refers to stale dates or discontinued products.
-  6. UNSUPPORTED_ANSWER: Answer makes claims without underlying evidence tokens.
+Links questions to crawled pages using dense semantic embeddings (with TF-IDF
+cosine fallback when unconfigured) and optional LLM verification for coverage
+status, competing pages, and staleness—replacing brittle substring/year regexes.
 """
 from __future__ import annotations
 
@@ -20,6 +14,7 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.aeo.intelligence.question_universe import BusinessQuestion
+from app.aeo.intelligence.semantic_judge import llm_judge_json, semantic_rank_passages
 
 
 class CoverageStatus(str, Enum):
@@ -53,6 +48,8 @@ class QuestionPageNode(BaseModel):
     question_category: Optional[str] = None
     is_current: Optional[bool] = None
     evidence_excerpt: Optional[str] = None
+    retrieval_mode: str = "TFIDF_COSINE_FALLBACK"
+    semantic_similarity: float = 0.0
 
 
 class QuestionPageGraphReport(BaseModel):
@@ -60,148 +57,191 @@ class QuestionPageGraphReport(BaseModel):
     fully_answered_count: int
     partially_answered_count: int
     unanswered_count: int
+    retrieval_mode: str = "TFIDF_COSINE_FALLBACK"
     nodes: List[QuestionPageNode] = Field(default_factory=list)
     competing_pages_detected: List[Dict[str, Any]] = Field(default_factory=list)
     remediation_recommendations: List[str] = Field(default_factory=list)
 
 
+def _split_sentences(text: str) -> List[str]:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return []
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if len(s.strip()) >= 20]
+
+
+def _extract_semantic_passage(question_text: str, body_text: str, use_embeddings: bool = False) -> str:
+    sentences = _split_sentences(body_text)
+    if not sentences:
+        return (body_text or "").strip()[:320]
+    matrix, _ = semantic_rank_passages([question_text], sentences[:30], use_embeddings=use_embeddings)
+    scores = matrix[0] if matrix else []
+    ranked = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+    top_indices = sorted(ranked[:2])
+    return " ".join(sentences[i] for i in top_indices)[:450]
+
+
 class QuestionPageGraphEngine:
-    """
-    Constructs the question-to-page graph and isolates answer anomalies.
-    """
+    """Constructs the question-to-page graph via dense semantic retrieval + LLM judgment."""
 
     @classmethod
     def build_graph(
         cls,
         questions: List[BusinessQuestion],
-        crawled_pages: List[Dict[str, Any]],  # {"url": str, "title": str, "body_text": str}
+        crawled_pages: List[Dict[str, Any]],
+        use_llm: bool = True,
     ) -> QuestionPageGraphReport:
         nodes: List[QuestionPageNode] = []
         competing: List[Dict[str, Any]] = []
         recs: List[str] = []
 
+        if not questions or not crawled_pages:
+            return QuestionPageGraphReport(
+                total_questions=len(questions),
+                fully_answered_count=0,
+                partially_answered_count=0,
+                unanswered_count=len(questions),
+                retrieval_mode="EMPTY_INPUT",
+                nodes=[
+                    QuestionPageNode(
+                        question_id=q.question_id,
+                        question_text=q.question_text,
+                        coverage_status=CoverageStatus.UNANSWERED,
+                        completeness_pct=0.0,
+                        factual_confidence=0.0,
+                        detected_anomalies=[MappingAnomalyType.UNANSWERED_QUESTION],
+                        entity_name=q.entity_name,
+                        entity_type=q.entity_type,
+                        question_category=q.question_category,
+                    )
+                    for q in questions
+                ],
+            )
+
+        q_texts = [q.question_text for q in questions]
+        page_docs = [f"{p.get('title', '')}. {p.get('body_text', '')[:1200]}" for p in crawled_pages]
+        sim_matrix, retrieval_mode = semantic_rank_passages(q_texts, page_docs, use_embeddings=True)
+
+        # Thresholds calibrated for dense embeddings vs TF-IDF cosine
+        is_dense = retrieval_mode != "TFIDF_COSINE_FALLBACK"
+        full_thresh = 0.52 if is_dense else 0.18
+        partial_thresh = 0.34 if is_dense else 0.08
+        compete_gap = 0.03 if is_dense else 0.02
+
         full_count = 0
         part_count = 0
         unans_count = 0
 
-        # Build corpus index
-        url_to_text = {p.get("url", ""): f"{p.get('title', '')} {p.get('body_text', '')}".lower() for p in crawled_pages}
-
-        for q in questions:
-            q_text = q.question_text
-            q_keywords = [w for w in re.sub(r"[^\w\s]", "", q_text.lower()).split() if len(w) > 3]
-
-            matched_pages = []
-            for url, text in url_to_text.items():
-                matches = sum(1 for kw in q_keywords if kw in text)
-                if matches >= max(2, len(q_keywords) // 2):
-                    matched_pages.append((url, matches))
-
-            # Sort by match strength
-            matched_pages.sort(key=lambda x: x[1], reverse=True)
+        for idx, q in enumerate(questions):
+            row = sim_matrix[idx] if idx < len(sim_matrix) else []
+            ranked_pages = sorted(range(len(row)), key=lambda j: row[j], reverse=True)
+            best_idx = ranked_pages[0] if ranked_pages else -1
+            best_sim = row[best_idx] if best_idx >= 0 else 0.0
 
             anomalies: List[MappingAnomalyType] = []
 
-            if not matched_pages:
-                status = CoverageStatus.UNANSWERED
-                completeness = 0.0
-                confidence = 0.0
-                target_url = None
-                passage = None
+            if best_idx < 0 or best_sim < partial_thresh:
                 unans_count += 1
                 anomalies.append(MappingAnomalyType.UNANSWERED_QUESTION)
-            else:
-                target_url = matched_pages[0][0]
-                text_target = url_to_text[target_url]
-                
-                # Check for competing pages
-                if len(matched_pages) > 1 and matched_pages[1][1] == matched_pages[0][1]:
+                recs.append(f"Create a dedicated answer section for '{q.question_text}'.")
+                nodes.append(
+                    QuestionPageNode(
+                        question_id=q.question_id,
+                        question_text=q.question_text,
+                        coverage_status=CoverageStatus.UNANSWERED,
+                        completeness_pct=0.0,
+                        factual_confidence=0.0,
+                        detected_anomalies=anomalies,
+                        entity_name=q.entity_name,
+                        entity_type=q.entity_type,
+                        question_category=q.question_category,
+                        retrieval_mode=retrieval_mode,
+                        semantic_similarity=round(best_sim, 4),
+                    )
+                )
+                continue
+
+            best_page = crawled_pages[best_idx]
+            target_url = best_page.get("url", "")
+            passage = _extract_semantic_passage(q.question_text, best_page.get("body_text", ""), use_embeddings=False)
+
+            # Check competing pages
+            if len(ranked_pages) > 1:
+                second_idx = ranked_pages[1]
+                if row[second_idx] >= partial_thresh and (best_sim - row[second_idx]) <= compete_gap:
                     anomalies.append(MappingAnomalyType.COMPETING_PAGES)
                     competing.append({
                         "question_id": q.question_id,
-                        "question_text": q_text,
-                        "competing_urls": [matched_pages[0][0], matched_pages[1][0]],
+                        "question": q.question_text,
+                        "competing_urls": [target_url, crawled_pages[second_idx].get("url", "")],
+                        "similarity_delta": round(best_sim - row[second_idx], 4),
                     })
 
-                # Check completeness
-                has_pricing_q = "cost" in q_text.lower() or "price" in q_text.lower()
-                has_price_val = bool(re.search(r'(?:\$|₹|€|£)\s*\d+', text_target))
-                
-                def _extract_verbatim_passage(question: str, page_text: str) -> Optional[str]:
-                    q_words = {
-                        w for w in re.findall(r"[a-z0-9]{3,}", question.lower())
-                        if w not in {"what", "are", "the", "and", "for", "with", "does", "how", "much", "which", "from"}
-                    }
-                    chunks = [c.strip() for c in re.split(r"(?<=[.!?])\s+|\n+", page_text) if len(c.strip()) >= 25]
-                    if not chunks:
-                        return page_text[:320].strip() or None
-                    scored = sorted(
-                        chunks,
-                        key=lambda c: sum(1 for w in q_words if w in c.lower()),
-                        reverse=True,
-                    )
-                    top = [c for c in scored[:2] if sum(1 for w in q_words if w in c.lower()) > 0]
-                    if top:
-                        return " ".join(top)[:480].strip()
-                    return chunks[0][:320].strip()
+            # Optional LLM judge for coverage & staleness
+            llm_verdict = None
+            if use_llm and passage:
+                llm_verdict, _ = llm_judge_json(
+                    system_prompt=(
+                        "You are an AEO answer-coverage judge. Return strict JSON with keys: "
+                        "coverage_status ('FULLY_ANSWERED'|'PARTIALLY_ANSWERED'|'UNANSWERED'), "
+                        "completeness_pct (0-100 number), is_outdated (boolean), reason (string)."
+                    ),
+                    user_prompt=f"Question: {q.question_text}\nPage URL: {target_url}\nExtracted Passage: {passage}",
+                )
 
-                if has_pricing_q and not has_price_val:
-                    status = CoverageStatus.PARTIALLY_ANSWERED
-                    completeness = 50.0
-                    confidence = 0.60
-                    part_count += 1
-                    anomalies.append(MappingAnomalyType.PARTIALLY_ANSWERED)
-                    passage = _extract_verbatim_passage(q_text, text_target)
-                else:
-                    status = CoverageStatus.FULLY_ANSWERED
-                    completeness = 100.0
-                    confidence = 0.95
-                    full_count += 1
-                    passage = _extract_verbatim_passage(q_text, text_target)
-
-            # Check for outdated content indicators (e.g. mentions 2020/2021/2022 or discontinued)
-            is_current: Optional[bool] = None
-            evidence_excerpt: Optional[str] = None
-            if target_url:
-                t_text = url_to_text[target_url]
-                is_stale = any(yr in t_text for yr in ["2020", "2021", "2022", "discontinued"])
-                if is_stale:
+            if llm_verdict and llm_verdict.get("coverage_status") in {
+                "FULLY_ANSWERED",
+                "PARTIALLY_ANSWERED",
+                "UNANSWERED",
+            }:
+                status = CoverageStatus(llm_verdict["coverage_status"])
+                completeness = float(llm_verdict.get("completeness_pct") or (85.0 if status == CoverageStatus.FULLY_ANSWERED else 45.0))
+                is_current = not bool(llm_verdict.get("is_outdated", False))
+                if not is_current:
                     anomalies.append(MappingAnomalyType.OUTDATED_ANSWER)
-                    is_current = False
-                else:
-                    is_current = True
-                evidence_excerpt = t_text[:220].strip()
+            else:
+                status = CoverageStatus.FULLY_ANSWERED if best_sim >= full_thresh else CoverageStatus.PARTIALLY_ANSWERED
+                completeness = round(min(100.0, max(20.0, best_sim * (120.0 if is_dense else 320.0))), 1)
+                is_current = None
+
+            if status == CoverageStatus.FULLY_ANSWERED:
+                full_count += 1
+            elif status == CoverageStatus.PARTIALLY_ANSWERED:
+                part_count += 1
+                anomalies.append(MappingAnomalyType.PARTIALLY_ANSWERED)
+                recs.append(f"Expand answer on {target_url} to fully address '{q.question_text}'.")
+            else:
+                unans_count += 1
+                anomalies.append(MappingAnomalyType.UNANSWERED_QUESTION)
 
             nodes.append(
                 QuestionPageNode(
                     question_id=q.question_id,
-                    question_text=q_text,
+                    question_text=q.question_text,
                     target_url=target_url,
                     answer_passage=passage,
-                    supporting_evidence_id=f"EV-{q.question_id}-DOM" if target_url else None,
+                    supporting_evidence_id=f"EV-{q.question_id}",
                     coverage_status=status,
-                    completeness_pct=completeness,
-                    factual_confidence=confidence,
+                    completeness_pct=round(completeness, 1),
+                    factual_confidence=round(min(1.0, best_sim * (1.2 if is_dense else 2.5)), 2),
                     detected_anomalies=anomalies,
-                    entity_name=getattr(q, "entity_name", None),
-                    entity_type=getattr(q, "entity_type", None),
-                    question_category=getattr(q, "question_category", None),
+                    entity_name=q.entity_name,
+                    entity_type=q.entity_type,
+                    question_category=q.question_category,
                     is_current=is_current,
-                    evidence_excerpt=evidence_excerpt,
+                    evidence_excerpt=passage[:240],
+                    retrieval_mode=retrieval_mode,
+                    semantic_similarity=round(best_sim, 4),
                 )
             )
-
-        if unans_count > 0:
-            recs.append(f"Create dedicated FAQ and product landing copy for {unans_count} unanswered questions.")
-        if competing:
-            recs.append(f"Harmonize answer copy across {len(competing)} query instances with multiple competing internal URLs.")
 
         return QuestionPageGraphReport(
             total_questions=len(questions),
             fully_answered_count=full_count,
             partially_answered_count=part_count,
             unanswered_count=unans_count,
+            retrieval_mode=retrieval_mode,
             nodes=nodes,
             competing_pages_detected=competing,
-            remediation_recommendations=recs,
+            remediation_recommendations=recs[:15],
         )

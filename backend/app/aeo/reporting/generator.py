@@ -133,10 +133,26 @@ class CompleteAeoReportGenerator:
                 st = getattr(p.seo, "schema_types", None)
             return st or []
 
-        # Build 55 Sections Dictionary
+        # Build 55 Sections Dictionary with truthful per-part evidence status
+        has_crawl = bool(g or report.page_reports)
+        has_live_ai = bool(getattr(report, "ai_search_matrix", None) or (getattr(report, "ai_visibility_scorecard", None) and getattr(report.ai_visibility_scorecard, "query_log", None)))
+        lr = getattr(report, "lifecycle_revenue", None)
+        has_business = bool(lr and ((getattr(lr, "ga4", None) and getattr(lr.ga4, "is_connected", False)) or (getattr(lr, "gsc", None) and getattr(lr.gsc, "is_connected", False))))
+        has_competitors = bool(getattr(report, "competitive_report", None) and getattr(report.competitive_report, "competitors", None))
+
         sections_dict: Dict[str, Any] = {}
         for s in AEO_SECTIONS_55:
             sec_key = f"{s.number}_{s.title.lower().replace(' ', '_').replace('-', '_').replace(',', '')}"
+            if s.part_id == "PART-5":
+                sec_status = "EVALUATED" if has_live_ai else "NOT_TESTED"
+            elif s.part_id == "PART-6":
+                if "competitive" in sec_key:
+                    sec_status = "EVALUATED" if has_competitors else "NOT_TESTED"
+                else:
+                    sec_status = "EVALUATED" if has_business else "DATA_UNAVAILABLE"
+            else:
+                sec_status = "EVALUATED" if has_crawl else "NOT_TESTED"
+
             sections_dict[sec_key] = {
                 "section_id": s.sec_id,
                 "section_number": s.number,
@@ -145,7 +161,7 @@ class CompleteAeoReportGenerator:
                 "part_name": s.part_name,
                 "description": s.description,
                 "checklist": s.checklist,
-                "status": "EVALUATED" if (g or report.page_reports) else "NOT_TESTED",
+                "status": sec_status,
             }
 
         # Ensure full backward compatibility for previous 20 section key names

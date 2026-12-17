@@ -267,8 +267,9 @@ async def test_section_defers_pipeline_only_steps_and_reports_failures(monkeypat
     monkeypatch.setattr(orchestrator, "run_pipeline_node", fake_node)
     try:
         res = await orchestrator.run_pipeline_section(analysis_id, "sec_synthesis")
+        synthesis_steps = set(next(s for s in SECTIONS_REGISTRY if s.section_id == "sec_synthesis").node_ids)
         assert res["success"] is True
-        assert set(res["deferred_nodes"]) == PIPELINE_ONLY_NODES
+        assert set(res["deferred_nodes"]) == PIPELINE_ONLY_NODES & synthesis_steps
         assert not (set(seen) & PIPELINE_ONLY_NODES)
 
         async def failing_node(aid, node_id):

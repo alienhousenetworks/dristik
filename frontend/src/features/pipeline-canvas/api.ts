@@ -59,6 +59,21 @@ export interface CanvasAgent {
   can_run_separately: boolean;
 }
 
+/** A pipeline worker: an engine, gate or non-registry agent that runs inside a step. */
+export interface CanvasWorker {
+  worker_id: string;
+  name: string;
+  mode: 'code' | 'ai' | 'hybrid';
+  description: string;
+  node_id: string;
+  order: number;
+  status: string;
+  summary: string | null;
+  unavailable_reason: string | null;
+  duration_ms: number | null;
+  updated_at: string | null;
+}
+
 export interface CanvasJobs {
   active: string | null;
   queued: string[];
@@ -88,6 +103,9 @@ export interface CanvasPayload {
   };
   node_agents: Record<string, string[]>;
   agents: Record<string, CanvasAgent>;
+  node_workers: Record<string, string[]>;
+  workers: Record<string, CanvasWorker>;
+  total_workers: number;
   total_agents: number;
   total_waves: number;
   trace_cursor: number;
@@ -118,7 +136,8 @@ export interface TraceEvent {
 export interface AgentIo {
   agent_id: string;
   result: Record<string, unknown> | null;
-  prompt_templates: { specialist_system: string; task_card: string };
+  prompt_templates: { specialist_system: string; task_card: string | null };
+  worker: (Omit<CanvasWorker, 'order' | 'status' | 'summary' | 'unavailable_reason' | 'duration_ms' | 'updated_at'>) | null;
 }
 
 /* ------------------------------------------------------------------ status */
@@ -131,7 +150,8 @@ export function isCanvasLive(data: CanvasPayload | undefined): boolean {
   if (jobs.active || jobs.queued.length > 0 || jobs.full_run_active) return true;
   if (!TERMINAL_RUN.includes(String(data.run_status).toLowerCase())) return true;
   if (Object.values(data.graph.nodes).some((n) => n.status === 'running')) return true;
-  return Object.values(data.agents).some((a) => a.status === 'running');
+  if (Object.values(data.agents).some((a) => a.status === 'running')) return true;
+  return Object.values(data.workers ?? {}).some((w) => w.status === 'running');
 }
 
 /* ------------------------------------------------------------------ queries */

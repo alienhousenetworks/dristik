@@ -360,16 +360,71 @@ class EntityConsistencySpecialist(BaseAeoSpecialist):
     def evaluate(self, report: Any) -> SpecialistResult:
         g = getattr(report, "geo_readiness", None)
         entity_name = getattr(g, "entity_name", None) if g else None
-        # A report/domain name is not independent corroboration of entity identity.
-        # This specialist currently has no source-comparison evidence contract.
+        pages = getattr(report, "page_reports", None) or []
+
+        observed_names: set[str] = set()
+        observed_same_as: set[str] = set()
+        pages_with_org_schema = 0
+
+        for p in pages:
+            raw_schemas = getattr(p, "raw_schemas", None) or getattr(p, "schema_types", None) or []
+            for block in raw_schemas:
+                if not isinstance(block, dict):
+                    continue
+                b_type = str(block.get("@type") or "").lower()
+                if "organization" in b_type or "brand" in b_type or "localbusiness" in b_type:
+                    pages_with_org_schema += 1
+                    name_val = str(block.get("name") or "").strip()
+                    if name_val:
+                        observed_names.add(name_val)
+                    same_as = block.get("sameAs")
+                    if isinstance(same_as, list):
+                        observed_same_as.update(str(u).strip() for u in same_as if u)
+                    elif isinstance(same_as, str) and same_as.strip():
+                        observed_same_as.add(same_as.strip())
+
+        if pages_with_org_schema == 0:
+            return SpecialistResult(
+                specialist_id=self.specialist_id,
+                specialist_name=self.specialist_name,
+                responsibility=self.responsibility,
+                status=EvidenceState.NOT_TESTED,
+                summary="Cross-source entity consistency was not tested because no Organization/Brand JSON-LD schema blocks were observed across crawled pages.",
+                findings=[],
+                metadata={"entity_name": entity_name, "pages_with_org_schema": 0, "measurement_status": "NOT_TESTED"},
+            )
+
+        findings: List[AeoFindingRecord] = []
+        if len(observed_names) > 1:
+            findings.append(
+                AeoFindingRecord(
+                    finding_id="AEO-ENT-001",
+                    specialist_id=self.specialist_id,
+                    title="Conflicting Organization entity names across JSON-LD schema",
+                    severity="P1",
+                    evidence_state=EvidenceState.SAMPLE_VERIFIED,
+                    observed_evidence=f"Observed multiple Organization names: {sorted(observed_names)}",
+                    expected_standard="Single canonical Organization name across all pages.",
+                    remediation_action="Standardize Organization.name in JSON-LD across all templates.",
+                )
+            )
+
         return SpecialistResult(
             specialist_id=self.specialist_id,
             specialist_name=self.specialist_name,
             responsibility=self.responsibility,
-            status=EvidenceState.NOT_TESTED,
-            summary="Cross-source entity consistency was not tested by this specialist; a first-party name alone is insufficient.",
-            findings=[],
-            metadata={"entity_name": entity_name, "measurement_status": "NOT_TESTED"},
+            status=EvidenceState.SAMPLE_VERIFIED,
+            summary=(
+                f"Audited {pages_with_org_schema} Organization/Brand schema blocks: "
+                f"{len(observed_names)} distinct name(s), {len(observed_same_as)} sameAs link(s)."
+            ),
+            findings=findings,
+            metadata={
+                "entity_name": entity_name,
+                "pages_with_org_schema": pages_with_org_schema,
+                "observed_names": sorted(observed_names),
+                "same_as_count": len(observed_same_as),
+            },
         )
 
 
@@ -628,16 +683,70 @@ class BrandAccuracySpecialist(BaseAeoSpecialist):
     responsibility = "Detect incorrect brand facts, outdated pricing, and unsupported recommendations in engine answers"
 
     def evaluate(self, report: Any) -> SpecialistResult:
-        # No engine-answer claims are compared against an authoritative brand-fact
-        # register in this method yet; report the gap honestly.
+        aeo_intel = getattr(report, "aeo_intelligence", None) or {}
+        live_eval = aeo_intel.get("live_answer_evaluation") if isinstance(aeo_intel, dict) else None
+        grounding = aeo_intel.get("factual_grounding") if isinstance(aeo_intel, dict) else None
+
+        evaluated_queries = (live_eval or {}).get("total_queries_evaluated", 0) if isinstance(live_eval, dict) else 0
+        hallucinations = (live_eval or {}).get("hallucination_count", 0) if isinstance(live_eval, dict) else 0
+        total_claims = (grounding or {}).get("total_claims_evaluated", 0) if isinstance(grounding, dict) else 0
+        unsupported = (grounding or {}).get("unsupported_claims_count", 0) if isinstance(grounding, dict) else 0
+
+        if evaluated_queries == 0 and total_claims == 0:
+            return SpecialistResult(
+                specialist_id=self.specialist_id,
+                specialist_name=self.specialist_name,
+                responsibility=self.responsibility,
+                status=EvidenceState.NOT_TESTED,
+                summary="Brand-fact accuracy was not tested because no live engine answers or grounded claims were available.",
+                findings=[],
+                metadata={"measurement_status": "NOT_TESTED"},
+            )
+
+        findings: List[AeoFindingRecord] = []
+        if hallucinations > 0:
+            findings.append(
+                AeoFindingRecord(
+                    finding_id="AEO-ACC-001",
+                    specialist_id=self.specialist_id,
+                    title="AI engine hallucinations detected in live brand answers",
+                    severity="P0",
+                    evidence_state=EvidenceState.SAMPLE_VERIFIED,
+                    observed_evidence=f"{hallucinations} hallucinated answer(s) across {evaluated_queries} evaluated queries.",
+                    expected_standard="Zero factual hallucinations in live AI engine answers.",
+                    remediation_action="Publish canonical fact blocks and FAQPage JSON-LD for misstated brand facts.",
+                )
+            )
+        if unsupported > 0:
+            findings.append(
+                AeoFindingRecord(
+                    finding_id="AEO-ACC-002",
+                    specialist_id=self.specialist_id,
+                    title="Unverified brand claims detected in factual grounding pipeline",
+                    severity="P1",
+                    evidence_state=EvidenceState.SAMPLE_VERIFIED,
+                    observed_evidence=f"{unsupported} of {total_claims} claims lacked ground-truth entailment.",
+                    expected_standard="All key product/pricing claims entailed by verified brand facts.",
+                    remediation_action="Align page claims with verified catalog/policy data and cite primary sources.",
+                )
+            )
+
         return SpecialistResult(
             specialist_id=self.specialist_id,
             specialist_name=self.specialist_name,
             responsibility=self.responsibility,
-            status=EvidenceState.NOT_TESTED,
-            summary="Brand-fact accuracy was not tested because no claim-to-authoritative-fact comparison was performed.",
-            findings=[],
-            metadata={"measurement_status": "NOT_TESTED"},
+            status=EvidenceState.SAMPLE_VERIFIED,
+            summary=(
+                f"Evaluated {evaluated_queries} live answer(s) ({hallucinations} hallucinations) and "
+                f"{total_claims} claim(s) ({unsupported} unverified)."
+            ),
+            findings=findings,
+            metadata={
+                "evaluated_queries": evaluated_queries,
+                "hallucinations": hallucinations,
+                "total_claims": total_claims,
+                "unsupported_claims": unsupported,
+            },
         )
 
 
@@ -702,14 +811,41 @@ class VerificationEngineSpecialist(BaseAeoSpecialist):
     responsibility = "Retest completed code and content changes against acceptance criteria to certify fixes"
 
     def evaluate(self, report: Any) -> SpecialistResult:
+        aeo_intel = getattr(report, "aeo_intelligence", None) or {}
+        rem_plan = aeo_intel.get("remediation_plan") if isinstance(aeo_intel, dict) else None
+        proposals = (rem_plan or {}).get("proposals", []) if isinstance(rem_plan, dict) else []
+
+        if not proposals:
+            return SpecialistResult(
+                specialist_id=self.specialist_id,
+                specialist_name=self.specialist_name,
+                responsibility=self.responsibility,
+                status=EvidenceState.NOT_TESTED,
+                summary="No remediation recrawl or acceptance-criteria retest was executed by this specialist.",
+                findings=[],
+                metadata={"proposals_count": 0, "measurement_status": "NOT_TESTED"},
+            )
+
+        verified_fixed = sum(1 for p in proposals if isinstance(p, dict) and p.get("status") == "VERIFIED_FIXED")
+        deployable = sum(1 for p in proposals if isinstance(p, dict) and p.get("deployable") is True)
+        needs_facts = sum(1 for p in proposals if isinstance(p, dict) and p.get("grounding_status") == "NEEDS_FACTS")
+
         return SpecialistResult(
             specialist_id=self.specialist_id,
             specialist_name=self.specialist_name,
             responsibility=self.responsibility,
-            status=EvidenceState.NOT_TESTED,
-            summary="No remediation recrawl or acceptance-criteria retest was executed by this specialist.",
+            status=EvidenceState.SAMPLE_VERIFIED,
+            summary=(
+                f"Tracked {len(proposals)} remediation proposal(s): {deployable} deployable, "
+                f"{needs_facts} awaiting brand facts, {verified_fixed} verified fixed."
+            ),
             findings=[],
-            metadata={},
+            metadata={
+                "proposals_count": len(proposals),
+                "deployable_count": deployable,
+                "needs_facts_count": needs_facts,
+                "verified_fixed_count": verified_fixed,
+            },
         )
 
 

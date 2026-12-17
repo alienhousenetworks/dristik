@@ -1805,25 +1805,61 @@ def run_pipeline_pillar_endpoint(analysis_id: str, pillar_key: str, user: UserId
 _CANVAS_TERMINAL = ("completed", "failed", "stopped", "cancelled")
 
 
-def _running_agents(analysis_id: str) -> set:
-    """Specialists whose latest trace event is a start with no finish yet."""
+def _last_agent_events(analysis_id: str) -> Dict[str, Dict[str, Any]]:
+    """The latest agent.started / agent.finished event of every specialist and worker."""
     from app.orchestration.pipeline_trace import load_events
-    last: Dict[str, str] = {}
-    for ev in load_events(analysis_id, kinds=["agent.started", "agent.finished"], limit=800, latest=True):
+    last: Dict[str, Dict[str, Any]] = {}
+    for ev in load_events(analysis_id, kinds=["agent.started", "agent.finished"], limit=1500, latest=True):
         if ev.get("agent_id"):
-            last[ev["agent_id"]] = ev["kind"]
-    return {aid for aid, kind in last.items() if kind == "agent.started"}
+            last[ev["agent_id"]] = ev
+    return last
+
+
+def _running_agents(analysis_id: str, last: Optional[Dict[str, Dict[str, Any]]] = None) -> set:
+    """Specialists and workers whose latest trace event is a start with no finish yet."""
+    last = _last_agent_events(analysis_id) if last is None else last
+    return {aid for aid, ev in last.items() if ev["kind"] == "agent.started"}
+
+
+def _canvas_workers(analysis_id: str, last: Dict[str, Dict[str, Any]], run_terminal: bool) -> Dict[str, Any]:
+    """Every pipeline worker (engine, gate, non-registry agent) with its status from the trace."""
+    from app.orchestration.pipeline_dag import WORKERS_REGISTRY
+    out: Dict[str, Any] = {}
+    for node_id, workers in WORKERS_REGISTRY.items():
+        for order, worker in enumerate(workers):
+            ev = last.get(worker.worker_id)
+            payload = (ev or {}).get("payload") or {}
+            if ev is None:
+                status_value = "not_executed" if run_terminal else "pending"
+            elif ev["kind"] == "agent.started":
+                # A start with no finish on a finished run means the run stopped inside it.
+                status_value = "error" if run_terminal else "running"
+            else:
+                status_value = payload.get("status") or "completed"
+            output = payload.get("output") or {}
+            out[worker.worker_id] = {
+                **worker.to_dict(),
+                "node_id": node_id,
+                "order": order,
+                "status": status_value,
+                "summary": output.get("summary"),
+                "unavailable_reason": output.get("unavailable_reason"),
+                "duration_ms": payload.get("duration_ms"),
+                "updated_at": (ev or {}).get("created_at"),
+            }
+    return out
 
 
 @router.get("/{analysis_id}/pipeline-canvas")
 def get_pipeline_canvas(analysis_id: str, user: UserIdentity = Depends(get_current_user)):
     """
-    Everything the Pipeline Canvas draws: the 7 phases, their steps (with live status and DAG
+    Everything the Pipeline Canvas draws: the 11 phases, their steps (with live status and DAG
     prerequisites), the specialist agents inside each step (definition, wave, status, whether it can
-    run now and what blocks it), and the current trace cursor for live polling.
+    run now and what blocks it), the pipeline workers inside each step (engines, gates and
+    non-registry agents, run through their step), and the current trace cursor for live polling.
     """
     run = _get_org_run(analysis_id, user)
-    from app.orchestration.pipeline_dag import NODE_AGENT_MAP
+    from app.orchestration.pipeline_dag import NODE_AGENT_MAP, WORKERS_REGISTRY
     from app.orchestration.pipeline_trace import load_events, node_for_agent
     from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
     from app.orchestration.agent_pool import topological_waves
@@ -1831,8 +1867,10 @@ def get_pipeline_canvas(analysis_id: str, user: UserIdentity = Depends(get_curre
 
     graph = orchestrator.get_pipeline_graph(analysis_id)
     results = orchestrator.agent_results_for(analysis_id)
-    running = _running_agents(analysis_id)
+    last_events = _last_agent_events(analysis_id)
+    running = _running_agents(analysis_id, last_events)
     run_terminal = str(run.status or "").lower() in _CANVAS_TERMINAL
+    workers = _canvas_workers(analysis_id, last_events, run_terminal)
     wave_of = {aid: idx for idx, wave in enumerate(topological_waves(SPECIALIST_AGENTS_V3)) for aid in wave}
 
     agents: Dict[str, Any] = {}
@@ -1875,6 +1913,9 @@ def get_pipeline_canvas(analysis_id: str, user: UserIdentity = Depends(get_curre
         "graph": graph,
         "node_agents": NODE_AGENT_MAP,
         "agents": agents,
+        "node_workers": {nid: [w.worker_id for w in ws] for nid, ws in WORKERS_REGISTRY.items()},
+        "workers": workers,
+        "total_workers": len(workers),
         "total_agents": len(SPECIALIST_AGENTS_V3),
         "total_waves": (max(wave_of.values()) + 1) if wave_of else 0,
         "trace_cursor": latest[0]["seq"] if latest else 0,
@@ -1915,8 +1956,10 @@ def get_agent_io(analysis_id: str, agent_id: str, user: UserIdentity = Depends(g
     from app.orchestration.runtime.task_cards import task_card_for
     from app.orchestration.pipeline_trace import load_events
     from app.core.inference.prompt_compiler import load_prompt
-    if agent_id not in SPECIALIST_AGENTS_V3:
-        raise HTTPException(status_code=404, detail=f"Specialist '{agent_id}' not found.")
+    from app.orchestration.pipeline_dag import WORKER_INDEX, WORKER_NODE
+    is_worker = agent_id in WORKER_INDEX
+    if agent_id not in SPECIALIST_AGENTS_V3 and not is_worker:
+        raise HTTPException(status_code=404, detail=f"Specialist or worker '{agent_id}' not found.")
     events = load_events(analysis_id, agent_id=agent_id, limit=400, latest=True)
     # Keep only the most recent execution (from its last agent.started onward).
     starts = [i for i, ev in enumerate(events) if ev["kind"] == "agent.started"]
@@ -1924,11 +1967,13 @@ def get_agent_io(analysis_id: str, agent_id: str, user: UserIdentity = Depends(g
         events = events[starts[-1]:]
     started = next((ev for ev in events if ev["kind"] == "agent.started"), None)
     finished = next((ev for ev in reversed(events) if ev["kind"] == "agent.finished"), None)
-    durable = orchestrator.agent_results_for(analysis_id).get(agent_id)
-    try:
-        system_template = load_prompt("specialist_system", required=False)
-    except Exception:
-        system_template = ""
+    durable = None if is_worker else orchestrator.agent_results_for(analysis_id).get(agent_id)
+    system_template = ""
+    if not is_worker:
+        try:
+            system_template = load_prompt("specialist_system", required=False)
+        except Exception:
+            system_template = ""
     return {
         "analysis_id": analysis_id,
         "agent_id": agent_id,
@@ -1940,7 +1985,8 @@ def get_agent_io(analysis_id: str, agent_id: str, user: UserIdentity = Depends(g
         "result": durable,
         "llm_calls": [ev for ev in events if ev["kind"].startswith("llm.")],
         "logs": [ev for ev in events if ev["kind"] == "logs"],
-        "prompt_templates": {"specialist_system": system_template, "task_card": task_card_for(agent_id)},
+        "prompt_templates": {"specialist_system": system_template, "task_card": None if is_worker else task_card_for(agent_id)},
+        "worker": WORKER_INDEX[agent_id].to_dict() | {"node_id": WORKER_NODE[agent_id]} if is_worker else None,
     }
 
 

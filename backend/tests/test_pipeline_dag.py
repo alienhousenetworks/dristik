@@ -13,7 +13,7 @@ from app.orchestration.orchestrator import orchestrator
 
 
 def test_dag_registry_structure():
-    assert len(SECTIONS_REGISTRY) == 7
+    assert len(SECTIONS_REGISTRY) == 11
     assert len(NODES_REGISTRY) >= 15
     crawl_node = NODES_REGISTRY["node_crawl"]
     assert crawl_node.dependencies == []

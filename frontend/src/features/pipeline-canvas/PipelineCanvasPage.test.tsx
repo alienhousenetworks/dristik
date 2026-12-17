@@ -80,6 +80,14 @@ const canvas = {
       missing_dependencies: ['business.discovery.v3'],
     }),
   },
+  node_workers: { node_seo: ['worker.analyzers', 'worker.critic'] },
+  workers: {
+    'worker.analyzers': { worker_id: 'worker.analyzers', name: 'Deterministic Analyzers', mode: 'code', description: 'Runs the code analyzers',
+      node_id: 'node_seo', order: 0, status: 'completed', summary: '12 raw findings', unavailable_reason: null, duration_ms: 800, updated_at: '2026-12-17T10:00:05Z' },
+    'worker.critic': { worker_id: 'worker.critic', name: 'Adversarial Critic', mode: 'ai', description: 'Cross-examines every claim',
+      node_id: 'node_seo', order: 1, status: 'pending', summary: null, unavailable_reason: null, duration_ms: null, updated_at: null },
+  },
+  total_workers: 2,
   total_agents: 2,
   total_waves: 2,
   trace_cursor: 10,
@@ -96,6 +104,13 @@ const htmlTrace = [
     payload: { status: 'completed', duration_ms: 4000, output: { status: 'completed', claims_count: 1, claims: [{ statement: 'Two pages lack an H1' }] } } },
 ];
 
+const analyzerTrace = [
+  { event_id: 'w1', seq: 5, kind: 'agent.started', node_id: 'node_seo', agent_id: 'worker.analyzers', created_at: '2026-12-17T10:00:04Z',
+    payload: { worker: true, input: { pages: 3 } } },
+  { event_id: 'w2', seq: 6, kind: 'agent.finished', node_id: 'node_seo', agent_id: 'worker.analyzers', created_at: '2026-12-17T10:00:05Z',
+    payload: { worker: true, status: 'completed', duration_ms: 800, output: { status: 'completed', summary: '12 raw findings', observations: { count: 12 }, claims: [], claims_count: 0 } } },
+];
+
 const { get, post } = vi.hoisted(() => ({
   get: vi.fn(async (_p: string, _q?: Record<string, unknown>): Promise<unknown> => ({})),
   post: vi.fn(async (_p: string, _b?: unknown, _q?: unknown): Promise<unknown> => ({})),
@@ -103,7 +118,11 @@ const { get, post } = vi.hoisted(() => ({
 get.mockImplementation(async (path: string, query?: Record<string, unknown>) => {
   if (path === '/analyses') return [{ analysis_id: 'run_1', domain: 'example.com', status: 'completed' }];
   if (path.endsWith('/pipeline-canvas')) return canvas;
-  if (path.endsWith('/trace')) return query?.agent_id === 'seo.html.v3' ? { events: htmlTrace, cursor: 4 } : { events: [], cursor: 0 };
+  if (path.endsWith('/trace')) {
+    if (query?.agent_id === 'seo.html.v3') return { events: htmlTrace, cursor: 4 };
+    if (query?.agent_id === 'worker.analyzers') return { events: analyzerTrace, cursor: 6 };
+    return { events: [], cursor: 0 };
+  }
   if (path.includes('/agents/') && path.endsWith('/io')) return { agent_id: 'x', result: null, prompt_templates: { specialist_system: 'SHARED SYSTEM', task_card: 'card' } };
   return {};
 });
@@ -138,7 +157,7 @@ describe('PipelineCanvasPage', () => {
   it('drills phases → steps → agents and shows the recorded prompt and thinking', async () => {
     renderPage();
     expect(await screen.findByText('Pipeline Canvas')).toBeInTheDocument();
-    expect(screen.getByText(/2 phases · 2 steps · 2 agents in 2 waves/)).toBeInTheDocument();
+    expect(screen.getByText(/2 phases · 2 steps · 2 agents in 2 waves · 2 workers/)).toBeInTheDocument();
 
     fireEvent.doubleClick(card('2. SEO'));
     fireEvent.doubleClick(await waitFor(() => card('SEO Health')));
@@ -169,6 +188,25 @@ describe('PipelineCanvasPage', () => {
     const runButton = screen.getByRole('button', { name: /Run agent/ });
     expect(runButton).toBeDisabled();
     expect(screen.getByText(/Waiting for: business.discovery.v3/, { selector: 'p' })).toBeInTheDocument();
+  });
+
+  it('shows a step\'s workers and inspects one; running it runs its step', async () => {
+    renderPage();
+    await screen.findByText('Pipeline Canvas');
+    fireEvent.doubleClick(card('2. SEO'));
+    fireEvent.doubleClick(await waitFor(() => card('SEO Health')));
+    expect(await waitFor(() => card('Adversarial Critic'))).toBeInTheDocument();
+    fireEvent.click(card('Deterministic Analyzers'));
+
+    const inspector = screen.getByRole('tablist').parentElement!;
+    expect(within(inspector).getByText('Runs the code analyzers')).toBeInTheDocument();
+    fireEvent.click(within(inspector).getByRole('tab', { name: /Output/ }));
+    expect(await within(inspector).findByText('12 raw findings')).toBeInTheDocument();
+    fireEvent.click(within(inspector).getByRole('tab', { name: /Prompt/ }));
+    expect(within(inspector).getByText(/runs code only and sends no prompt/)).toBeInTheDocument();
+
+    fireEvent.click(within(inspector).getByRole('button', { name: /Run step/ }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/analyses/run_1/nodes/node_seo/run'));
   });
 
   it('runs "run from here" for a step', async () => {

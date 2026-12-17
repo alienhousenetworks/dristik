@@ -51,6 +51,73 @@ class ThirdPartyCredibilityEngine:
     """
 
     @classmethod
+    def discover_external_sources(
+        cls,
+        brand_name: str,
+        domain: str = "",
+        timeout: float = 4.0,
+    ) -> List[Dict[str, Any]]:
+        """Discover live third-party authority mentions (Wikidata, Wikipedia, Reddit)."""
+        import os
+        from urllib.parse import quote_plus
+        import httpx
+
+        if os.getenv("AEO_DISABLE_LIVE_DISCOVERY", "").lower() in {"1", "true", "yes"}:
+            return []
+        query = (brand_name or domain or "").strip()
+        if not query:
+            return []
+
+        discovered: List[Dict[str, Any]] = []
+        headers = {"User-Agent": "dristik-aeo-credibility/1.0"}
+        try:
+            with httpx.Client(timeout=timeout, headers=headers) as http:
+                # 1. Wikidata entity check
+                wd = http.get(
+                    f"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&limit=1&search={quote_plus(query)}"
+                )
+                if wd.status_code == 200:
+                    hits = wd.json().get("search") or []
+                    if hits and hits[0].get("id"):
+                        qid = hits[0]["id"]
+                        discovered.append({
+                            "name": f"Wikidata: {hits[0].get('label') or query}",
+                            "type": "KNOWLEDGE_GRAPH",
+                            "url": f"https://www.wikidata.org/wiki/{qid}",
+                            "tier": "TIER_1_KNOWLEDGE_GRAPH",
+                        })
+
+                # 2. Wikipedia article check
+                wiki = http.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{quote_plus(query.replace(' ', '_'))}")
+                if wiki.status_code == 200:
+                    wdata = wiki.json()
+                    page_url = (wdata.get("content_urls") or {}).get("desktop", {}).get("page")
+                    if page_url and wdata.get("type") != "disambiguation":
+                        discovered.append({
+                            "name": f"Wikipedia: {wdata.get('title') or query}",
+                            "type": "ENCYCLOPEDIA",
+                            "url": page_url,
+                            "tier": "TIER_1_ENCYCLOPEDIA",
+                        })
+
+                # 3. Reddit community consensus mentions
+                rd = http.get(f"https://www.reddit.com/search.json?q={quote_plus(query)}&sort=relevance&limit=3")
+                if rd.status_code == 200:
+                    for child in ((rd.json().get("data") or {}).get("children") or [])[:2]:
+                        d = child.get("data") or {}
+                        permalink = d.get("permalink")
+                        if permalink:
+                            discovered.append({
+                                "name": f"Reddit ({d.get('subreddit_name_prefixed') or 'r/all'}): {str(d.get('title') or query)[:60]}",
+                                "type": "COMMUNITY_CONSENSUS",
+                                "url": f"https://www.reddit.com{permalink}",
+                                "tier": "TIER_2_COMMUNITY",
+                            })
+        except Exception:
+            pass
+        return discovered
+
+    @classmethod
     def build_credibility_graph(
         cls,
         claims: List[str],

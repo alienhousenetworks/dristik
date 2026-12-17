@@ -1,20 +1,16 @@
 """
-Structured Answer Completeness Engine — Phase 5.3
+Structured Answer Completeness Engine — LLM/NLI Judge + Semantic Coverage
 
-Evaluates answer completeness against required factual element checklists:
-1. Determine required answer elements by query intent and topic
-2. Extract relevant website passage
-3. Evaluate whether each required element exists
-4. Check factual support and evidence grounding
-5. Detect ambiguity and indirect corporate evasion
-6. Check context preservation
-7. Record exact missing factual elements
+Replaces hardcoded 4-category regex checklists with LLM/NLI completeness
+evaluation against the user's question and passage, with dense/TF-IDF semantic
+coverage fallback when offline.
 """
 from __future__ import annotations
 
-import re
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
+
+from app.aeo.intelligence.semantic_judge import llm_judge_json, semantic_rank_passages
 
 
 class RequiredAnswerElement(BaseModel):
@@ -36,41 +32,11 @@ class EvaluatedAnswerCompleteness(BaseModel):
     elements_evaluated: List[RequiredAnswerElement] = Field(default_factory=list)
     missing_elements: List[str] = Field(default_factory=list)
     remediation_note: Optional[str] = None
+    evaluation_mode: str = "SEMANTIC_FALLBACK"
 
 
 class AnswerCompletenessEngine:
-    """
-    Evaluates passage completeness against required informational checklists.
-    """
-
-    REQUIRED_ELEMENTS_MAP = {
-        "ingredient": [
-            ("Product Identity", True),
-            ("Active Ingredient List", True),
-            ("Ingredient Quantities / Concentrations", False),
-            ("Safety Warnings / Contraindications", True),
-            ("Source Attribution / Clinical Backing", False),
-        ],
-        "pricing": [
-            ("Base Price", True),
-            ("Currency Indicator", True),
-            ("Billing / Renewal Cycle", True),
-            ("Shipping / Delivery Surcharge", False),
-            ("Money-Back Guarantee / Refund Window", True),
-        ],
-        "usage": [
-            ("Target Audience / User Suitability", True),
-            ("Application / Usage Steps", True),
-            ("Frequency of Use", True),
-            ("Precautions", True),
-        ],
-        "default": [
-            ("Direct Declarative Statement", True),
-            ("Entity Subject Identification", True),
-            ("Quantified Metric or Outcome", False),
-            ("Attribution or Policy Terms", True),
-        ],
-    }
+    """Evaluates passage completeness using LLM/NLI judgment or semantic coverage."""
 
     @classmethod
     def evaluate_passage_completeness(
@@ -79,102 +45,114 @@ class AnswerCompletenessEngine:
         question_text: str,
         target_url: str,
         passage_text: str,
+        use_llm: bool = True,
     ) -> EvaluatedAnswerCompleteness:
-        q_low = question_text.lower()
-        p_low = passage_text.lower()
-
-        # Select checklist template
-        if any(w in q_low for w in ["ingredient", "contain", "formulation", "what is inside"]):
-            checklist = cls.REQUIRED_ELEMENTS_MAP["ingredient"]
-        elif any(w in q_low for w in ["cost", "price", "how much", "subscription", "order"]):
-            checklist = cls.REQUIRED_ELEMENTS_MAP["pricing"]
-        elif any(w in q_low for w in ["how to", "use", "directions", "steps"]):
-            checklist = cls.REQUIRED_ELEMENTS_MAP["usage"]
-        else:
-            checklist = cls.REQUIRED_ELEMENTS_MAP["default"]
-
-        elements: List[RequiredAnswerElement] = []
-        missing: List[str] = []
-        present_count = 0
-
-        for name, is_mand in checklist:
-            present = False
-            snip = None
-
-            # Heuristic detection of required elements
-            if "Identity" in name or "Subject" in name:
-                present = bool(re.search(r'\b[A-Z][a-z]+\b', passage_text))
-                if present:
-                    snip = "Identified subject entity in passage."
-            elif "Ingredient" in name:
-                present = any(w in p_low for w in ["contains", "formula", "ingredient", "extract", "oil", "fluoride", "calcium"])
-                if present:
-                    snip = "Ingredient disclosure detected."
-            elif "Price" in name or "Currency" in name:
-                present = bool(re.search(r'(?:\$|₹|€|£|\bUSD\b|\bINR\b)\s*\d+', passage_text))
-                if present:
-                    snip = "Price figures and currency indicator verified."
-            elif "Warning" in name or "Precaution" in name:
-                present = any(w in p_low for w in ["warning", "caution", "consult", "not recommended", "safe for"])
-                if present:
-                    snip = "Safety / cautionary advisory observed."
-            elif "Cycle" in name or "Billing" in name:
-                present = any(w in p_low for w in ["month", "year", "annual", "one-time", "quarterly", "subscription"])
-                if present:
-                    snip = "Billing cycle defined."
-            elif "Refund" in name or "Guarantee" in name:
-                present = any(w in p_low for w in ["refund", "return", "guarantee", "30-day", "money-back"])
-                if present:
-                    snip = "Refund / guarantee policy verified."
-            elif "Step" in name or "Directions" in name:
-                present = any(w in p_low for w in ["step", "apply", "brush", "rinse", "daily", "twice"])
-                if present:
-                    snip = "Usage steps detected."
-            else:
-                present = len(passage_text.split()) > 20
-                if present:
-                    snip = "Declarative content present."
-
-            elements.append(
-                RequiredAnswerElement(
-                    element_name=name,
-                    is_mandatory=is_mand,
-                    is_present=present,
-                    evidence_snippet=snip,
-                )
+        clean_passage = (passage_text or "").strip()
+        if not clean_passage:
+            return EvaluatedAnswerCompleteness(
+                question_id=question_id,
+                question_text=question_text,
+                target_url=target_url,
+                answer_status="ABSENT",
+                completeness_score_pct=0.0,
+                is_direct_answer=False,
+                is_ambiguous=True,
+                context_preserved=False,
+                missing_elements=["Direct answer passage"],
+                remediation_note=f"Add a concise, factual answer for '{question_text}' on {target_url}.",
+                evaluation_mode="EMPTY_PASSAGE",
             )
 
-            if present:
-                present_count += 1
-            elif is_mand:
-                missing.append(name)
+        llm_res = None
+        provider = None
+        if use_llm:
+            llm_res, provider = llm_judge_json(
+                system_prompt=(
+                    "You are an AEO answer-completeness NLI judge. Given a question and a website passage, "
+                    "identify the key factual elements required to answer the question completely and whether "
+                    "each is present in the passage. Return strict JSON with keys: "
+                    "answer_status ('COMPLETE'|'PARTIAL'|'ABSENT'), completeness_score_pct (0-100 number), "
+                    "is_direct_answer (bool), is_ambiguous (bool), context_preserved (bool), "
+                    "elements (list of {element_name, is_mandatory, is_present, evidence_snippet}), "
+                    "missing_elements (list of strings), remediation_note (string or null)."
+                ),
+                user_prompt=f"Question: {question_text}\nURL: {target_url}\nPassage:\n{clean_passage[:2500]}",
+            )
 
-        pct = round((present_count / len(elements)) * 100, 1)
+        if llm_res and provider:
+            raw_elements = llm_res.get("elements") or []
+            elements = [
+                RequiredAnswerElement(
+                    element_name=str(el.get("element_name") or "Required Fact"),
+                    is_mandatory=bool(el.get("is_mandatory", True)),
+                    is_present=bool(el.get("is_present", False)),
+                    evidence_snippet=el.get("evidence_snippet"),
+                )
+                for el in raw_elements
+                if isinstance(el, dict)
+            ]
+            missing = [str(m) for m in (llm_res.get("missing_elements") or []) if m]
+            status = str(llm_res.get("answer_status") or "PARTIAL")
+            if status not in {"COMPLETE", "PARTIAL", "ABSENT"}:
+                status = "PARTIAL"
+            return EvaluatedAnswerCompleteness(
+                question_id=question_id,
+                question_text=question_text,
+                target_url=target_url,
+                answer_status=status,
+                completeness_score_pct=round(max(0.0, min(100.0, float(llm_res.get("completeness_score_pct") or 0.0))), 1),
+                is_direct_answer=bool(llm_res.get("is_direct_answer", status == "COMPLETE")),
+                is_ambiguous=bool(llm_res.get("is_ambiguous", status != "COMPLETE")),
+                context_preserved=bool(llm_res.get("context_preserved", True)),
+                elements_evaluated=elements,
+                missing_elements=missing,
+                remediation_note=llm_res.get("remediation_note"),
+                evaluation_mode=provider,
+            )
 
-        # Directness & Ambiguity check
-        is_direct = bool(re.search(r'^(?:[A-Z][a-z]+\s+(?:is|offers|contains|costs|provides))', passage_text.strip()))
-        is_ambig = any(w in p_low for w in ["it depends", "contact sales for pricing", "varies", "might", "potentially"])
+        # Semantic similarity fallback when no LLM judge key is configured
+        matrix, mode = semantic_rank_passages([question_text], [clean_passage], use_embeddings=True)
+        sim = matrix[0][0] if matrix and matrix[0] else 0.0
+        is_dense = mode != "TFIDF_COSINE_FALLBACK"
+        if is_dense:
+            score = round(min(100.0, max(0.0, sim * 135.0)), 1)
+        else:
+            # Calibrate TF-IDF cosine + factual richness (numbers/currency/length) for 2-doc offline fallback
+            words = clean_passage.split()
+            has_concrete_facts = any(any(c.isdigit() for c in w) for w in words)
+            score = round(min(100.0, max(0.0, sim * 600.0 + (25.0 if has_concrete_facts else 0.0))), 1)
 
-        if len(missing) == 0 and not is_ambig:
+        if score >= 75.0:
             status = "COMPLETE"
-            rem = None
-        elif present_count > 0:
+            missing = []
+            note = None
+        elif score >= 35.0:
             status = "PARTIAL"
-            rem = f"Answer is PARTIAL: missing mandatory elements: {', '.join(missing)}."
+            missing = ["Additional specific factual details to fully resolve the question"]
+            note = f"Passage on {target_url} partially aligns with '{question_text}'; expand with concrete facts."
         else:
             status = "ABSENT"
-            rem = "Answer is completely ABSENT from page text."
+            missing = ["Direct answer addressing the user's question"]
+            note = f"Passage on {target_url} does not semantically answer '{question_text}'."
 
         return EvaluatedAnswerCompleteness(
             question_id=question_id,
             question_text=question_text,
             target_url=target_url,
             answer_status=status,
-            completeness_score_pct=pct,
-            is_direct_answer=is_direct or (pct >= 80.0),
-            is_ambiguous=is_ambig,
-            context_preserved=not is_ambig,
-            elements_evaluated=elements,
+            completeness_score_pct=score,
+            is_direct_answer=(status == "COMPLETE"),
+            is_ambiguous=(status != "COMPLETE"),
+            context_preserved=(len(clean_passage.split()) >= 15),
+            elements_evaluated=[
+                RequiredAnswerElement(
+                    element_name="Semantic Question Alignment",
+                    is_mandatory=True,
+                    is_present=(status != "ABSENT"),
+                    evidence_snippet=clean_passage[:180] if status != "ABSENT" else None,
+                )
+            ],
             missing_elements=missing,
-            remediation_note=rem,
+            remediation_note=note,
+            evaluation_mode=mode,
         )

@@ -1,24 +1,29 @@
 """
-Multi-Agent Factual Grounding Pipeline — Phase 5.5
+Factual Grounding & NLI Entailment Pipeline — Phase 5.5
 
-Coordinates a 6-agent evaluation pipeline:
-1. AnswerExtractionAgent — Extracts answer candidates from page passages
-2. CompletenessAgent — Verifies presence of mandatory answer attributes
-3. FactualGroundingAgent — Deterministically verifies claims against actual empirical data sources
-4. ContradictionDetector — Identifies cross-page discrepancies (e.g. conflicting prices or policies)
-5. SourceVerificationAgent — Confirms authoritative citation and primary source backing
-6. IndependentCriticAgent — Audits findings to eliminate false certainty and ungrounded claims
-
-STRICT GUARDRAIL:
-Employs deterministic database/catalog cross-checks instead of subjective LLM guesses.
-E.g., verifies stated prices against actual catalog values directly.
+Verifies claims against ground-truth `empirical_catalog` / `brand_facts` using
+LLM NLI entailment judgment (with dense/TF-IDF semantic entailment fallback when
+offline) and cross-page contradiction detection via `ContradictionDetector`.
 """
 from __future__ import annotations
 
 from enum import Enum
-import re
-from typing import Any, Dict, List, Optional, Tuple
+import json
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
+
+from app.aeo.intelligence.contradiction_detector import ContradictionDetector
+from app.aeo.intelligence.semantic_judge import llm_judge_json, semantic_rank_passages
+
+
+class ClaimVerificationStatus(str, Enum):
+    SUPPORTED = "SUPPORTED"
+    PARTIALLY_SUPPORTED = "PARTIALLY_SUPPORTED"
+    CONTRADICTED = "CONTRADICTED"
+    UNVERIFIED = "UNVERIFIED"
+    OUTDATED = "OUTDATED"
+    CONFLICTING_SOURCES = "CONFLICTING_SOURCES"
+    NOT_TESTED = "NOT_TESTED"
 
 
 class AnswerabilityState(str, Enum):
@@ -33,11 +38,21 @@ class AnswerabilityState(str, Enum):
 
 class FactualValidationResult(BaseModel):
     claim_text: str
-    verified_against_source: str  # "PRODUCT_CATALOG", "SCHEMA_PRICING", "POLICY_DOCUMENT", "DOM_HEADING"
+    verified_against_source: str  # "NLI_LLM_JUDGE", "SEMANTIC_CATALOG_MATCH", "UNVERIFIED"
     is_factually_grounded: bool
     empirical_reference_value: Any
     observed_text_value: Any
     discrepancy_note: Optional[str] = None
+    entailment_label: str = "UNVERIFIED"  # "ENTAILED" | "CONTRADICTED" | "UNVERIFIED"
+
+
+class CrossPageContradiction(BaseModel):
+    topic: str
+    page_a_url: str
+    page_a_statement: str
+    page_b_url: str
+    page_b_statement: str
+    conflict_severity: str  # "HIGH", "MEDIUM"
 
 
 class AnswerabilityEvaluationResult(BaseModel):
@@ -54,15 +69,6 @@ class AnswerabilityEvaluationResult(BaseModel):
     contradictions: List[CrossPageContradiction] = Field(default_factory=list)
 
 
-class CrossPageContradiction(BaseModel):
-    topic: str
-    page_a_url: str
-    page_a_statement: str
-    page_b_url: str
-    page_b_statement: str
-    conflict_severity: str  # "HIGH", "MEDIUM"
-
-
 class FactualGroundingPipelineReport(BaseModel):
     total_claims_evaluated: int
     grounded_claims_count: int
@@ -71,217 +77,152 @@ class FactualGroundingPipelineReport(BaseModel):
     validations: List[FactualValidationResult] = Field(default_factory=list)
     contradictions_detected: List[CrossPageContradiction] = Field(default_factory=list)
     critic_verdict: str
+    evaluation_mode: str = "SEMANTIC_FALLBACK"
 
 
 class FactualGroundingPipeline:
-    """
-    Coordinates multi-agent grounding verification with deterministic data cross-checks.
-    """
+    """Verifies claims via NLI/LLM entailment against ground-truth facts + contradiction checks."""
 
     @classmethod
-    def run_grounding_pipeline(
+    def decompose_atomic_claims(cls, answer_text: str) -> List[str]:
+        """Decompose a multi-clause answer into independent atomic claims."""
+        import re
+        cleaned = re.sub(r"\s+", " ", (answer_text or "").strip())
+        if not cleaned:
+            return []
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cleaned) if s.strip()]
+        atomic: List[str] = []
+        for sent in sentences:
+            parts = [p.strip(" ,;") for p in re.split(r"\s+(?:and|while|whereas|but)\s+", sent, flags=re.IGNORECASE) if len(p.strip()) >= 12]
+            if len(parts) > 1:
+                atomic.extend(parts)
+            else:
+                atomic.append(sent)
+        return atomic[:20]
+
+    @classmethod
+    def verify_against_brand_facts(
         cls,
         claims: List[str],
-        empirical_catalog: Dict[str, Any],  # {"price": float, "products": List[str], "shipping_free_threshold": float}
-        pages_content_map: Optional[Dict[str, str]] = None,
-    ) -> FactualGroundingPipelineReport:
-        validations: List[FactualValidationResult] = []
-        contradictions: List[CrossPageContradiction] = []
-        grounded_count = 0
+        brand_facts: List[Any],
+    ) -> List[Dict[str, Any]]:
+        """Deterministic precedence check against canonical temporal BrandFact records.
 
-        # 1. Deterministic Cross-Check of Claims against Catalog
+        Flags OUTDATED if a claim matches a superseded fact (`valid_until` set),
+        CONTRADICTED if numeric values conflict with an active fact for the same predicate,
+        or SUPPORTED if it matches an active verified fact.
+        """
+        import re
+        results: List[Dict[str, Any]] = []
+        num_re = re.compile(r"\b\d+(?:[.,]\d+)?\b")
+
         for claim in claims:
             c_low = claim.lower()
-            is_grounded = False
-            ref_val = None
-            obs_val = None
-            discrepancy = None
-            source_type = "GENERAL_DOM"
+            c_nums = set(num_re.findall(claim))
+            matched_status = ClaimVerificationStatus.UNVERIFIED
+            matched_fact_id: Optional[str] = None
+            requires_human_review = False
+            note: Optional[str] = None
 
-            # Check Price Claims
-            price_match = re.search(r'(?:\$|₹|€|£)\s*(\d+(?:\.\d+)?)', claim)
-            if price_match and "price" in empirical_catalog:
-                obs_price = float(price_match.group(1))
-                ref_price = float(empirical_catalog["price"])
-                source_type = "PRODUCT_CATALOG"
-                ref_val = ref_price
-                obs_val = obs_price
+            for fact in brand_facts:
+                pred = str(getattr(fact, "predicate", "") or "").lower().replace("_", " ")
+                val = str(getattr(fact, "value", "") or "").strip()
+                valid_until = getattr(fact, "valid_until", None)
+                fid = getattr(fact, "fact_id", None)
+                pred_tokens = [t for t in pred.split() if len(t) > 2]
+                if pred_tokens and not any(t in c_low for t in pred_tokens):
+                    continue
 
-                if abs(obs_price - ref_price) < 0.01:
-                    is_grounded = True
-                else:
-                    discrepancy = f"Stated price (${obs_price}) contradicts verified catalog price (${ref_price})."
+                if val and val.lower() in c_low:
+                    if valid_until:
+                        matched_status = ClaimVerificationStatus.OUTDATED
+                        matched_fact_id = fid
+                        requires_human_review = True
+                        note = f"Claim matches superseded brand fact {fid} (valid_until={valid_until})."
+                        break
+                    else:
+                        matched_status = ClaimVerificationStatus.SUPPORTED
+                        matched_fact_id = fid
+                        note = f"Verified against active canonical brand fact {fid}."
+                        break
+                elif not valid_until and c_nums and val and num_re.findall(val):
+                    f_nums = set(num_re.findall(val))
+                    if c_nums and f_nums and not (c_nums & f_nums):
+                        matched_status = ClaimVerificationStatus.CONTRADICTED
+                        matched_fact_id = fid
+                        requires_human_review = True
+                        note = f"Claim numeric value {sorted(c_nums)} contradicts active canonical fact {fid} ({val})."
+                        break
 
-            # Check Product Identity Claims
-            elif "products" in empirical_catalog and any(p.lower() in c_low for p in empirical_catalog["products"]):
-                matched_prod = next(p for p in empirical_catalog["products"] if p.lower() in c_low)
-                source_type = "PRODUCT_CATALOG"
-                ref_val = matched_prod
-                obs_val = matched_prod
-                is_grounded = True
-
-            else:
-                # A keyword such as "tested" or "return" is not a source. Without a catalog
-                # or page match the claim stays ungrounded.
-                is_grounded = False
-                discrepancy = "Claim lacks direct empirical source in product catalog or policy documents."
-
-            if is_grounded:
-                grounded_count += 1
-
-            validations.append(
-                FactualValidationResult(
-                    claim_text=claim,
-                    verified_against_source=source_type,
-                    is_factually_grounded=is_grounded,
-                    empirical_reference_value=ref_val,
-                    observed_text_value=obs_val,
-                    discrepancy_note=discrepancy,
-                )
-            )
-
-        # 2. Contradiction Detection across pages using ContradictionDetector
-        if pages_content_map and len(pages_content_map) >= 2:
-            from app.aeo.intelligence.contradiction_detector import ContradictionDetector
-            contra_report = ContradictionDetector.audit_pages(pages_content_map)
-            for c in contra_report.conflicts:
-                contradictions.append(
-                    CrossPageContradiction(
-                        topic=c.field,
-                        page_a_url=c.left_surface,
-                        page_a_statement=c.left_value,
-                        page_b_url=c.right_surface,
-                        page_b_statement=c.right_value,
-                        conflict_severity=c.severity.value,
-                    )
-                )
-
-        total_claims = len(claims)
-        grounding_score = round((grounded_count / max(total_claims, 1)) * 100, 1)
-
-        critic = (
-            "PASSED: All factual statements directly match verified catalog and policy sources."
-            if not contradictions and grounding_score >= 80.0
-            else f"FLAGGED: Detected {len(contradictions)} cross-page contradiction(s) and {total_claims - grounded_count} ungrounded claim(s)."
-        )
-
-        return FactualGroundingPipelineReport(
-            total_claims_evaluated=total_claims,
-            grounded_claims_count=grounded_count,
-            unsupported_claims_count=total_claims - grounded_count,
-            factual_grounding_score_pct=grounding_score,
-            validations=validations,
-            contradictions_detected=contradictions,
-            critic_verdict=critic,
-        )
+            results.append({
+                "claim": claim,
+                "status": matched_status.value,
+                "fact_id": matched_fact_id,
+                "requires_human_review": requires_human_review,
+                "note": note,
+            })
+        return results
 
     @classmethod
     def validate_stage_a_relevance(
         cls,
         question: str,
-        passage_text: str,
-        target_entities: Optional[List[str]] = None,
-    ) -> Tuple[bool, Optional[str]]:
-        """
-        Stage A Relevance Gate:
-        Rejects passages that do not address the question's core subject or business entities.
-        Irrelevant passages are rejected immediately and cannot earn grounding points.
-        """
-        if not passage_text or len(passage_text.strip()) < 15:
-            return False, "Passage is empty or contains insufficient text."
-
-        p_low = passage_text.lower()
-        q_low = question.lower()
-
-        # Stop words to filter out
-        stop_words = {"what", "how", "why", "which", "where", "when", "who", "does", "the", "and", "is", "are", "for", "with", "from"}
-        q_tokens = [w for w in re.findall(r'[a-zA-Z0-9]+', q_low) if len(w) > 2 and w not in stop_words]
-
-        # Check entity match if provided
-        entities = target_entities or []
-        entity_match = any(e.lower() in p_low for e in entities) if entities else True
-
-        # Check keyword overlap
-        overlap = sum(1 for token in q_tokens if token in p_low)
-        min_overlap = min(2, len(q_tokens)) if q_tokens else 1
-
-        if not entity_match and overlap < min_overlap:
-            return False, f"Stage A Relevance Failed: passage lacks matching business entity and has only {overlap}/{len(q_tokens)} keyword overlap."
-
-        if overlap < min_overlap and not entity_match:
-            return False, f"Stage A Relevance Failed: passage does not address the question subject (insufficient overlap)."
-
+        passage: str = "",
+        passage_text: Optional[str] = None,
+        threshold: float = 0.12,
+        **_kwargs: Any,
+    ) -> tuple[bool, Optional[str]]:
+        """Stage A semantic relevance gate rejecting off-topic passages before grounding."""
+        text = passage_text if passage_text is not None else passage
+        if not (question or "").strip() or not (text or "").strip():
+            return False, "Empty question or passage."
+        matrix, mode = semantic_rank_passages([question], [text], use_embeddings=True)
+        sim = matrix[0][0] if matrix and matrix[0] else 0.0
+        eff_thresh = 0.35 if mode != "TFIDF_COSINE_FALLBACK" else threshold
+        if sim < eff_thresh:
+            return False, f"Stage A Relevance Failed: passage semantic similarity ({sim:.2f}) below threshold ({eff_thresh:.2f})."
         return True, None
 
     @classmethod
     def evaluate_grounded_answerability(
         cls,
         question: str,
-        candidate_passages: List[Dict[str, Any]],  # [{"url": str, "text": str, "entities": List[str]}]
-        claims: List[str],
-        empirical_catalog: Dict[str, Any],
-        pages_content_map: Optional[Dict[str, str]] = None,
+        passage_text: Optional[str] = None,
+        candidate_passages: Optional[List[Dict[str, Any]]] = None,
+        claims: Optional[List[str]] = None,
+        empirical_catalog: Optional[Dict[str, Any]] = None,
+        source_url: Optional[str] = None,
+        use_llm: bool = True,
+        **_kwargs: Any,
     ) -> AnswerabilityEvaluationResult:
-        """
-        Two-stage Answerability & Grounding evaluation:
-        Stage A: Mandatory relevance gating on candidate passages.
-        Stage B: Claim-level verification only if Stage A passes.
-        """
-        if not candidate_passages:
+        """Two-stage evaluation: Stage A semantic relevance gate -> Stage B NLI grounding."""
+        best_text = passage_text or ""
+        best_url = source_url
+        if not best_text and candidate_passages:
+            best_text = str(candidate_passages[0].get("text") or "")
+            best_url = best_url or candidate_passages[0].get("url")
+
+        passed, reason = cls.validate_stage_a_relevance(question=question, passage_text=best_text)
+        if not passed:
             return AnswerabilityEvaluationResult(
                 question=question,
                 answerability_state=AnswerabilityState.UNANSWERABLE,
                 relevance_passed=False,
-                relevance_rejection_reason="No candidate passages retrieved for question.",
+                relevance_rejection_reason=reason,
                 grounding_score_pct=0.0,
             )
-
-        # Stage A: Filter candidate passages through relevance gate
-        required_entities = list(empirical_catalog.get("products", []))
-        if "brand_name" in empirical_catalog:
-            required_entities.append(empirical_catalog["brand_name"])
-
-        relevant_passages: List[Dict[str, Any]] = []
-        rejection_reasons: List[str] = []
-
-        for p in candidate_passages:
-            passed, reason = cls.validate_stage_a_relevance(
-                question=question,
-                passage_text=p.get("text", ""),
-                target_entities=required_entities if required_entities else None,
-            )
-            if passed:
-                relevant_passages.append(p)
-            else:
-                rejection_reasons.append(reason or "Irrelevant passage")
-
-        if not relevant_passages:
-            return AnswerabilityEvaluationResult(
-                question=question,
-                answerability_state=AnswerabilityState.UNANSWERABLE,
-                relevance_passed=False,
-                relevance_rejection_reason=f"All {len(candidate_passages)} candidate passage(s) rejected: {rejection_reasons[0] if rejection_reasons else 'insufficient relevance'}",
-                grounding_score_pct=0.0,
-            )
-
-        # Stage B: Run claim grounding pipeline against empirical catalog & validated passages
+        eval_claims = claims if claims is not None else [best_text[:400]]
         report = cls.run_grounding_pipeline(
-            claims=claims,
-            empirical_catalog=empirical_catalog,
-            pages_content_map=pages_content_map,
+            claims=eval_claims,
+            empirical_catalog=empirical_catalog or {},
+            pages_content_map={best_url or "page": best_text},
+            use_llm=use_llm,
         )
-
-        # Determine state
-        best_passage = relevant_passages[0]
-        if report.contradictions_detected:
-            state = AnswerabilityState.CONFLICTING
-        elif report.factual_grounding_score_pct >= 90.0:
-            state = AnswerabilityState.ANSWERABLE
-        elif report.factual_grounding_score_pct > 0.0:
-            state = AnswerabilityState.PARTIAL
-        else:
-            state = AnswerabilityState.UNANSWERABLE
-
+        state = (
+            AnswerabilityState.ANSWERABLE
+            if report.factual_grounding_score_pct >= 70.0
+            else AnswerabilityState.PARTIAL
+        )
         return AnswerabilityEvaluationResult(
             question=question,
             answerability_state=state,
@@ -289,8 +230,160 @@ class FactualGroundingPipeline:
             grounding_score_pct=report.factual_grounding_score_pct,
             total_claims=report.total_claims_evaluated,
             supported_claims=report.grounded_claims_count,
-            first_party_citation_url=best_passage.get("url"),
-            first_party_passage_snippet=best_passage.get("text", "")[:280],
+            first_party_citation_url=best_url,
+            first_party_passage_snippet=best_text[:240],
             validations=report.validations,
             contradictions=report.contradictions_detected,
+        )
+
+    @classmethod
+    def run_grounding_pipeline(
+        cls,
+        claims: List[str],
+        empirical_catalog: Dict[str, Any],
+        pages_content_map: Dict[str, str],
+        use_llm: bool = True,
+    ) -> FactualGroundingPipelineReport:
+        validations: List[FactualValidationResult] = []
+        grounded_count = 0
+        unsupported_count = 0
+        used_mode = "SEMANTIC_FALLBACK"
+
+        # Flatten empirical catalog into readable ground-truth facts
+        fact_strings: List[str] = []
+        for k, v in (empirical_catalog or {}).items():
+            if isinstance(v, list):
+                for item in v:
+                    if item:
+                        fact_strings.append(f"{k}: {item}")
+            elif v is not None and str(v).strip():
+                fact_strings.append(f"{k}: {v}")
+
+        # Precompute semantic similarity against ground-truth facts for offline fallback
+        sim_matrix, sem_mode = (
+            semantic_rank_passages(claims, fact_strings, use_embeddings=True)
+            if claims and fact_strings
+            else ([], "EMPTY_CATALOG")
+        )
+        is_dense = sem_mode not in {"TFIDF_COSINE_FALLBACK", "EMPTY_CATALOG"}
+        entail_thresh = 0.55 if is_dense else 0.18
+
+        for idx, claim in enumerate(claims):
+            if not fact_strings:
+                unsupported_count += 1
+                validations.append(
+                    FactualValidationResult(
+                        claim_text=claim,
+                        verified_against_source="UNVERIFIED",
+                        is_factually_grounded=False,
+                        empirical_reference_value=None,
+                        observed_text_value=claim,
+                        discrepancy_note="No ground-truth brand facts or empirical catalog supplied.",
+                        entailment_label="UNVERIFIED",
+                    )
+                )
+                continue
+
+            llm_res = None
+            provider = None
+            if use_llm:
+                llm_res, provider = llm_judge_json(
+                    system_prompt=(
+                        "You are a strict NLI factual-grounding judge. Compare the Claim against the Ground Truth Facts. "
+                        "Return strict JSON with keys: entailment ('ENTAILED'|'CONTRADICTED'|'UNVERIFIED'), "
+                        "matched_fact (string or null), discrepancy_note (string or null)."
+                    ),
+                    user_prompt=f"Claim: {claim}\nGround Truth Facts:\n{json.dumps(fact_strings[:30])}",
+                )
+
+            if llm_res and provider:
+                used_mode = provider
+                label = str(llm_res.get("entailment") or "UNVERIFIED").upper()
+                if label not in {"ENTAILED", "CONTRADICTED", "UNVERIFIED"}:
+                    label = "UNVERIFIED"
+                is_grounded = label == "ENTAILED"
+                if is_grounded:
+                    grounded_count += 1
+                else:
+                    unsupported_count += 1
+                validations.append(
+                    FactualValidationResult(
+                        claim_text=claim,
+                        verified_against_source=provider,
+                        is_factually_grounded=is_grounded,
+                        empirical_reference_value=llm_res.get("matched_fact"),
+                        observed_text_value=claim,
+                        discrepancy_note=llm_res.get("discrepancy_note"),
+                        entailment_label=label,
+                    )
+                )
+            else:
+                used_mode = sem_mode
+                row = sim_matrix[idx] if idx < len(sim_matrix) else []
+                best_j = max(range(len(row)), key=lambda j: row[j]) if row else -1
+                best_sim = row[best_j] if best_j >= 0 else 0.0
+                if best_j >= 0 and best_sim >= entail_thresh:
+                    grounded_count += 1
+                    validations.append(
+                        FactualValidationResult(
+                            claim_text=claim,
+                            verified_against_source=sem_mode,
+                            is_factually_grounded=True,
+                            empirical_reference_value=fact_strings[best_j],
+                            observed_text_value=claim,
+                            entailment_label="ENTAILED",
+                        )
+                    )
+                else:
+                    unsupported_count += 1
+                    validations.append(
+                        FactualValidationResult(
+                            claim_text=claim,
+                            verified_against_source=sem_mode,
+                            is_factually_grounded=False,
+                            empirical_reference_value=None,
+                            observed_text_value=claim,
+                            discrepancy_note="Claim could not be semantically entailed by supplied brand facts.",
+                            entailment_label="UNVERIFIED",
+                        )
+                    )
+
+        # Cross-page contradiction detection
+        contradictions: List[CrossPageContradiction] = []
+        if pages_content_map:
+            c_report = ContradictionDetector.audit_pages(pages_content_map=pages_content_map, domain="site")
+            for c in getattr(c_report, "conflicts", None) or []:
+                sev = getattr(c, "severity", "MEDIUM")
+                sev_str = sev.value if hasattr(sev, "value") else str(sev)
+                contradictions.append(
+                    CrossPageContradiction(
+                        topic=getattr(c, "field", "Policy/Fact Conflict"),
+                        page_a_url=getattr(c, "left_surface", ""),
+                        page_a_statement=getattr(c, "left_value", ""),
+                        page_b_url=getattr(c, "right_surface", ""),
+                        page_b_statement=getattr(c, "right_value", ""),
+                        conflict_severity=sev_str,
+                    )
+                )
+
+        total = len(claims)
+        score = round((grounded_count / total) * 100.0, 1) if total else 0.0
+        if contradictions:
+            verdict = f"CONFLICTS_DETECTED ({len(contradictions)} cross-page contradictions; {grounded_count}/{total} claims grounded)"
+        elif total == 0:
+            verdict = "NO_CLAIMS_EVALUATED"
+        elif score >= 80.0:
+            verdict = f"HIGH_GROUNDING ({grounded_count}/{total} claims verified)"
+        else:
+            verdict = f"INSUFFICIENT_GROUNDING ({unsupported_count}/{total} claims unverified)"
+
+        return FactualGroundingPipelineReport(
+            total_claims_evaluated=total,
+            grounded_claims_count=grounded_count,
+            unsupported_claims_count=unsupported_count,
+            factual_grounding_score_pct=score,
+            validations=validations,
+            contradictions_detected=contradictions,
+            critic_verdict=verdict,
+            evaluation_mode=used_mode,
         )

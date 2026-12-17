@@ -171,12 +171,22 @@ def test_semantic_knowledge_graph_and_contradictions():
 
 @pytest.mark.asyncio
 async def test_entity_reconciler():
-    reconciler = EntityReconciler()
+    class _FakeResp:
+        status_code = 200
+        def json(self):
+            return {"search": [{"id": "Q18325937", "label": "Stripe", "description": "financial services company"}]}
+
+    class _FakeHttp:
+        async def get(self, url):
+            return _FakeResp()
+
+    reconciler = EntityReconciler(http_client=_FakeHttp())
     entity = await reconciler.reconcile_entity("Stripe", "Organization")
     assert entity.query_name == "Stripe"
     assert entity.confidence > 0.8
+    assert entity.wikidata_id == "Q18325937"
     assert any("wikidata.org" in u for u in entity.same_as_recommendations)
-    assert any("wikipedia.org" in u for u in entity.same_as_recommendations)
+    assert entity.verification_status == "VERIFIED_WIKIDATA"
 
 
 def test_market_intelligence_engine():

@@ -187,3 +187,29 @@ class AeoScorecardEngine:
             capability_states=capability_states,
             firewall_disclosure_statement=stmt,
         )
+
+    @classmethod
+    def to_four_pillars_summary(cls, scorecard: AeoScorecardReport) -> Dict[str, Any]:
+        """Unified bridge mapping the 10-dimension Track A/B scorecard onto the canonical 4-Pillar schema."""
+        by_key = {d.dimension_key: d for d in scorecard.dimension_breakdown}
+        tech_dim = by_key.get("technical_eligibility")
+        return {
+            "schema_version": "aeo-four-pillars-v1",
+            "pillar_a_content_readiness": {
+                "score": scorecard.track_a_readiness_score,
+                "status": "MEASURED" if scorecard.track_a_readiness_score is not None else "PARTIAL",
+            },
+            "pillar_b_technical_eligibility": {
+                "score": tech_dim.score if (tech_dim and tech_dim.is_measured) else None,
+                "status": "MEASURED" if (tech_dim and tech_dim.is_measured) else "NOT_TESTED",
+            },
+            "pillar_c_observed_visibility": {
+                "score": scorecard.track_b_live_score,
+                "status": "MEASURED" if scorecard.is_live_tested and scorecard.track_b_live_score is not None else "NOT_TESTED",
+            },
+            "pillar_d_business_outcomes": {
+                "score": None,
+                "status": "DATA_UNAVAILABLE",
+            },
+            "firewall_disclosure_statement": scorecard.firewall_disclosure_statement,
+        }

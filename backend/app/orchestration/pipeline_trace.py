@@ -309,15 +309,16 @@ _LOG_HANDLER: Optional[_ScopedLogHandler] = None
 
 
 def _install_log_capture() -> None:
+    """Attach the scoped handler to the root logger, again if a logging reconfiguration removed it."""
     global _LOG_HANDLER
-    if _LOG_HANDLER is not None:
+    root = logging.getLogger()
+    if _LOG_HANDLER is not None and _LOG_HANDLER in root.handlers:
         return
     with trace_store._lock:
-        if _LOG_HANDLER is not None:
-            return
-        handler = _ScopedLogHandler(level=logging.INFO)
-        logging.getLogger().addHandler(handler)
-        _LOG_HANDLER = handler
+        if _LOG_HANDLER is None:
+            _LOG_HANDLER = _ScopedLogHandler(level=logging.INFO)
+        if _LOG_HANDLER not in root.handlers:
+            root.addHandler(_LOG_HANDLER)
 
 
 # --------------------------------------------------------------------------- model calls
@@ -432,3 +433,191 @@ def agent_output_snapshot(result: Dict[str, Any]) -> Dict[str, Any]:
         "observations": result.get("observations") or {},
         "unavailable_reason": result.get("unavailable_reason"),
     }
+
+
+# --------------------------------------------------------------------------- workers
+def summarize(value: Any, depth: int = 0) -> Any:
+    """Compact, JSON-safe preview of a worker's result for the canvas Output tab."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return _preview(value, 600)
+    if hasattr(value, "model_dump"):
+        try:
+            value = value.model_dump(mode="json")
+        except Exception:
+            return _preview(str(value), 600)
+    if isinstance(value, dict):
+        if depth >= 2:
+            return f"{{{len(value)} keys}}"
+        return {str(k): summarize(v, depth + 1) for k, v in list(value.items())[:25]}
+    if isinstance(value, (list, tuple, set)):
+        items = list(value)
+        if depth >= 2:
+            return f"[{len(items)} items]"
+        return {"count": len(items), "first": [summarize(v, depth + 1) for v in items[:5]]}
+    return _preview(str(value), 600)
+
+
+@contextlib.contextmanager
+def worker_run(
+    analysis_id: Optional[str],
+    node_id: str,
+    worker_key: str,
+    *,
+    input: Optional[Dict[str, Any]] = None,
+) -> Iterator[Dict[str, Any]]:
+    """
+    Trace one pipeline worker (engine, gate or non-registry agent) like a specialist: input,
+    model calls, logs and output. Set out["summary"] / out["result"] / out["status"] inside the block.
+    """
+    out: Dict[str, Any] = {}
+    if not analysis_id:
+        yield out
+        return
+    from app.core.inference.llm_client import use_live_llm_context
+
+    worker_id = worker_key if worker_key.startswith("worker.") else f"worker.{worker_key}"
+    started = time.monotonic()
+    record(analysis_id, "agent.started", node_id=node_id, agent_id=worker_id, payload={"worker": True, "input": summarize(input or {})})
+    try:
+        with trace_scope(analysis_id, node_id=node_id, agent_id=worker_id), use_live_llm_context(agent_id=worker_id, sub_phase_id=node_id):
+            yield out
+    except BaseException as exc:
+        record(analysis_id, "agent.finished", node_id=node_id, agent_id=worker_id, payload={
+            "worker": True,
+            "status": "error",
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "output": {"status": "error", "summary": None, "unavailable_reason": f"{type(exc).__name__}: {exc}"[:1000], "claims": [], "claims_count": 0},
+        })
+        raise
+    status = str(out.get("status") or "completed")
+    record(analysis_id, "agent.finished", node_id=node_id, agent_id=worker_id, payload={
+        "worker": True,
+        "status": status,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "output": {
+            "status": status,
+            "summary": out.get("summary"),
+            "observations": summarize(out.get("result")) if "result" in out else {},
+            "unavailable_reason": out.get("reason"),
+            "claims": [],
+            "claims_count": 0,
+        },
+    })
+
+
+_MISSING = object()
+
+
+class WorkerSpan:
+    """
+    Non-indenting form of worker_run for long pipeline code: start() records the worker's input
+    and attributes logs/model calls to it; done()/fail() record its output. Spans left open by an
+    exception are closed by close_open_spans() when the run ends.
+    """
+
+    def __init__(self, analysis_id: Optional[str], node_id: str, worker_key: str, input: Optional[Dict[str, Any]] = None):
+        self.analysis_id = analysis_id
+        self.node_id = node_id
+        self.worker_id = worker_key if worker_key.startswith("worker.") else f"worker.{worker_key}"
+        self.closed = analysis_id is None
+        self._started = time.monotonic()
+        self._scope_token = None
+        self._llm_token = None
+        self._scope: Optional[TraceScope] = None
+        if self.closed:
+            return
+        try:
+            self._open(input)
+        except Exception:  # tracing must never break the audit
+            logger.debug("worker span start failed for %s", self.worker_id, exc_info=True)
+            self.closed = True
+
+    def _open(self, input: Optional[Dict[str, Any]]) -> None:
+        analysis_id, node_id = self.analysis_id, self.node_id
+        # Pipeline workers run one after another: a span still open here was abandoned by an
+        # exception the pipeline caught, so close it before attributing anything to this one.
+        for stale in list(_OPEN_SPANS.get(str(analysis_id)) or [])[::-1]:
+            stale._close("error", None, _MISSING, "Stopped by an error before it reported its output.")
+        record(analysis_id, "agent.started", node_id=node_id, agent_id=self.worker_id, payload={"worker": True, "input": summarize(input or {})})
+        _install_log_capture()
+        self._scope = TraceScope(analysis_id=str(analysis_id), node_id=node_id, agent_id=self.worker_id)
+        self._scope_token = _SCOPE.set(self._scope)
+        try:
+            from app.core.inference.llm_client import _LIVE_LLM_CTX
+            self._llm_token = _LIVE_LLM_CTX.set({**(_LIVE_LLM_CTX.get() or {}), "agent_id": self.worker_id, "sub_phase_id": node_id})
+        except Exception:
+            self._llm_token = None
+        _OPEN_SPANS.setdefault(str(analysis_id), []).append(self)
+
+    def _close(self, status: str, summary: Any, result: Any, reason: Optional[str]) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            self._finish(status, summary, result, reason)
+        except Exception:  # tracing must never break the audit
+            logger.debug("worker span close failed for %s", self.worker_id, exc_info=True)
+
+    def _finish(self, status: str, summary: Any, result: Any, reason: Optional[str]) -> None:
+        for var_name, token in (("scope", self._scope_token), ("llm", self._llm_token)):
+            if token is None:
+                continue
+            try:
+                if var_name == "scope":
+                    _SCOPE.reset(token)
+                else:
+                    from app.core.inference.llm_client import _LIVE_LLM_CTX
+                    _LIVE_LLM_CTX.reset(token)
+            except (ValueError, RuntimeError):
+                pass  # closed from another context (run teardown); nothing to restore
+        if self._scope is not None:
+            _flush_logs(self._scope)
+        spans = _OPEN_SPANS.get(str(self.analysis_id)) or []
+        if self in spans:
+            spans.remove(self)
+        record(self.analysis_id, "agent.finished", node_id=self.node_id, agent_id=self.worker_id, payload={
+            "worker": True,
+            "status": status,
+            "duration_ms": int((time.monotonic() - self._started) * 1000),
+            "output": {
+                "status": status,
+                "summary": summary,
+                "observations": summarize(result) if result is not _MISSING else {},
+                "unavailable_reason": reason,
+                "claims": [],
+                "claims_count": 0,
+            },
+        })
+
+    def done(self, summary: Any = None, result: Any = _MISSING, status: str = "completed", reason: Optional[str] = None) -> None:
+        self._close(status, summary, result, reason)
+
+    def fail(self, exc: BaseException | str) -> None:
+        self._close("error", None, _MISSING, str(exc)[:1000])
+
+    def skip(self, reason: str) -> None:
+        self._close("skipped", None, _MISSING, reason)
+
+
+_OPEN_SPANS: Dict[str, List[WorkerSpan]] = {}
+
+
+def start_worker(analysis_id: Optional[str], node_id: str, worker_key: str, input: Optional[Dict[str, Any]] = None) -> WorkerSpan:
+    return WorkerSpan(analysis_id, node_id, worker_key, input)
+
+
+def close_open_spans(analysis_id: str, reason: str = "The run stopped before this worker finished.") -> None:
+    for span in list(_OPEN_SPANS.get(str(analysis_id)) or [])[::-1]:
+        span._close("error", None, _MISSING, reason)
+    _OPEN_SPANS.pop(str(analysis_id), None)
+
+
+@contextlib.contextmanager
+def spans_guard(analysis_id: str) -> Iterator[None]:
+    """Close any worker span an exception left open when the run (or step) ends."""
+    try:
+        yield
+    finally:
+        close_open_spans(analysis_id)
