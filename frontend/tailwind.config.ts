@@ -36,6 +36,9 @@ const config: Config = {
           DEFAULT: v('--accent-primary'),
           hover: v('--accent-hover'),
           soft: v('--accent-soft'),
+          lime: v('--atelier-lime'),
+          rust: v('--atelier-rust'),
+          slate: v('--atelier-blue'),
         },
         severity: {
           critical: v('--sev-critical'),
@@ -68,20 +71,15 @@ const config: Config = {
         terminal: v('--bg-terminal'),
       },
       fontFamily: {
-        sans: [
-          '-apple-system',
-          'BlinkMacSystemFont',
-          '"SF Pro Text"',
-          '"Inter"',
-          'system-ui',
-          'sans-serif',
-        ],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        sans: ['"DM Sans"', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
+        display: ['"Manrope"', '"DM Sans"', 'system-ui', 'sans-serif'],
+        serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+        mono: ['"DM Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       borderRadius: {
-        card: '12px',
-        control: '8px',
-        drawer: '16px',
+        card: '4px',
+        control: '3px',
+        drawer: '6px',
       },
       transitionTimingFunction: {
         DEFAULT: 'cubic-bezier(0.22, 1, 0.36, 1)',

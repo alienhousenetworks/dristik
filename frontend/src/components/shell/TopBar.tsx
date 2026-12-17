@@ -25,13 +25,15 @@ export function TopBar({
   const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-surface px-4 lg:px-6">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line-subtle bg-canvas/90 px-4 backdrop-blur-sm lg:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <ProjectSwitcher />
         <MarketSelector />
         <UniversalSearch />
         <div className="hidden min-w-0 items-center gap-2 xl:flex">
-          <span className="shrink-0 text-[11px] font-medium text-ink-muted">Audit</span>
+          <span className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-ink-muted">
+            Audit
+          </span>
           <AuditSelector />
         </div>
         <button
@@ -49,9 +51,9 @@ export function TopBar({
       <div className="flex items-center gap-2">
         <Link
           to="/ask-ai"
-          className="inline-flex items-center gap-1.5 rounded-control bg-accent px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover"
+          className="inline-flex items-center gap-1.5 rounded-control bg-ink-primary px-3 py-1.5 text-[12px] font-medium text-surface transition-colors duration-micro hover:bg-accent"
         >
-          <Sparkles className="h-3.5 w-3.5" />
+          <Sparkles className="h-3.5 w-3.5 text-accent-lime" />
           <span className="hidden sm:inline">Ask AI</span>
         </Link>
         <button

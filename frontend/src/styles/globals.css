@@ -10,7 +10,7 @@
   }
 
   body {
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-size: 14px;
     line-height: 1.5;
     background-color: var(--bg-canvas);
@@ -20,7 +20,22 @@
   h1,
   h2,
   h3 {
+    font-family: 'Manrope', 'DM Sans', system-ui, sans-serif;
+    letter-spacing: -0.03em;
     text-wrap: balance;
+  }
+
+  h1 em,
+  h2 em {
+    font-family: 'Instrument Serif', Georgia, serif;
+    font-style: italic;
+    font-weight: 400;
+    letter-spacing: -0.015em;
+  }
+
+  th {
+    font-family: 'DM Mono', ui-monospace, SFMono-Regular, monospace;
+    letter-spacing: 0.06em;
   }
 
   p,

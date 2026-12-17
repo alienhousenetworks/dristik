@@ -1,5 +1,5 @@
-/* Dristik Enterprise Design Tokens
- * Apple HIG visual precision x LinkedIn enterprise trust
+/* Dristik Atelier Design Tokens
+ * Editorial precision — warm paper, alabaster surfaces, deep forest ink, lime & rust accents.
  * Light, Dark, and High-Contrast themes independently crafted.
  */
 
@@ -7,78 +7,95 @@
 [data-theme='light'] {
   color-scheme: light;
 
+  /* Atelier Core Palette */
+  --atelier-paper: #f3f1eb;
+  --atelier-white: #fbfaf6;
+  --atelier-ink: #20251f;
+  --atelier-muted: #777b70;
+  --atelier-line: #d9d8ce;
+  --atelier-lime: #d6f36a;
+  --atelier-forest: #244b3b;
+  --atelier-rust: #b45d42;
+  --atelier-blue: #557b8c;
+
   /* Neutral Surfaces */
-  --bg-canvas: #F5F6F8;
-  --bg-sidebar: #FFFFFF;
-  --bg-surface: #FFFFFF;
-  --bg-elevated: #F8F9FB;
-  --bg-overlay: rgba(255, 255, 255, 0.88);
+  --bg-canvas: #f3f1eb;
+  --bg-sidebar: #eeece5;
+  --bg-surface: #fbfaf6;
+  --bg-elevated: #f6f5ef;
+  --bg-overlay: rgba(243, 241, 235, 0.92);
 
   /* Ink / Typography */
-  --text-primary: #20242C;
-  --text-secondary: #5C6470;
-  --text-muted: #7B8492;
+  --text-primary: #20251f;
+  --text-secondary: #596055;
+  --text-muted: #777b70;
 
   /* Hairline Borders */
-  --border-subtle: #E5E7EB;
-  --border-strong: #CBD5E1;
+  --border-subtle: #d9d8ce;
+  --border-strong: #b9b9ad;
 
-  /* Brand Accent (LinkedIn-inspired professional blue; white-label overrideable) */
-  --accent-primary: #0A66C2;
-  --accent-hover: #004182;
-  --accent-soft: rgba(10, 102, 194, 0.1);
+  /* Brand Accent (Atelier Forest; white-label overrideable) */
+  --accent-primary: #244b3b;
+  --accent-hover: #1b3a2d;
+  --accent-soft: rgba(36, 75, 59, 0.1);
 
   /* Semantic System 1: Severity (never overrideable by white-label) */
-  --sev-critical: #B42318;
-  --sev-critical-bg: #FEF3F2;
-  --sev-high: #DC6803;
-  --sev-high-bg: #FFFAEB;
-  --sev-medium: #CA8A04;
-  --sev-medium-bg: #FEFCE8;
-  --sev-low: #2563EB;
-  --sev-low-bg: #EFF6FF;
-  --sev-info: #64748B;
-  --sev-info-bg: #F1F5F9;
+  --sev-critical: #a34f45;
+  --sev-critical-bg: #f3e2df;
+  --sev-high: #b45d42;
+  --sev-high-bg: #f5e8df;
+  --sev-medium: #9c6b1c;
+  --sev-medium-bg: #f7f0dc;
+  --sev-low: #4d7482;
+  --sev-low-bg: #e5edf0;
+  --sev-info: #64695f;
+  --sev-info-bg: #ecebe3;
 
   /* Semantic System 2: Provenance — 6 Epistemic Classes (never overrideable) */
-  --prov-python: #0D9488;
-  --prov-python-bg: #F0FDFA;
-  --prov-external: #4F46E5;
-  --prov-external-bg: #EEF2FF;
-  --prov-ai: #7C3AED;
-  --prov-ai-bg: #F5F3FF;
-  --prov-hypothesis: #D97706;
-  --prov-hypothesis-bg: #FFFBEB;
-  --prov-proposed: #475569;
-  --prov-proposed-bg: #F8FAFC;
-  --prov-unmeasured: #64748B;
-  --prov-hatch-a: #F1F5F9;
-  --prov-hatch-b: #E2E8F0;
+  --prov-python: #244b3b;
+  --prov-python-bg: #e7eddf;
+  --prov-external: #4d7482;
+  --prov-external-bg: #e5edf0;
+  --prov-ai: #6d4c7d;
+  --prov-ai-bg: #f1eaf5;
+  --prov-hypothesis: #9c5e3e;
+  --prov-hypothesis-bg: #f4e8dc;
+  --prov-proposed: #566055;
+  --prov-proposed-bg: #eeede6;
+  --prov-unmeasured: #777b70;
+  --prov-hatch-a: #eeece5;
+  --prov-hatch-b: #e2e0d6;
 
   /* Operational Status */
-  --status-ok: #15803D;
-  --status-degraded: #B45309;
-  --status-failed: #B42318;
-  --status-unknown: #64748B;
-  --status-ok-bg: #ECFDF3;
-  --status-degraded-bg: #FFFAEB;
-  --status-failed-bg: #FEF3F2;
-  --status-info: #2563EB;
-  --status-info-bg: #EFF6FF;
+  --status-ok: #48694c;
+  --status-degraded: #a15e45;
+  --status-failed: #a34f45;
+  --status-unknown: #777b70;
+  --status-ok-bg: #e8efdf;
+  --status-degraded-bg: #f5e8df;
+  --status-failed-bg: #f3e2df;
+  --status-info: #4d7482;
+  --status-info-bg: #e5edf0;
 
-  /* Categorical chart series (validated: CVD + normal-vision separation; fixed order, never cycled) */
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
-  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  /* Categorical chart series (Atelier-harmonized, CVD-safe separation) */
+  --series-1: #244b3b;
+  --series-2: #b45d42;
+  --series-3: #557b8c;
+  --series-4: #b08826;
+  --series-5: #7d5a7c;
+  --series-6: #48694c;
+  --series-7: #4a6274;
+  --series-8: #a34f45;
 
   /* Subtle Elevation (drawers & popovers only) */
-  --shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
-  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.1);
+  --shadow-popover: 0 8px 28px rgba(24, 32, 24, 0.1), 0 1px 3px rgba(24, 32, 24, 0.06);
+  --shadow-drawer: -12px 0 36px rgba(24, 32, 24, 0.12);
 
   /* Focus Ring */
-  --focus-ring: 0 0 0 2px #FFFFFF, 0 0 0 4px var(--accent-primary);
+  --focus-ring: 0 0 0 2px #fbfaf6, 0 0 0 4px var(--accent-primary);
 
-  /* Log/terminal surface: intentionally dark in every theme */
-  --bg-terminal: #0B0F17;
+  /* Log/terminal surface: Atelier deep forest-ink */
+  --bg-terminal: #20251f;
 
   /* Motion: one ease-out curve everywhere */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -87,125 +104,150 @@
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --bg-canvas: #111318;
-  --bg-sidebar: #171A21;
-  --bg-surface: #1C2028;
-  --bg-elevated: #242A34;
-  --bg-overlay: rgba(28, 32, 40, 0.9);
+  --atelier-paper: #161a16;
+  --atelier-white: #20251f;
+  --atelier-ink: #f3f1eb;
+  --atelier-muted: #989d91;
+  --atelier-line: #333a31;
+  --atelier-lime: #d6f36a;
+  --atelier-forest: #6eb592;
+  --atelier-rust: #d88366;
+  --atelier-blue: #84adc0;
 
-  --text-primary: #F2F4F7;
-  --text-secondary: #A0A8B5;
-  --text-muted: #7A8494;
+  --bg-canvas: #161a16;
+  --bg-sidebar: #1b201b;
+  --bg-surface: #20251f;
+  --bg-elevated: #282f27;
+  --bg-overlay: rgba(22, 26, 22, 0.92);
 
-  --border-subtle: #303743;
-  --border-strong: #434C5E;
+  --text-primary: #f3f1eb;
+  --text-secondary: #b8bdb1;
+  --text-muted: #8b9184;
 
-  --accent-primary: #70AFFF;
-  --accent-hover: #93C5FD;
-  --accent-soft: rgba(112, 175, 255, 0.14);
+  --border-subtle: #333a31;
+  --border-strong: #495246;
 
-  --sev-critical: #F97066;
-  --sev-critical-bg: rgba(180, 35, 24, 0.2);
-  --sev-high: #FDB022;
-  --sev-high-bg: rgba(220, 104, 3, 0.2);
-  --sev-medium: #FACC15;
-  --sev-medium-bg: rgba(202, 138, 4, 0.18);
-  --sev-low: #60A5FA;
-  --sev-low-bg: rgba(37, 99, 235, 0.2);
-  --sev-info: #94A3B8;
-  --sev-info-bg: rgba(100, 116, 139, 0.2);
+  --accent-primary: #d6f36a;
+  --accent-hover: #e2f78f;
+  --accent-soft: rgba(214, 243, 106, 0.14);
 
-  --prov-python: #2DD4BF;
-  --prov-python-bg: rgba(13, 148, 136, 0.18);
-  --prov-external: #818CF8;
-  --prov-external-bg: rgba(79, 70, 229, 0.2);
-  --prov-ai: #A78BFA;
-  --prov-ai-bg: rgba(124, 58, 237, 0.2);
-  --prov-hypothesis: #FBBF24;
-  --prov-hypothesis-bg: rgba(217, 119, 6, 0.2);
-  --prov-proposed: #CBD5E1;
-  --prov-proposed-bg: rgba(71, 85, 105, 0.25);
-  --prov-unmeasured: #94A3B8;
-  --prov-hatch-a: #1C2028;
-  --prov-hatch-b: #272D38;
+  --sev-critical: #f08a7e;
+  --sev-critical-bg: rgba(163, 79, 69, 0.24);
+  --sev-high: #e69b75;
+  --sev-high-bg: rgba(180, 93, 66, 0.24);
+  --sev-medium: #e8c468;
+  --sev-medium-bg: rgba(156, 107, 28, 0.24);
+  --sev-low: #84adc0;
+  --sev-low-bg: rgba(85, 123, 140, 0.24);
+  --sev-info: #9fa69a;
+  --sev-info-bg: rgba(119, 123, 112, 0.22);
 
-  --status-ok: #4ADE80;
-  --status-degraded: #FBBF24;
-  --status-failed: #F97066;
-  --status-unknown: #94A3B8;
-  --status-ok-bg: rgba(74, 222, 128, 0.14);
-  --status-degraded-bg: rgba(251, 191, 36, 0.14);
-  --status-failed-bg: rgba(249, 112, 102, 0.16);
-  --status-info: #60A5FA;
-  --status-info-bg: rgba(96, 165, 250, 0.16);
+  --prov-python: #7cc9a0;
+  --prov-python-bg: rgba(36, 75, 59, 0.34);
+  --prov-external: #84adc0;
+  --prov-external-bg: rgba(85, 123, 140, 0.26);
+  --prov-ai: #c29fd4;
+  --prov-ai-bg: rgba(109, 76, 125, 0.28);
+  --prov-hypothesis: #e6a875;
+  --prov-hypothesis-bg: rgba(156, 94, 62, 0.26);
+  --prov-proposed: #c9cec2;
+  --prov-proposed-bg: rgba(86, 96, 85, 0.3);
+  --prov-unmeasured: #989d91;
+  --prov-hatch-a: #20251f;
+  --prov-hatch-b: #2b322a;
 
-  /* Categorical chart series, stepped for the dark surface */
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --status-ok: #89c48e;
+  --status-degraded: #e69b75;
+  --status-failed: #f08a7e;
+  --status-unknown: #989d91;
+  --status-ok-bg: rgba(72, 105, 76, 0.26);
+  --status-degraded-bg: rgba(161, 94, 69, 0.24);
+  --status-failed-bg: rgba(163, 79, 69, 0.26);
+  --status-info: #84adc0;
+  --status-info-bg: rgba(77, 116, 130, 0.24);
 
-  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45);
-  --shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.55);
-  --focus-ring: 0 0 0 2px #111318, 0 0 0 4px var(--accent-primary);
+  --series-1: #d6f36a;
+  --series-2: #e69b75;
+  --series-3: #84adc0;
+  --series-4: #e8c468;
+  --series-5: #c29fd4;
+  --series-6: #7cc9a0;
+  --series-7: #96b8c9;
+  --series-8: #f08a7e;
+
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-drawer: -14px 0 40px rgba(0, 0, 0, 0.6);
+  --focus-ring: 0 0 0 2px #161a16, 0 0 0 4px var(--accent-primary);
 }
 
 [data-theme='high-contrast'] {
   color-scheme: dark;
 
+  --atelier-paper: #000000;
+  --atelier-white: #121212;
+  --atelier-ink: #ffffff;
+  --atelier-muted: #cbd5e1;
+  --atelier-line: #64748b;
+  --atelier-lime: #e2ff66;
+  --atelier-forest: #6ee7b7;
+  --atelier-rust: #ff9e80;
+  --atelier-blue: #82b1ff;
+
   --bg-canvas: #000000;
-  --bg-sidebar: #0A0A0A;
+  --bg-sidebar: #0a0a0a;
   --bg-surface: #121212;
-  --bg-elevated: #1E1E1E;
+  --bg-elevated: #1e1e1e;
   --bg-overlay: rgba(0, 0, 0, 0.96);
 
-  --text-primary: #FFFFFF;
-  --text-secondary: #E2E8F0;
-  --text-muted: #CBD5E1;
+  --text-primary: #ffffff;
+  --text-secondary: #e2e8f0;
+  --text-muted: #cbd5e1;
 
-  --border-subtle: #64748B;
-  --border-strong: #FFFFFF;
+  --border-subtle: #64748b;
+  --border-strong: #ffffff;
 
-  --accent-primary: #60A5FA;
-  --accent-hover: #93C5FD;
-  --accent-soft: rgba(96, 165, 250, 0.28);
+  --accent-primary: #e2ff66;
+  --accent-hover: #f0ff99;
+  --accent-soft: rgba(226, 255, 102, 0.24);
 
-  --sev-critical: #FF8A80;
-  --sev-critical-bg: #3B0A08;
-  --sev-high: #FFD180;
-  --sev-high-bg: #3D2000;
-  --sev-medium: #FFFF8D;
-  --sev-medium-bg: #332B00;
-  --sev-low: #82B1FF;
-  --sev-low-bg: #0A1E42;
-  --sev-info: #E2E8F0;
-  --sev-info-bg: #1E293B;
+  --sev-critical: #ff8a80;
+  --sev-critical-bg: #3b0a08;
+  --sev-high: #ffd180;
+  --sev-high-bg: #3d2000;
+  --sev-medium: #ffff8d;
+  --sev-medium-bg: #332b00;
+  --sev-low: #82b1ff;
+  --sev-low-bg: #0a1e42;
+  --sev-info: #e2e8f0;
+  --sev-info-bg: #1e293b;
 
-  --prov-python: #5EEAD4;
-  --prov-python-bg: #042F2E;
-  --prov-external: #A5B4FC;
-  --prov-external-bg: #1E1B4B;
-  --prov-ai: #DDD6FE;
-  --prov-ai-bg: #2E1065;
-  --prov-hypothesis: #FDE68A;
-  --prov-hypothesis-bg: #451A03;
-  --prov-proposed: #F1F5F9;
-  --prov-proposed-bg: #1E293B;
-  --prov-unmeasured: #E2E8F0;
+  --prov-python: #5eead4;
+  --prov-python-bg: #042f2e;
+  --prov-external: #a5b4fc;
+  --prov-external-bg: #1e1b4b;
+  --prov-ai: #ddd6fe;
+  --prov-ai-bg: #2e1065;
+  --prov-hypothesis: #fde68a;
+  --prov-hypothesis-bg: #451a03;
+  --prov-proposed: #f1f5f9;
+  --prov-proposed-bg: #1e293b;
+  --prov-unmeasured: #e2e8f0;
   --prov-hatch-a: #121212;
-  --prov-hatch-b: #2A2A2A;
+  --prov-hatch-b: #2a2a2a;
 
-  --status-ok: #86EFAC;
-  --status-degraded: #FDE047;
-  --status-failed: #FF8A80;
-  --status-unknown: #E2E8F0;
-  --status-ok-bg: #052E16;
-  --status-degraded-bg: #332B00;
-  --status-failed-bg: #3B0A08;
-  --status-info: #82B1FF;
-  --status-info-bg: #0A1E42;
+  --status-ok: #86efac;
+  --status-degraded: #fde047;
+  --status-failed: #ff8a80;
+  --status-unknown: #e2e8f0;
+  --status-ok-bg: #052e16;
+  --status-degraded-bg: #332b00;
+  --status-failed-bg: #3b0a08;
+  --status-info: #82b1ff;
+  --status-info-bg: #0a1e42;
 
-  --shadow-popover: 0 0 0 1px #FFFFFF;
-  --shadow-drawer: -2px 0 0 #FFFFFF;
-  --focus-ring: 0 0 0 2px #000000, 0 0 0 4px #FFFFFF;
+  --shadow-popover: 0 0 0 1px #ffffff;
+  --shadow-drawer: -2px 0 0 #ffffff;
+  --focus-ring: 0 0 0 2px #000000, 0 0 0 4px #ffffff;
 }
 
 /* Density tokens */

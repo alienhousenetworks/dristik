@@ -14,7 +14,9 @@ function isActive(logicalPath: string, to: string): boolean {
 function SectionLabel({ children, collapsed }: { children: string; collapsed: boolean }) {
   if (collapsed) return <li aria-hidden className="mx-2 my-2 h-px bg-line-subtle" />;
   return (
-    <li className="px-2.5 pb-1 pt-3 text-[12px] font-medium text-ink-muted">{children}</li>
+    <li className="px-2.5 pb-1 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-muted">
+      {children}
+    </li>
   );
 }
 
@@ -91,13 +93,22 @@ function NavGroupItem({
                   className={cn(
                     'flex items-center justify-between rounded-control px-2.5 py-1.5 text-[13px] transition-colors duration-micro',
                     active
-                      ? 'bg-accent-soft font-medium text-accent'
+                      ? 'bg-ink-primary font-medium text-surface'
                       : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary',
                   )}
                 >
                   <span className="truncate">{item.label}</span>
                   {item.badge ? (
-                    <span className="ml-2 rounded border border-line-subtle px-1 text-[10px] text-ink-muted">{item.badge}</span>
+                    <span
+                      className={cn(
+                        'ml-2 rounded border px-1 font-mono text-[10px]',
+                        active
+                          ? 'border-transparent text-accent-lime'
+                          : 'border-line-subtle text-ink-muted',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
                   ) : null}
                 </Link>
               </li>
@@ -134,13 +145,20 @@ export function Sidebar({ isStaff }: { isStaff: boolean }) {
         <Link
           to="/"
           aria-label="Dristik home"
-          className={cn('flex items-center gap-2 text-ink-primary', collapsed && 'mx-auto')}
+          className={cn('flex items-center gap-2.5 text-ink-primary', collapsed && 'mx-auto')}
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-[8px] bg-accent text-[13px] font-semibold text-white">
-            D
+          <span
+            aria-hidden
+            className="flex h-[25px] w-[25px] -rotate-[25deg] items-center justify-center gap-[2px] rounded-full border-[1.5px] border-ink-primary"
+          >
+            <i className="block h-[11px] w-[2px] bg-accent" />
+            <i className="block h-[15px] w-[2px] bg-accent" />
+            <i className="block h-[7px] w-[2px] bg-accent" />
           </span>
           {!collapsed ? (
-            <span className="text-[15px] font-semibold">Dristik</span>
+            <span className="font-display text-[15px] font-extrabold tracking-[0.14em]">
+              DRISTIK<span className="text-accent-rust">.</span>
+            </span>
           ) : null}
         </Link>
         {!collapsed ? (
