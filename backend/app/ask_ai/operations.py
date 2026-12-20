@@ -1,7 +1,7 @@
 """Phase 4, 5 & 7 engines: Multi-agent delegation, approval-gated actions, and proactive insights."""
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.ask_ai import context as ctx_mod
 from app.ask_ai import store

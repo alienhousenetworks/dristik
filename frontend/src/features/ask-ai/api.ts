@@ -102,6 +102,33 @@ export interface ArtifactSpec {
   provenance: Record<string, unknown>;
 }
 
+export interface AgentAction {
+  name: string;
+  params: Record<string, string>;
+}
+
+export interface AgentOption {
+  id: string;
+  label: string;
+  description: string;
+  style: 'primary' | 'secondary';
+  action?: AgentAction | null;
+  message?: string | null;
+  href?: string | null;
+  provider?: string | null;
+  disabled_reason?: string | null;
+}
+
+export interface AgentPrompt {
+  kind: string;
+  options: AgentOption[];
+  provider?: string | null;
+  resume?: AgentAction | null;
+  analysis_ids: string[];
+  required_credits?: number | null;
+  available_credits?: number | null;
+}
+
 export interface AskAiChatResponse {
   session_id: string;
   message_id: string;
@@ -113,6 +140,72 @@ export interface AskAiChatResponse {
   data_coverage: DataCoverageItem[];
   execution_steps: ExecutionStep[];
   artifact?: ArtifactSpec | null;
+  agent?: AgentPrompt | null;
+  intent_ir?: Record<string, unknown>;
+  execution_plan?: ExecutionPlan | null;
+  blocks?: ResponseBlock[];
+}
+
+export type ExecutionPreference = 'AUTOMATIC' | 'GUIDED' | 'ADVANCED';
+
+export interface ResponseBlock {
+  type: string;
+  [key: string]: unknown;
+}
+
+export interface ExecutionPlan {
+  plan_id: string;
+  intent: string;
+  operation: string;
+  tier_id?: string;
+  project_id?: string | null;
+  website?: string | null;
+  execution_preference: ExecutionPreference;
+  capability_status: string;
+  estimated_credits: number;
+  available_credits: number;
+  remaining_credits: number;
+  requires_approval: boolean;
+  can_execute_now: boolean;
+  missing_integrations?: IntegrationStatus[];
+  steps: { id: string; label: string; status: string }[];
+  limitations?: string[];
+}
+
+export interface IntegrationStatus {
+  provider: string;
+  name: string;
+  connected: boolean;
+  required: boolean;
+  description: string;
+  permissions: string[];
+  connect_url: string;
+  settings_path: string;
+}
+
+export interface AuditOptionCard {
+  id: string;
+  tier_id: string;
+  name: string;
+  tagline: string;
+  availability: string;
+  plan_eligible: boolean;
+  permission_granted: boolean;
+  credits: { available: number; estimated_required: number; remaining_after: number };
+  execution_ready: boolean;
+  reason?: string;
+  max_pages?: number;
+  highlights?: string[];
+}
+
+export interface CapabilitiesResponse {
+  org_id: string;
+  project_id: string | null;
+  plan: string;
+  available_credits: number;
+  capabilities: Record<string, unknown>;
+  audit_options: AuditOptionCard[];
+  integrations: IntegrationStatus[];
 }
 
 export interface AskAiSessionSummary {
@@ -168,6 +261,7 @@ export function useAskAiSession(projectId: string | null, sessionId: string | nu
     queryKey: ['ask-ai', 'session', projectId, sessionId],
     enabled: Boolean(projectId && sessionId),
     queryFn: () => api.get<AskAiSessionDetail>(`/projects/${projectId}/ask-ai/sessions/${sessionId}`),
+    retry: false,
   });
 }
 
@@ -182,11 +276,17 @@ export function useAskAiChat(projectId: string) {
   return useMutation({
     mutationFn: (body: {
       message: string;
+      action?: AgentAction;
+      page_path?: string;
       session_id?: string | null;
       simple_mode?: boolean;
       active_artifact_id?: string | null;
       audience?: string;
       attachments?: AskAiAttachment[];
+      execution_preference?: ExecutionPreference;
+      audit_id?: string | null;
+      finding_id?: string | null;
+      preferred_tier?: string | null;
     }) => api.post<AskAiChatResponse>(`/projects/${projectId}/ask-ai/chat`, body),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['ask-ai', 'sessions', projectId] });
@@ -348,5 +448,13 @@ export function useDeleteMonitoringRule(projectId: string) {
   return useMutation({
     mutationFn: (ruleId: string) => api.delete<{ deleted: boolean }>(`/projects/${projectId}/ask-ai/monitoring/${ruleId}`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['ask-ai', 'insights', projectId] }),
+  });
+}
+
+export function useAskAiCapabilities(projectId: string | null) {
+  return useQuery({
+    queryKey: ['ask-ai', 'capabilities', projectId],
+    enabled: Boolean(projectId),
+    queryFn: () => api.get<CapabilitiesResponse>(`/projects/${projectId}/ask-ai/capabilities`),
   });
 }

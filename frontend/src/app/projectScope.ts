@@ -12,6 +12,8 @@
 export const PROJECT_ROUTE_PREFIX = '/p';
 /** A project's home page (its command center). */
 export const PROJECT_HOME = '/dashboard';
+/** Where people land after signing in. */
+export const START_PAGE = '/ask-ai';
 const PROJECT_URL = /^\/p\/([^/?#]+)(\/[^?#]*)?([?#].*)?$/;
 
 /** Workspace-level paths. Checked first, so they win over a broader project prefix. */

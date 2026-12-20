@@ -28,7 +28,7 @@ const MARKS: Record<string, () => JSX.Element> = { google: GoogleMark, github: G
  * "Continue with Google / GitHub" buttons. Only providers configured on the backend are shown.
  * Sign-in is a full-page redirect: the backend sets the session cookie and returns here.
  */
-export function SsoButtons({ returnTo = '/dashboard', verb = 'Continue' }: { returnTo?: string; verb?: string }) {
+export function SsoButtons({ returnTo = '/', verb = 'Continue' }: { returnTo?: string; verb?: string }) {
   const providersQuery = useQuery({
     queryKey: ['auth', 'providers'],
     queryFn: () => api.get<{ providers: Record<string, SsoProvider> }>('/auth/providers'),
@@ -39,7 +39,7 @@ export function SsoButtons({ returnTo = '/dashboard', verb = 'Continue' }: { ret
   const configured = Object.entries(providersQuery.data?.providers ?? {}).filter(([, p]) => p.configured);
   if (configured.length === 0) return null;
 
-  const safeReturn = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/dashboard';
+  const safeReturn = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/';
 
   return (
     <div className="mt-6">

@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException
+import json
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
+from app.ask_ai import capabilities as caps_mod
 from app.ask_ai import context as ctx_mod
-from app.ask_ai import engine, operations, store
+from app.ask_ai import engine, operations, planner, store
+from app.ask_ai.agent import Agent
 from app.ask_ai.schemas import (
     ApprovalCreateRequest,
     AskAiChatRequest,
     AskAiChatResponse,
+    AskAiPlanRequest,
     ExecutionCreateRequest,
     MonitoringRuleCreateRequest,
     SaveArtifactRequest,
@@ -65,9 +70,24 @@ def delete_session(project_id: str, session_id: str, user: UserIdentity = Depend
 
 
 @router.post("/chat", response_model=AskAiChatResponse)
-async def ask_ai_chat(project_id: str, body: AskAiChatRequest, user: UserIdentity = Depends(_read)):
-    _verify_project(user, project_id)
-    return await engine.handle_chat(user.org_id, project_id, _uid(user), body)
+async def ask_ai_chat(
+    project_id: str,
+    body: AskAiChatRequest,
+    background_tasks: BackgroundTasks,
+    user: UserIdentity = Depends(_read),
+):
+    project = _verify_project(user, project_id)
+
+    async def start_audit(payload: Dict[str, Any]) -> str:
+        # The normal audit endpoint: same tier limits, credit debit and project checks as the wizard.
+        from app.api.routes.audits.analyses import start_analysis
+        from app.domain.models import AnalysisRequest
+
+        run = await start_analysis(AnalysisRequest(**payload), background_tasks, user, None)
+        return run.analysis_id
+
+    agent = Agent(user, _uid(user), project, start_audit)
+    return await engine.handle_chat(user.org_id, project_id, _uid(user), body, agent)
 
 
 @router.get("/artifacts")
@@ -242,3 +262,68 @@ def delete_monitoring(project_id: str, rule_id: str, user: UserIdentity = Depend
     if not store.delete_monitoring_rule(user.org_id, project_id, rule_id):
         raise HTTPException(status_code=404, detail="Monitoring rule not found.")
     return {"deleted": True}
+
+
+# ---- Global Agentic Layer: Capabilities, Planning & Replayable SSE ----
+
+@router.get("/capabilities")
+def get_capabilities(project_id: str, requested_pages: int = Query(default=10, ge=1, le=500), user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    return caps_mod.evaluate_capabilities(user.org_id, project_id, user, requested_pages=requested_pages)
+
+
+@router.get("/integrations")
+def get_integrations_status(project_id: str, user: UserIdentity = Depends(_read)):
+    _verify_project(user, project_id)
+    res = caps_mod.evaluate_capabilities(user.org_id, project_id, user)
+    return {"integrations": res["integrations"]}
+
+
+@router.post("/plan")
+def create_plan(project_id: str, body: AskAiPlanRequest, user: UserIdentity = Depends(_read)):
+    project = _verify_project(user, project_id)
+    snapshot = ctx_mod.build_project_context(user.org_id, project_id)
+    cap_eval = caps_mod.evaluate_capabilities(user.org_id, project_id, user, requested_pages=body.requested_pages)
+    intent_ir = planner.detect_intent_ir(
+        body.message,
+        project_id=project_id,
+        domain=project.get("primary_domain"),
+        audit_id=(snapshot.get("latest_audit") or {}).get("analysis_id"),
+    )
+    plan = planner.build_execution_plan(
+        intent_ir,
+        cap_eval,
+        snapshot,
+        execution_preference=body.execution_preference,
+        preferred_tier=body.preferred_tier,
+    )
+    return {"intent_ir": intent_ir, "plan": plan, "capabilities": cap_eval}
+
+
+@router.get("/sessions/{session_id}/stream")
+async def stream_session_events(
+    project_id: str,
+    session_id: str,
+    since_seq: int = Query(default=0, ge=0),
+    last_event_id: Optional[str] = Header(default=None, alias="Last-Event-ID"),
+    user: UserIdentity = Depends(_read),
+):
+    _verify_project(user, project_id)
+    if not store.get_session(user.org_id, project_id, _uid(user), session_id):
+        raise HTTPException(status_code=404, detail="Session not found.")
+    cursor = since_seq
+    if last_event_id:
+        try:
+            cursor = max(cursor, int(str(last_event_id).strip()))
+        except ValueError:
+            pass
+
+    async def event_gen():
+        for ev in store.list_events(user.org_id, project_id, session_id, since_seq=cursor):
+            yield f"id: {ev['seq']}\nevent: {ev['event_type']}\ndata: {json.dumps(ev, default=str)}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+    )

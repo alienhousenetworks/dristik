@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { AppMode } from '@/components/shell/modes';
 import type { DensityMode, EngineSource, ThemeMode } from '@/api/types';
 
 export interface ActiveContext {
@@ -24,6 +25,8 @@ interface UiState {
   theme: ThemeMode;
   density: DensityMode;
   sidebarCollapsed: boolean;
+  /** Mode of the last page that had one; shared pages keep showing its menu. */
+  appMode: AppMode;
   expandedGroups: Record<string, boolean>;
   commandPaletteOpen: boolean;
   context: ActiveContext;
@@ -33,6 +36,7 @@ interface UiState {
   setTheme: (theme: ThemeMode) => void;
   setDensity: (density: DensityMode) => void;
   toggleSidebar: () => void;
+  setAppMode: (mode: AppMode) => void;
   toggleGroup: (groupId: string) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setContext: (partial: Partial<ActiveContext>) => void;
@@ -48,6 +52,7 @@ export const useUiStore = create<UiState>()(
       theme: 'light',
       density: 'comfortable',
       sidebarCollapsed: false,
+      appMode: 'audit',
       expandedGroups: {
         overview: true,
         audits: true,
@@ -76,6 +81,7 @@ export const useUiStore = create<UiState>()(
       },
       toggleSidebar: () =>
         set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
+      setAppMode: (appMode) => set({ appMode }),
       toggleGroup: (groupId) =>
         set((s) => ({
           expandedGroups: {
@@ -126,6 +132,7 @@ export const useUiStore = create<UiState>()(
         theme: state.theme,
         density: state.density,
         sidebarCollapsed: state.sidebarCollapsed,
+        appMode: state.appMode,
         expandedGroups: state.expandedGroups,
         context: state.context,
         savedViews: state.savedViews,

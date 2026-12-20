@@ -116,6 +116,6 @@ describe('SsoButtons', () => {
     getMock.mockResolvedValueOnce({ providers: { github: { name: 'GitHub', configured: true } } });
     wrap(<SsoButtons returnTo="//evil.example" />);
     const link = await screen.findByText(/Continue with GitHub/i);
-    expect(link.closest('a')?.getAttribute('href')).toContain('redirect=%2Fdashboard');
+    expect(link.closest('a')?.getAttribute('href')).toContain('redirect=%2F');
   });
 });

@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/states/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { auditStatusLabel, isRunningAudit, useAnalysesList } from '@/features/dashboard/api';
 import { useUiStore } from '@/stores/uiStore';
+import { RunningNow } from './RunningNow';
 
 export function AuditsListPage() {
   const { pathname } = useLocation();
@@ -84,6 +85,8 @@ export function AuditsListPage() {
           </>
         }
       />
+
+      {!isRunningPage ? <RunningNow audits={query.data ?? []} /> : null}
 
       <div className="flex flex-wrap items-center gap-3 rounded-card border border-line-subtle bg-surface p-3">
         <div className="relative min-w-[220px] flex-1">

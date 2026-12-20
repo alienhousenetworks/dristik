@@ -1,4 +1,4 @@
-import { Command, Contrast, LogOut, Moon, Rows3, Sparkles, Sun } from 'lucide-react';
+import { Command, Contrast, LogOut, Moon, Rows3, Sun } from 'lucide-react';
 import type { ThemeMode, UserIdentity } from '@/api/types';
 import { Link } from '@/lib/projectRouting';
 import { useUiStore } from '@/stores/uiStore';
@@ -30,7 +30,7 @@ export function TopBar({
         <ProjectSwitcher />
         <MarketSelector />
         <UniversalSearch />
-        <div className="hidden min-w-0 items-center gap-2 xl:flex">
+        <div className="hidden min-w-0 items-center gap-2 overflow-hidden 2xl:flex">
           <span className="shrink-0 font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-ink-muted">
             Audit
           </span>
@@ -41,21 +41,14 @@ export function TopBar({
           onClick={() => setCommandPaletteOpen(true)}
           title="Jump to a page (⌘K)"
           aria-label="Open command palette"
-          className="hidden items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2 py-1.5 text-ink-muted transition-colors duration-micro hover:border-line-strong hover:text-ink-secondary lg:flex"
+          className="hidden shrink-0 items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2 py-1.5 text-ink-muted transition-colors duration-micro hover:border-line-strong hover:text-ink-secondary lg:flex"
         >
           <Command className="h-3 w-3" />
           <span className="font-mono text-[10px]">K</span>
         </button>
       </div>
 
-      <div className="flex items-center gap-2">
-        <Link
-          to="/ask-ai"
-          className="inline-flex items-center gap-1.5 rounded-control bg-ink-primary px-3 py-1.5 text-[12px] font-medium text-surface transition-colors duration-micro hover:bg-accent"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-accent-lime" />
-          <span className="hidden sm:inline">Ask AI</span>
-        </Link>
+      <div className="flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={() => setDensity(density === 'comfortable' ? 'compact' : 'comfortable')}
@@ -63,7 +56,7 @@ export function TopBar({
           className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 text-[12px] font-medium text-ink-secondary hover:bg-elevated hover:text-ink-primary"
         >
           <Rows3 className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline capitalize">{density}</span>
+          <span className="hidden 2xl:inline capitalize">{density}</span>
         </button>
 
         <button
@@ -80,7 +73,7 @@ export function TopBar({
           ) : (
             <Contrast className="h-3.5 w-3.5" />
           )}
-          <span className="hidden md:inline capitalize">{theme}</span>
+          <span className="hidden 2xl:inline capitalize">{theme}</span>
         </button>
 
         {user ? (

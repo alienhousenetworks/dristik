@@ -3,12 +3,12 @@ import { Building2 } from 'lucide-react';
 import { api, ApiError } from '@/api/client';
 
 /** "Sign in with SSO": finds the organization that owns the email's domain and starts SAML sign-in. */
-export function SamlSignIn({ returnTo = '/dashboard' }: { returnTo?: string }) {
+export function SamlSignIn({ returnTo = '/' }: { returnTo?: string }) {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const safeReturn = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/dashboard';
+  const safeReturn = returnTo.startsWith('/') && !returnTo.startsWith('//') ? returnTo : '/';
 
   async function start(e: React.FormEvent) {
     e.preventDefault();

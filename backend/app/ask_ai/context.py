@@ -1,6 +1,6 @@
 """Unified Project Context Snapshot builder for Ask AI 2.0.
 
-Reuses existing Dristik repositories (workspace registry, audits SQLite table,
+Reuses existing Dristik repositories (workspace registry, audit repository,
 BI catalog, and live SPECIALIST_AGENTS_V3 registry) with strict (org_id, project_id)
 isolation. Never fabricates missing metrics: missing data is explicitly marked
 NOT_MEASURED or NOT_CONNECTED.
@@ -8,8 +8,6 @@ NOT_MEASURED or NOT_CONNECTED.
 from __future__ import annotations
 
 import json
-import sqlite3
-from app.db.compat import connect as db_connect
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -27,41 +25,26 @@ def _norm_host(value: str) -> str:
 
 
 def _load_project_audits(org_id: str, project: Dict[str, Any], limit: int = 12) -> List[Dict[str, Any]]:
-    """Load recent audits scoped to this org and matching this project's domain(s)."""
-    from app.workspace.store import get_registry
+    """This project's recent audits, newest first, from the same store as the rest of the app.
 
-    domains = {_norm_host(project.get("primary_domain") or "")}
+    Reports are large, so ``raw_report_json`` is loaded only for the two newest completed audits
+    (the latest result and the one it is compared with); it is None on the others.
+    """
+    from app.orchestration.orchestrator import orchestrator
+    from app.workspace.connections import audits_for_hosts
+
+    hosts = {_norm_host(project.get("primary_domain") or "")}
     for d in project.get("domains") or []:
-        host = _norm_host(d.get("hostname") if isinstance(d, dict) else str(d))
-        if host:
-            domains.add(host)
-    domains.discard("")
+        hosts.add(_norm_host(d.get("hostname") if isinstance(d, dict) else str(d)))
+    hosts.discard("")
 
-    conn = db_connect(str(get_registry().db_path), timeout=15)
-    conn.row_factory = sqlite3.Row
-    try:
-        rows = conn.execute(
-            "SELECT analysis_id, website_url, domain, status, page_count, "
-            "overall_score, score_overall, score_human, score_google, score_ai_readiness, score_ai_visibility, "
-            "score_band, created_at, completed_at, raw_report_json "
-            "FROM audits WHERE org_id = ? ORDER BY created_at DESC LIMIT 60",
-            (org_id,),
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return []
-    finally:
-        conn.close()
-
-    matched: List[Dict[str, Any]] = []
-    for r in rows:
-        row_host = _norm_host(r["domain"] or r["website_url"] or "")
-        if domains and row_host and row_host not in domains:
-            continue
-        item = dict(r)
-        matched.append(item)
-        if len(matched) >= limit:
-            break
-    return matched
+    rows = audits_for_hosts(org_id, sorted(hosts), limit=limit, project_id=project.get("project_id"))
+    audits = [{**r, "raw_report_json": None} for r in rows]
+    completed = [a for a in audits if str(a.get("status") or "").lower() == "completed"]
+    for audit in completed[:2]:
+        full = orchestrator.repository.get_run(audit["analysis_id"], org_id) or {}
+        audit["raw_report_json"] = full.get("raw_report_json")
+    return audits
 
 
 def _safe_num(val: Any) -> Optional[float]:
@@ -257,4 +240,61 @@ def build_project_context(org_id: str, project_id: str) -> Dict[str, Any]:
         ).model_dump(),
         "data_coverage": [c.model_dump() for c in data_coverage],
         "available_agents_count": len(discover_specialist_agents()),
+    }
+
+
+def compare_latest_audits(org_id: str, project_id: str) -> Dict[str, Any]:
+    """Deterministic comparison of the two most recent completed audits (fixed vs persistent vs new)."""
+    from app.workspace.store import get_registry
+
+    project = get_registry().get_project(org_id, project_id)
+    completed = [
+        a for a in _load_project_audits(org_id, project, limit=10)
+        if str(a.get("status") or "").lower() == "completed"
+    ]
+    if len(completed) < 2:
+        return {"comparable": False, "reason": "Need at least two completed audits to compare."}
+
+    latest, prev = completed[0], completed[1]
+
+    def _findings_map(audit: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        if not audit.get("raw_report_json"):
+            return {}
+        try:
+            rep = json.loads(audit["raw_report_json"])
+        except Exception:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for f in rep.get("findings") or []:
+            if not isinstance(f, dict):
+                continue
+            key = str(f.get("finding_id") or f.get("title") or "").strip().lower()
+            if key:
+                out[key] = {
+                    "finding_id": f.get("finding_id") or "",
+                    "title": f.get("title") or f.get("finding") or "Untitled finding",
+                    "severity": str(f.get("severity") or "MEDIUM").upper(),
+                }
+        return out
+
+    latest_map = _findings_map(latest)
+    prev_map = _findings_map(prev)
+    fixed = [prev_map[k] for k in prev_map if k not in latest_map]
+    persistent = [latest_map[k] for k in latest_map if k in prev_map]
+    new = [latest_map[k] for k in latest_map if k not in prev_map]
+
+    l_score = _safe_num(latest.get("score_overall") if latest.get("score_overall") is not None else latest.get("overall_score"))
+    p_score = _safe_num(prev.get("score_overall") if prev.get("score_overall") is not None else prev.get("overall_score"))
+    delta = round(l_score - p_score, 1) if (l_score is not None and p_score is not None) else None
+
+    return {
+        "comparable": True,
+        "latest_audit_id": latest["analysis_id"],
+        "previous_audit_id": prev["analysis_id"],
+        "latest_score": l_score,
+        "previous_score": p_score,
+        "score_delta": delta,
+        "fixed": fixed,
+        "persistent": persistent,
+        "new": new,
     }

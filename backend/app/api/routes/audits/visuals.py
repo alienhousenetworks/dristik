@@ -14,6 +14,7 @@ and strict path/filename validation to prevent path traversal.
 from __future__ import annotations
 
 from app.core.security.safe_http import safe_async_client
+from html import escape
 from typing import Optional
 from urllib.parse import urlparse
 import re
@@ -173,6 +174,8 @@ def list_execution_events(
 _HIGHLIGHT_BRIDGE_SCRIPT = """
 <script data-dristik-highlight-bridge>
 (function () {
+  // Tells the viewer the page really rendered; without it the viewer shows a "could not load" message.
+  try { window.parent.postMessage({ type: 'DRISTIK_FRAME_READY' }, '*'); } catch (e) {}
   var overlayId = '__dristik_live_highlight__';
   var badgeId = '__dristik_live_badge__';
   function ensureOverlay() {
@@ -248,13 +251,13 @@ def _inject_iframe_helpers(html: str, base_url: str) -> str:
         html,
         flags=re.IGNORECASE,
     )
-    base_tag = f'<base href="{base_url}" target="_blank">'
-    if re.search(r"<head[^>]*>", cleaned, flags=re.IGNORECASE):
-        cleaned = re.sub(r"(<head[^>]*>)", r"\1" + base_tag, cleaned, count=1, flags=re.IGNORECASE)
+    base_tag = f'<base href="{escape(base_url, quote=True)}" target="_blank">'
+    if re.search(r"<head(?:\s[^>]*)?>", cleaned, flags=re.IGNORECASE):
+        cleaned = re.sub(r"(<head(?:\s[^>]*)?>)", lambda m: m.group(1) + base_tag, cleaned, count=1, flags=re.IGNORECASE)
     else:
         cleaned = base_tag + cleaned
     if re.search(r"</body>", cleaned, flags=re.IGNORECASE):
-        cleaned = re.sub(r"</body>", _HIGHLIGHT_BRIDGE_SCRIPT + "</body>", cleaned, count=1, flags=re.IGNORECASE)
+        cleaned = re.sub(r"</body>", lambda _m: _HIGHLIGHT_BRIDGE_SCRIPT + "</body>", cleaned, count=1, flags=re.IGNORECASE)
     else:
         cleaned = cleaned + _HIGHLIGHT_BRIDGE_SCRIPT
     return cleaned
@@ -285,13 +288,21 @@ async def render_audited_page_iframe(
                 target_url,
                 headers={"User-Agent": "Mozilla/5.0 (compatible; DristikLiveInspector/1.0)"},
             )
-            html = resp.text
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Unable to load page for live iframe preview: {exc}") from exc
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"The website answered with HTTP {resp.status_code}.")
+    if "html" not in resp.headers.get("content-type", "text/html").lower():
+        raise HTTPException(status_code=415, detail="This address is not a web page.")
 
     return HTMLResponse(
-        content=_inject_iframe_helpers(html, target_url),
+        content=_inject_iframe_helpers(resp.text, str(resp.url)),
         headers={
+            # The audited site's own scripts run in here. `sandbox` without allow-same-origin gives the
+            # page an opaque origin, so they can never use the signed-in user's Dristik session, even
+            # when this URL is opened directly in a tab.
+            "Content-Security-Policy": "sandbox allow-scripts; frame-ancestors 'self'",
+            "Referrer-Policy": "no-referrer",
             "Cache-Control": "private, max-age=120",
             "X-Content-Type-Options": "nosniff",
         },

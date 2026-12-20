@@ -1,9 +1,11 @@
-import { ChevronDown, ChevronRight, FolderPlus, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useEffect } from 'react';
+import { ChevronDown, ChevronRight, FolderPlus, PanelLeftClose, PanelLeftOpen, Sparkles } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { toLogicalPath, toProjectPath } from '@/app/projectScope';
 import { useActiveProject } from '@/stores/projectStore';
 import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/cn';
+import { APP_MODES, modeForPath, type AppMode } from './modes';
 import { NAV_GROUPS, type NavGroup } from './navigation';
 
 function isActive(logicalPath: string, to: string): boolean {
@@ -120,6 +122,36 @@ function NavGroupItem({
   );
 }
 
+function ModeSwitch({ mode, collapsed, href }: { mode: AppMode; collapsed: boolean; href: (to: string) => string }) {
+  return (
+    <div
+      role="group"
+      aria-label="Mode"
+      className={cn(
+        'mx-2 mt-2 flex gap-0.5 rounded-control border border-line-subtle bg-canvas p-0.5',
+        collapsed && 'flex-col',
+      )}
+    >
+      {APP_MODES.map(({ id, label, entry, icon: Icon, hint }) => (
+        <Link
+          key={id}
+          to={href(entry)}
+          title={`${label}: ${hint}`}
+          aria-label={`${label} mode`}
+          aria-current={mode === id ? 'true' : undefined}
+          className={cn(
+            'flex flex-1 items-center justify-center gap-1 rounded px-1 py-1.5 text-[12px] font-medium transition-colors duration-micro',
+            mode === id ? 'bg-accent text-white' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary',
+          )}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+          {!collapsed ? label : null}
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export function Sidebar({ isStaff }: { isStaff: boolean }) {
   const { pathname } = useLocation();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
@@ -128,7 +160,14 @@ export function Sidebar({ isStaff }: { isStaff: boolean }) {
 
   const logicalPath = toLogicalPath(pathname);
   const visible = NAV_GROUPS.filter((g) => !g.staffOnly || isStaff);
-  const projectGroups = visible.filter((g) => g.scope === 'project');
+  const pathMode = modeForPath(logicalPath);
+  const storedMode = useUiStore((s) => s.appMode);
+  const setAppMode = useUiStore((s) => s.setAppMode);
+  const mode = pathMode ?? storedMode;
+  useEffect(() => {
+    if (pathMode) setAppMode(pathMode);
+  }, [pathMode, setAppMode]);
+  const projectGroups = visible.filter((g) => g.scope === 'project' && (!g.mode || g.mode === mode));
   const workspaceGroups = visible.filter((g) => g.scope === 'workspace');
   const projectHref = (to: string) => toProjectPath(to, project?.project_id);
   const workspaceHref = (to: string) => to;
@@ -173,8 +212,33 @@ export function Sidebar({ isStaff }: { isStaff: boolean }) {
         ) : null}
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2 pb-3">
+      {project ? <ModeSwitch mode={mode} collapsed={collapsed} href={projectHref} /> : null}
+
+      <nav className="flex-1 overflow-y-auto px-2 pb-3 pt-2">
         <ul className="space-y-1">
+          {project ? (
+            <li>
+              <Link
+                to={projectHref('/ask-ai')}
+                title="Ask AI"
+                aria-label="Ask AI"
+                aria-current={logicalPath === '/ask-ai' ? 'page' : undefined}
+                className={cn(
+                  'flex items-center gap-2.5 rounded-control px-2.5 py-2 text-[13px] font-medium transition-colors duration-micro',
+                  collapsed && 'justify-center px-0',
+                  logicalPath === '/ask-ai'
+                    ? 'bg-ink-primary text-surface'
+                    : 'text-ink-primary hover:bg-elevated',
+                )}
+              >
+                <Sparkles
+                  className={cn('h-4 w-4 shrink-0', logicalPath === '/ask-ai' ? 'text-accent-lime' : 'text-accent')}
+                  strokeWidth={1.6}
+                />
+                {!collapsed ? 'Ask AI' : null}
+              </Link>
+            </li>
+          ) : null}
           <SectionLabel collapsed={collapsed}>{project ? `Project · ${project.name}` : 'Project'}</SectionLabel>
           {project ? (
             projectGroups.map((group) => (

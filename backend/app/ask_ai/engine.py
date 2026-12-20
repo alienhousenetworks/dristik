@@ -1,20 +1,22 @@
 """Ask AI 2.0 Intelligence & Universal Artifact Engine.
 
-Classifies user intent, builds a grounded ProjectContextSnapshot, optionally calls
-LLMClient for plain-English synthesis + tailored artifact composition, validates every
-metric against real project data, and falls back deterministically when no LLM is available.
+Classifies user intent, builds a grounded ProjectContextSnapshot, lets the
+agent loop investigate and answer (app.ask_ai.loop), and falls back to rules and stored data
+when no AI model is available.
 """
 from __future__ import annotations
 
 import json
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from app.ask_ai import context as ctx_mod
-from app.ask_ai import store
+from app.ask_ai import agent as agent_mod
+from app.ask_ai import loop, store
 from app.ask_ai.schemas import (
     ActionItem,
+    AgentPrompt,
     ArtifactSpec,
     AskAiChatRequest,
     AskAiChatResponse,
@@ -27,6 +29,8 @@ from app.ask_ai.schemas import (
     TableWidget,
     WorkingBreakdown,
 )
+from app.core.inference.llm_client import use_tenant_context
+from app.data_platform.ai_ledger import ai_context
 
 logger = logging.getLogger("dristik.ask_ai.engine")
 
@@ -305,7 +309,7 @@ def _deterministic_answer(snapshot: Dict[str, Any], message: str, intents: List[
         return (
             f"**{proj['name']}** (`{proj['primary_domain']}`) doesn't have a completed audit yet, so live scores "
             f"are currently **NOT_MEASURED**.\n\n"
-            f"**What to do next:** Run your first audit from the Command Center. Once it completes, I can explain "
+            f"**What to do next:** Type **audit my website** and I will show you the audits you can run. Once one completes, I can explain "
             f"every score in simple terms and build interactive KPI, trend, and remediation dashboards."
         )
 
@@ -335,75 +339,39 @@ def _deterministic_answer(snapshot: Dict[str, Any], message: str, intents: List[
     return "\n".join(lines)
 
 
-async def _try_llm_synthesis(
-    snapshot: Dict[str, Any],
-    message: str,
-    intents: List[str],
-    simple_mode: bool,
-    artifact: Optional[ArtifactSpec],
-) -> Optional[Tuple[str, Optional[str], List[str]]]:
-    """Optional LLM plain-English synthesis grounded strictly in snapshot JSON."""
-    try:
-        from app.core.inference.llm_client import LLMClient
+def ai_ready() -> bool:
+    from app.core.config import settings
 
-        client = LLMClient()
-        if not getattr(client, "api_key", None) and not getattr(client, "provider", None):
-            return None
+    return settings.llm_configuration_error() is None
 
-        compact_ctx = {
-            "project": snapshot["project"],
-            "latest_audit": snapshot["latest_audit"],
-            "severity_counts": snapshot["severity_counts"],
-            "category_counts": snapshot["category_counts"],
-            "working_breakdown": snapshot["working_breakdown"],
-            "top_findings": snapshot["top_findings"][:6],
-            "data_coverage": snapshot["data_coverage"],
-        }
-        system_prompt = (
-            "You are Dristik Ask AI, an executive analytics assistant. "
-            "RULES: (1) Use ONLY numbers present in the provided JSON snapshot; never invent metrics. "
-            "(2) If a metric is missing, state it is NOT_MEASURED or NOT_CONNECTED. "
-            "(3) Explain technical SEO/GEO/AEO/CRO terms in simple, everyday business language. "
-            "Return ONLY valid JSON: {\"answer_markdown\": string, \"executive_summary\": string|null, "
-            "\"follow_up_suggestions\": [string, string, string]}."
-        )
-        user_prompt = (
-            f"User request: {message}\n"
-            f"Intents: {intents}\n"
-            f"Simple mode: {simple_mode}\n"
-            f"Dashboard generated: {bool(artifact)}\n"
-            f"Verified project snapshot:\n{json.dumps(compact_ctx, default=str)[:6000]}"
-        )
-        resp = await client.generate_chat_completion(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            tier="fast",
-            max_tokens=900,
-            temperature=0.2,
-        )
-        content = ""
-        if isinstance(resp, dict):
-            content = str(resp.get("content") or resp.get("text") or "")
-        elif isinstance(resp, str):
-            content = resp
-        if not content.strip():
-            return None
-        start = content.find("{")
-        end = content.rfind("}")
-        if start == -1 or end == -1:
-            return None
-        parsed = json.loads(content[start:end + 1])
-        ans = str(parsed.get("answer_markdown") or "").strip()
-        if not ans:
-            return None
-        exec_sum = str(parsed.get("executive_summary") or "").strip() or None
-        followups = [str(x).strip() for x in (parsed.get("follow_up_suggestions") or []) if str(x).strip()][:3]
-        return ans, exec_sum, followups
-    except Exception as exc:
-        logger.debug("Ask AI LLM synthesis fell back to deterministic mode: %s", exc)
-        return None
+
+def _ensure_session(org_id: str, project_id: str, user_id: str, req: AskAiChatRequest) -> str:
+    if req.session_id and store.get_session(org_id, project_id, user_id, req.session_id):
+        return req.session_id
+    return store.create_session(org_id, project_id, user_id, title=req.message[:80])["session_id"]
+
+
+async def _agent_turn(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    req: AskAiChatRequest,
+    agent: agent_mod.Agent,
+    tool: Optional[Dict[str, str]],
+) -> AskAiChatResponse:
+    """A turn that offers options or does what the user clicked, instead of answering a question."""
+    session_id = _ensure_session(org_id, project_id, user_id, req)
+    store.append_message(org_id, project_id, session_id, "user", req.message, {"intents": ["agent"]})
+    if req.action:
+        text, prompt = await agent.run_action(req.action)
+    else:
+        assert tool is not None
+        text, prompt = agent.run_tool(tool["tool"], message=req.message, provider=tool.get("provider"))
+    mid = store.append_message(
+        org_id, project_id, session_id, "assistant", text,
+        {"intents": ["agent"], "mode": "deterministic", "agent": prompt.model_dump()},
+    )
+    return AskAiChatResponse(session_id=session_id, message_id=mid, answer_markdown=text, intents=["agent"], agent=prompt)
 
 
 async def handle_chat(
@@ -411,7 +379,14 @@ async def handle_chat(
     project_id: str,
     user_id: str,
     req: AskAiChatRequest,
+    agent: Optional[agent_mod.Agent] = None,
 ) -> AskAiChatResponse:
+    if agent is not None:
+        # Clicks run directly. Free text goes to the AI agent below; rules only stand in when it is not set up.
+        tool = None if req.action or req.attachments or ai_ready() else agent_mod.detect(req.message)
+        if req.action or tool:
+            return await _agent_turn(org_id, project_id, user_id, req, agent, tool)
+
     steps: List[ExecutionStep] = []
 
     t0 = time.monotonic()
@@ -433,10 +408,8 @@ async def handle_chat(
     ))
 
     # Ensure session exists
-    session_id = req.session_id
-    if not session_id or not store.get_session(org_id, project_id, user_id, session_id):
-        sess = store.create_session(org_id, project_id, user_id, title=req.message[:80])
-        session_id = sess["session_id"]
+    session_id = _ensure_session(org_id, project_id, user_id, req)
+    history = (store.get_session(org_id, project_id, user_id, session_id) or {}).get("messages") or []
 
     store.append_message(
         org_id,
@@ -488,23 +461,26 @@ async def handle_chat(
         ))
 
     t3 = time.monotonic()
-    llm_out = await _try_llm_synthesis(snapshot, effective_message, intents, req.simple_mode, artifact)
-    if llm_out:
-        answer_md, llm_exec_sum, followups = llm_out
+    prompt: Optional[AgentPrompt] = None
+    found: Optional[loop.LoopResult] = None
+    if agent is not None and ai_ready():
+        with ai_context(org_id, feature="ask_ai", project_id=project_id), use_tenant_context(org_id):
+            found = await loop.investigate(
+                agent, effective_message, history=history, page_path=req.page_path,
+                simple_mode=req.simple_mode, made_dashboard=artifact is not None,
+            )
+    if found is not None:
+        answer_md, prompt, followups = found.answer, found.prompt, found.follow_ups
         mode = "ai"
-        if artifact and llm_exec_sum:
-            artifact.executive_summary = llm_exec_sum
-        steps.append(ExecutionStep(
-            stage="Synthesize plain-English answer (AI)",
-            status="completed",
-            detail="Grounded in verified snapshot",
-            duration_ms=int((time.monotonic() - t3) * 1000),
-        ))
+        steps = found.steps  # what the agent really looked at, in plain words
     else:
-        answer_md = _deterministic_answer(snapshot, req.message, intents, artifact)
-        if req.attachments:
-            names = ", ".join(a.name for a in req.attachments)
-            answer_md += f"\n\n*Attached files received ({names}); configure an AI model key for full free-text synthesis over attached documents.*"
+        tool = agent_mod.detect(req.message) if agent is not None and not req.attachments else None
+        if agent is not None and tool:
+            answer_md, prompt = agent.run_tool(tool["tool"], message=req.message, provider=tool.get("provider"))
+        else:
+            answer_md = _deterministic_answer(snapshot, req.message, intents, artifact)
+        if agent is not None:
+            answer_md += "\n\n*The AI model is not available right now, so this answer comes straight from your stored data.*"
         followups = [
             "Create an executive KPI & risk dashboard",
             "What's working well vs. what's failing?",
@@ -512,14 +488,55 @@ async def handle_chat(
         ]
         mode = "deterministic"
         steps.append(ExecutionStep(
-            stage="Synthesize plain-English answer (Deterministic)",
+            stage="Answer from stored data",
             status="fallback",
-            detail="Computed directly from verified project snapshot",
+            detail="No AI model answer was available",
             duration_ms=int((time.monotonic() - t3) * 1000),
         ))
 
     glossary = _relevant_glossary(req.message + " " + answer_md) if req.simple_mode else []
     coverage = [DataCoverageItem(**c) for c in snapshot["data_coverage"]]
+
+    # ---- Global Agentic Layer: structured intent IR, live capability eval, plan & blocks[] ----
+    from app.ask_ai import capabilities as caps_mod
+    from app.ask_ai import planner as planner_mod
+
+    proj = snapshot.get("project") or {}
+    latest = snapshot.get("latest_audit") or {}
+    intent_ir = planner_mod.detect_intent_ir(
+        req.message,
+        project_id=project_id,
+        domain=proj.get("primary_domain"),
+        audit_id=req.audit_id or latest.get("analysis_id"),
+        finding_id=req.finding_id,
+    )
+    user_obj = getattr(agent, "user", None) if agent is not None else None
+    cap_eval = caps_mod.evaluate_capabilities(org_id, project_id, user_obj)
+    execution_plan = planner_mod.build_execution_plan(
+        intent_ir,
+        cap_eval,
+        snapshot,
+        execution_preference=req.execution_preference,
+        preferred_tier=req.preferred_tier,
+    )
+    comparison = None
+    if intent_ir.get("intent") == "COMPARISON":
+        comparison = ctx_mod.compare_latest_audits(org_id, project_id)
+
+    blocks = planner_mod.build_response_blocks(
+        answer_markdown=answer_md,
+        intent_ir=intent_ir,
+        cap_eval=cap_eval,
+        plan=execution_plan,
+        snapshot=snapshot,
+        comparison=comparison,
+        followups=followups,
+    )
+
+    store.append_event(
+        org_id, project_id, session_id, "message.completed",
+        {"intent": intent_ir.get("intent"), "mode": mode, "has_artifact": bool(artifact)},
+    )
 
     msg_payload = {
         "intents": intents,
@@ -529,6 +546,10 @@ async def handle_chat(
         "data_coverage": [c.model_dump() for c in coverage],
         "execution_steps": [s.model_dump() for s in steps],
         "artifact": artifact.model_dump() if artifact else None,
+        "agent": prompt.model_dump() if prompt else None,
+        "intent_ir": intent_ir,
+        "execution_plan": execution_plan,
+        "blocks": blocks,
     }
     mid = store.append_message(org_id, project_id, session_id, "assistant", answer_md, msg_payload)
 
@@ -543,4 +564,8 @@ async def handle_chat(
         data_coverage=coverage,
         execution_steps=steps,
         artifact=artifact,
+        agent=prompt,
+        intent_ir=intent_ir,
+        execution_plan=execution_plan,
+        blocks=blocks,
     )

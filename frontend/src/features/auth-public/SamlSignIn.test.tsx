@@ -17,5 +17,5 @@ test('looks up the email domain and starts SAML sign-in with a safe return path'
   fireEvent.change(screen.getByLabelText('Work email'), { target: { value: 'me@acme.com' } });
   fireEvent.click(screen.getByRole('button', { name: /Continue with SSO/ }));
   await waitFor(() => expect(post).toHaveBeenCalledWith('/auth/saml/discover', { email: 'me@acme.com' }));
-  await waitFor(() => expect(assign).toHaveBeenCalledWith('/api/v1/auth/saml/org_1/login?next=%2Fdashboard'));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('/api/v1/auth/saml/org_1/login?next=%2F'));
 });

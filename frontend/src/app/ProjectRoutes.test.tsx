@@ -92,11 +92,10 @@ describe('project routes', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/projects?new=1');
   });
 
-  it('opens the default project home from /', async () => {
+  it('opens Ask AI in the default project from /', async () => {
     get.mockResolvedValue({ projects: [mk('prj_a', 'Alpha'), mk('prj_d', 'Delta', { is_default: true })], count: 2 });
     renderAt('/');
-    expect(await screen.findByRole('heading', { name: 'home' })).toBeInTheDocument();
-    expect(screen.getByTestId('where')).toHaveTextContent('/p/prj_d/dashboard');
+    expect(await screen.findByTestId('where')).toHaveTextContent('/p/prj_d/ask-ai');
   });
 
   it('redirects the old project settings URL', async () => {

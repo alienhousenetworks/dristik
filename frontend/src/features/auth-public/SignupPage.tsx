@@ -21,7 +21,7 @@ export function SignupPage() {
         email: email.trim(),
         password,
       });
-      navigate('/dashboard', { replace: true });
+      navigate('/', { replace: true });
     } catch {
       // Displayed inline below
     }

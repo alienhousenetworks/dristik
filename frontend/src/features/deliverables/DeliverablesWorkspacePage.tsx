@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import { FiveBooksPanel } from './FiveBooksPanel';
+import { ReportSummaryCard } from './ReportSummaryCard';
 
 interface CatalogPhase {
   phase_id?: string;
@@ -33,12 +34,12 @@ export function DeliverablesWorkspacePage({
   mode?: 'library' | 'catalog' | 'generate';
 }) {
   const [deliverableType, setDeliverableType] = useState('audit_book');
-  const { auditId: selectedAuditId, analyses, analysesQuery } = useActiveAudit(null, 50);
+  const { auditId: selectedAuditId, audit, analyses, analysesQuery } = useActiveAudit(null, 50);
 
   const catalogQuery = useQuery({
     queryKey: ['reports', 'catalog', selectedAuditId],
     queryFn: () => api.get<ReportCatalogResponse>(`/analyses/${selectedAuditId}/reports/catalog`),
-    enabled: Boolean(selectedAuditId) && mode === 'catalog',
+    enabled: Boolean(selectedAuditId) && mode !== 'generate',
     retry: false,
   });
 
@@ -59,6 +60,65 @@ export function DeliverablesWorkspacePage({
     ([, v]) => typeof v === 'string' && v.startsWith('/'),
   ) as Array<[string, string]>;
 
+  const phasePdfs = (
+    <div className="space-y-3">
+      <h3 className="text-[14px] font-semibold text-ink-primary">Progressive Phase PDFs</h3>
+      {catalogQuery.isLoading ? (
+        <LoadingSkeleton rows={5} />
+      ) : catalogQuery.error ? (
+        <ErrorState error={catalogQuery.error} onRetry={() => void catalogQuery.refetch()} />
+      ) : catalogItems.length === 0 ? (
+        <EmptyState
+          title="No progressive phase PDFs returned"
+          description="Phase-level PDFs appear here once the pipeline completes progressive reporting phases."
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {catalogItems.map((ch, idx) => {
+            const pid = ch.phase_id ?? ch.id ?? String(idx);
+            const ready = ch.available !== false && ch.status !== 'withheld';
+            return (
+              <div
+                key={pid}
+                className="flex items-center justify-between gap-3 rounded-card border border-line-subtle bg-surface p-4"
+              >
+                <div>
+                  <div className="text-[14px] font-semibold text-ink-primary">
+                    {ch.title || pid}
+                  </div>
+                  <div className="font-mono text-[11px] text-ink-muted">
+                    {ready ? 'Ready' : `Unavailable${ch.reason ? `: ${ch.reason}` : ''}`}
+                  </div>
+                </div>
+                {ready && selectedAuditId ? (
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={`${API_BASE}/analyses/${selectedAuditId}/phases/${pid}/pdf?disposition=inline`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2.5 py-1.5 text-[12px] text-ink-secondary hover:border-accent"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      View
+                    </a>
+                    <a
+                      href={`${API_BASE}/analyses/${selectedAuditId}/phases/${pid}/pdf?disposition=attachment`}
+                      download
+                      className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2.5 py-1.5 text-[12px] font-medium text-accent hover:border-accent"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      PDF
+                    </a>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -67,9 +127,9 @@ export function DeliverablesWorkspacePage({
             ? 'Report & Phase Catalog'
             : mode === 'generate'
               ? 'Generate & Export Deliverables'
-              : 'Reports & 5 Main PDFs'
+              : 'All PDFs & Summaries'
         }
-        description="Preview and download all 5 main pipeline PDFs (Master, SEO, GEO, AEO, CRO), progressive phase PDFs, decks, and CSV exports."
+        description="The summary, the 5 main PDFs (Master, SEO, GEO, AEO, CRO), phase PDFs, decks and CSV exports of the selected audit."
         actions={
           <div className="flex items-center gap-2">
             {mode !== 'library' ? (
@@ -100,6 +160,8 @@ export function DeliverablesWorkspacePage({
         }
       />
 
+      {mode === 'library' && audit ? <ReportSummaryCard audit={audit} /> : null}
+
       {/* Always show the 5 main PDFs for the active audit */}
       <FiveBooksPanel auditId={selectedAuditId} showExtras={mode !== 'catalog'} />
 
@@ -110,8 +172,10 @@ export function DeliverablesWorkspacePage({
             description="Complete an audit to browse executive reports, 5 main PDFs, and export bundles."
           />
         ) : (
-          <div className="space-y-2">
-            <h3 className="text-[14px] font-semibold text-ink-primary">All Audits Report Library</h3>
+          <div className="space-y-6">
+            {selectedAuditId ? phasePdfs : null}
+            <div className="space-y-2">
+            <h3 className="text-[14px] font-semibold text-ink-primary">Reports of every audit</h3>
             <div className="overflow-x-auto rounded-card border border-line-subtle bg-surface">
               <table className="w-full border-collapse text-left text-[13px]">
                 <thead>
@@ -172,65 +236,11 @@ export function DeliverablesWorkspacePage({
                 </tbody>
               </table>
             </div>
+            </div>
           </div>
         )
       ) : mode === 'catalog' ? (
-        <div className="space-y-3">
-          <h3 className="text-[14px] font-semibold text-ink-primary">Progressive Phase PDFs</h3>
-          {catalogQuery.isLoading ? (
-            <LoadingSkeleton rows={5} />
-          ) : catalogQuery.error ? (
-            <ErrorState error={catalogQuery.error} onRetry={() => void catalogQuery.refetch()} />
-          ) : catalogItems.length === 0 ? (
-            <EmptyState
-              title="No progressive phase PDFs returned"
-              description="Phase-level PDFs appear here once the pipeline completes progressive reporting phases."
-            />
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {catalogItems.map((ch, idx) => {
-                const pid = ch.phase_id ?? ch.id ?? String(idx);
-                const ready = ch.available !== false && ch.status !== 'withheld';
-                return (
-                  <div
-                    key={pid}
-                    className="flex items-center justify-between gap-3 rounded-card border border-line-subtle bg-surface p-4"
-                  >
-                    <div>
-                      <div className="text-[14px] font-semibold text-ink-primary">
-                        {ch.title || pid}
-                      </div>
-                      <div className="font-mono text-[11px] text-ink-muted">
-                        {ready ? 'Ready' : `Unavailable${ch.reason ? `: ${ch.reason}` : ''}`}
-                      </div>
-                    </div>
-                    {ready && selectedAuditId ? (
-                      <div className="flex items-center gap-1.5">
-                        <a
-                          href={`${API_BASE}/analyses/${selectedAuditId}/phases/${pid}/pdf?disposition=inline`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2.5 py-1.5 text-[12px] text-ink-secondary hover:border-accent"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          View
-                        </a>
-                        <a
-                          href={`${API_BASE}/analyses/${selectedAuditId}/phases/${pid}/pdf?disposition=attachment`}
-                          download
-                          className="inline-flex items-center gap-1 rounded-control border border-line-subtle bg-elevated px-2.5 py-1.5 text-[12px] font-medium text-accent hover:border-accent"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          PDF
-                        </a>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        phasePdfs
       ) : (
         <div className="max-w-2xl space-y-4 rounded-card border border-line-subtle bg-surface p-6">
           <div>

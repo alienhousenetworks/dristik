@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import type { UserIdentity } from '@/api/types';
+import { AskAiPanel } from '@/features/ask-ai/AskAiPanel';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { ContextBar } from './ContextBar';
@@ -26,6 +27,7 @@ export function AppShell({
           </div>
         </main>
       </div>
+      <AskAiPanel />
       <CommandPalette isStaff={isStaff} />
     </div>
   );

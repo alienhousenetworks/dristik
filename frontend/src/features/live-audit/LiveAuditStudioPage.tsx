@@ -23,7 +23,7 @@ export function LiveAuditStudioPage() {
   const { id } = useParams<{ id: string }>();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const [leftTab, setLeftTab] = useState<'phases' | 'agents'>('phases');
-  const [rightTab, setRightTab] = useState<'llm' | 'website' | 'trace' | 'evidence'>('llm');
+  const [rightTab, setRightTab] = useState<'llm' | 'website' | 'trace' | 'evidence'>('website');
   const setContext = useUiStore((s) => s.setContext);
   const connectionStatus = useLiveAuditStore((s) => s.connectionStatus);
   const liveStatus = useLiveAuditStore((s) => s.executionStatus);
@@ -273,17 +273,6 @@ export function LiveAuditStudioPage() {
             <div className="inline-flex flex-wrap gap-1">
               <button
                 type="button"
-                onClick={() => setRightTab('llm')}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
-                  rightTab === 'llm' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
-                )}
-              >
-                <Cpu className="h-3.5 w-3.5" />
-                LLM Inspector ({llmCallCount})
-              </button>
-              <button
-                type="button"
                 onClick={() => setRightTab('website')}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
@@ -292,6 +281,17 @@ export function LiveAuditStudioPage() {
               >
                 <Globe className="h-3.5 w-3.5" />
                 Live Website
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab('llm')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11.5px] font-medium',
+                  rightTab === 'llm' ? 'bg-accent text-white' : 'text-ink-secondary hover:text-ink-primary',
+                )}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                LLM Inspector ({llmCallCount})
               </button>
               <button
                 type="button"
@@ -324,9 +324,6 @@ export function LiveAuditStudioPage() {
               <LiveWebsiteInspector
                 analysisId={id}
                 websiteUrl={websiteUrl}
-                findings={findings}
-                selectedFindingId={selectedFindingId}
-                onSelectFinding={handleSelectFinding}
               />
             ) : rightTab === 'trace' ? (
               <ExecutionTracePanel

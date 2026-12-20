@@ -13,7 +13,7 @@ export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = (location.state as { from?: string } | null)?.from || '/dashboard';
+  const returnTo = (location.state as { from?: string } | null)?.from || '/';
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

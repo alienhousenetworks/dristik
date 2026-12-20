@@ -3,7 +3,7 @@ import { Navigate, Outlet, useLocation, useNavigate, useParams } from 'react-rou
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { useProjects } from '@/features/projects/api';
 import { useActiveProject, useProjectStore } from '@/stores/projectStore';
-import { PROJECT_HOME, toProjectPath } from './projectScope';
+import { START_PAGE, toProjectPath } from './projectScope';
 
 function Frame({ children }: { children: React.ReactNode }) {
   return <div className="mx-auto max-w-workspace">{children}</div>;
@@ -71,13 +71,13 @@ export function LegacyProjectRedirect() {
   return <Navigate to={toProjectPath(`${pathname}${search}${hash}`, project.project_id)} replace />;
 }
 
-/** `/`: the active project's home, or project setup when there is none yet. */
+/** `/`: Ask AI in the active project, or project setup when there is none yet. */
 export function HomeRedirect() {
   const { project, isLoading, error } = useActiveProject();
   if (isLoading) return <LoadingSkeleton rows={6} />;
   if (error) return <ErrorState error={error} />;
   if (!project) return <Navigate to="/projects?new=1" replace />;
-  return <Navigate to={toProjectPath(PROJECT_HOME, project.project_id)} replace />;
+  return <Navigate to={toProjectPath(START_PAGE, project.project_id)} replace />;
 }
 
 /** `/projects/:id` (old settings URL) -> `/p/:id/settings`. */

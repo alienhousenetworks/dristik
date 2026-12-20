@@ -115,13 +115,56 @@ class AskAiAttachment(BaseModel):
     content_text: str = Field(..., min_length=1, max_length=12000)
 
 
+class AgentAction(BaseModel):
+    """A step the user chose by clicking an option."""
+
+    name: Literal[
+        "menu", "choose_audit", "configure_audit", "start_audit", "audit_status",
+        "plan_status", "open_tool", "connect", "cancel",
+    ]
+    params: Dict[str, str] = Field(default_factory=dict, max_length=6)
+
+
+class AgentOption(BaseModel):
+    """One button in the chat. Exactly one of action, message, href or provider says what it does."""
+
+    id: str
+    label: str
+    description: str = ""
+    style: Literal["primary", "secondary"] = "secondary"
+    action: Optional[AgentAction] = None
+    message: Optional[str] = None
+    href: Optional[str] = None
+    provider: Optional[str] = None
+    disabled_reason: Optional[str] = None
+
+
+class AgentPrompt(BaseModel):
+    kind: Literal[
+        "suggestions", "menu", "plan", "choose_audit", "connect", "confirm", "audit_started", "audit_status", "navigate", "blocked",
+    ]
+    options: List[AgentOption] = Field(default_factory=list)
+    provider: Optional[str] = None
+    # Sent again after the user connects `provider`, so the chat continues from the same step.
+    resume: Optional[AgentAction] = None
+    analysis_ids: List[str] = Field(default_factory=list)
+    required_credits: Optional[int] = None
+    available_credits: Optional[int] = None
+
+
 class AskAiChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
+    action: Optional[AgentAction] = None
+    page_path: Optional[str] = Field(default=None, max_length=300)
     session_id: Optional[str] = None
     simple_mode: bool = True
     active_artifact_id: Optional[str] = None
     audience: Optional[str] = None
     attachments: List[AskAiAttachment] = Field(default_factory=list, max_length=3)
+    execution_preference: Literal["AUTOMATIC", "GUIDED", "ADVANCED"] = "AUTOMATIC"
+    audit_id: Optional[str] = None
+    finding_id: Optional[str] = None
+    preferred_tier: Optional[str] = Field(default=None, max_length=40)
 
 
 class AskAiChatResponse(BaseModel):
@@ -135,6 +178,10 @@ class AskAiChatResponse(BaseModel):
     data_coverage: List[DataCoverageItem] = Field(default_factory=list)
     execution_steps: List[ExecutionStep] = Field(default_factory=list)
     artifact: Optional[ArtifactSpec] = None
+    agent: Optional[AgentPrompt] = None
+    intent_ir: Dict[str, Any] = Field(default_factory=dict)
+    execution_plan: Optional[Dict[str, Any]] = None
+    blocks: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class SaveArtifactRequest(BaseModel):
@@ -171,3 +218,9 @@ class MonitoringRuleCreateRequest(BaseModel):
     threshold: float = Field(..., ge=0, le=1000)
     cadence: Literal["daily", "weekly", "on_audit"] = "on_audit"
 
+
+class AskAiPlanRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    execution_preference: Literal["AUTOMATIC", "GUIDED", "ADVANCED"] = "AUTOMATIC"
+    preferred_tier: Optional[str] = Field(default=None, max_length=40)
+    requested_pages: int = Field(default=10, ge=1, le=500)

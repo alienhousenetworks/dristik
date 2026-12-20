@@ -33,6 +33,7 @@ export function CommandPalette({ isStaff }: { isStaff: boolean }) {
         to: g.scope === 'project' ? toProjectPath(item.to, project?.project_id) : item.to,
       })),
     );
+    if (project) all.unshift({ group: project.name, label: 'Ask AI', to: toProjectPath('/ask-ai', project.project_id) });
     const q = query.trim().toLowerCase();
     if (!q) return all.slice(0, 14);
     return all.filter(

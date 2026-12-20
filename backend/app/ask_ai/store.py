@@ -6,7 +6,7 @@ import sqlite3
 from app.db.compat import connect as db_connect
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 
@@ -136,9 +136,87 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             enabled INTEGER NOT NULL DEFAULT 1,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS ask_ai_confirmations (
+            confirm_id TEXT PRIMARY KEY,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            action TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            used_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_ai_execution_events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_id TEXT NOT NULL,
+            session_id TEXT NOT NULL,
+            execution_id TEXT,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ask_ai_events_session
+            ON ask_ai_execution_events(session_id, org_id, project_id, seq);
+
+        CREATE TABLE IF NOT EXISTS ask_ai_usage_records (
+            usage_id TEXT PRIMARY KEY,
+            idempotency_key TEXT NOT NULL,
+            org_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            user_id TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            tier_id TEXT,
+            credits_reserved INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL,
+            execution_id TEXT,
+            analysis_id TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE(org_id, idempotency_key)
+        );
         """
     )
     conn.commit()
+
+
+# ---- Single-use confirmations for chat actions that spend credits ----
+
+CONFIRMATION_TTL = timedelta(minutes=30)
+
+
+def create_confirmation(org_id: str, project_id: str, user_id: str, action: str, payload: Dict[str, Any]) -> str:
+    cid = f"aic_{uuid.uuid4().hex}"
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_confirmations (confirm_id, org_id, project_id, user_id, action, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (cid, org_id, project_id, user_id, action, json.dumps(payload), _now()),
+        )
+        conn.commit()
+    return cid
+
+
+def consume_confirmation(
+    org_id: str, project_id: str, user_id: str, action: str, confirm_id: str
+) -> Optional[Dict[str, Any]]:
+    """The confirmed payload, once. A second click, another user or an expired id gets None."""
+    oldest = (datetime.now(timezone.utc) - CONFIRMATION_TTL).isoformat()
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE ask_ai_confirmations SET used_at = ? WHERE confirm_id = ? AND org_id = ? AND project_id = ? "
+            "AND user_id = ? AND action = ? AND used_at IS NULL AND created_at > ?",
+            (_now(), confirm_id, org_id, project_id, user_id, action, oldest),
+        )
+        conn.commit()
+        if cur.rowcount != 1:
+            return None
+        row = conn.execute(
+            "SELECT payload_json FROM ask_ai_confirmations WHERE confirm_id = ?", (confirm_id,)
+        ).fetchone()
+    return json.loads(row["payload_json"])
 
 
 def create_session(org_id: str, project_id: str, user_id: str, title: str = "New Ask AI session") -> Dict[str, Any]:
@@ -228,6 +306,10 @@ def append_message(
 ) -> str:
     mid = _new_id("aim")
     now = _now()
+    if role == "user":
+        from app.ask_ai.planner import redact_secrets
+
+        content = redact_secrets(content)
     with _conn() as conn:
         conn.execute(
             "INSERT INTO ask_ai_messages (message_id, session_id, org_id, project_id, role, content, payload_json, created_at) "
@@ -555,3 +637,112 @@ def delete_monitoring_rule(org_id: str, project_id: str, rule_id: str) -> bool:
         )
         conn.commit()
     return cur.rowcount > 0
+
+
+# ---- Replayable SSE Execution Events & Idempotent Usage Records ----
+
+def append_event(
+    org_id: str,
+    project_id: str,
+    session_id: str,
+    event_type: str,
+    payload: Dict[str, Any],
+    *,
+    execution_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    eid = _new_id("aev")
+    now = _now()
+    with _conn() as conn:
+        cur = conn.execute(
+            "INSERT INTO ask_ai_execution_events (event_id, session_id, execution_id, org_id, project_id, event_type, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (eid, session_id, execution_id, org_id, project_id, event_type, json.dumps(payload, default=str), now),
+        )
+        conn.commit()
+        seq = int(getattr(cur, "lastrowid", 0) or 0)
+    return {
+        "seq": seq,
+        "event_id": eid,
+        "session_id": session_id,
+        "execution_id": execution_id,
+        "event_type": event_type,
+        "payload": payload,
+        "timestamp": now,
+    }
+
+
+def list_events(org_id: str, project_id: str, session_id: str, since_seq: int = 0, limit: int = 200) -> List[Dict[str, Any]]:
+    with _conn() as conn:
+        rows = conn.execute(
+            "SELECT seq, event_id, session_id, execution_id, event_type, payload_json, created_at "
+            "FROM ask_ai_execution_events WHERE org_id = ? AND project_id = ? AND session_id = ? AND seq > ? "
+            "ORDER BY seq ASC LIMIT ?",
+            (org_id, project_id, session_id, int(since_seq or 0), max(1, min(int(limit or 200), 500))),
+        ).fetchall()
+    return [
+        {
+            "seq": int(r["seq"]),
+            "event_id": r["event_id"],
+            "session_id": r["session_id"],
+            "execution_id": r["execution_id"],
+            "event_type": r["event_type"],
+            "payload": json.loads(r["payload_json"]) if r["payload_json"] else {},
+            "timestamp": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_usage_by_idempotency(org_id: str, idempotency_key: str) -> Optional[Dict[str, Any]]:
+    with _conn() as conn:
+        r = conn.execute(
+            "SELECT * FROM ask_ai_usage_records WHERE org_id = ? AND idempotency_key = ?",
+            (org_id, idempotency_key),
+        ).fetchone()
+    return dict(r) if r else None
+
+
+def record_usage(
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    idempotency_key: str,
+    operation: str,
+    tier_id: str,
+    credits_reserved: int,
+    status: str,
+    *,
+    execution_id: Optional[str] = None,
+    analysis_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    uid = _new_id("aus")
+    now = _now()
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO ask_ai_usage_records "
+            "(usage_id, idempotency_key, org_id, project_id, user_id, operation, tier_id, credits_reserved, status, execution_id, analysis_id, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, idempotency_key, org_id, project_id, user_id, operation, tier_id, int(credits_reserved), status, execution_id, analysis_id, now),
+        )
+        conn.commit()
+    return {
+        "usage_id": uid,
+        "idempotency_key": idempotency_key,
+        "operation": operation,
+        "tier_id": tier_id,
+        "credits_reserved": int(credits_reserved),
+        "status": status,
+        "execution_id": execution_id,
+        "analysis_id": analysis_id,
+        "created_at": now,
+    }
+
+
+def update_usage_status(org_id: str, usage_id: str, status: str, *, analysis_id: Optional[str] = None) -> None:
+    with _conn() as conn:
+        conn.execute(
+            "UPDATE ask_ai_usage_records SET status = ?, analysis_id = COALESCE(?, analysis_id) "
+            "WHERE usage_id = ? AND org_id = ?",
+            (status, analysis_id, usage_id, org_id),
+        )
+        conn.commit()

@@ -1,4 +1,5 @@
 import {
+  Bot,
   BookOpen,
   Building2,
   ClipboardCheck,
@@ -10,10 +11,12 @@ import {
   PenLine,
   Plug,
   Search,
+  Settings2,
   TrendingUp,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
+import type { AppMode } from './modes';
 import { AEO_SECTIONS } from '@/features/aeo/aeoSections';
 import { COPY_SECTIONS } from '@/features/copywriting/copySections';
 import { CRO_SECTIONS } from '@/features/cro/croSections';
@@ -33,6 +36,8 @@ export interface NavGroup {
   entry: string;
   /** `project`: pages of the active project (`/p/:projectId/...`); `workspace`: organization-wide. */
   scope: 'project' | 'workspace';
+  /** The mode whose menu shows this group; project groups without one are in every mode. */
+  mode?: AppMode;
   staffOnly?: boolean;
   items: NavItem[];
 }
@@ -47,22 +52,21 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: LayoutDashboard,
     entry: '/dashboard',
     scope: 'project',
+    mode: 'analysis',
     items: [
       { label: 'Command Center', to: '/dashboard' },
-      { label: 'Ask AI', to: '/ask-ai' },
       { label: 'Alerts & Monitoring', to: '/dashboard/alerts' },
       { label: 'Health Lanes', to: '/dashboard/health' },
       { label: 'Priorities', to: '/dashboard/priorities' },
       { label: 'Score Trends', to: '/dashboard/score-trends' },
       { label: 'Outcomes', to: '/dashboard/outcomes' },
       { label: 'Activity', to: '/dashboard/activity' },
-      { label: 'More capabilities', to: '/explore' },
-      { label: 'Project Settings', to: '/settings' },
     ],
   },
   {
     id: 'audits',
     scope: 'project',
+    mode: 'audit',
     label: 'Audits',
     icon: ClipboardCheck,
     entry: '/audits',
@@ -72,12 +76,27 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Quick Scan', to: '/audits/quick-scan' },
       { label: 'Running Audits', to: '/audits/running' },
       { label: 'Compare Runs', to: '/audits/compare' },
+      { label: 'Scheduled Audits', to: '/audits/scheduled' },
       { label: 'Presets', to: '/audits/templates' },
+    ],
+  },
+  {
+    id: 'agents',
+    scope: 'project',
+    mode: 'audit',
+    label: 'Audit Agents',
+    icon: Bot,
+    entry: '/agents',
+    items: [
+      { label: 'AI Agents Workforce', to: '/agents' },
+      { label: 'Pipeline Canvas', to: '/agents/pipeline-canvas' },
+      { label: 'Agent Failures', to: '/agents/failures' },
     ],
   },
   {
     id: 'seo',
     scope: 'project',
+    mode: 'analysis',
     label: 'SEO Intelligence',
     icon: Search,
     entry: '/seo',
@@ -86,6 +105,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'geo',
     scope: 'project',
+    mode: 'analysis',
     label: 'GEO AI Visibility',
     icon: Globe,
     entry: '/geo',
@@ -94,6 +114,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'aeo',
     scope: 'project',
+    mode: 'analysis',
     label: 'AEO Answerability',
     icon: MessageSquareQuote,
     entry: '/aeo',
@@ -102,6 +123,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'cro',
     scope: 'project',
+    mode: 'analysis',
     label: 'CRO & Conversion',
     icon: TrendingUp,
     entry: '/cro',
@@ -110,6 +132,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'copywriting',
     scope: 'project',
+    mode: 'analysis',
     label: 'Copywriting',
     icon: PenLine,
     entry: '/copywriting',
@@ -118,7 +141,8 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'findings',
     scope: 'project',
-    label: 'Findings & Agents',
+    mode: 'analysis',
+    label: 'Findings & Evidence',
     icon: FileSearch,
     entry: '/findings',
     items: [
@@ -128,28 +152,28 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Unverified Hypotheses', to: '/findings/hypotheses' },
       { label: 'Evidence Library', to: '/evidence' },
       { label: 'Evidence Graph', to: '/evidence/graph' },
-      { label: 'AI Agents Workforce', to: '/agents' },
-      { label: 'Pipeline Canvas', to: '/agents/pipeline-canvas' },
-      { label: 'Agent Failures', to: '/agents/failures' },
       { label: 'Integrity & Verification', to: '/evidence/integrity' },
     ],
   },
   {
     id: 'reports',
     scope: 'project',
-    label: 'Reports & 5 PDFs',
+    mode: 'report',
+    label: 'Reports & PDFs',
     icon: BookOpen,
     entry: '/reports',
     items: [
-      { label: '5 Main PDFs & Library', to: '/reports' },
-      { label: 'BI Explorer & Analyst', to: '/bi' },
+      { label: 'All PDFs & Summaries', to: '/reports' },
       { label: 'Phase PDF Catalog', to: '/reports/catalog' },
       { label: 'Deliverable Manifest', to: '/reports/generate' },
+      { label: 'Custom Report Builder', to: '/reports/builder' },
+      { label: 'BI Explorer & Analyst', to: '/bi' },
     ],
   },
   {
     id: 'action',
     scope: 'project',
+    mode: 'analysis',
     label: 'Action & Monitoring',
     icon: Wrench,
     entry: '/remediation',
@@ -159,6 +183,17 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: 'Competitors', to: '/competitors' },
       { label: 'Monitoring & Schedules', to: '/intelligence' },
       { label: 'Audit Copilot', to: '/copilot' },
+    ],
+  },
+  {
+    id: 'project',
+    scope: 'project',
+    label: 'Project Setup',
+    icon: Settings2,
+    entry: '/settings',
+    items: [
+      { label: 'Project Settings', to: '/settings' },
+      { label: 'More capabilities', to: '/explore' },
     ],
   },
   {

@@ -30,6 +30,7 @@ FEATURES = {
     "site_audit": "Site audits", "ai_visibility": "AI Visibility tracking", "workflows": "Workflows", "content_studio": "GEO Content Studio",
     "citation_outreach": "Citation outreach", "bi_analyst": "Conversational Analyst", "source_intelligence": "Source classification",
     "factcheck": "FactCheck", "readiness": "AI Readiness Grader", "agency_pitch": "Agency pitches", "shopping": "AI Shopping",
+    "ask_ai": "Ask AI",
     "unattributed": "Not attributed",
 }
 
