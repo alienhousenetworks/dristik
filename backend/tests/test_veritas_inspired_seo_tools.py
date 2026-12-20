@@ -14,7 +14,22 @@ from app.seo.seo_tools import (
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    # The tools routes require a signed-in user (commit 2f285ac); act as one org member.
+    from app.identity.authorizer import UserIdentity
+    from app.identity.deps import get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        user_id="usr_test", email="test@dristik.test", org_id="org_test", role="admin"
+    )
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_tools_require_sign_in():
+    res = TestClient(app).post("/api/v1/tools/ai-crawler-checker", json={"target": "example.com"})
+    assert res.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -96,7 +96,7 @@ def test_every_default_template_is_valid_and_covers_the_spec():
     for t in templates.TEMPLATES:
         res = validate(t["graph"], granted=["audit:read", "audit:create"])
         assert res["valid"], (t["key"], res["errors"])
-    assert len(catalog.NODE_TYPES) == 14 and len(catalog.EVENT_TYPES) == 10
+    assert len(catalog.NODE_TYPES) == 16 and len(catalog.EVENT_TYPES) == 10
     used = {nd["type"] for t in templates.TEMPLATES for nd in t["graph"]["nodes"]}
     assert used >= {"schedule", "trigger", "ai_agent", "seo_analysis", "geo_analysis", "competitor_analysis", "content_generation",
                     "fact_check", "condition", "human_approval", "notification", "report", "data_source"}
@@ -349,7 +349,7 @@ def test_test_runs_drafts_versions_status_and_templates(env):
     sec = c.get(f"{b}/{wid}/signing-secret").json()["secret"]
     assert sec.startswith("whsec_") and c.get(f"{b}/{wid}/signing-secret").json()["secret"] == sec
     meta = c.get(f"{b}/meta").json()
-    assert len(meta["node_types"]) == 14 and any(t["key"] == "keyword_overview" and t["external_cost"] for t in meta["tools"])
+    assert len(meta["node_types"]) == 16 and any(t["key"] == "keyword_overview" and t["external_cost"] for t in meta["tools"])
 
 
 def test_schedules_fire_once_per_slot(env):

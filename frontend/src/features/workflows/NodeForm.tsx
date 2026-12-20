@@ -54,8 +54,32 @@ export function NodeForm({ meta, node, upstream, problems, onChange, onRename, r
 function Control({ meta, f, value, upstream, id, onChange }: { meta: Meta; f: Field; value: unknown; upstream: GNode[]; id: string; onChange: (v: unknown) => void }) {
   switch (f.type) {
     case 'textarea':
-    case 'template':
-      return <textarea id={id} className={input} rows={f.type === 'textarea' ? 4 : 2} value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />;
+    case 'template': {
+      const tokens = [
+        '{{project.name}}',
+        '{{project.primary_domain}}',
+        '{{trigger.payload}}',
+        ...upstream.map((u) => `{{nodes.${u.id}.summary}}`),
+      ];
+      const str = String(value ?? '');
+      return (
+        <div className="space-y-1">
+          <textarea id={id} className={input} rows={f.type === 'textarea' ? 4 : 2} value={str} onChange={(e) => onChange(e.target.value)} />
+          <div className="flex flex-wrap gap-1" aria-label={`Insert variable into ${f.label}`}>
+            {tokens.map((tok) => (
+              <button
+                key={tok}
+                type="button"
+                onClick={() => onChange(str ? `${str}${str.endsWith(' ') ? '' : ' '}${tok}` : tok)}
+                className="rounded-control border border-line-subtle bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-ink-secondary hover:border-accent hover:text-ink-primary"
+              >
+                + {tok}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
     case 'number':
       return <input id={id} type="number" className={input} min={f.min} max={f.max} step="any" value={value === undefined || value === null ? '' : String(value)}
         onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))} />;

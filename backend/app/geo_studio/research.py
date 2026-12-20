@@ -9,6 +9,7 @@ Each block records its status and where it came from, so the customer sees what 
 what was unavailable. Paid third-party data (keyword metrics, live SERP) is only fetched when asked.
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import asyncio
 import re
@@ -88,7 +89,7 @@ def _tracked_prompts(org: str, pid: str, prompt: str, keyword: str) -> List[str]
     from app.workspace.store import get_registry
 
     want = terms(prompt) | terms(keyword)
-    c = sqlite3.connect(get_registry().db_path, timeout=15)
+    c = db_connect(get_registry().db_path, timeout=15)
     try:
         rows = c.execute("SELECT prompt_text FROM project_prompts WHERE org_id=? AND project_id=?", (org, pid)).fetchall()
     except sqlite3.OperationalError:

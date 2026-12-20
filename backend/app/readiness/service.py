@@ -5,6 +5,7 @@ Real content only: pages are fetched live (SSRF-checked, redirects recorded) or 
 crawl. Drafts are graded as written. Nothing here calls an AI model, so every score is reproducible.
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import asyncio
 import hashlib
@@ -196,7 +197,7 @@ def _tracker_runs(org: str, pid: str, prompt_id: Optional[str], prompt_text: Opt
     q += " GROUP BY o.observation_id ORDER BY o.observed_at DESC LIMIT ?"
     a.append(limit)
     try:
-        conn = sqlite3.connect(get_registry().db_path, timeout=15)
+        conn = db_connect(get_registry().db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         try:
             rows = conn.execute(q, a).fetchall()

@@ -94,13 +94,14 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
     touch();
   }, []);
 
-  const add = (type: string) => {
+  const add = (type: string, pos?: { x: number; y: number }) => {
     const t = meta.node_types[type];
     if (!t) return;
     const taken = new Set(nodes.map((n) => n.id));
     const id = newId(type, taken);
     const maxX = Math.max(0, ...nodes.map((n) => n.position.x));
-    const g: GNode = { id, type, name: t.label, position: { x: maxX + 260, y: 80 + (nodes.length % 4) * 90 }, config: defaults(meta, type) };
+    const position = pos ?? { x: maxX + 260, y: 80 + (nodes.length % 4) * 90 };
+    const g: GNode = { id, type, name: t.label, position, config: defaults(meta, type) };
     const sel = nodes.find((n) => n.id === selected);
     setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...toNode(g), selected: true }]);
     if (sel && !t.start) {
@@ -183,17 +184,30 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
             <div key={cat}>
               <p className="mb-1 text-[12px] text-ink-muted">{CATEGORY_LABEL[cat]}</p>
               {types.map(([key, t]) => (
-                <button key={key} type="button" title={t.summary} onClick={() => add(key)}
-                  className="mb-1 flex w-full items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-2 py-1 text-left text-[11px] hover:bg-elevated">
+                <button key={key} type="button" draggable title={`${t.summary} (click or drag onto canvas)`}
+                  onDragStart={(e) => { e.dataTransfer.setData('application/x-dristik-step', key); e.dataTransfer.effectAllowed = 'copy'; }}
+                  onClick={() => add(key)}
+                  className="mb-1 flex w-full cursor-grab items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-2 py-1 text-left text-[11px] hover:bg-elevated active:cursor-grabbing">
                   <span className="h-2 w-2 rounded-full" style={{ background: NODE_COLOR[t.category] }} />{t.label}
                 </button>
               ))}
             </div>
           ))}
-          <p className="text-[10px] text-ink-muted">A new step is connected after the selected one. Drag from a step’s right edge to connect; select and press Delete to remove.</p>
+          <p className="text-[10px] text-ink-muted">Click or drag a step onto the canvas. Drag from a step’s right edge to connect; select and press Delete to remove.</p>
         </nav>
 
-        <div className="h-[600px] rounded-md border border-line-subtle" aria-label="Workflow canvas">
+        <div
+          className="h-[600px] rounded-md border border-line-subtle"
+          aria-label="Workflow canvas"
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const stepType = e.dataTransfer.getData('application/x-dristik-step');
+            if (!stepType) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            add(stepType, { x: Math.max(20, Math.round(e.clientX - rect.left - 80)), y: Math.max(20, Math.round(e.clientY - rect.top - 24)) });
+          }}
+        >
           <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect}
             onPaneClick={() => setSelected(null)} fitView proOptions={{ hideAttribution: true }} deleteKeyCode={['Delete', 'Backspace']}>
             <Background /><Controls /><MiniMap pannable zoomable />

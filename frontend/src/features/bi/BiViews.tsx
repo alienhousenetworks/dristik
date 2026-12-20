@@ -569,7 +569,9 @@ export function SharingView({ pid }: BiProps) {
   const [days, setDays] = useState(14);
   const [copied, setCopied] = useState<string | null>(null);
   const url = (t: string) => `${window.location.origin}/r/bi/${t}`;
-  const copy = async (t: string, id: string) => { try { await navigator.clipboard.writeText(url(t)); setCopied(id); } catch { setCopied(null); } };
+  const embedSnippet = (t: string) =>
+    `<iframe src="${url(t)}?embed=1" width="100%" height="680" style="border:0;border-radius:8px;" loading="lazy" referrerpolicy="no-referrer"></iframe>`;
+  const copy = async (text: string, id: string) => { try { await navigator.clipboard.writeText(text); setCopied(id); } catch { setCopied(null); } };
   return (
     <div className="space-y-4">
       <Card title="Create a read-only link">
@@ -583,8 +585,13 @@ export function SharingView({ pid }: BiProps) {
           <button type="button" className={primary} disabled={!rid || share.isPending} onClick={() => share.mutate({ id: rid, days })}>{share.isPending ? 'Creating…' : 'Create link'}</button>
         </div>
         {share.data?.token && (
-          <p className="mt-2 text-[12px]" role="status">Link created: <code className="break-all">{url(share.data.token)}</code>{' '}
-            <button type="button" className={btn} onClick={() => copy(share.data!.token!, 'new')}><Copy className="inline h-3 w-3" /> {copied === 'new' ? 'Copied' : 'Copy'}</button></p>
+          <div className="mt-2 space-y-1 text-[12px]" role="status">
+            <p>
+              Link created: <code className="break-all">{url(share.data.token)}</code>{' '}
+              <button type="button" className={btn} onClick={() => copy(url(share.data!.token!), 'new')}><Copy className="inline h-3 w-3" /> {copied === 'new' ? 'Copied' : 'Copy link'}</button>{' '}
+              <button type="button" className={btn} onClick={() => copy(embedSnippet(share.data!.token!), 'new-embed')}><Copy className="inline h-3 w-3" /> {copied === 'new-embed' ? 'Copied embed' : 'Copy <iframe>'}</button>
+            </p>
+          </div>
         )}
         <Err error={share.error} />
       </Card>
@@ -600,7 +607,8 @@ export function SharingView({ pid }: BiProps) {
                 <Td>{s.views}{s.last_viewed_at ? <div className="text-[10px] text-ink-muted">last {when(s.last_viewed_at)}</div> : null}</Td>
                 <Td>{when(s.expires_at)}</Td><Td>{s.created_by}<div className="text-[10px] text-ink-muted">{when(s.created_at)}</div></Td>
                 <Td className="whitespace-nowrap space-x-1">
-                  {s.active && s.token && <button type="button" className={btn} onClick={() => copy(s.token!, s.share_id)}>{copied === s.share_id ? 'Copied' : 'Copy link'}</button>}
+                  {s.active && s.token && <button type="button" className={btn} onClick={() => copy(url(s.token!), s.share_id)}>{copied === s.share_id ? 'Copied' : 'Copy link'}</button>}
+                  {s.active && s.token && <button type="button" className={btn} onClick={() => copy(embedSnippet(s.token!), `embed-${s.share_id}`)}>{copied === `embed-${s.share_id}` ? 'Copied embed' : 'Embed <iframe>'}</button>}
                   {s.active && <button type="button" className={btn} onClick={() => revoke.mutate(s.share_id)}>Revoke</button>}
                 </Td>
               </tr>))}

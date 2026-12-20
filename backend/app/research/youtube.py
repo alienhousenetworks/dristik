@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from statistics import median
 from typing import Any, Dict, List, Optional
@@ -38,7 +39,7 @@ def _num(v: Any) -> Optional[int]:
 def _db():
     from app.workspace.store import get_registry
 
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS project_youtube_channel (
         org_id TEXT NOT NULL, project_id TEXT NOT NULL, channel TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -183,3 +184,94 @@ def video_audit(org_id: str, raw_video: str, target_keyword: Optional[str] = Non
                         "early keyword and chapters ×2; others ×1). A checklist score, not a ranking prediction.",
         "source": "YouTube public video details via DataForSEO video_info",
     }
+
+
+_YT_URL_TS = re.compile(r"[?&](?:t|start)=([0-9hms]+)", re.I)
+_YT_HMS = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$", re.I)
+
+
+def parse_youtube_seconds(raw: str) -> Optional[int]:
+    """Convert YouTube `t=` / `start=` value (e.g. '90', '1m30s', '1h2m3s') into seconds."""
+    s = (raw or "").strip().lower()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    m = _YT_HMS.match(s)
+    if not m or not any(m.groups()):
+        return None
+    h, mn, sec = (int(g or 0) for g in m.groups())
+    return h * 3600 + mn * 60 + sec
+
+
+def extract_youtube_citation_timestamps(org_id: str, project_id: str, days: int = 90) -> Dict[str, Any]:
+    """Extract cited YouTube videos and any URL/inline timestamps from stored AI Visibility observations."""
+    from datetime import datetime, timedelta, timezone
+    from app.ai_visibility import store as aiv_store
+
+    since = (datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 365)))).isoformat()
+    videos: Dict[str, Dict[str, Any]] = {}
+    with aiv_store.connect() as conn:
+        rows = conn.execute(
+            """SELECT c.url, c.canonical_url, c.title, c.engine_key, c.observation_id, c.observed_at, o.raw_content
+               FROM ai_visibility_citations c
+               LEFT JOIN ai_visibility_observations o ON o.observation_id = c.observation_id
+               WHERE c.org_id=? AND c.project_id=? AND c.observed_at>=?
+                 AND (LOWER(c.domain) LIKE '%youtube.com%' OR LOWER(c.domain) LIKE '%youtu.be%')""",
+            (org_id, project_id, since),
+        ).fetchall()
+
+    for r in rows:
+        raw_url = r["url"] or r["canonical_url"] or ""
+        try:
+            vid = video_id(raw_url)
+        except ValueError:
+            continue
+        slot = videos.setdefault(
+            vid,
+            {
+                "video_id": vid,
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "title": r["title"] or "",
+                "citations": 0,
+                "engines": set(),
+                "timestamps_seconds": set(),
+                "inline_timestamps": set(),
+                "observation_ids": [],
+                "last_cited": r["observed_at"],
+            },
+        )
+        slot["citations"] += 1
+        if r["engine_key"]:
+            slot["engines"].add(r["engine_key"])
+        if r["observation_id"] and len(slot["observation_ids"]) < 10:
+            slot["observation_ids"].append(r["observation_id"])
+        if r["observed_at"] > slot["last_cited"]:
+            slot["last_cited"] = r["observed_at"]
+        tm = _YT_URL_TS.search(raw_url)
+        if tm:
+            secs = parse_youtube_seconds(tm.group(1))
+            if secs is not None:
+                slot["timestamps_seconds"].add(secs)
+        body = r["raw_content"] or ""
+        if vid in body:
+            idx = body.find(vid)
+            window = body[max(0, idx - 120): idx + 180]
+            for ts in TIMESTAMP.findall(window):
+                slot["inline_timestamps"].add(ts)
+
+    out = [
+        {
+            "video_id": v["video_id"],
+            "url": v["url"],
+            "title": v["title"],
+            "citations": v["citations"],
+            "engines": sorted(v["engines"]),
+            "timestamps_seconds": sorted(v["timestamps_seconds"]),
+            "inline_timestamps": sorted(v["inline_timestamps"]),
+            "observation_ids": v["observation_ids"],
+            "last_cited": v["last_cited"],
+        }
+        for v in sorted(videos.values(), key=lambda x: (-x["citations"], x["video_id"]))
+    ]
+    return {"days": days, "total_videos": len(out), "videos": out}

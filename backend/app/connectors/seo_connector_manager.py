@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -131,7 +132,7 @@ class ConnectorManager:
         init_seo_orchestrator_schema(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = db_connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 

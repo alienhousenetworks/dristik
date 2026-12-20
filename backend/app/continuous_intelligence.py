@@ -1,5 +1,6 @@
 """Tenant-scoped persistent monthly website intelligence."""
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 import json, logging, sqlite3, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +28,7 @@ class ContinuousIntelligenceStore:
         Path(self.path).parent.mkdir(parents=True,exist_ok=True)
         self.ensure_schema()
     def _connect(self):
-        c=sqlite3.connect(self.path,timeout=20); c.row_factory=sqlite3.Row
+        c=db_connect(self.path,timeout=20); c.row_factory=sqlite3.Row
         c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=20000"); return c
     def ensure_schema(self):
         with self._connect() as c:

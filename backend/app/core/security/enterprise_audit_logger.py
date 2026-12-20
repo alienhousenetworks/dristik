@@ -7,6 +7,7 @@ import collections
 import json
 import logging
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -74,7 +75,7 @@ class EnterpriseAuditLogger:
         # Persist to SQLite
         try:
             self._ensure_schema()
-            conn = sqlite3.connect(self.db_path)
+            conn = db_connect(self.db_path)
             with conn:
                 conn.execute(
                     """
@@ -108,7 +109,7 @@ class EnterpriseAuditLogger:
         # 1. Load persisted rows from enterprise_audit_logs table
         try:
             self._ensure_schema()
-            conn = sqlite3.connect(self.db_path)
+            conn = db_connect(self.db_path)
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
                 """

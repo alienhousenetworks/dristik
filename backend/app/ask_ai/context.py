@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -36,7 +37,7 @@ def _load_project_audits(org_id: str, project: Dict[str, Any], limit: int = 12) 
             domains.add(host)
     domains.discard("")
 
-    conn = sqlite3.connect(str(get_registry().db_path), timeout=15)
+    conn = db_connect(str(get_registry().db_path), timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         rows = conn.execute(

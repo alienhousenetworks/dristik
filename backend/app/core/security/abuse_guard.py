@@ -1,15 +1,20 @@
 """Per-client request limits for the whole API, tighter on login and public endpoints.
 
-Limits are sliding one-minute windows per (rule, client IP), held in this process. With several API
-processes, each enforces its own share; set ``RATE_LIMIT_SCALE`` below 1.0 to divide the budget.
+Limits are sliding one-minute windows per (rule, client IP). With ``REDIS_URL`` (or
+``RATE_LIMIT_REDIS_URL``) set, the windows live in Redis and every API server shares one budget per
+client. Without Redis they are held in this process, so each process enforces its own share; set
+``RATE_LIMIT_SCALE`` below 1.0 to divide the budget. If Redis is unreachable the guard falls back to
+the in-process limiter rather than refusing or waving through all traffic.
 Rules are matched by path prefix after the ``/api/v1`` or ``/api`` mount; the first match wins.
 Requests over the limit get ``429`` with ``Retry-After``.
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
+import uuid
 from collections import deque
 from typing import Deque, Dict, List, Optional, Tuple
 
@@ -82,6 +87,71 @@ class SlidingWindowLimiter:
 
 limiter = SlidingWindowLimiter()
 
+logger = logging.getLogger("dristik.abuse_guard")
+
+# Atomic sliding window in one sorted set per key: drop expired hits, count, add if under the limit.
+_REDIS_WINDOW_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+if redis.call('ZCARD', key) >= limit then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  local retry = window - (now - tonumber(oldest[2]))
+  return {0, math.ceil(retry)}
+end
+redis.call('ZADD', key, now, ARGV[4])
+redis.call('PEXPIRE', key, math.ceil(window * 1000))
+return {1, 0}
+"""
+
+
+class RedisSlidingWindowLimiter:
+    """The same sliding window as SlidingWindowLimiter, shared by every server through Redis."""
+
+    def __init__(self, url: str, prefix: str = "dristik:rl:") -> None:
+        import redis.asyncio as aioredis
+
+        self._client = aioredis.from_url(url, socket_timeout=0.25, socket_connect_timeout=0.25)
+        self._script = self._client.register_script(_REDIS_WINDOW_LUA)
+        self._prefix = prefix
+        self._down_until = 0.0
+
+    async def hit(self, key: str, limit: int) -> Optional[Tuple[bool, int]]:
+        """Returns (allowed, retry seconds), or None when Redis is unavailable."""
+        if time.monotonic() < self._down_until:
+            return None
+        try:
+            allowed, retry = await self._script(
+                keys=[self._prefix + key],
+                args=[time.time(), _WINDOW, limit, uuid.uuid4().hex],
+            )
+            return bool(int(allowed)), max(1, int(retry)) if not int(allowed) else 0
+        except Exception as exc:
+            # Back off for 10 seconds so a Redis outage costs one timeout, not one per request.
+            self._down_until = time.monotonic() + 10.0
+            logger.warning("Shared rate limiter unavailable, using in-process limits: %s", type(exc).__name__)
+            return None
+
+
+_shared: Optional[RedisSlidingWindowLimiter] = None
+_shared_url: Optional[str] = None
+
+
+def shared_limiter() -> Optional[RedisSlidingWindowLimiter]:
+    global _shared, _shared_url
+    url = (os.getenv("RATE_LIMIT_REDIS_URL") or os.getenv("REDIS_URL") or "").strip()
+    if not url:
+        return None
+    if _shared is None or _shared_url != url:
+        try:
+            _shared, _shared_url = RedisSlidingWindowLimiter(url), url
+        except Exception as exc:
+            logger.warning("Shared rate limiter could not start: %s", exc)
+            return None
+    return _shared
+
 
 def _scale() -> float:
     try:
@@ -114,7 +184,10 @@ class AbuseGuardMiddleware(BaseHTTPMiddleware):
         if rule is None:
             return await call_next(request)
         name, limit = rule
-        ok, retry = limiter.hit(f"{name}:{client_ip(request)}", limit)
+        key = f"{name}:{client_ip(request)}"
+        shared = shared_limiter()
+        result = await shared.hit(key, limit) if shared is not None else None
+        ok, retry = result if result is not None else limiter.hit(key, limit)
         if not ok:
             return JSONResponse(
                 status_code=429,

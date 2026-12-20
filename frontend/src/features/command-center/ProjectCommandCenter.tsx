@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { CheckCircle2, Circle, CircleDot, Eye, EyeOff, LayoutGrid, Loader2, Settings2 } from 'lucide-react';
 import { Link } from '@/lib/projectRouting';
 import { cn } from '@/lib/cn';
@@ -168,29 +169,48 @@ function TrendPanel({ projectId }: { projectId: string }) {
 
 function CountTrend({ points, defs }: { points: TrendPoint[]; defs: { key: string; name: string; color: string }[] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-left text-ink-muted">
-            <th className="py-1 pr-4 font-medium">Sync</th>
+    <div className="space-y-3">
+      <div className="h-[220px] w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={points} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+            <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+            <YAxis tick={{ fontSize: 11 }} />
+            <Tooltip />
+            <Legend />
             {defs.map((d) => (
-              <th key={d.key} className="py-1 pr-4 font-medium">{d.name}</th>
+              <Line key={d.key} type="monotone" dataKey={d.key} name={d.name} stroke={d.color} strokeWidth={2} dot={{ r: 2.5 }} />
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {points.map((p) => (
-            <tr key={String(p.label)} className="border-t border-line-subtle">
-              <td className="py-1.5 pr-4 text-ink-secondary">{p.label}</td>
-              {defs.map((d) => (
-                <td key={d.key} className="py-1.5 pr-4 font-medium text-ink-primary">
-                  {typeof p[d.key] === 'number' ? Number(p[d.key]).toLocaleString() : '—'}
-                </td>
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <details className="text-[12px]">
+        <summary className="cursor-pointer text-ink-secondary">Table view ({points.length} syncs)</summary>
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-left text-ink-muted">
+                <th className="py-1 pr-4 font-medium">Sync</th>
+                {defs.map((d) => (
+                  <th key={d.key} className="py-1 pr-4 font-medium">{d.name}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {points.map((p) => (
+                <tr key={String(p.label)} className="border-t border-line-subtle">
+                  <td className="py-1.5 pr-4 text-ink-secondary">{p.label}</td>
+                  {defs.map((d) => (
+                    <td key={d.key} className="py-1.5 pr-4 font-medium text-ink-primary">
+                      {typeof p[d.key] === 'number' ? Number(p[d.key]).toLocaleString() : '—'}
+                    </td>
+                  ))}
+                </tr>
               ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 import time
 import uuid
 from typing import Any, Literal
@@ -41,7 +42,7 @@ EXECUTION_POLICY = "AI-generated code is staged for review and is never executed
 
 def _db():
     uc.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(uc.DB_PATH, timeout=15)
+    conn = db_connect(uc.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS uc_ai_onboarding_submissions (
       id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,

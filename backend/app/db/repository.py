@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -30,6 +31,23 @@ from app.db.connection import get_unified_engine, is_postgres_url, resolve_defau
 from app.db.schema import SQLITE_SCHEMA
 
 logger = logging.getLogger(__name__)
+
+
+# Columns added after the first release; applied idempotently on PostgreSQL start-up.
+_ADDITIVE_COLUMNS = {
+    "audits": {
+        "workspace_id": "TEXT", "project_id": "TEXT", "domain": "TEXT DEFAULT ''",
+        "progress": "BIGINT DEFAULT 0", "stage": "TEXT DEFAULT 'queued'", "max_pages": "BIGINT DEFAULT 1",
+        "page_count": "BIGINT DEFAULT 0", "overall_score": "DOUBLE PRECISION", "score_overall": "DOUBLE PRECISION",
+        "score_human": "DOUBLE PRECISION", "score_google": "DOUBLE PRECISION",
+        "score_ai_readiness": "DOUBLE PRECISION", "score_ai_visibility": "DOUBLE PRECISION",
+        "score_band": "TEXT", "started_at": "TEXT", "completed_at": "TEXT", "input_hash": "TEXT",
+        "output_hash": "TEXT", "raw_report_json": "TEXT", "error_message": "TEXT", "updated_at": "TEXT",
+    },
+    "audit_findings": {
+        "affected_urls_json": "TEXT", "affected_url_count": "BIGINT", "root_cause_id": "TEXT", "evidence_json": "TEXT",
+    },
+}
 
 
 class AuditRepository:
@@ -61,14 +79,18 @@ class AuditRepository:
                 s = stmt.strip()
                 if s:
                     conn.execute(text(s))
-            # Additive column migrations for databases created before the column existed.
-            conn.execute(text("ALTER TABLE audits ADD COLUMN IF NOT EXISTS project_id VARCHAR(64)"))
+            # Additive column migrations for tables created before a column existed, or created
+            # first by another store (identity's `audits`): the same set the SQLite path applies.
+            for table, cols in _ADDITIVE_COLUMNS.items():
+                for col, pg_type in cols.items():
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS idx_audits_org_workspace ON audits(org_id, workspace_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_audits_org_project ON audits(org_id, project_id)"))
 
     def _init_sqlite(self) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
         with self._lock:
-            with sqlite3.connect(self.db_path, check_same_thread=False, timeout=5.0) as conn:
+            with db_connect(self.db_path, check_same_thread=False, timeout=5.0) as conn:
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("PRAGMA busy_timeout=5000")
                 # Migrate any pre-existing unified identity `audits` table BEFORE running
@@ -133,7 +155,14 @@ class AuditRepository:
 
 
     def _get_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False, timeout=5.0)
+        if self._use_postgres:
+            # Same tables _init_postgres created, in the shared schema; not a per-file schema.
+            from app.db.compat import connect_schema
+
+            conn = connect_schema("public", url=self.database_url)
+            conn.row_factory = sqlite3.Row
+            return conn
+        conn = db_connect(self.db_path, check_same_thread=False, timeout=5.0)
         conn.execute("PRAGMA busy_timeout=5000")
         conn.row_factory = sqlite3.Row
         return conn

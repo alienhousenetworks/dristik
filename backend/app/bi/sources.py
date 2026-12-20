@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -28,7 +29,7 @@ SOCIAL_HOSTS = ("facebook.", "instagram.", "linkedin.", "twitter.", "x.com", "t.
 def _registry_conn() -> sqlite3.Connection:
     from app.workspace.store import get_registry
 
-    c = sqlite3.connect(get_registry().db_path, timeout=15)
+    c = db_connect(get_registry().db_path, timeout=15)
     c.row_factory = sqlite3.Row
     return c
 

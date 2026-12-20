@@ -20,7 +20,7 @@ from fastapi.responses import Response
 
 from app.identity.access import require_analysis
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 logger = logging.getLogger("dristik.api.behavior")
 router = APIRouter(prefix="/analyses", tags=["Visitor Behaviour & Heatmaps"])
@@ -64,7 +64,7 @@ async def get_behavior(analysis_id: str, user: UserIdentity = Depends(get_curren
 
 
 @router.post("/{analysis_id}/behavior/refresh")
-async def refresh_behavior(analysis_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+async def refresh_behavior(analysis_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     """Fetch behaviour data now (e.g. after connecting PostHog or Clarity) and attach it to the report."""
     run = require_analysis(analysis_id, user)
     report = getattr(run, "report", None)

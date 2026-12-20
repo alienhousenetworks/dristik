@@ -499,7 +499,7 @@ def get_connection(integration_id: str, user: UserIdentity = Depends(get_current
 
 
 @router.post("/connections/{integration_id}/test")
-async def test_connection(integration_id: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+async def test_connection(integration_id: str, user: UserIdentity = Depends(require_permission("org:manage"))) -> Dict[str, Any]:
     org_id = require_org_context(user)
     integ = _owned(org_id, integration_id)
     spec = cat.spec_for_connector_type(integ.provider)
@@ -729,7 +729,7 @@ def platform_health(user: UserIdentity = Depends(get_current_user)) -> Dict[str,
 
 
 @router.post("/admin/platform/{provider}/probe")
-async def probe_platform_key(provider: str, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+async def probe_platform_key(provider: str, user: UserIdentity = Depends(require_permission("system:manage"))) -> Dict[str, Any]:
     if not _is_system_admin(user):
         raise HTTPException(status_code=403, detail="System administrators only.")
     spec = cat.get_spec(provider)

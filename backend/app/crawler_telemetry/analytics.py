@@ -418,3 +418,144 @@ def event_detail(org: str, pid: str, eid: str) -> Optional[Dict[str, Any]]:
     return {**e, "batch": {k: b.get(k) for k in ("batch_id", "received_at", "auth_method", "status", "lines", "provider", "raw_expires_at")},
             "raw_line": line,
             "raw_status": "available" if line is not None else ("expired" if not b.get("raw_path") or not Path(b["raw_path"]).is_file() else "missing")}
+
+
+# ------------------------------------------------------------------------------ crawl vs. AI citations join
+def crawl_vs_citations(org: str, pid: str, f: Filters, limit: int = 200) -> Dict[str, Any]:
+    """Join crawler telemetry (`ct_events.url_key`) with owned AI citations (`ai_visibility_citations.canonical_url`).
+
+    Separates access problems (cited pages returning crawler errors or never crawled) from content gaps
+    (crawled pages that earn zero AI citations).
+    """
+    from urllib.parse import urlsplit
+    from app.crawler_telemetry import ingest as ct_ingest
+    from app.ai_visibility import store as aiv_store
+
+    w, a = f.where(org, pid)
+    crawl_rows = _q(
+        f"""SELECT url_key, COUNT(*) requests, SUM(ai) ai_requests,
+                   SUM(CASE WHEN verification='VERIFIED_IP' THEN 1 ELSE 0 END) verified,
+                   SUM(CASE WHEN status>=400 THEN 1 ELSE 0 END) errors,
+                   COUNT(DISTINCT bot) bots, MIN(ts) first_crawl, MAX(ts) last_crawl
+            FROM ct_events WHERE {w} GROUP BY url_key""",
+        a,
+    )
+    crawled: Dict[str, Dict[str, Any]] = {r["url_key"]: r for r in crawl_rows}
+
+    cited: Dict[str, Dict[str, Any]] = {}
+    try:
+        with aiv_store.connect() as conn:
+            c_rows = conn.execute(
+                """SELECT canonical_url, url, engine_key, prompt_id, observed_at
+                   FROM ai_visibility_citations
+                   WHERE org_id=? AND project_id=? AND ownership='owned' AND observed_at>=?""",
+                (org, pid, f.since()),
+            ).fetchall()
+        for r in c_rows:
+            raw_u = r["canonical_url"] or r["url"] or ""
+            if not raw_u:
+                continue
+            parts = urlsplit(raw_u.strip())
+            if not parts.hostname:
+                continue
+            key = ct_ingest.url_key(parts.hostname, parts.path)
+            slot = cited.setdefault(
+                key,
+                {
+                    "url": raw_u,
+                    "citations": 0,
+                    "engines": set(),
+                    "prompts": set(),
+                    "first_cited": r["observed_at"],
+                    "last_cited": r["observed_at"],
+                },
+            )
+            slot["citations"] += 1
+            if r["engine_key"]:
+                slot["engines"].add(r["engine_key"])
+            if r["prompt_id"]:
+                slot["prompts"].add(r["prompt_id"])
+            if r["observed_at"] < slot["first_cited"]:
+                slot["first_cited"] = r["observed_at"]
+            if r["observed_at"] > slot["last_cited"]:
+                slot["last_cited"] = r["observed_at"]
+    except Exception:
+        cited = {}
+
+    all_keys = set(crawled) | set(cited)
+    counts = Counter()
+    rows: List[Dict[str, Any]] = []
+    for key in all_keys:
+        cr = crawled.get(key)
+        ci = cited.get(key)
+        c_req = int(cr["requests"]) if cr else 0
+        c_ai = int(cr["ai_requests"] or 0) if cr else 0
+        c_err = int(cr["errors"] or 0) if cr else 0
+        c_ver = int(cr["verified"] or 0) if cr else 0
+        cites = int(ci["citations"]) if ci else 0
+
+        if cites > 0 and c_err > 0:
+            bucket = "cited_with_crawl_errors"
+        elif cites > 0 and c_req > 0:
+            bucket = "crawled_and_cited"
+        elif cites > 0:
+            bucket = "cited_not_crawled"
+        else:
+            bucket = "crawled_not_cited"
+        counts[bucket] += 1
+
+        lag_days: Optional[float] = None
+        if cr and ci and cr.get("first_crawl") and ci.get("first_cited"):
+            try:
+                t_crawl = datetime.fromisoformat(str(cr["first_crawl"]).replace("Z", "+00:00"))
+                t_cite = datetime.fromisoformat(str(ci["first_cited"]).replace("Z", "+00:00"))
+                lag_days = round((t_cite - t_crawl).total_seconds() / 86400, 2)
+            except ValueError:
+                lag_days = None
+
+        rows.append(
+            {
+                "url_key": key,
+                "url": ci["url"] if ci else key,
+                "bucket": bucket,
+                "crawl_requests": c_req,
+                "ai_crawl_requests": c_ai,
+                "verified_crawls": c_ver,
+                "crawl_errors": c_err,
+                "bots": int(cr["bots"]) if cr else 0,
+                "last_crawl": cr["last_crawl"] if cr else None,
+                "citations": cites,
+                "engines": sorted(ci["engines"]) if ci else [],
+                "prompts": len(ci["prompts"]) if ci else 0,
+                "last_cited": ci["last_cited"] if ci else None,
+                "crawl_to_citation_lag_days": lag_days,
+            }
+        )
+
+    bucket_rank = {
+        "cited_with_crawl_errors": 0,
+        "crawled_and_cited": 1,
+        "cited_not_crawled": 2,
+        "crawled_not_cited": 3,
+    }
+    rows.sort(key=lambda r: (bucket_rank[r["bucket"]], -r["citations"], -r["crawl_requests"]))
+    total_crawled = len(crawled)
+    total_cited = len(cited)
+    both = counts["crawled_and_cited"] + counts["cited_with_crawl_errors"]
+    return {
+        "filters": f.echo(),
+        "has_crawl_data": total_crawled > 0,
+        "has_citation_data": total_cited > 0,
+        "totals": {
+            "unique_urls": len(all_keys),
+            "crawled_urls": total_crawled,
+            "cited_urls": total_cited,
+            "crawled_and_cited": counts["crawled_and_cited"],
+            "cited_with_crawl_errors": counts["cited_with_crawl_errors"],
+            "cited_not_crawled": counts["cited_not_crawled"],
+            "crawled_not_cited": counts["crawled_not_cited"],
+            "citation_rate_of_crawled": rate(both, total_crawled),
+            "crawl_coverage_of_cited": rate(both, total_cited),
+        },
+        "rows": rows[: max(1, min(limit, 500))],
+    }

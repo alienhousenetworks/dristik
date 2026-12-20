@@ -4,7 +4,7 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.continuous_intelligence import (
     PILLARS, _month, entitlement_for_org, execute_continuous_run, store,
 )
@@ -43,7 +43,7 @@ def get_entitlement(user: UserIdentity = Depends(get_current_user)):
 
 
 @router.post("/profiles")
-def save_profile(payload: WebsiteProfileRequest, user: UserIdentity = Depends(get_current_user)):
+def save_profile(payload: WebsiteProfileRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     entitlement = _eligible_or_403(user.org_id)
     data = payload.model_dump()
     data["target_markets"] = [x.strip() for x in data["target_markets"] if x.strip()]
@@ -77,7 +77,7 @@ def get_profile(profile_id: str, user: UserIdentity = Depends(get_current_user))
 
 
 @router.patch("/profiles/{profile_id}/schedule")
-def set_schedule(profile_id: str, payload: ScheduleRequest, user: UserIdentity = Depends(get_current_user)):
+def set_schedule(profile_id: str, payload: ScheduleRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     if payload.enabled:
         _eligible_or_403(user.org_id)
     profile = store.update_schedule(user.org_id, profile_id, payload.enabled)
@@ -87,7 +87,7 @@ def set_schedule(profile_id: str, payload: ScheduleRequest, user: UserIdentity =
 
 
 @router.post("/profiles/{profile_id}/run")
-def run_now(profile_id: str, background_tasks: BackgroundTasks, user: UserIdentity = Depends(get_current_user)):
+def run_now(profile_id: str, background_tasks: BackgroundTasks, user: UserIdentity = Depends(require_permission("audit:create"))):
     entitlement = _eligible_or_403(user.org_id)
     profile = store.get_profile(user.org_id, profile_id)
     if not profile:

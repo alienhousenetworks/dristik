@@ -3,8 +3,8 @@ import { relativeTime } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import { Card, Empty, Loading, MutationError, Td, Th, Tile, btn, input, link, primary } from '@/features/brand-vault/ui';
 import {
-  useBots, useCMutation, usePerformance, useSettings, useSummary, useTimeline, useVerification,
-  type CtSettings, type Intent, type PerfGroup, type Verification,
+  useBots, useCMutation, useCrawlVsCitations, usePerformance, useSettings, useSummary, useTimeline, useVerification,
+  type CrawlVsCitationRow, type CtSettings, type Intent, type PerfGroup, type Verification,
 } from './api';
 import {
   EventLinks, INTENT_LABEL, IntentBadge, NoData, RateText, ShareBar, SERIES, StackedBars, VER, VER_ORDER, VerificationBadge,
@@ -282,6 +282,78 @@ export function PerformanceView({ pid, filters }: CViewProps) {
       <Card title="By crawler"><PerfTable rows={p.by_bot} k="bot" label="Crawler" /></Card>
       <Card title="By edge location"><PerfTable rows={p.by_edge} k="edge" label="Edge" /></Card>
       <p className="text-[11px] text-ink-muted">{p.latency_basis}</p>
+    </div>
+  );
+}
+
+const BUCKET_META: Record<CrawlVsCitationRow['bucket'], { label: string; cls: string }> = {
+  cited_with_crawl_errors: { label: 'Cited + crawl errors', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
+  crawled_and_cited: { label: 'Crawled & cited', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' },
+  cited_not_crawled: { label: 'Cited, not crawled', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+  crawled_not_cited: { label: 'Crawled, not cited', cls: 'bg-elevated text-ink-secondary' },
+};
+
+export function CitationsLinkView({ pid, filters, goTo }: CViewProps) {
+  const [bucket, setBucket] = useState<string>('');
+  const q = useCrawlVsCitations(pid, filters);
+  if (!q.data) return <Loading q={q} />;
+  const d = q.data;
+  if (!d.has_crawl_data && !d.has_citation_data) {
+    return <Empty>Connect a crawler log source or run AI Visibility checks to join crawl logs with citations.</Empty>;
+  }
+  const rows = bucket ? d.rows.filter((r) => r.bucket === bucket) : d.rows;
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 md:grid-cols-4">
+        <Tile label="Crawled & cited" value={num(d.totals.crawled_and_cited)} sub={`${d.totals.citation_rate_of_crawled.value ?? '—'}% of crawled URLs cited`} />
+        <Tile label="Cited with crawl errors" value={num(d.totals.cited_with_crawl_errors)} sub="Access risk on cited pages" />
+        <Tile label="Crawled, not cited" value={num(d.totals.crawled_not_cited)} sub="Content / authority gap" />
+        <Tile label="Cited, not crawled" value={num(d.totals.cited_not_crawled)} sub={`${d.totals.crawl_coverage_of_cited.value ?? '—'}% of cited URLs crawled`} />
+      </div>
+      <Card
+        title="URL crawl-to-citation join"
+        actions={
+          <select className={input} value={bucket} onChange={(e) => setBucket(e.target.value)} aria-label="Filter status bucket">
+            <option value="">All buckets ({d.rows.length})</option>
+            {(Object.keys(BUCKET_META) as CrawlVsCitationRow['bucket'][]).map((k) => (
+              <option key={k} value={k}>{BUCKET_META[k].label}</option>
+            ))}
+          </select>
+        }
+      >
+        {rows.length === 0 ? (
+          <Empty>No URLs match this bucket in the selected period.</Empty>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <tr>
+                  <Th>URL</Th><Th>Status</Th><Th>Crawls (AI)</Th><Th>Errors</Th><Th>Citations</Th><Th>Engines</Th><Th>Lag (days)</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.url_key} className="border-t border-line-subtle">
+                    <Td className="max-w-xs truncate font-mono text-[11px]">
+                      <button type="button" className={link} onClick={() => goTo('urls', r.url_key)}>{r.url_key}</button>
+                    </Td>
+                    <Td>
+                      <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-medium', BUCKET_META[r.bucket].cls)}>
+                        {BUCKET_META[r.bucket].label}
+                      </span>
+                    </Td>
+                    <Td>{num(r.crawl_requests)} ({num(r.ai_crawl_requests)})</Td>
+                    <Td>{num(r.crawl_errors)}</Td>
+                    <Td>{num(r.citations)}</Td>
+                    <Td className="text-[11px] text-ink-secondary">{r.engines.join(', ') || '—'}</Td>
+                    <Td>{r.crawl_to_citation_lag_days == null ? '—' : r.crawl_to_citation_lag_days}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

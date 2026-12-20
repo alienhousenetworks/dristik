@@ -12,6 +12,7 @@ from __future__ import annotations
 from app.core.config import data_path
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 from typing import List, Optional
 
@@ -37,7 +38,7 @@ class CompetitorRejectionStore:
     def _init_db(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
         with self._lock:
-            with sqlite3.connect(self.db_path, check_same_thread=False) as conn:
+            with db_connect(self.db_path, check_same_thread=False) as conn:
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS competitor_rejections (
                         org_id TEXT NOT NULL DEFAULT '',
@@ -65,7 +66,7 @@ class CompetitorRejectionStore:
         if not t_clean or not r_clean:
             return
         with self._lock:
-            with sqlite3.connect(self.db_path, check_same_thread=False) as conn:
+            with db_connect(self.db_path, check_same_thread=False) as conn:
                 conn.execute(
                     "INSERT OR IGNORE INTO competitor_rejections (org_id, target_domain, rejected_domain) VALUES (?, ?, ?)",
                     (org_id or "", t_clean, r_clean),
@@ -77,7 +78,7 @@ class CompetitorRejectionStore:
         if not t_clean:
             return []
         with self._lock:
-            with sqlite3.connect(self.db_path, check_same_thread=False) as conn:
+            with db_connect(self.db_path, check_same_thread=False) as conn:
                 rows = conn.execute(
                     "SELECT rejected_domain FROM competitor_rejections WHERE org_id = ? AND target_domain = ? ORDER BY created_at",
                     (org_id or "", t_clean),
@@ -86,7 +87,7 @@ class CompetitorRejectionStore:
 
     def remove_rejection(self, target_domain: str, rejected_domain: str, org_id: Optional[str] = None) -> bool:
         with self._lock:
-            with sqlite3.connect(self.db_path, check_same_thread=False) as conn:
+            with db_connect(self.db_path, check_same_thread=False) as conn:
                 cur = conn.execute(
                     "DELETE FROM competitor_rejections WHERE org_id = ? AND target_domain = ? AND rejected_domain = ?",
                     (org_id or "", _domain(target_domain), _domain(rejected_domain)),

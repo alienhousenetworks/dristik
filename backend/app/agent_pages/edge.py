@@ -23,6 +23,7 @@ PLATFORMS = {
     "fastly": "Fastly (VCL)",
     "vercel": "Vercel Middleware",
     "cloudfront": "Amazon CloudFront Functions",
+    "akamai": "Akamai EdgeWorkers",
 }
 SKIP_EXT = r"\.(css|js|mjs|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|pdf|zip|gz|xml|txt|json|rss|atom|csv)$"
 
@@ -239,6 +240,63 @@ async function handler(event) {{
     return {"filename": "agent-pages-cloudfront.js", "language": "javascript", "code": code, "setup": steps}
 
 
+def _akamai(api: str, timeout: int) -> Dict[str, Any]:
+    code = f"""// Dristik Agent Pages: Akamai EdgeWorkers (responseProvider). Store AXP_KEY in Property Manager variable PMUSER_AXP_KEY.
+import {{ httpRequest }} from "http-request";
+import {{ createResponse }} from "create-response";
+
+const API = "{api}";
+const TIMEOUT_MS = {timeout};
+const BOT = /({bots.ua_pattern()})/i;
+const SKIP = /{SKIP_EXT}/i;
+
+export async function responseProvider(request) {{
+  const ua = (request.getHeader("user-agent") || [""])[0];
+  const probe = (request.getHeader("x-axp-probe") || [""])[0] || undefined;
+  const fullUrl = `${{request.scheme}}://${{request.host}}${{request.url}}`;
+  if (!["GET", "HEAD"].includes(request.method) || SKIP.test(request.path) || (!BOT.test(ua) && !probe)) {{
+    return httpRequest(fullUrl);
+  }}
+  try {{
+    const key = request.getVariable("PMUSER_AXP_KEY") || "";
+    const ip = (request.getHeader("true-client-ip") || request.getHeader("x-forwarded-for") || [""])[0].split(",")[0].trim();
+    const res = await httpRequest(`${{API}}/api/v1/axp/edge/resolve`, {{
+      method: "POST",
+      headers: {{ "content-type": ["application/json"], "x-axp-key": [key] }},
+      body: JSON.stringify({{ url: fullUrl, ua, ip, accept: (request.getHeader("accept") || [""])[0], probe }}),
+      timeout: TIMEOUT_MS,
+    }});
+    if (!res.ok) return httpRequest(fullUrl);
+    const d = await res.json();
+    if (d.decision !== "serve") return httpRequest(fullUrl);
+    const page = await httpRequest(`${{API}}/api/v1/axp/edge/page/${{d.version_id}}?format=${{d.format}}`, {{
+      headers: {{ "x-axp-key": [key] }},
+      timeout: TIMEOUT_MS,
+    }});
+    if (!page.ok) return httpRequest(fullUrl);
+    const body = request.method === "HEAD" ? "" : await page.text();
+    const headers = {{
+      "content-type": [page.getHeader("content-type")?.[0] || "text/html; charset=utf-8"],
+      "x-agent-page": [d.version_id],
+      vary: ["User-Agent, Accept"],
+      "cache-control": ["private, no-store"],
+    }};
+    if (d.canonical) headers.link = [`<${{d.canonical}}>; rel="canonical"`];
+    return createResponse(200, headers, body);
+  }} catch (_err) {{
+    return httpRequest(fullUrl);
+  }}
+}}
+"""
+    steps = [
+        "Create an Akamai EdgeWorker bundle containing main.js (below) and bundle.json.",
+        "In Property Manager, define a hidden variable PMUSER_AXP_KEY containing your Dristik edge key.",
+        "Attach the EdgeWorker behavior to HTML page routes and ensure User-Agent is in the cache key or bypasses shared cache for AI bots.",
+        "Run Verify deployment on a published page before enabling delivery.",
+    ]
+    return {"filename": "main.js", "language": "javascript", "code": code, "setup": steps}
+
+
 def script(platform: str, api_base: str, settings: Dict[str, Any]) -> Dict[str, Any]:
     if platform not in PLATFORMS:
         raise ValueError(f"platform must be one of {', '.join(PLATFORMS)}.")
@@ -246,7 +304,8 @@ def script(platform: str, api_base: str, settings: Dict[str, Any]) -> Dict[str, 
     host = api.split("://", 1)[-1].split("/", 1)[0]
     timeout = int(settings.get("edge_timeout_ms") or 1500)
     out = {"cloudflare": lambda: _cloudflare(api, timeout), "vercel": lambda: _vercel(api, timeout),
-           "fastly": lambda: _fastly(host, timeout), "cloudfront": lambda: _cloudfront(host, timeout)}[platform]()
+           "fastly": lambda: _fastly(host, timeout), "cloudfront": lambda: _cloudfront(host, timeout),
+           "akamai": lambda: _akamai(api, timeout)}[platform]()
     notes: List[str] = [
         "Only requests whose user agent names a known AI crawler reach Dristik; everything else is untouched.",
         "Any error or timeout serves the normal page.",

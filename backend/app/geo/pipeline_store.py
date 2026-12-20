@@ -6,6 +6,7 @@ Stores raw verbatim model responses, citations, positions, and computes deltas o
 import os
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import logging
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -63,7 +64,7 @@ class GeoPipelineStore:
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
 
     def _get_conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = db_connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -368,35 +369,18 @@ class GeoPipelineStore:
     def list_tracked_domains(self, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Lists all distinct tracked domains with snapshot count and latest score."""
         with self._get_conn() as conn:
-            if org_id is not None:
-                rows = conn.execute("""
-                    SELECT
-                        domain,
-                        brand_name,
-                        industry,
-                        COUNT(id) as snapshot_count,
-                        MAX(timestamp) as last_run,
-                        (SELECT overall_score FROM geo_snapshots s2 WHERE s2.org_id = s1.org_id AND s2.domain = s1.domain ORDER BY s2.timestamp DESC LIMIT 1) as latest_score,
-                        (SELECT delta_score FROM geo_snapshots s3 WHERE s3.org_id = s1.org_id AND s3.domain = s1.domain ORDER BY s3.timestamp DESC LIMIT 1) as latest_delta
-                    FROM geo_snapshots s1
-                    WHERE s1.org_id = ?
-                    GROUP BY domain
-                    ORDER BY last_run DESC
-                """, (org_id,)).fetchall()
-            else:
-                rows = conn.execute("""
-                    SELECT
-                        domain,
-                        brand_name,
-                        industry,
-                        COUNT(id) as snapshot_count,
-                        MAX(timestamp) as last_run,
-                        (SELECT overall_score FROM geo_snapshots s2 WHERE s2.domain = s1.domain ORDER BY s2.timestamp DESC LIMIT 1) as latest_score,
-                        (SELECT delta_score FROM geo_snapshots s3 WHERE s3.domain = s1.domain ORDER BY s3.timestamp DESC LIMIT 1) as latest_delta
-                    FROM geo_snapshots s1
-                    GROUP BY domain
-                    ORDER BY last_run DESC
-                """).fetchall()
+            # One row per domain; brand, industry and scores come from that domain's latest snapshot
+            # (deterministic on every database, unlike bare columns next to GROUP BY).
+            latest = "(SELECT {col} FROM geo_snapshots x WHERE {scope}x.domain = s1.domain ORDER BY x.timestamp DESC LIMIT 1)"
+            scope = "x.org_id = ? AND " if org_id is not None else ""
+            cols = ", ".join(f"{latest.format(col=c, scope=scope)} AS {alias}" for c, alias in (
+                ("brand_name", "brand_name"), ("industry", "industry"),
+                ("overall_score", "latest_score"), ("delta_score", "latest_delta")))
+            sql = (f"SELECT s1.domain AS domain, {cols}, COUNT(s1.id) AS snapshot_count, MAX(s1.timestamp) AS last_run "
+                   f"FROM geo_snapshots s1 {'WHERE s1.org_id = ? ' if org_id is not None else ''}"
+                   "GROUP BY s1.domain ORDER BY last_run DESC")
+            params = (org_id,) * 5 if org_id is not None else ()
+            rows = conn.execute(sql, params).fetchall()
 
             return [
                 {

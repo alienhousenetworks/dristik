@@ -23,6 +23,7 @@ import html
 import json
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.connectors.seo_connector_manager import seo_connector_manager
@@ -318,7 +319,7 @@ def load_persisted_seo_orchestrator_data(
     try:
         db_path = default_seo_db_path()
         init_seo_orchestrator_schema(db_path)
-        conn = sqlite3.connect(db_path)
+        conn = db_connect(db_path)
         conn.row_factory = sqlite3.Row
         try:
             row = conn.execute("SELECT * FROM seo_audit_runs WHERE id = ?", (audit_id,)).fetchone()
@@ -387,7 +388,7 @@ def _load_verification_runs_db(audit_id: str, org_id: Optional[str] = None) -> L
     try:
         db_path = default_seo_db_path()
         init_seo_orchestrator_schema(db_path)
-        conn = sqlite3.connect(db_path)
+        conn = db_connect(db_path)
         conn.row_factory = sqlite3.Row
         try:
             return _load_verification_runs_from_conn(conn, audit_id, org_id)

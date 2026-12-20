@@ -30,7 +30,7 @@ from app.cro.behavioral_agents import BehavioralAgentSuite
 from app.cro.heatmaps import HeatmapEngine
 from app.governance.data_reliability import DataReliabilityGovernance
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.domain.cross_pillar_correlator import evaluate_34_readiness_tracker
 from app.monitoring.longitudinal_store import LongitudinalSnapshotStore
 from app.ops.reliability import (
@@ -130,7 +130,7 @@ def get_ai_referrals(
 def review_backlink_disavow(
     backlink_id: str,
     body: DisavowReviewRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:approve")),
 ) -> Dict[str, Any]:
     try:
         require_rbac_permission(getattr(user, "role", "viewer"), "disavow:approve")
@@ -156,7 +156,7 @@ def get_conversion_attribution(
 @router.post("/reconciliation/evaluate")
 def evaluate_reconciliation(
     body: ReconciliationRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ) -> Dict[str, Any]:
     return DataReliabilityGovernance.reconcile_sources(
         org_id=user.org_id,
@@ -200,7 +200,7 @@ def get_page_heatmap(
 def authorize_experiment_rollout(
     experiment_id: str,
     body: RolloutAuthorizationRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("patches:approve")),
 ) -> Dict[str, Any]:
     decision = ExperimentGovernanceEngine.authorize_full_rollout(
         experiment_id=experiment_id,

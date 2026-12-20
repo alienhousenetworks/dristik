@@ -36,7 +36,7 @@ def my_org(user: UserIdentity = Depends(get_current_user)):
 
 
 @router.post("/me/members")
-def invite_member(body: InviteBody, user: UserIdentity = Depends(get_current_user)):
+def invite_member(body: InviteBody, user: UserIdentity = Depends(require_permission("staff:invite"))):
     try:
         member = service.invite_staff(user, body.full_name, body.email, body.password, body.role)
     except PermissionError as exc:
@@ -47,7 +47,7 @@ def invite_member(body: InviteBody, user: UserIdentity = Depends(get_current_use
 
 
 @router.patch("/me/members/{user_id}")
-def change_role(user_id: str, body: RoleBody, user: UserIdentity = Depends(get_current_user)):
+def change_role(user_id: str, body: RoleBody, user: UserIdentity = Depends(require_permission("team:manage"))):
     try:
         member = service.change_staff_role(user, user_id, body.role)
     except PermissionError as exc:
@@ -58,7 +58,7 @@ def change_role(user_id: str, body: RoleBody, user: UserIdentity = Depends(get_c
 
 
 @router.delete("/me/members/{user_id}")
-def remove_member(user_id: str, user: UserIdentity = Depends(get_current_user)):
+def remove_member(user_id: str, user: UserIdentity = Depends(require_permission("staff:remove"))):
     try:
         service.remove_staff(user, user_id)
     except PermissionError as exc:

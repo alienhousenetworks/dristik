@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import defaultdict
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -145,3 +146,165 @@ def get_grader_run(grade_id: str):
     if view is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grade not found or expired.")
     return view
+
+
+# --------------------------------------------------------------------------- public llms.txt generator
+class PublicLlmsRequest(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=300, description="Public domain or homepage URL")
+    max_pages: int = Field(default=12, ge=1, le=20, description="Maximum same-host pages to inspect")
+
+
+async def _fetch_public_text(client: Any, url: str, max_bytes: int = 400_000) -> tuple[int, str, str]:
+    from app.core.security.ssrf import is_safe_url
+
+    ok, _ = is_safe_url(url)
+    if not ok:
+        return 0, "", url
+    try:
+        resp = await client.get(url, follow_redirects=True)
+        final_url = str(resp.url)
+        ok_final, _ = is_safe_url(final_url)
+        if not ok_final:
+            return 0, "", final_url
+        return resp.status_code, resp.text[:max_bytes], final_url
+    except Exception:
+        return 0, "", url
+
+
+def _extract_public_page(url: str, status_code: int, html: str) -> tuple[dict, list[str]]:
+    from urllib.parse import urljoin, urlsplit
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    meta_desc = ""
+    meta_tag = soup.find("meta", attrs={"name": lambda v: bool(v and v.lower() == "description")})
+    if meta_tag and meta_tag.get("content"):
+        meta_desc = str(meta_tag["content"]).strip()
+    robots_meta = ""
+    rm = soup.find("meta", attrs={"name": lambda v: bool(v and v.lower() == "robots")})
+    if rm and rm.get("content"):
+        robots_meta = str(rm["content"]).strip()
+    canonical = ""
+    can = soup.find("link", attrs={"rel": lambda v: bool(v and "canonical" in [x.lower() for x in (v if isinstance(v, list) else [v])])})
+    if can and can.get("href"):
+        canonical = urljoin(url, str(can["href"]).strip())
+    h1s = [h.get_text(" ", strip=True) for h in soup.find_all("h1") if h.get_text(strip=True)]
+    links: list[str] = []
+    base_host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    for a in soup.find_all("a", href=True):
+        href = urljoin(url, str(a["href"]).strip()).split("#", 1)[0]
+        parts = urlsplit(href)
+        if parts.scheme in ("http", "https") and (parts.hostname or "").lower().removeprefix("www.") == base_host:
+            links.append(href)
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+    body_text = soup.get_text(" ", strip=True)
+    words = len(body_text.split())
+    return (
+        {
+            "url": url,
+            "final_url": url,
+            "status_code": status_code,
+            "title": title,
+            "meta_description": meta_desc,
+            "robots_meta": robots_meta,
+            "canonical_url": canonical or None,
+            "h1": h1s,
+            "body_text": body_text[:8000],
+            "word_count": words,
+            "schema_types": [],
+        },
+        links,
+    )
+
+
+@router.post("/llms-txt")
+async def generate_public_llms_txt(req: PublicLlmsRequest, request: Request):
+    """Free rate-limited llms.txt generator over live homepage, robots.txt, sitemap.xml, and top internal pages."""
+    import re
+    from urllib.parse import urlsplit
+    import httpx
+    from app.ai_files import llms as llms_mod
+    from app.agent_pages.service import url_key
+
+    enforce_grade_quota(_client_key(request))
+    try:
+        clean = normalize_public_domain(req.domain)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    origin = f"https://{clean}"
+    own_hosts = {clean.removeprefix("www.")}
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; DristikLlmsGenerator/1.0; +https://dristik.ai/llms-txt)"}
+    async with httpx.AsyncClient(timeout=4.5, headers=headers) as client:
+        home_status, home_html, home_final = await _fetch_public_text(client, origin + "/")
+        if home_status == 0:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach {origin}.")
+        robots_status, robots_txt, _ = await _fetch_public_text(client, origin + "/robots.txt", max_bytes=80_000)
+        sm_status, sm_xml, _ = await _fetch_public_text(client, origin + "/sitemap.xml", max_bytes=200_000)
+
+        home_page, nav_links = _extract_public_page(home_final or origin + "/", home_status, home_html)
+        sitemap_lastmod: dict[str, str] = {}
+        candidate_urls: list[str] = []
+        if sm_status == 200 and sm_xml:
+            for loc in re.findall(r"<loc>\s*(https?://[^<\s]+)\s*</loc>", sm_xml, re.I)[:40]:
+                h = (urlsplit(loc).hostname or "").lower().removeprefix("www.")
+                if h in own_hosts:
+                    candidate_urls.append(loc)
+                    try:
+                        sitemap_lastmod[url_key(loc).split("?")[0]] = ""
+                    except ValueError:
+                        pass
+        for u in nav_links:
+            if u not in candidate_urls:
+                candidate_urls.append(u)
+
+        seen_keys = {url_key(home_page["url"])}
+        to_fetch: list[str] = []
+        for u in candidate_urls:
+            if len(to_fetch) >= req.max_pages - 1:
+                break
+            try:
+                k = url_key(u)
+            except ValueError:
+                continue
+            if k in seen_keys or "?" in u:
+                continue
+            seen_keys.add(k)
+            to_fetch.append(u)
+
+        fetched = await asyncio.gather(*[_fetch_public_text(client, u, max_bytes=200_000) for u in to_fetch])
+        pages = [home_page]
+        for target_u, (st, html, final_u) in zip(to_fetch, fetched):
+            if st > 0:
+                p, _ = _extract_public_page(final_u or target_u, st, html)
+                pages.append(p)
+
+    selection = llms_mod.select(
+        pages,
+        own_hosts=own_hosts,
+        brand=None,
+        sitemap_lastmod=sitemap_lastmod,
+        citations={},
+        overrides={},
+        robots_txt=robots_txt if robots_status == 200 else None,
+        max_links=50,
+    )
+    head = llms_mod.header(
+        None,
+        {"primary_domain": clean, "name": home_page.get("title") or clean},
+        {"description": home_page.get("meta_description") or ""},
+    )
+    text = llms_mod.render_llms(head, selection["rows"])
+    validation = llms_mod.validate(text, own_hosts, full=False)
+    return {
+        "domain": clean,
+        "pages_scanned": len(pages),
+        "included": selection["included"],
+        "excluded": selection["excluded"],
+        "llms_txt": text,
+        "validation": validation,
+        "rows": selection["rows"],
+        "signals": selection["signals"],
+    }

@@ -28,9 +28,20 @@ PROVIDERS = {
     "cloudfront_realtime": "AWS CloudFront real-time logs (Kinesis Firehose)",
     "fastly": "Fastly log streaming",
     "vercel": "Vercel Log Drains",
+    "akamai": "Akamai DataStream 2 (JSON)",
+    "wordpress": "WordPress AI Crawler Plugin / Webhook",
     "generic": "Other: JSON lines or Nginx/Apache combined logs",
 }
-WAF_REPORTED = {"cloudflare": True, "vercel": True, "fastly": True, "cloudfront": False, "cloudfront_realtime": False, "generic": False}
+WAF_REPORTED = {
+    "cloudflare": True,
+    "vercel": True,
+    "fastly": True,
+    "akamai": True,
+    "cloudfront": False,
+    "cloudfront_realtime": False,
+    "wordpress": False,
+    "generic": False,
+}
 
 CLOUDFRONT_DEFAULT_FIELDS = (
     "date time x-edge-location sc-bytes c-ip cs-method cs(Host) cs-uri-stem sc-status cs(Referer) cs(User-Agent) cs-uri-query "
@@ -280,14 +291,107 @@ def _json_objects(lines: List[str]) -> Iterator[Tuple[int, Dict[str, Any], Optio
         yield n, o, None
 
 
-ADAPTERS = {"cloudflare": cloudflare, "cloudfront": cloudfront, "cloudfront_realtime": cloudfront_realtime, "fastly": fastly,
-            "vercel": vercel, "generic": generic}
+def akamai(lines: List[str], cfg: Dict[str, Any]) -> Iterator[Parsed]:
+    """Akamai DataStream 2 JSON lines."""
+    for n, o, err in _json_objects(lines):
+        if err:
+            yield n, None, err
+            continue
+        path, query = _split(o.get("reqPath") or o.get("url") or "/")
+        if o.get("queryStr") and not query:
+            query = str(o["queryStr"]).lstrip("?")
+        ts = _parse_time(o.get("reqTimeSec") or o.get("timestamp"))
+        lat = _float(o.get("turnAroundTimeMSec") or o.get("reqEndTimeMSec") or o.get("timeToFirstByte"))
+        waf_flag = bool(o.get("securityRules") or str(o.get("wafAction") or "").lower() in ("deny", "block", "alert"))
+        cache = "hit" if str(o.get("cacheStatus") or "") == "1" else ("miss" if str(o.get("cacheStatus") or "") == "0" else o.get("cacheStatus"))
+        yield _emit(
+            n,
+            _ev(
+                ts=ts,
+                host=o.get("reqHost") or cfg.get("default_host"),
+                method=o.get("reqMethod") or "GET",
+                path=path,
+                query=query,
+                status=_int(o.get("statusCode")),
+                bytes=_int(o.get("bytes") or o.get("totalBytes")),
+                ua=unquote(str(o.get("UA") or o.get("userAgent") or "")),
+                ip=o.get("cliIP"),
+                latency_ms=lat,
+                cache=cache,
+                waf=waf_flag,
+                request_id=o.get("reqId"),
+                edge=o.get("edgeIP") or o.get("city"),
+            ),
+        )
+
+
+def wordpress(lines: List[str], cfg: Dict[str, Any]) -> Iterator[Parsed]:
+    """WordPress plugin JSON lines or Apache/Nginx access logs."""
+    for n, line in enumerate(lines, 1):
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("{"):
+            try:
+                o = json.loads(s)
+            except ValueError:
+                yield n, None, "not valid JSON"
+                continue
+            path, query = _split(o.get("request_uri") or o.get("uri") or o.get("path") or "/")
+            yield _emit(
+                n,
+                _ev(
+                    ts=_parse_time(o.get("timestamp") or o.get("ts") or o.get("time")),
+                    host=o.get("host") or o.get("site_host") or cfg.get("default_host"),
+                    method=o.get("method") or o.get("request_method") or "GET",
+                    path=path,
+                    query=query,
+                    status=_int(o.get("status") or o.get("http_status") or 200),
+                    bytes=_int(o.get("bytes") or o.get("content_length")),
+                    ua=str(o.get("user_agent") or o.get("ua") or ""),
+                    ip=o.get("remote_addr") or o.get("ip"),
+                    latency_ms=_float(o.get("duration_ms") or o.get("latency_ms")),
+                    request_id=o.get("request_id"),
+                ),
+            )
+            continue
+        m = CLF.match(s)
+        if not m:
+            yield n, None, "not valid WordPress JSON or Combined Log Format"
+            continue
+        path, query = _split(m.group("path"))
+        yield _emit(
+            n,
+            _ev(
+                ts=_parse_time(m.group("time")),
+                method=m.group("method"),
+                path=path,
+                query=query,
+                status=_int(m.group("status")),
+                bytes=_int(m.group("bytes")),
+                ua=m.group("agent") or "",
+                ip=m.group("ip"),
+                host=cfg.get("default_host"),
+            ),
+        )
+
+
+ADAPTERS = {
+    "cloudflare": cloudflare,
+    "cloudfront": cloudfront,
+    "cloudfront_realtime": cloudfront_realtime,
+    "fastly": fastly,
+    "vercel": vercel,
+    "akamai": akamai,
+    "wordpress": wordpress,
+    "generic": generic,
+}
 
 
 def to_lines(provider: str, text: str) -> List[str]:
     """Raw body → lines. A JSON array body (Vercel, Fastly array mode) becomes one compact JSON object per line."""
     s = text.lstrip()
-    if s.startswith("[") and provider in ("vercel", "fastly", "generic", "cloudflare"):
+    if s.startswith("[") and provider in ("vercel", "fastly", "generic", "cloudflare", "akamai", "wordpress"):
         try:
             arr = json.loads(s)
             if isinstance(arr, list):

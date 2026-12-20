@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, Globe, Image as ImageIcon, Maximize2, Minimize2, Radio } from 'lucide-react';
 import { API_BASE } from '@/api/client';
 import type { VisualCaptureManifest } from '@/api/types';
@@ -69,7 +69,7 @@ export function LiveWebsiteInspector({
     ? `${API_BASE}/analyses/${analysisId}/pages/render?url=${encodeURIComponent(effectiveUrl)}`
     : null;
 
-  const postHighlight = () => {
+  const postHighlight = useCallback(() => {
     if (!iframeRef.current?.contentWindow || !activeHighlight) return;
     iframeRef.current.contentWindow.postMessage(
       {
@@ -88,13 +88,13 @@ export function LiveWebsiteInspector({
       },
       '*',
     );
-  };
+  }, [activeHighlight, activeSection]);
 
   useEffect(() => {
     if (viewMode === 'iframe') {
       postHighlight();
     }
-  }, [activeHighlight, activeSection, viewMode]);
+  }, [postHighlight, viewMode]);
 
   const pageFindings = findings.filter(
     (f) => f.visual_anchor?.page_hash && f.visual_anchor.page_hash === activeManifest?.page_hash,

@@ -6,6 +6,7 @@ connection is not considered healthy until a real adapter tests it.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import ipaddress
 import json
@@ -13,6 +14,7 @@ import os
 import socket
 import secrets
 import sqlite3
+from app.db.compat import connect as db_connect
 import time
 import uuid
 from app.core.config import data_path
@@ -38,7 +40,7 @@ DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", data_path("universal_connect
 @contextmanager
 def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn = db_connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
@@ -431,9 +433,26 @@ AI_GRANT_SCOPES: dict[str, list[str]] = {
 }
 
 
+# The role a connection acts as. A person may only issue a connection whose role
+# grants nothing they lack themselves (an admin cannot mint an owner-level key).
+GRANT_PROFILE_ROLES: dict[str, UserRole] = {
+    "read_only": UserRole.VIEWER,
+    "audit_operator": UserRole.ANALYST,
+    "workflow_admin": UserRole.ADMIN,
+    "full_access": UserRole.OWNER,
+}
+
+
+def _grant_exceeds_issuer(issuer: UserIdentity, grant_profile: str) -> bool:
+    if Authorizer.is_system(issuer):
+        return False
+    granted = set(Authorizer.permissions_for(GRANT_PROFILE_ROLES.get(grant_profile, UserRole.VIEWER)))
+    return not granted <= set(Authorizer.permissions_for(issuer))
+
+
 class AIConnectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    grant_profile: Literal["read_only", "audit_operator", "workflow_admin", "full_access"] = "full_access"
+    grant_profile: Literal["read_only", "audit_operator", "workflow_admin", "full_access"] = "read_only"
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
 
@@ -563,12 +582,7 @@ async def get_mcp_user(
                      (now, now, row["id"]))
         conn.execute("INSERT INTO uc_ai_connection_events VALUES (?,?,?,?,?,?)",
                      ("uce_" + uuid.uuid4().hex, row["id"], row["org_id"], "authenticated", now, "{}"))
-    role_by_profile = {
-        "read_only": UserRole.VIEWER,
-        "audit_operator": UserRole.ANALYST,
-        "workflow_admin": UserRole.ADMIN,
-        "full_access": UserRole.OWNER,
-    }
+    role_by_profile = GRANT_PROFILE_ROLES
     return UserIdentity(
         user_id=row["id"], org_id=row["org_id"], email=row["connection_email"],
         full_name=row["name"],
@@ -585,6 +599,11 @@ async def create_ai_connection(
     request: Request = None,
 ):
     """Issue a one-time API key for an external AI client to authenticate to Dristik."""
+    if _grant_exceeds_issuer(user, body.grant_profile):
+        raise HTTPException(
+            status_code=403,
+            detail=f"The '{body.grant_profile}' profile grants permissions your role does not have. Choose a narrower profile.",
+        )
     now = time.time()
     connection_id = "dai_" + uuid.uuid4().hex
     domain = _connection_domain()
@@ -811,7 +830,8 @@ async def test_ai_connection_message(
         summary_text = "Connection identity & MCP protocol verified active."
     elif probe.probe_type == "audits_list":
         from app.api.routes.audits.analyses import list_analyses
-        audits = await list_analyses(limit=probe.tool_arguments.get("limit", 10), user=user)
+        # list_analyses is a sync route (blocking DB reads): run it off the event loop.
+        audits = await asyncio.to_thread(list_analyses, limit=int(probe.tool_arguments.get("limit", 10)), user=user)
         response_data = {
             "audits": audits,
             "count": len(audits),
@@ -1299,7 +1319,7 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
                 raise HTTPException(status_code=403, detail="Connection grant does not permit reading audits.")
             limit = int(args.get("limit", 25))
             from app.api.routes.audits.analyses import list_analyses
-            audits = await list_analyses(limit=limit, user=user)
+            audits = await asyncio.to_thread(list_analyses, limit=limit, user=user)
             payload = {"audits": audits, "count": len(audits), "org_id": user.org_id}
             result = {"content": [{"type": "text", "text": _json(payload)}], "structuredContent": payload}
         elif name == "dristik_audit_start":
@@ -1682,7 +1702,6 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
             if not configured or not queries:
                 payload = _citation_tracking_unavailable_payload(domain, args.get("queries"), args.get("engines"))
             else:
-                import asyncio
                 clean_dom = domain.strip().lower().replace("https://", "").replace("http://", "").split("/")[0].removeprefix("www.")
                 country = str(args.get("country") or "US").upper()[:2]
 

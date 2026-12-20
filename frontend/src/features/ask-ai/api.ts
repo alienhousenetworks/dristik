@@ -171,6 +171,12 @@ export function useAskAiSession(projectId: string | null, sessionId: string | nu
   });
 }
 
+export interface AskAiAttachment {
+  name: string;
+  mime_type: string;
+  content_text: string;
+}
+
 export function useAskAiChat(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -180,6 +186,7 @@ export function useAskAiChat(projectId: string) {
       simple_mode?: boolean;
       active_artifact_id?: string | null;
       audience?: string;
+      attachments?: AskAiAttachment[];
     }) => api.post<AskAiChatResponse>(`/projects/${projectId}/ask-ai/chat`, body),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['ask-ai', 'sessions', projectId] });

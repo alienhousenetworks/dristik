@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 import time
 import uuid
@@ -108,7 +109,7 @@ class IdentityStore:
         self.path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn = db_connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(SCHEMA)

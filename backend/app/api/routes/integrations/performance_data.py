@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 router = APIRouter(prefix="/integrations/performance", tags=["Real Performance Data"])
 
@@ -269,10 +269,10 @@ async def google_search_endpoint(q: str = Query(..., min_length=1, max_length=50
 
 
 @router.post("/crux")
-async def crux_endpoint(body: CruxRequest, user: UserIdentity = Depends(get_current_user)):
+async def crux_endpoint(body: CruxRequest, user: UserIdentity = Depends(require_permission("audit:read"))):
     return await fetch_crux(body.origin, body.form_factor, body.url)
 
 
 @router.post("/pagespeed")
-async def pagespeed_endpoint(body: PageSpeedRequest, user: UserIdentity = Depends(get_current_user)):
+async def pagespeed_endpoint(body: PageSpeedRequest, user: UserIdentity = Depends(require_permission("audit:read"))):
     return await fetch_pagespeed(body.url, body.strategy, body.categories)

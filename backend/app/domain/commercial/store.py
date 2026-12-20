@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -57,7 +58,7 @@ class OutcomeStore:
         self.path = path or settings.AUTH_DATABASE_PATH
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn = db_connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
         self._conn.commit()

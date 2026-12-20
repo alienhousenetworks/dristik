@@ -20,8 +20,10 @@ from app.geo.adapters.gemini import GeminiAdapter
 from app.geo.adapters.google_ai_overview import GoogleAiOverviewAdapter
 from app.geo.adapters.grok import GrokAdapter
 from app.geo.adapters.groq import GroqAdapter
+from app.geo.adapters.mistral import MistralAdapter
 from app.geo.adapters.openai_search import OpenAISearchAdapter
 from app.geo.adapters.perplexity import PerplexityAdapter
+from app.geo.adapters.qwen import QwenAdapter
 
 
 
@@ -111,6 +113,10 @@ def build_adapter_with_secret(
         return GrokAdapter(api_key=api_key, model=model or _model("AI_CITATION_GROK_MODEL", "XAI_MODEL", "GROK_MODEL") or GrokAdapter.default_model)
     if eid == "deepseek":
         return DeepSeekAdapter(api_key=api_key, model=model or "deepseek-chat")
+    if eid == "mistral":
+        return MistralAdapter(api_key=api_key, model=model or _model("AI_CITATION_MISTRAL_MODEL", "MISTRAL_MODEL") or MistralAdapter.default_model)
+    if eid == "qwen":
+        return QwenAdapter(api_key=api_key, model=model or _model("AI_CITATION_QWEN_MODEL", "QWEN_MODEL") or QwenAdapter.default_model)
     if eid in ("copilot", "microsoft_copilot"):
         return CopilotAdapter(api_key=api_key, model=model or "copilot-enterprise", endpoint_url=endpoint_url)
     if eid in ("groq", "llama"):
@@ -249,6 +255,41 @@ def get_adapter(engine_id: str) -> Optional[BaseGeoEngineAdapter]:
         model = os.environ.get("AI_CITATION_DEEPSEEK_MODEL") or "deepseek-chat"
         return DeepSeekAdapter(api_key=key, model=model)
 
+    if eid == "mistral":
+        key = (
+            os.environ.get("AI_CITATION_MISTRAL_API_KEY")
+            or os.environ.get("MISTRAL_API_KEY")
+            or getattr(settings, "MISTRAL_API_KEY", "")
+            or ""
+        )
+        model = os.environ.get("AI_CITATION_MISTRAL_MODEL") or os.environ.get("MISTRAL_MODEL") or MistralAdapter.default_model
+        return MistralAdapter(api_key=key, model=model)
+
+    if eid == "qwen":
+        key = (
+            os.environ.get("AI_CITATION_QWEN_API_KEY")
+            or os.environ.get("QWEN_API_KEY")
+            or os.environ.get("DASHSCOPE_API_KEY")
+            or getattr(settings, "QWEN_API_KEY", "")
+            or getattr(settings, "DASHSCOPE_API_KEY", "")
+            or ""
+        )
+        if key:
+            model = os.environ.get("AI_CITATION_QWEN_MODEL") or os.environ.get("QWEN_MODEL") or QwenAdapter.default_model
+            return QwenAdapter(api_key=key, model=model)
+        or_key = os.environ.get("OPENROUTER_API_KEY") or getattr(settings, "OPENROUTER_API_KEY", "") or ""
+        if or_key:
+            return QwenAdapter(
+                api_key=or_key,
+                model=os.environ.get("AI_CITATION_QWEN_MODEL") or "qwen/qwen3.8-flash",
+                api_url="https://openrouter.ai/api/v1/chat/completions",
+                extra_headers={
+                    "HTTP-Referer": getattr(settings, "OPENROUTER_SITE_URL", None) or "https://dristik.ai",
+                    "X-Title": getattr(settings, "OPENROUTER_SITE_NAME", None) or "Dristik AI",
+                },
+            )
+        return QwenAdapter(api_key="", model=QwenAdapter.default_model)
+
     if eid in ["copilot", "microsoft_copilot"]:
         key = os.environ.get("COPILOT_API_KEY") or ""
         endpoint = os.environ.get("COPILOT_ENDPOINT_URL") or ""
@@ -293,6 +334,8 @@ def get_available_adapters() -> List[BaseGeoEngineAdapter]:
         get_adapter("claude"),
         get_adapter("grok"),
         get_adapter("deepseek"),
+        get_adapter("mistral"),
+        get_adapter("qwen"),
         get_adapter("copilot"),
         get_adapter("groq"),
     ]
@@ -327,6 +370,8 @@ def get_all_adapters() -> List[BaseGeoEngineAdapter]:
             get_adapter("grok"),
             get_adapter("copilot"),
             get_adapter("deepseek"),
+            get_adapter("mistral"),
+            get_adapter("qwen"),
             get_adapter("groq"),
             get_adapter("dataforseo_ai"),
         ]

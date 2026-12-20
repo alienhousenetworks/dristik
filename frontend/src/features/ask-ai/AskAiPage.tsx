@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
   Bot,
   FolderKanban,
   LayoutDashboard,
   MessageSquarePlus,
+  Mic,
+  MicOff,
+  Paperclip,
   Send,
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
@@ -15,6 +19,7 @@ import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
 import {
   type ArtifactSpec,
+  type AskAiAttachment,
   type AskAiChatResponse,
   useAskAiArtifacts,
   useAskAiChat,
@@ -49,6 +54,18 @@ export function AskAiPage() {
   const [localTurns, setLocalTurns] = useState<
     { role: 'user' | 'assistant'; content: string; response?: AskAiChatResponse }[]
   >([]);
+  const [attachments, setAttachments] = useState<AskAiAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const speechRef = useRef<{ stop: () => void } | null>(null);
+
+  const speechCtor =
+    typeof window !== 'undefined'
+      ? (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
+          .SpeechRecognition ??
+        (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition
+      : undefined;
 
   const sessionsQuery = useAskAiSessions(pid);
   const sessionDetail = useAskAiSession(pid, sessionId);
@@ -78,17 +95,81 @@ export function AskAiPage() {
       }))
     : localTurns;
 
+  const readFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAttachError(null);
+    const next: AskAiAttachment[] = [...attachments];
+    for (const file of Array.from(files)) {
+      if (next.length >= 3) {
+        setAttachError('Up to 3 attachments per message.');
+        break;
+      }
+      if (file.size > 256 * 1024) {
+        setAttachError(`${file.name} exceeds the 256 KB text attachment limit.`);
+        continue;
+      }
+      const text = (await file.text()).slice(0, 12000).trim();
+      if (!text) continue;
+      next.push({ name: file.name, mime_type: file.type || 'text/plain', content_text: text });
+    }
+    setAttachments(next);
+  };
+
+  const onFilePick = (e: ChangeEvent<HTMLInputElement>) => {
+    void readFiles(e.target.files);
+    e.target.value = '';
+  };
+
+  const onDrop = (e: DragEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void readFiles(e.dataTransfer.files);
+  };
+
+  const toggleVoice = () => {
+    if (!speechCtor) return;
+    if (listening) {
+      speechRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new speechCtor() as {
+      lang: string;
+      interimResults: boolean;
+      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    };
+    rec.lang = 'en-US';
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      const chunk = ev.results?.[0]?.[0]?.transcript?.trim();
+      if (chunk) setInput((prev) => (prev ? `${prev} ${chunk}` : chunk));
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    speechRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
+
   const sendPrompt = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || chat.isPending) return;
+    const filesToSend = attachments;
     setInput('');
-    setLocalTurns((prev) => [...prev, { role: 'user', content: trimmed }]);
+    setAttachments([]);
+    setAttachError(null);
+    const label = filesToSend.length ? `${trimmed}\n[Attached: ${filesToSend.map((a) => a.name).join(', ')}]` : trimmed;
+    setLocalTurns((prev) => [...prev, { role: 'user', content: label }]);
     chat.mutate(
       {
         message: trimmed,
         session_id: sessionId,
         simple_mode: simpleMode,
         active_artifact_id: activeArtifact?.artifact_id ?? null,
+        attachments: filesToSend.length ? filesToSend : undefined,
       },
       {
         onSuccess: (res) => {
@@ -306,27 +387,88 @@ export function AskAiPage() {
                 {chat.error ? <ErrorState error={chat.error} /> : null}
               </div>
 
-              {/* Prompt Input */}
+              {/* Prompt Input (multiline, file attachments, voice dictation) */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   sendPrompt(input);
                 }}
-                className="flex items-center gap-2 border-t border-line-subtle p-3"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={onDrop}
+                className="space-y-2 border-t border-line-subtle p-3"
               >
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Ask about your audit, or say: Create an executive KPI & risk dashboard..."
-                  className="flex-1 rounded-control border border-line-subtle bg-surface px-3 py-2 text-[13px] text-ink-primary focus:border-accent focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={chat.isPending || !input.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-control bg-accent px-4 py-2 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-60"
-                >
-                  <Send className="h-3.5 w-3.5" /> Send
-                </button>
+                {attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((a, idx) => (
+                      <span key={`${a.name}-${idx}`} className="inline-flex items-center gap-1 rounded-full border border-line-subtle bg-elevated px-2.5 py-0.5 text-[11px] text-ink-secondary">
+                        <Paperclip className="h-3 w-3" /> {a.name}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${a.name}`}
+                          onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                          className="hover:text-ink-primary"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {attachError && <p className="text-[11px] text-rose-500">{attachError}</p>}
+                <div className="flex items-end gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".txt,.md,.csv,.json,.xml,.html"
+                    onChange={onFilePick}
+                    className="hidden"
+                    aria-label="Attach text files"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Attach .txt, .md, .csv, or .json files (max 3)"
+                    aria-label="Attach files"
+                    className="rounded-control border border-line-subtle bg-surface p-2 text-ink-secondary hover:bg-elevated hover:text-ink-primary"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </button>
+                  {speechCtor && (
+                    <button
+                      type="button"
+                      onClick={toggleVoice}
+                      title={listening ? 'Stop voice dictation' : 'Voice dictation'}
+                      aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
+                      className={cn(
+                        'rounded-control border border-line-subtle p-2',
+                        listening ? 'bg-rose-600 text-white' : 'bg-surface text-ink-secondary hover:bg-elevated hover:text-ink-primary',
+                      )}
+                    >
+                      {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                    </button>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendPrompt(input);
+                      }
+                    }}
+                    placeholder="Ask about your audit, drop a CSV/Markdown brief, or say: Create an executive KPI & risk dashboard... (Shift+Enter for newline)"
+                    className="flex-1 resize-none rounded-control border border-line-subtle bg-surface px-3 py-2 text-[13px] text-ink-primary focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={chat.isPending || !input.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-control bg-accent px-4 py-2 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-60"
+                  >
+                    <Send className="h-3.5 w-3.5" /> Send
+                  </button>
+                </div>
               </form>
             </div>
           ) : null}

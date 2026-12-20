@@ -32,6 +32,15 @@ const CORE_AEO_SECTION_IDS = new Set<AeoSectionId>([
   'structure',
 ]);
 
+const CORE_SECTION_IDS = new Set<string>([
+  'overview',
+  'questions',
+  'extractability',
+  'answerability',
+  'recommendations',
+  'exports',
+]);
+
 export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: AeoSectionId }) {
   const location = useLogicalLocation();
   const navigate = useNavigate();
@@ -53,14 +62,6 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
     section: activeSectionId,
   });
 
-  const CORE_SECTION_IDS = new Set<string>([
-    'overview',
-    'questions',
-    'extractability',
-    'answerability',
-    'recommendations',
-    'exports',
-  ]);
   const visibleSections = useMemo(
     () => (engineMode === 'Core' ? AEO_SECTIONS.filter((s) => CORE_SECTION_IDS.has(s.id)) : AEO_SECTIONS),
     [engineMode]

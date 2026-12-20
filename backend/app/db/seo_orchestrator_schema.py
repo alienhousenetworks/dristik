@@ -8,6 +8,7 @@ from __future__ import annotations
 from app.core.config import data_path
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 from typing import Dict, List, Optional, Tuple
 
 
@@ -711,7 +712,7 @@ def connect_seo_db(db_path: Optional[str] = None) -> sqlite3.Connection:
     """Open a WAL-hardened SQLite connection with busy timeout and foreign keys enabled."""
     resolved = db_path or default_seo_db_path()
     os.makedirs(os.path.dirname(resolved) if os.path.dirname(resolved) else ".", exist_ok=True)
-    conn = sqlite3.connect(resolved, timeout=10.0)
+    conn = db_connect(resolved, timeout=10.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=10000")

@@ -8,6 +8,7 @@ Without configured API keys, this module returns is_cited=False, citation_rank=N
 and a descriptive notice explaining what is required. It never fabricates citation
 results from string-matching heuristics.
 """
+from app.db.compat import connect as db_connect
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
@@ -20,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 router = APIRouter(prefix="/intelligence/ai-citations", tags=["Live AI Citations"])
 
@@ -165,7 +166,7 @@ def _sqlite_conn():
     import sqlite3
     path = _sqlite_cache_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    conn = sqlite3.connect(path, timeout=2.0)
+    conn = db_connect(path, timeout=2.0)
     conn.execute("CREATE TABLE IF NOT EXISTS discovery_cache (key TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at REAL NOT NULL)")
     return conn
 
@@ -577,7 +578,7 @@ def get_live_ai_citation_engine() -> LiveAICitationEngine:
 @router.post("/query-bank")
 def evaluate_query_bank_endpoint(
     req: QueryBankRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user)
+    user: Optional[UserIdentity] = Depends(require_permission("audit:create"))
 ):
     """
     Evaluates a matrix of queries across live answer engines and calculates Share of Voice.
@@ -627,7 +628,7 @@ class Dynamic100SandboxRequest(BaseModel):
 @router.post("/dynamic-sandbox-100")
 async def evaluate_dynamic_sandbox_100(
     req: Dynamic100SandboxRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user)
+    user: Optional[UserIdentity] = Depends(require_permission("audit:create"))
 ):
     """
     Dynamically generates 100 bespoke business questions from scratch across 10 facets

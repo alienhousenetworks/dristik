@@ -11,7 +11,7 @@ import { useActiveProject } from '@/stores/projectStore';
 import { Loading, input } from '@/features/brand-vault/ui';
 import { useEvent, useMeta, useSources, type Filters, type Intent, type Verification } from './api';
 import { AlertsView, ErrorsView, IntegrationsView, UrlsView } from './OperationsViews';
-import { BotsView, DashboardView, PerformanceView, TimelineView, VerificationView } from './AnalysisViews';
+import { BotsView, CitationsLinkView, DashboardView, PerformanceView, TimelineView, VerificationView } from './AnalysisViews';
 import { INTENT_LABEL, IntentBadge, VER, VER_ORDER, VerificationBadge, fmtBytes, ms, type CViewProps } from './ui';
 
 export const C_VIEWS = [
@@ -21,6 +21,7 @@ export const C_VIEWS = [
   ['integrations', 'Provider Integrations'],
   ['timeline', 'Crawl Timeline'],
   ['urls', 'Crawled URLs'],
+  ['citations-link', 'Crawl vs Citations'],
   ['errors', 'Error Analytics'],
   ['alerts', 'Alert Manager'],
   ['performance', 'CDN Performance'],
@@ -131,6 +132,7 @@ export function CrawlerTelemetryPage() {
       {view === 'integrations' && <IntegrationsView {...props} />}
       {view === 'timeline' && <TimelineView {...props} />}
       {view === 'urls' && <UrlsView {...props} />}
+      {view === 'citations-link' && <CitationsLinkView {...props} />}
       {view === 'errors' && <ErrorsView {...props} />}
       {view === 'alerts' && <AlertsView {...props} />}
       {view === 'performance' && <PerformanceView {...props} />}

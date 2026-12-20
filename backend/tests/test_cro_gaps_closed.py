@@ -119,8 +119,12 @@ def test_store_encrypts_credentials_and_scopes_by_org(tmp_path, monkeypatch):
                                                                       post_login_urls=["https://acme.test/account"]))
     assert rec["status"] == "ACTIVE" and rec["login"]["credentials"] == "stored encrypted"
     assert "s3cret" not in json.dumps(store.list("org1"))
-    raw = open(str(tmp_path / "lab.db"), "rb").read()
-    assert b"s3cret" not in raw
+    if os.path.exists(str(tmp_path / "lab.db")):  # SQLite file; on PostgreSQL the row check below covers it
+        raw = open(str(tmp_path / "lab.db"), "rb").read()
+        assert b"s3cret" not in raw
+    with store._c() as c:
+        stored = json.dumps([list(r) for r in c.execute("SELECT * FROM test_authorizations").fetchall()], default=str)
+    assert "s3cret" not in stored
     active = store.active_for("org1", "acme.test")
     assert active["login"]["password"] == "s3cret!"
     assert store.active_for("org2", "acme.test") is None

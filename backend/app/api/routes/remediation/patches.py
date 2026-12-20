@@ -813,7 +813,7 @@ async def run_outcome_attribution_job(
     return {"job": updated}
 
 @router.post("/patches/{patch_id}/verify", response_model=VerificationResult)
-async def verify_patch(patch_id: str, user: UserIdentity = Depends(get_current_user)):
+async def verify_patch(patch_id: str, user: UserIdentity = Depends(require_permission("audit:create"))):
     """Re-check a patch the caller is allowed to see and append to retest_history."""
     patch = _owned_patch(patch_id, user)
     res = await verification_engine.verify_remediation(patch)
@@ -852,7 +852,7 @@ class VerifyFindingRequest(BaseModel):
 @router.post("/verify-finding", response_model=RemediationVerificationReport)
 async def verify_finding_remediation(
     req: VerifyFindingRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """
     Executes the continuous remediation verification loop:
@@ -961,7 +961,7 @@ async def verify_finding_remediation(
 @router.post("/verify-all/{analysis_id}", response_model=List[RemediationVerificationReport])
 async def verify_all_findings_remediation(
     analysis_id: str,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """
     Runs the verification loop across all findings in an analysis run using live original URLs,
@@ -1022,7 +1022,7 @@ async def verify_all_findings_remediation(
     return results
 
 @router.post("/roi-estimate", response_model=RoiEstimate)
-def calculate_roi_estimate(inp: RoiInput, user: UserIdentity = Depends(get_current_user)):
+def calculate_roi_estimate(inp: RoiInput, user: UserIdentity = Depends(require_permission("audit:read"))):
     del user
     """
     Computes commercial revenue upside based on client deal size, traffic, and conversion rates.

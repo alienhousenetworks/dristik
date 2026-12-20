@@ -71,10 +71,10 @@ function renderAt(q: string) {
   );
 }
 
-test('dashboard separates verified from unverified traffic and lists the nine screens', async () => {
+test('dashboard separates verified from unverified traffic and lists the ten screens', async () => {
   renderAt('');
   expect(await screen.findByText('Crawler requests')).toBeInTheDocument();
-  expect(within(screen.getByRole('navigation', { name: 'Crawler telemetry screens' })).getAllByRole('button')).toHaveLength(9);
+  expect(within(screen.getByRole('navigation', { name: 'Crawler telemetry screens' })).getAllByRole('button')).toHaveLength(10);
   expect(screen.getByText('Verified (IP)')).toBeInTheDocument();
   expect(screen.getByText('1 failed IP check · 1 user agent only')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Download AI crawler telemetry report as PDF' })).toHaveAttribute('href', '/api/v1/projects/prj_1/reports/modules/crawler_telemetry?format=pdf&download=true');

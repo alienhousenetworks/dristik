@@ -10,6 +10,7 @@ text cleared) → PURGED (after the retention period: pitch-created data deleted
 (becomes a standard client project; everything not yet purged is kept).
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import asyncio
 import logging
@@ -351,7 +352,7 @@ def _clear_temporary(pitch: Dict[str, Any]) -> Dict[str, int]:
 
     from app.workspace.store import get_registry
 
-    c = sqlite3.connect(get_registry().db_path, timeout=20)
+    c = db_connect(get_registry().db_path, timeout=20)
     try:
         n = c.execute("UPDATE project_prompt_runs SET raw_content='' WHERE org_id=? AND project_id=? AND raw_content != ''",
                       (pitch["org_id"], pitch["project_id"])).rowcount
@@ -371,7 +372,7 @@ def purge(pitch: Dict[str, Any]) -> Dict[str, int]:
 
     org, proj = pitch["org_id"], pitch["project_id"]
     out: Dict[str, int] = {}
-    c = sqlite3.connect(get_registry().db_path, timeout=20)
+    c = db_connect(get_registry().db_path, timeout=20)
     try:
         for table in ("project_prompt_runs", "project_prompts", "rd_grades", "rd_batches", "rd_assessments", "rd_comparisons", "rd_models", "rd_recs"):
             try:
@@ -428,7 +429,7 @@ def convert(org: str, pitch_id: str, actor: str, *, plan: str = "", deal_value: 
         except Exception as exc:  # noqa: BLE001 - e.g. another active project now uses the domain
             raise Invalid(f"Could not restore the workspace: {exc}")
     reg.update_project(org, p["project_id"], name=(project_name or p["prospect_name"]).strip()[:120], actor=actor)
-    c = sqlite3.connect(reg.db_path, timeout=20)
+    c = db_connect(reg.db_path, timeout=20)
     kept: Dict[str, int] = {}
     try:
         for label, table in (("prompts", "project_prompts"), ("ai_answers", "project_prompt_runs"), ("readiness_grades", "rd_grades")):

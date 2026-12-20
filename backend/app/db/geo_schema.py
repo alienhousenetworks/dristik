@@ -12,6 +12,7 @@ from app.core.config import data_path
 import json
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Type, TypeVar
 
@@ -399,7 +400,7 @@ class GEOStore:
         self._init_schema()
 
     def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = db_connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 

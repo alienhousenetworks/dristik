@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -90,7 +91,7 @@ class GenerateReportRequest(BaseModel):
 def _db_conn() -> sqlite3.Connection:
     db_path = default_seo_db_path()
     init_seo_orchestrator_schema(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = db_connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -479,7 +480,7 @@ def update_finding_state(
     finding_id: str,
     req: FindingUpdateRequest,
     audit_id: str = Query(...),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """Persists finding lifecycle transitions; strictly blocks setting VERIFIED_FIXED manually."""
     bundle = _resolve_audit_bundle(audit_id, user)
@@ -632,7 +633,7 @@ def get_recommendations_and_tasks(
 def create_remediation_task(
     finding_id: str,
     req: CreateTaskRequest = Body(default_factory=CreateTaskRequest),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """Creates and persists a remediation task linked to a canonical finding."""
     org_id = require_org_context(user)
@@ -678,7 +679,7 @@ def update_remediation_task(
     task_id: str,
     req: TaskUpdateRequest,
     audit_id: str = Query(...),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     _resolve_audit_bundle(audit_id, user)
     if req.status and req.status.upper() == "VERIFIED_FIXED":
@@ -713,7 +714,7 @@ async def run_task_verification(
     task_id: str,
     req: VerifyTaskRequest = Body(default_factory=VerifyTaskRequest),
     audit_id: Optional[str] = Query(default=None),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """
     Executes REAL independent live re-crawl verification (SSRF-checked) against the target URL,
@@ -1057,7 +1058,7 @@ async def submit_indexnow_endpoint(
 @router.post("/drift/compare")
 def compare_seo_drift_endpoint(
     req: DriftCompareRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ) -> Dict[str, Any]:
     """Compares a baseline and current page snapshot for SEO regressions/drift."""
     require_org_context(user)
@@ -1070,7 +1071,7 @@ def compare_seo_drift_endpoint(
 @router.post("/content-brief/generate")
 def generate_content_brief_endpoint(
     req: ContentBriefRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """Generates a SERP-backed SEO content brief from competitor page snapshots."""
     require_org_context(user)

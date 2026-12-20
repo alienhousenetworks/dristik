@@ -213,20 +213,64 @@ export function OperationsAndMonitoringPanel({ projectId }: { projectId: string 
             <ShieldCheck className="h-4 w-4 text-accent" />
             <h3 className="text-[14px] font-semibold text-ink-primary">Approval-Gated Operations (Level 3)</h3>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              createApproval.mutate({
-                action_type: 'run_audit',
-                title: 'Run fresh full-site retest audit',
-                description: 'Verify whether recent SEO/CRO fixes improved scores and evidence certification.',
-                permission_level: 'level_3_external',
-              })
-            }
-            className="rounded-control border border-line-subtle px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-elevated"
-          >
-            + Request Retest Approval
-          </button>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                createApproval.mutate({
+                  action_type: 'create_content_draft',
+                  title: 'Stage AI visibility gap content draft',
+                  description: 'Draft an approval-gated Content Studio article targeting the highest-impact citation gap.',
+                  permission_level: 'level_2_workspace',
+                })
+              }
+              className="rounded-control border border-line-subtle px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              + Stage Content Draft
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                createApproval.mutate({
+                  action_type: 'create_outreach_draft',
+                  title: 'Stage publisher correction outreach draft',
+                  description: 'Draft a fact-grounded correction email to a citing publisher for human approval.',
+                  permission_level: 'level_3_external',
+                })
+              }
+              className="rounded-control border border-line-subtle px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              + Stage Outreach Draft
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                createApproval.mutate({
+                  action_type: 'update_llms_txt',
+                  title: 'Stage llms.txt update',
+                  description: 'Prepare an updated llms.txt release reflecting newly published pages for approval.',
+                  permission_level: 'level_2_workspace',
+                })
+              }
+              className="rounded-control border border-line-subtle px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              + Stage llms.txt Update
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                createApproval.mutate({
+                  action_type: 'run_audit',
+                  title: 'Run fresh full-site retest audit',
+                  description: 'Verify whether recent SEO/CRO fixes improved scores and evidence certification.',
+                  permission_level: 'level_3_external',
+                })
+              }
+              className="rounded-control border border-line-subtle px-2.5 py-1 text-[12px] text-ink-secondary hover:bg-elevated"
+            >
+              + Request Retest Approval
+            </button>
+          </div>
         </div>
         {(approvalsQuery.data?.approvals.length ?? 0) === 0 ? (
           <p className="mt-2 text-[12px] text-ink-muted">No pending or historical approval requests.</p>

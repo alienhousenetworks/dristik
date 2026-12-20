@@ -28,44 +28,31 @@ async def lifespan(_app: FastAPI):
     except Exception as exc:
         logging.getLogger(__name__).info("external authority schema init skipped: %s", type(exc).__name__)
     require_workers = os.getenv("REQUIRE_BACKGROUND_WORKERS", "").strip().lower() in ("1", "true", "yes")
+    # RUN_BACKGROUND_WORKERS=false: this process only serves HTTP. Durable jobs and schedules are run
+    # by separate `python -m app.workers.run` processes (see deployment), so API servers can scale out.
+    run_workers = background_workers_enabled()
+    _app.state.run_background_workers = run_workers
     _app.state.worker_queue_ready = False
     _app.state.worker_queue_error = None
     _app.state.scheduler_ready = False
     _app.state.scheduler_error = None
-    try:
-        import app.workers.audit_tasks  # noqa: F401
-        import app.workers.crawl_tasks  # noqa: F401
-        import app.workers.report_tasks  # noqa: F401
-        from app.workers.queue import task_queue
-        await task_queue.start()
-        _app.state.worker_queue_ready = True
-        from app.workers.audit_status import reconcile_finished_audits
-        reconcile_finished_audits(force=True)
-    except Exception as exc:
-        _app.state.worker_queue_error = str(exc)
-        logging.getLogger(__name__).error("DurableJobQueue startup failed: %s", exc)
-        if require_workers:
-            raise
-    try:
-        from app.workers.scheduler import scheduler
-        await scheduler.start()
-        _app.state.scheduler_ready = True
-    except Exception as exc:
-        _app.state.scheduler_error = str(exc)
-        logging.getLogger(__name__).error("Autonomous scheduler startup failed: %s", exc)
-        if require_workers:
-            raise
+    if run_workers:
+        try:
+            from app.workers.run import start_background_workers
+            await start_background_workers()
+            _app.state.worker_queue_ready = True
+            _app.state.scheduler_ready = True
+        except Exception as exc:
+            _app.state.worker_queue_error = str(exc)
+            logging.getLogger(__name__).error("Background worker startup failed: %s", exc)
+            if require_workers:
+                raise
+    else:
+        logging.getLogger(__name__).info("RUN_BACKGROUND_WORKERS=false: jobs and schedules run in worker processes.")
     yield
-    try:
-        from app.workers.scheduler import scheduler
-        await scheduler.stop()
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Autonomous scheduler shutdown skipped: %s", exc)
-    try:
-        from app.workers.queue import task_queue
-        await task_queue.stop()
-    except Exception as exc:
-        logging.getLogger(__name__).warning("DurableJobQueue shutdown skipped: %s", exc)
+    if run_workers:
+        from app.workers.run import stop_background_workers
+        await stop_background_workers()
     try:
         from app.crawl.browser import BrowserRenderService
         await BrowserRenderService.shutdown()
@@ -81,6 +68,15 @@ async def lifespan(_app: FastAPI):
         dispose_unified_engines()
     except Exception:
         pass
+    try:
+        from app.db.compat import close_pools
+        close_pools()
+    except Exception:
+        pass
+
+
+def background_workers_enabled() -> bool:
+    return os.getenv("RUN_BACKGROUND_WORKERS", "true").strip().lower() not in ("0", "false", "no", "off")
 
 
 
@@ -342,8 +338,13 @@ def _readiness_checks(state) -> dict:
     except Exception as exc:
         checks["storage"] = {"ok": False, "error": type(exc).__name__}
 
-    checks["worker_queue"] = {"ok": bool(getattr(state, "worker_queue_ready", False))}
-    checks["scheduler"] = {"ok": bool(getattr(state, "scheduler_ready", False))}
+    if getattr(state, "run_background_workers", True):
+        checks["worker_queue"] = {"ok": bool(getattr(state, "worker_queue_ready", False))}
+        checks["scheduler"] = {"ok": bool(getattr(state, "scheduler_ready", False))}
+    else:
+        # Workers run in their own processes; this API server only needs to reach the database.
+        checks["worker_queue"] = {"ok": True, "mode": "external"}
+        checks["scheduler"] = {"ok": True, "mode": "external"}
     return checks
 
 

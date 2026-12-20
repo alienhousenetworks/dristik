@@ -8,6 +8,8 @@ Covers all 4 enterprise tracks:
 """
 from __future__ import annotations
 
+import os
+
 from datetime import datetime, timezone
 
 import asyncio
@@ -562,6 +564,8 @@ def test_durable_job_queue_lifecycle_retries_and_crash_lease_recovery(tmp_path: 
     assert q.get_job(jid2)["attempts"] == 2
 
 
+@pytest.mark.skipif(os.environ.get("DATABASE_URL", "").startswith("postgres"),
+                    reason="covers the single-file SQLite layout; PostgreSQL keeps identity and audits in typed tables")
 def test_unified_sqlite_identity_and_audit_repository_coexist_and_migrate(tmp_path: Path):
     from app.db.migrate_sqlite import migrate_legacy_sqlite_dbs
     from app.db.repository import AuditRepository

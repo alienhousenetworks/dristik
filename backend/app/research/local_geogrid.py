@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from app.db.compat import connect as db_connect
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
@@ -44,7 +45,7 @@ def generate_grid_points(center_lat: float, center_lng: float, grid_size: int = 
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS project_local_geogrids (

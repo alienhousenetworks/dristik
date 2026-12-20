@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import time
 import uuid
 from app.core.config import data_path
@@ -38,7 +39,7 @@ PROVIDERS = {
 @contextmanager
 def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=15)
+    conn = db_connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("""CREATE TABLE IF NOT EXISTS uc_provider_credentials (

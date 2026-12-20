@@ -369,6 +369,7 @@ def metadata_xml(allowed: List[str]) -> str:
 
 
 _CMP = re.compile(r"^\s*([a-z_]+)\s+(eq|ne|ge|gt|le|lt)\s+(.+?)\s*$")
+_STR_FN = re.compile(r"^\s*(contains|startswith|endswith)\s*\(\s*([a-z_]+)\s*,\s*('(?:''|[^'])*')\s*\)\s*$", re.IGNORECASE)
 
 
 def _literal(raw: str) -> Any:
@@ -386,21 +387,45 @@ def _literal(raw: str) -> Any:
     raise FeedError(400, "BadFilter", f"Unsupported literal in $filter: {raw[:40]}")
 
 
+def _parse_atom(atom: str, names: Dict[str, Any]) -> Tuple[str, str, Any]:
+    s = atom.strip()
+    while s.startswith("(") and s.endswith(")") and len(s) >= 2:
+        s = s[1:-1].strip()
+    fm = _STR_FN.match(s)
+    if fm and fm.group(2) in names:
+        return (fm.group(2), fm.group(1).lower(), _literal(fm.group(3)))
+    m = _CMP.match(s)
+    if m and m.group(1) in names:
+        return (m.group(1), m.group(2), _literal(m.group(3)))
+    raise FeedError(
+        400,
+        "BadFilter",
+        f"Supported $filter: <col> eq|ne|ge|gt|le|lt <val> or contains/startswith/endswith(<col>,'<val>') joined with 'and'/'or'. Could not use: {atom[:60]}",
+    )
+
+
 def parse_filter(expr: Optional[str], key: str) -> List[Tuple[str, str, Any]]:
-    """A deliberately small $filter subset: comparisons joined by 'and'. Enough for Power BI incremental refresh (date ge X and date lt Y)
-    and Tableau/Power BI folding of simple equality filters; anything else is refused with an error, never evaluated."""
+    """Safe OData $filter subset supporting comparisons, contains/startswith/endswith, 'and', and 'or'.
+    Never uses eval; rejects unknown columns or syntax with 400 BadFilter."""
     if not expr:
         return []
     if len(expr) > 2000:
         raise FeedError(400, "BadFilter", "$filter is too long.")
     names = {c["name"]: c for c in columns(key)}
-    parts = re.split(r"\s+and\s+", expr.strip().strip("()"), flags=re.IGNORECASE)
-    out = []
+    top = expr.strip()
+    if top.startswith("(") and top.endswith(")") and top.count("(") == 1 and top.count(")") == 1:
+        top = top[1:-1].strip()
+    parts = re.split(r"\s+and\s+", top, flags=re.IGNORECASE)
+    out: List[Tuple[str, str, Any]] = []
     for part in parts:
-        m = _CMP.match(part.strip().strip("()"))
-        if not m or m.group(1) not in names:
-            raise FeedError(400, "BadFilter", f"Supported $filter: <column> eq|ne|ge|gt|le|lt <value> joined with 'and'. Could not use: {part[:60]}")
-        out.append((m.group(1), m.group(2), _literal(m.group(3))))
+        cleaned = part.strip()
+        if cleaned.startswith("(") and cleaned.endswith(")"):
+            cleaned = cleaned[1:-1].strip()
+        or_parts = re.split(r"\s+or\s+", cleaned, flags=re.IGNORECASE)
+        if len(or_parts) > 1:
+            out.append(("__or__", "or", [_parse_atom(op_part, names) for op_part in or_parts]))
+        else:
+            out.append(_parse_atom(cleaned, names))
     return out
 
 
@@ -408,7 +433,7 @@ def range_from_filter(conds: List[Tuple[str, str, Any]], key: str) -> Tuple[Opti
     dc = _date_col(key)
     start = end = None
     for col, op, v in conds:
-        if col != dc or not isinstance(v, str):
+        if col != dc or not isinstance(v, str) or op not in ("eq", "ge", "gt", "le", "lt"):
             continue
         d = date.fromisoformat(v)
         if op in ("ge", "eq"):
@@ -423,19 +448,33 @@ def range_from_filter(conds: List[Tuple[str, str, Any]], key: str) -> Tuple[Opti
 
 
 def apply_filter(rows: List[Dict[str, Any]], conds: List[Tuple[str, str, Any]]) -> List[Dict[str, Any]]:
-    ops: Dict[str, Callable[[Any, Any], bool]] = {"eq": lambda a, b: a == b, "ne": lambda a, b: a != b, "ge": lambda a, b: a is not None and a >= b,
-                                                  "gt": lambda a, b: a is not None and a > b, "le": lambda a, b: a is not None and a <= b,
-                                                  "lt": lambda a, b: a is not None and a < b}
+    ops: Dict[str, Callable[[Any, Any], bool]] = {
+        "eq": lambda a, b: a == b,
+        "ne": lambda a, b: a != b,
+        "ge": lambda a, b: a is not None and a >= b,
+        "gt": lambda a, b: a is not None and a > b,
+        "le": lambda a, b: a is not None and a <= b,
+        "lt": lambda a, b: a is not None and a < b,
+        "contains": lambda a, b: isinstance(a, str) and isinstance(b, str) and b.lower() in a.lower(),
+        "startswith": lambda a, b: isinstance(a, str) and isinstance(b, str) and a.lower().startswith(b.lower()),
+        "endswith": lambda a, b: isinstance(a, str) and isinstance(b, str) and a.lower().endswith(b.lower()),
+    }
 
     def norm(v: Any) -> Any:
         return v[:10] if isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}.*", v) else v
 
-    out = rows
-    for col, op, v in conds:
+    def match_atom(row: Dict[str, Any], col: str, op: str, v: Any) -> bool:
         try:
-            out = [r for r in out if ops[op](norm(r.get(col)), v)]
+            return ops[op](norm(row.get(col)), v)
         except TypeError:
             raise FeedError(400, "BadFilter", f"Cannot compare {col} with that value.")
+
+    out = rows
+    for col, op, v in conds:
+        if col == "__or__" and op == "or":
+            out = [r for r in out if any(match_atom(r, c, o, val) for c, o, val in v)]
+        else:
+            out = [r for r in out if match_atom(r, col, op, v)]
     return out
 
 

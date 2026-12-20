@@ -3,7 +3,7 @@ import { api } from '@/api/client';
 
 export type Verification = 'VERIFIED_IP' | 'UNVERIFIED_IP' | 'USER_AGENT_ONLY' | 'UNKNOWN';
 export type Intent = 'RETRIEVAL' | 'INDEXER' | 'TRAINING' | 'SHOPPING_AGENT' | 'OTHER' | 'UNKNOWN';
-export type Provider = 'cloudflare' | 'cloudfront' | 'cloudfront_realtime' | 'fastly' | 'vercel' | 'generic';
+export type Provider = 'cloudflare' | 'cloudfront' | 'cloudfront_realtime' | 'fastly' | 'vercel' | 'akamai' | 'wordpress' | 'generic';
 export interface Rate { value: number | null; numerator: number; denominator: number; status: 'MEASURED' | 'NOT_MEASURED' }
 export interface Filters { days: number; bot?: string; intent?: Intent | ''; verification?: Verification | ''; source_id?: string; ai_only?: boolean }
 
@@ -108,6 +108,22 @@ export interface Alert {
   evidence: string[]; status: 'open' | 'acknowledged' | 'resolved'; first_seen: string; last_seen: string; occurrences: number;
   acknowledged_by: string | null; acknowledged_at: string | null; resolved_at: string | null; resolution: string | null;
 }
+export interface CrawlVsCitationRow {
+  url_key: string; url: string;
+  bucket: 'crawled_and_cited' | 'cited_with_crawl_errors' | 'cited_not_crawled' | 'crawled_not_cited';
+  crawl_requests: number; ai_crawl_requests: number; verified_crawls: number; crawl_errors: number; bots: number;
+  last_crawl: string | null; citations: number; engines: string[]; prompts: number; last_cited: string | null;
+  crawl_to_citation_lag_days: number | null;
+}
+export interface CrawlVsCitations {
+  has_crawl_data: boolean; has_citation_data: boolean;
+  totals: {
+    unique_urls: number; crawled_urls: number; cited_urls: number; crawled_and_cited: number;
+    cited_with_crawl_errors: number; cited_not_crawled: number; crawled_not_cited: number;
+    citation_rate_of_crawled: Rate; crawl_coverage_of_cited: Rate;
+  };
+  rows: CrawlVsCitationRow[];
+}
 export interface CtSettings {
   important_urls: string[]; custom_ranges: Record<string, string[]>; raw_retention_days: number; event_retention_days: number;
   rate_limit_per_minute: number; max_events_per_day: number; muted_rules: string[]; thresholds: Record<string, number>;
@@ -151,6 +167,8 @@ export const useUrlDetail = (pid: string | undefined, key: string | null, f: Fil
   useC<UrlDetail>(pid, '/urls/detail', { ...fq(f), url_key: key ?? '' }, Boolean(key));
 export const useErrors = (pid: string | undefined, f: Filters) => useC<Errors>(pid, '/errors', fq(f));
 export const usePerformance = (pid: string | undefined, f: Filters) => useC<Performance>(pid, '/performance', fq(f));
+export const useCrawlVsCitations = (pid: string | undefined, f: Filters) =>
+  useC<CrawlVsCitations>(pid, '/citations-link', fq(f));
 export const useEvents = (pid: string | undefined, f: Filters, ids?: string[]) =>
   useC<{ events: CtEvent[]; total: number }>(pid, '/events', ids?.length ? { ...fq(f), ids: ids.join(',') } : { ...fq(f), limit: '100' });
 export const useEvent = (pid: string | undefined, id: string | null) => useC<EventDetail>(pid, `/events/${id}`, undefined, Boolean(id));

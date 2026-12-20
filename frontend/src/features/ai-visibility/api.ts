@@ -964,6 +964,35 @@ export interface EvidenceQuery {
   offset?: number;
 }
 
+export interface CitationFlow {
+  total_citations: number;
+  nodes: { name: string; stage: 'engine' | 'category' | 'domain' | 'outcome' }[];
+  links: { source: number; target: number; value: number }[];
+}
+export interface ObjectionTheme {
+  key: string;
+  theme: string;
+  attribute: string;
+  count: number;
+  answers: number;
+  engines: string[];
+  cues: string[];
+  first_seen: string;
+  last_seen: string;
+  sample_passages: { claim_id: string; observation_id: string; engine_key: string; passage: string; observed_at: string }[];
+  claim_ids: string[];
+}
+export interface RecurringObjections {
+  entity: string;
+  total_objection_claims: number;
+  themes: ObjectionTheme[];
+}
+
+export const useCitationFlow = (pid: string | undefined, f: Filters, topDomains = 12) =>
+  useAiv<CitationFlow>(pid, '/sources/flow', { ...sourceQuery(f), top_domains: String(topDomains) });
+export const useRecurringObjections = (pid: string | undefined, f: Filters, entity = 'brand') =>
+  useAiv<RecurringObjections>(pid, '/perception/objections', { ...geoQuery(f), entity });
+
 export const usePerceptionMeta = (pid?: string) => useAiv<PerceptionMeta>(pid, '/perception/meta');
 export const usePerceptionDashboard = (pid: string | undefined, f: Filters) => useAiv<PerceptionDashboard>(pid, '/perception/dashboard', geoQuery(f));
 export const usePerceptionTrends = (pid: string | undefined, f: Filters, q: { granularity: string; by: string; entity: string; attribute: string }) =>

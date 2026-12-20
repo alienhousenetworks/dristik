@@ -9,6 +9,7 @@ Implements:
 from app.core.config import data_path
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -37,7 +38,7 @@ def set_workspaces_db_path(db_path: str) -> None:
 
 def _get_ws_conn() -> sqlite3.Connection:
     init_enterprise_schema(_WORKSPACES_DB_PATH)
-    conn = sqlite3.connect(_WORKSPACES_DB_PATH)
+    conn = db_connect(_WORKSPACES_DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 

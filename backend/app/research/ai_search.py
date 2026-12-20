@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -26,7 +27,7 @@ MAX_AI_MODE_KEYWORDS = 25
 
 
 def _db(path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, timeout=15)
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS project_ai_mode_checks (
         check_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, keyword TEXT NOT NULL,

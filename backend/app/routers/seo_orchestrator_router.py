@@ -20,7 +20,7 @@ from app.db.seo_orchestrator_schema import (
 )
 from app.identity.access import require_analysis, require_org_context
 from app.identity.authorizer import Authorizer, UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
 from app.seo.audit.orchestration.execution_state import AuditConfiguration, AuditMode
 from app.seo.audit.orchestrator import SEOAuditOrchestrator
@@ -218,7 +218,7 @@ def get_audit_status(
 @router.post("/audits/{audit_id}/cancel")
 def cancel_audit(
     audit_id: str,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     require_org_context(user)
     orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)
@@ -233,7 +233,7 @@ def cancel_audit(
 def resume_audit(
     audit_id: str,
     background_tasks: BackgroundTasks,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     org_id = require_org_context(user)
     orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)

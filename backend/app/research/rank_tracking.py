@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -74,7 +75,7 @@ class RankStore:
                 conn.execute("ALTER TABLE project_rank_checks ADD COLUMN ai_overview_text TEXT")
 
     def _conn(self):
-        conn = sqlite3.connect(self.db_path, timeout=15)
+        conn = db_connect(self.db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         return conn
 

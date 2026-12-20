@@ -9,7 +9,7 @@ from typing import Dict, Any, Optional
 from pydantic import BaseModel
 from app.core.config import settings
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_org_context
+from app.identity.deps import get_current_user, require_org_context, require_permission
 from app.integrations.google_connectors import (
     ga4_connector,
     Ga4PerformanceSummary,
@@ -147,7 +147,7 @@ def get_ga4_performance(
 
 
 @router.post("/gsc/connect")
-def connect_gsc(payload: GscConnectRequest, user: UserIdentity = Depends(get_current_user)):
+def connect_gsc(payload: GscConnectRequest, user: UserIdentity = Depends(require_permission("org:manage"))):
     """Server file-path credentials are not accepted. Customers authorize with Google OAuth."""
     require_org_context(user)
     raise HTTPException(
@@ -157,7 +157,7 @@ def connect_gsc(payload: GscConnectRequest, user: UserIdentity = Depends(get_cur
 
 
 @router.post("/ga4/connect")
-def connect_ga4(payload: Ga4ConnectRequest, user: UserIdentity = Depends(get_current_user)):
+def connect_ga4(payload: Ga4ConnectRequest, user: UserIdentity = Depends(require_permission("org:manage"))):
     """Configures GA4 property ID with format verification across OAuth, service account, and environment credentials."""
     if not payload.property_id or not payload.property_id.strip():
         raise HTTPException(status_code=400, detail="property_id is required")

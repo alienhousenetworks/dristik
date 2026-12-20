@@ -13,6 +13,7 @@ import logging
 import os
 import socket
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -40,7 +41,7 @@ class DristikScheduler:
         self._ensure_lock_table()
 
     def _ensure_lock_table(self) -> None:
-        with sqlite3.connect(self.store.path, timeout=15) as conn:
+        with db_connect(self.store.path, timeout=15) as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS scheduler_locks (
                     lock_name TEXT PRIMARY KEY,
@@ -54,7 +55,7 @@ class DristikScheduler:
         now = datetime.now(timezone.utc)
         now_iso = now.isoformat()
         expires_iso = (now + timedelta(seconds=ttl_seconds)).isoformat()
-        conn = sqlite3.connect(self.store.path, timeout=15, isolation_level=None)
+        conn = db_connect(self.store.path, timeout=15, isolation_level=None)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -90,7 +91,7 @@ class DristikScheduler:
     def _release_lock(self, lock_name: str) -> None:
         """Release a lease if still held by this worker."""
         try:
-            with sqlite3.connect(self.store.path, timeout=15) as conn:
+            with db_connect(self.store.path, timeout=15) as conn:
                 conn.execute(
                     "DELETE FROM scheduler_locks WHERE lock_name = ? AND owner_id = ?",
                     (lock_name, self.owner_id),

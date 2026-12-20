@@ -119,7 +119,7 @@ export const ROUTE_REGISTRY: RouteRegistryEntry[] = [
   { path: '/copilot', title: 'Audit Copilot', description: 'Audit-grounded AI Q&A with evidence citations.', group: 'integrations', status: 'B', phase: 'P6', apiSource: 'POST /analyses/{id}/copilot' },
   { path: '/tools', title: 'Standalone Tools', description: 'SEO and GEO standalone utilities.', group: 'integrations', status: 'B', phase: 'P3', apiSource: '/tools/*' },
   { path: '/organisation', title: 'Organisation', description: 'Organisation identity, workspaces, and role governance.', group: 'organisation', status: 'B', phase: 'P6', apiSource: '/orgs/me' },
-  { path: '/organisation/sso', title: 'SSO & SCIM Status', description: 'Not enabled on this deployment (routes intentionally unmounted).', group: 'organisation', status: 'G', phase: 'P6', apiSource: 'Unmounted on backend' },
+  { path: '/organisation/sso', title: 'SSO & SCIM Provisioning', description: 'SAML 2.0 SSO identity provider configuration and SCIM 2.0 user/group provisioning.', group: 'organisation', status: 'B', phase: 'P6', apiSource: '/auth/saml/*, /orgs/scim*, /scim/v2/*' },
   { path: '/billing', title: 'Billing & Credits', description: 'Plan, credit balance, and payment configuration.', group: 'organisation', status: 'B', phase: 'P7', apiSource: '/payments/config, /payments/credits/balance' },
   { path: '/admin', title: 'Staff Administration', description: 'Staff-only platform health and operations.', group: 'admin', status: 'B', phase: 'P7', apiSource: '/system/overview', staffOnly: true },
 
@@ -127,5 +127,6 @@ export const ROUTE_REGISTRY: RouteRegistryEntry[] = [
   { path: '/login', title: 'Sign In', description: 'HttpOnly cookie authentication.', group: 'public', status: 'B', phase: 'P0', apiSource: 'POST /auth/login', public: true },
   { path: '/signup', title: 'Sign Up', description: 'Create organisation and user account.', group: 'public', status: 'B', phase: 'P7', apiSource: 'POST /auth/signup', public: true },
   { path: '/grader', title: 'Public Domain Grader', description: 'Public domain check with real measured signals only.', group: 'public', status: 'B', phase: 'P7', apiSource: 'POST /public/grade', public: true },
+  { path: '/llms-txt', title: 'Public llms.txt Generator', description: 'Free rate-limited llms.txt generator from live homepage and sitemap.', group: 'public', status: 'B', phase: 'P7', apiSource: 'POST /public/llms-txt', public: true },
   { path: '/rubric', title: 'Scoring Rubric', description: 'Public scoring methodology and rubric.', group: 'public', status: 'B', phase: 'P3', apiSource: 'GET /meta/scoring-rubric', public: true },
 ];

@@ -20,6 +20,7 @@ import logging
 import math
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from collections import Counter, defaultdict
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
@@ -77,7 +78,7 @@ _PRICE = re.compile(r"[$€£₹]\s?\d|\b\d+\s?(?:usd|eur|gbp|inr)\b|/\s?(?:mo|m
 
 
 def _connect():
-    conn = sqlite3.connect(store.db_path(), timeout=15)
+    conn = db_connect(store.db_path(), timeout=15)
     conn.row_factory = sqlite3.Row
     if store.db_path() not in _migrated:
         conn.executescript(_SCHEMA)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -69,7 +70,7 @@ def now() -> str:
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     return conn

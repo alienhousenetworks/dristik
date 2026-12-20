@@ -109,12 +109,19 @@ class ArtifactSpec(BaseModel):
     provenance: Dict[str, Any] = Field(default_factory=dict)
 
 
+class AskAiAttachment(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    mime_type: str = Field(default="text/plain", max_length=100)
+    content_text: str = Field(..., min_length=1, max_length=12000)
+
+
 class AskAiChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
     session_id: Optional[str] = None
     simple_mode: bool = True
     active_artifact_id: Optional[str] = None
     audience: Optional[str] = None
+    attachments: List[AskAiAttachment] = Field(default_factory=list, max_length=3)
 
 
 class AskAiChatResponse(BaseModel):
@@ -142,7 +149,15 @@ class ExecutionCreateRequest(BaseModel):
 
 
 class ApprovalCreateRequest(BaseModel):
-    action_type: Literal["run_audit", "create_remediation_task", "refresh_artifact", "configure_monitoring"]
+    action_type: Literal[
+        "run_audit",
+        "create_remediation_task",
+        "refresh_artifact",
+        "configure_monitoring",
+        "create_content_draft",
+        "create_outreach_draft",
+        "update_llms_txt",
+    ]
     title: str = Field(..., min_length=3, max_length=200)
     description: str = ""
     permission_level: Literal["level_2_workspace", "level_3_external"] = "level_3_external"

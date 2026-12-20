@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -89,7 +90,7 @@ def connect() -> Iterator[sqlite3.Connection]:
     from app.ai_visibility.store import db_path
 
     path = db_path()
-    conn = sqlite3.connect(path, timeout=15)
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         with _lock:

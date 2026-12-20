@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 import { X } from 'lucide-react';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { relativeTime } from '@/components/measurement/types';
@@ -6,7 +7,7 @@ import { cn } from '@/lib/cn';
 import type { ViewProps } from '../AiVisibilityPage';
 import {
   useAivMutation, useCompetitorPerception, useEnginePerception, useNarratives, usePerceptionDashboard,
-  usePerceptionEvidence, usePerceptionHeatmap, usePerceptionMeta, usePerceptionTrends,
+  usePerceptionEvidence, usePerceptionHeatmap, usePerceptionMeta, usePerceptionTrends, useRecurringObjections,
   type Claim, type ClaimEvidence, type EvidenceQuery, type NarrativeAlert, type PerceptionCell, type PerceptionLabel,
   type PerceptionStats,
 } from '../api';
@@ -349,8 +350,43 @@ export function CompetitorPerceptionView({ pid, filters, openEvidence }: ViewPro
   const p = usePanel();
   if (!q.data) return <Loading q={q} />;
   const { entities, rows } = q.data;
+  const radarData = rows
+    .filter((r) => entities.some((e) => r.cells[e.entity]?.value != null))
+    .map((r) => {
+      const point: Record<string, string | number> = { attribute: r.label };
+      for (const e of entities) {
+        const val = r.cells[e.entity]?.value;
+        if (val != null) point[e.entity] = val;
+      }
+      return point;
+    });
   return (
     <div className="space-y-4">
+      {radarData.length >= 3 && (
+        <Card title="Brand vs. competitor perception radar (0–100)">
+          <div className="h-[320px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart data={radarData}>
+                <PolarGrid />
+                <PolarAngleAxis dataKey="attribute" tick={{ fontSize: 11 }} />
+                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fontSize: 10 }} />
+                {entities.slice(0, 5).map((e, i) => (
+                  <Radar
+                    key={e.entity}
+                    name={e.entity === 'brand' ? `${e.name} (you)` : e.name}
+                    dataKey={e.entity}
+                    stroke={colorFor(e.entity, entities.map((x) => x.entity))}
+                    fill={colorFor(e.entity, entities.map((x) => x.entity))}
+                    fillOpacity={i === 0 ? 0.25 : 0.1}
+                  />
+                ))}
+                <Legend />
+                <Tooltip />
+              </RadarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
       <Card title="Your brand and competitors on the same attributes">
         {rows.length ? (
           <div className="overflow-x-auto">
@@ -510,4 +546,78 @@ export function PerceptionEvidenceView({ pid, filters, openEvidence }: ViewProps
 /** Perception passages of one answer, for the evidence drawer. */
 export function ObservationPerception({ pid, filters, observationId }: { pid: string; filters: ViewProps['filters']; observationId: string }) {
   return <ClaimList pid={pid} filters={filters} query={{ observation_id: observationId }} emptyText="No passage names your brand or a tracked competitor." />;
+}
+
+// ------------------------------------------------------------------------------ 8. recurring objections
+export function ObjectionsView({ pid, filters, openEvidence }: ViewProps) {
+  const meta = usePerceptionMeta(pid);
+  const [entity, setEntity] = useState('brand');
+  const q = useRecurringObjections(pid, filters, entity);
+  const seed = useAivMutation<void, { created: number }>(pid, 'post', () => '/perception/objections/seed-prompts', () => ({}));
+  const p = usePanel();
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <select aria-label="Brand" className={sel} value={entity} onChange={(e) => setEntity(e.target.value)}>
+          {(meta.data?.entities ?? [{ entity: 'brand', name: 'Your brand' }]).map((e) => (
+            <option key={e.entity} value={e.entity}>{e.name}</option>
+          ))}
+        </select>
+        <div className="flex items-center gap-2">
+          {seed.data && (
+            <span className="text-[12px] text-ink-muted" role="status">
+              {seed.data.created > 0 ? `Added ${seed.data.created} objection prompts to monitoring.` : 'Objection prompts already exist in this project.'}
+            </span>
+          )}
+          <button
+            type="button"
+            className="rounded-control bg-accent px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-50"
+            disabled={seed.isPending}
+            onClick={() => seed.mutate()}
+          >
+            {seed.isPending ? 'Seeding…' : 'Seed adversarial objection prompts'}
+          </button>
+        </div>
+      </div>
+      {!q.data ? <Loading q={q} /> : !q.data.themes.length ? (
+        <Card title="Recurring buyer objections">
+          <Empty>No recurring negative or objection-tagged passages found in this period. Seed adversarial objection prompts and run monitoring to surface why AI advises against choosing your brand.</Empty>
+        </Card>
+      ) : (
+        <Card title={`Recurring buyer objections (${q.data.total_objection_claims} passages across ${q.data.themes.length} themes)`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[12px]">
+              <thead>
+                <tr className="border-b border-line-subtle">
+                  <Th>Objection Theme</Th><Th>Passages</Th><Th>Answers</Th><Th>Engines</Th><Th>Negative cues</Th><Th>Last seen</Th><Th>Sample evidence</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {q.data.themes.map((t) => (
+                  <tr key={t.key} className="border-b border-line-subtle">
+                    <Td className="font-medium">{t.theme}</Td>
+                    <Td>
+                      <button type="button" className={link} onClick={() => p.open(t.theme, t.claim_ids)}>{t.count}</button>
+                    </Td>
+                    <Td>{t.answers}</Td>
+                    <Td className="text-[11px]">{t.engines.join(', ') || '—'}</Td>
+                    <Td className="text-[11px] text-ink-secondary">{t.cues.join(', ') || '—'}</Td>
+                    <Td className="text-[11px]">{relativeTime(t.last_seen)}</Td>
+                    <Td className="max-w-sm text-[11px]">
+                      {t.sample_passages[0] ? (
+                        <button type="button" className="text-left hover:underline" onClick={() => openEvidence(t.sample_passages[0]!.observation_id)}>
+                          “{t.sample_passages[0]!.passage.slice(0, 140)}{t.sample_passages[0]!.passage.length > 140 ? '…' : ''}”
+                        </button>
+                      ) : '—'}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+      <PassagesPanel pid={pid} filters={filters} state={p.panel} onClose={p.close} openEvidence={openEvidence} />
+    </div>
+  );
 }

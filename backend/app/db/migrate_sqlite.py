@@ -10,6 +10,7 @@ from app.core.config import data_path
 import logging
 import os
 import sqlite3
+from app.db.compat import connect_sqlite_file
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import text
@@ -19,7 +20,6 @@ from app.db.connection import (
     get_database_url,
     get_unified_engine,
     is_postgres_url,
-    open_sqlite,
     sqlite_path_from_url,
 )
 
@@ -51,7 +51,7 @@ def migrate_legacy_sqlite_dbs(
     if is_postgres_url(resolved_url):
         engine = get_unified_engine(resolved_url)
         for src_path in sources:
-            src = sqlite3.connect(src_path)
+            src = connect_sqlite_file(src_path)
             src.row_factory = sqlite3.Row
             try:
                 tables = _list_user_tables(src)
@@ -83,12 +83,14 @@ def migrate_legacy_sqlite_dbs(
 
     target_sqlite = sqlite_path_from_url(resolved_url) or data_path("dristik.db")
     target_abs = os.path.abspath(target_sqlite)
-    dst = open_sqlite(target_sqlite)
+    os.makedirs(os.path.dirname(target_abs) or ".", exist_ok=True)
+    dst = connect_sqlite_file(target_sqlite, check_same_thread=False, timeout=10.0)
+    dst.row_factory = sqlite3.Row
     try:
         for src_path in sources:
             if os.path.abspath(src_path) == target_abs:
                 continue
-            src = sqlite3.connect(src_path)
+            src = connect_sqlite_file(src_path)
             src.row_factory = sqlite3.Row
             try:
                 for table in _list_user_tables(src):

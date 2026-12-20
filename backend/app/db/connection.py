@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -74,7 +75,7 @@ def open_sqlite(path: str, *, timeout: float = 10.0) -> sqlite3.Connection:
         parent = os.path.dirname(os.path.abspath(path))
         if parent:
             os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False, timeout=timeout)
+    conn = db_connect(path, check_same_thread=False, timeout=timeout)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.row_factory = sqlite3.Row

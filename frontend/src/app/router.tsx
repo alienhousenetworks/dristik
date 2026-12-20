@@ -15,6 +15,9 @@ const SignupPage = lazy(() =>
 const PublicGraderPage = lazy(() =>
   import('@/features/auth-public/PublicGraderPage').then((m) => ({ default: m.PublicGraderPage })),
 );
+const PublicLlmsGeneratorPage = lazy(() =>
+  import('@/features/auth-public/PublicLlmsGeneratorPage').then((m) => ({ default: m.PublicLlmsGeneratorPage })),
+);
 const ClientApprovalPortalPage = lazy(() =>
   import('@/features/remediation/ClientApprovalPortalPage').then((m) => ({
     default: m.ClientApprovalPortalPage,
@@ -469,6 +472,7 @@ export const router = createBrowserRouter([
   { path: '/reset-password', element: withSuspense(<ResetPasswordPage />) },
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },
   { path: '/grader/r/:gradeId', element: withSuspense(<PublicGraderPage />) },
+  { path: '/llms-txt', element: withSuspense(<PublicLlmsGeneratorPage />) },
   { path: '/portal/:token', element: withSuspense(<ClientApprovalPortalPage />) },
   { path: '/r/pitch/:token', element: withSuspense(<PublicPitchReportPage />) },
   { path: '/r/bi/:token', element: withSuspense(<PublicBiReportPage />) },

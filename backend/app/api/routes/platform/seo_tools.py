@@ -22,7 +22,7 @@ from app.seo.seo_tools import (
     generate_weekly_seo_checkin,
 )
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, get_current_user_optional
+from app.identity.deps import get_current_user, get_current_user_optional, require_permission
 
 router = APIRouter(prefix="/tools", tags=["SEO & AI Search Tools"])
 
@@ -61,7 +61,7 @@ class AIVisibilityGapRequest(BaseModel):
 @router.post("/ai-crawler-checker")
 async def ai_crawler_checker(
     body: AICrawlerCheckRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ):
     """
     Evaluates robots.txt rules for AI search retrieval bots (OAI-SearchBot, PerplexityBot)
@@ -75,7 +75,7 @@ async def ai_crawler_checker(
 @router.post("/llms-txt-validator")
 def llms_txt_validator(
     body: LLMsTxtValidateRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ):
     """
     Validates syntax and structure of an llms.txt file against canonical specifications.
@@ -86,7 +86,7 @@ def llms_txt_validator(
 @router.post("/llms-txt-generator")
 def llms_txt_generator(
     body: LLMsTxtGenerateRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ):
     """
     Generates a structured, standard-compliant llms.txt file for answer engines.
@@ -104,7 +104,7 @@ def llms_txt_generator(
 @router.post("/grounded-content-draft")
 def grounded_content_draft(
     body: GroundedContentRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """
     Generates an SEO/GEO content draft where every claim carries an explicit bracketed citation [1], [2]
@@ -122,7 +122,7 @@ def grounded_content_draft(
 @router.post("/ai-visibility-gap")
 def ai_visibility_gap(
     body: AIVisibilityGapRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ):
     """
     Analyzes which third-party domains (Reddit, G2, review sites, competitors) AI answer engines

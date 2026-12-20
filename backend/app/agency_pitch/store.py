@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
@@ -70,7 +71,7 @@ def token_hash(token: str) -> str:
 
 class _Conn:
     def __enter__(self) -> sqlite3.Connection:
-        self.c = sqlite3.connect(get_registry().db_path, timeout=20, isolation_level=None)
+        self.c = db_connect(get_registry().db_path, timeout=20, isolation_level=None)
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA busy_timeout=20000")
         self.c.executescript(_SCHEMA)

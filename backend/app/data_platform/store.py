@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -63,7 +64,7 @@ def db_path() -> str:
 @contextmanager
 def conn(path: Optional[str] = None) -> Iterator[sqlite3.Connection]:
     path = path or db_path()
-    c = sqlite3.connect(path, timeout=15)
+    c = db_connect(path, timeout=15)
     c.row_factory = sqlite3.Row
     try:
         if path not in _ready:

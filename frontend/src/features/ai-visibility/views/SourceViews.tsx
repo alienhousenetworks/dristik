@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Sankey, Tooltip, XAxis, YAxis } from 'recharts';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { relativeTime } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import type { ViewProps } from '../AiVisibilityPage';
 import {
-  SOURCE_CATEGORIES, useAivMutation, useCitationHistory, useCitationTimeline, useCompetitorSources, useDomainDetail,
+  SOURCE_CATEGORIES, useAivMutation, useCitationFlow, useCitationHistory, useCitationTimeline, useCompetitorSources, useDomainDetail,
   useOpportunities, useOwnership, useRetrieval, useReviewQueue, useSourceDomains, useSourceOverview,
   type HistoryItem, type HistoryKind, type Opportunity, type RetrievalState, type SourceCategory, type SourceState, type Timeline,
 } from '../api';
@@ -838,6 +838,71 @@ export function ClassificationReviewView({ pid }: ViewProps) {
             <tbody>{q.data.items.map((i) => <ReviewRow key={`${i.domain}-${i.category}`} pid={pid} item={i} />)}</tbody>
           </table>
         ) : <Empty>Nothing to review.</Empty>}
+      </Card>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------ 10. citation flow (Sankey)
+const STAGE_COLOR: Record<string, string> = {
+  engine: 'var(--series-1)',
+  category: 'var(--series-3)',
+  domain: 'var(--series-4)',
+  outcome: 'var(--series-2)',
+};
+
+export function CitationFlowView({ pid, filters }: ViewProps) {
+  const [topDomains, setTopDomains] = useState(10);
+  const q = useCitationFlow(pid, filters, topDomains);
+  if (!q.data) return <Loading q={q} />;
+  const data = q.data;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[12px] text-ink-secondary">
+          Traces how AI engines draw from source categories and top cited domains into answers mentioning your brand versus competitors ({data.total_citations} citations).
+        </p>
+        <select
+          aria-label="Top domains"
+          className="rounded-control border border-line-subtle bg-surface px-2 py-1 text-[12px]"
+          value={topDomains}
+          onChange={(e) => setTopDomains(Number(e.target.value))}
+        >
+          {[6, 10, 15, 20].map((n) => (
+            <option key={n} value={n}>Top {n} domains</option>
+          ))}
+        </select>
+      </div>
+      <Card title="Citation flow (Engine → Category → Domain → Brand Outcome)">
+        {!data.links.length ? (
+          <Empty>No citations observed in this period yet.</Empty>
+        ) : (
+          <div className="h-[420px] w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <Sankey
+                data={{ nodes: data.nodes, links: data.links }}
+                nodePadding={18}
+                nodeWidth={12}
+                margin={{ top: 16, right: 150, bottom: 16, left: 16 }}
+                link={{ stroke: 'var(--border-strong, #94a3b8)', strokeOpacity: 0.35 }}
+                node={(props: { x?: number; y?: number; width?: number; height?: number; payload?: { name?: string; stage?: string; value?: number } }) => {
+                  const { x = 0, y = 0, width = 10, height = 10, payload } = props;
+                  const fill = STAGE_COLOR[payload?.stage ?? 'domain'] ?? 'var(--series-1)';
+                  return (
+                    <g>
+                      <rect x={x} y={y} width={width} height={Math.max(height, 2)} fill={fill} rx={2} />
+                      <text x={x + width + 6} y={y + height / 2} dy="0.35em" fontSize={11} fill="currentColor">
+                        {payload?.name ?? ''} ({payload?.value ?? 0})
+                      </text>
+                    </g>
+                  );
+                }}
+              >
+                <Tooltip />
+              </Sankey>
+            </ResponsiveContainer>
+          </div>
+        )}
       </Card>
     </div>
   );

@@ -23,7 +23,7 @@ from app.domain.commercial.tiers import (
     list_serialized_tiers,
 )
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.identity.store import get_store
 from app.payments.gst_billing import (
     current_gst_rate,
@@ -546,7 +546,7 @@ def get_billing_history(
 @router.post("/credits/admin-grant")
 def admin_grant_credits(
     req: AdminCreditGrantRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("system:manage")),
 ):
     """System-admin endpoint to grant credits to an organization for testing or enterprise invoicing."""
     role = getattr(getattr(user, "role", None), "value", getattr(user, "role", None))

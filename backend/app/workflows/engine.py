@@ -543,10 +543,96 @@ async def _integration(s: Step) -> Tuple[Any, str]:
     return done, "out"
 
 
+async def _slack_message(s: Step) -> Tuple[Any, str]:
+    channel = s.text("channel").strip()
+    message = s.text("message").strip()
+    if not channel or not message:
+        raise StepFailed("Slack Message requires both channel and message.", retryable=False)
+    if s.run.get("is_test"):
+        return {"status": "dry_run", "channel": channel, "message": message[:500]}, "out"
+    key = s.effect("slack_message")
+    done = store.effect_done(key)
+    if not done:
+        from app.enterprise_integrations import framework, store as ei_store
+        from app.enterprise_integrations.framework import Ctx, Status
+
+        conn = await asyncio.to_thread(
+            ei_store.one,
+            "SELECT * FROM ig_connections WHERE org_id=? AND provider='slack' AND status!=? ORDER BY updated_at DESC LIMIT 1",
+            (s.org, Status.DISCONNECTED.value),
+        )
+        if not conn or not conn.get("credentials_enc"):
+            raise StepFailed("No connected Slack integration found. Connect Slack in Enterprise Integrations Center.", retryable=False)
+        extras = s.inputs("include_steps")
+        full_text = message + (f"\n\nContext: {json.dumps(extras, default=str)[:1000]}" if extras else "")
+        provider = framework.provider("slack")
+        res = await provider.post(Ctx(provider, conn), channel, full_text)  # type: ignore[attr-defined]
+        done = {"status": "sent", "channel": channel, "provider_result": res}
+        store.record_effect(key, s.rid, s.nid, done)
+    return done, "out"
+
+
+async def _cms_publish(s: Step) -> Tuple[Any, str]:
+    platform = str(s.cfg.get("platform") or "wordpress")
+    title = s.text("title").strip()
+    body = s.text("body").strip()
+    mode = str(s.cfg.get("mode") or "draft")
+    if not title or not body:
+        raise StepFailed("CMS Stage / Publish requires both title and body.", retryable=False)
+    if s.cfg.get("require_approval", True) and not s.run.get("is_test"):
+        dec = store.approval_for(s.rid, s.nid)
+        if dec is None:
+            store.request_approval(
+                s.org, s.pid, s.run["workflow_id"], s.rid, s.nid,
+                message=f"Approve {platform} ({mode}): {title}",
+                approvers=[],
+                timeout_hours=72,
+                on_timeout="reject",
+            )
+            raise WaitForApproval()
+        if dec["status"] != "approved":
+            raise _Rejected(dec)
+    if s.run.get("is_test"):
+        return {"status": "dry_run", "platform": platform, "mode": mode, "title": title, "chars": len(body)}, "out"
+    key = s.effect("cms_publish")
+    done = store.effect_done(key)
+    if not done:
+        from app.geo_studio import content as studio_content
+
+        item = await asyncio.to_thread(
+            studio_content.create,
+            s.org,
+            s.project,
+            "workflow",
+            title=title,
+            fmt="blog_article",
+        )
+        cid = item["content_id"]
+        await asyncio.to_thread(
+            studio_content.save_edit,
+            s.org,
+            s.pid,
+            cid,
+            "workflow",
+            body,
+            "",
+            f"Staged for {platform} ({mode}) via workflow {s.run['workflow_id']}",
+        )
+        done = {
+            "status": "staged_in_content_studio",
+            "platform": platform,
+            "mode": mode,
+            "content_id": cid,
+            "title": title,
+        }
+        store.record_effect(key, s.rid, s.nid, done)
+    return done, "out"
+
+
 EXECUTORS = {"trigger": _trigger, "schedule": _trigger, "data_source": _data_source, "ai_agent": _agent, "seo_analysis": _seo,
              "geo_analysis": _geo, "competitor_analysis": _competitor, "content_generation": _content, "fact_check": _fact_check,
-             "condition": _condition, "human_approval": _approval, "integration": _integration, "notification": _notification,
-             "report": _report}
+             "condition": _condition, "human_approval": _approval, "integration": _integration, "slack_message": _slack_message,
+             "cms_publish": _cms_publish, "notification": _notification, "report": _report}
 
 
 # ------------------------------------------------------------------------------ scheduling within a run

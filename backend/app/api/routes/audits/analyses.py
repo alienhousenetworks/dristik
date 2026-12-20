@@ -886,7 +886,7 @@ def get_patch_pack_notion(analysis_id: str, user: UserIdentity = Depends(get_cur
 @router.post("/{analysis_id}/simulate-ai-search")
 async def simulate_ai_search(
     analysis_id: str,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("audit:create"))
 ):
     """
     Executes or refreshes the 6 Canonical Commercial Inquiries simulation using the active LLM (Claude).
@@ -939,7 +939,7 @@ async def simulate_ai_search(
 @router.post("/{analysis_id}/dynamic-sandbox")
 async def generate_audit_dynamic_sandbox(
     analysis_id: str,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("audit:create"))
 ):
     """
     Synthesizes and evaluates 100 bespoke business questions across 10 strategic facets
@@ -1185,7 +1185,7 @@ def get_ki_graph(
 async def run_patch_requery(
     analysis_id: str,
     req: ReQueryRequest,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("audit:create"))
 ):
     """
     Re-runs the 6 Commercial Buyer Questions after applying the patch (or custom pasted schema/FAQ).
@@ -1359,7 +1359,7 @@ async def run_patch_requery(
 async def run_competitor_bakeoff(
     analysis_id: str,
     req: CompetitorBakeoffRequest,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("audit:create"))
 ):
     """
     Runs the 1-Competitor Bake-off across the 6 Commercial Questions.

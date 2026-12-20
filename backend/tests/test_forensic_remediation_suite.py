@@ -12,6 +12,7 @@ Verifies every P0/P1 root-cause fix across:
 from __future__ import annotations
 
 import asyncio
+import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -68,6 +69,7 @@ from app.workers.critic_worker import CognitiveCriticWorker
 
 # ── Phase 1: Persistence & Crawl ──────────────────────────────────────────────
 
+@pytest.mark.skipif(os.environ.get("DATABASE_URL", "").startswith("postgres"), reason="WAL is a SQLite journal mode")
 def test_audit_database_path_defined_and_wal_enabled(tmp_path):
     assert hasattr(settings, "AUDIT_DATABASE_PATH")
     db_file = str(tmp_path / "forensic_wal.db")

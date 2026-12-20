@@ -11,6 +11,7 @@ Enforces:
 - SOC 2 enterprise audit logging on governance actions
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 from datetime import datetime, timezone
 import logging
@@ -531,7 +532,7 @@ def get_audit_reports(audit_id: str, user: UserIdentity = Depends(get_current_us
 
 
 @router.post("/business-profiles/create", status_code=status.HTTP_201_CREATED)
-def create_business_profile(req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def create_business_profile(req: BusinessProfileRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     tenant = _tenant(user)
     profile, goals, audiences, scope = BusinessUnderstandingEngine.build(
         tenant_id=tenant,
@@ -557,7 +558,7 @@ def get_business_profile(profile_id: str, user: UserIdentity = Depends(get_curre
 
 
 @router.put("/business-profiles/{profile_id}/update")
-def update_business_profile(profile_id: str, req: BusinessProfileRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def update_business_profile(profile_id: str, req: BusinessProfileRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     store = get_cro_store()
     tenant = _tenant(user)
     existing = store.get_business_profile(tenant, profile_id)
@@ -576,7 +577,7 @@ def update_business_profile(profile_id: str, req: BusinessProfileRequest, user: 
 
 
 @router.post("/goals/create", status_code=status.HTTP_201_CREATED)
-def create_goal(req: CreateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def create_goal(req: CreateGoalRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     goal = CROGoal(
         tenant_id=_tenant(user),
         audit_id=req.audit_id,
@@ -603,7 +604,7 @@ def get_goal(goal_id: str, user: UserIdentity = Depends(get_current_user)) -> Di
 
 
 @router.post("/goals/{goal_id}/validate")
-def validate_goal(goal_id: str, req: ValidateGoalRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def validate_goal(goal_id: str, req: ValidateGoalRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     store = get_cro_store()
     g = store.get_goal(_tenant(user), goal_id)
     if not g:
@@ -854,7 +855,7 @@ def stop_experiment(experiment_id: str, reason: str = "manual_stop", user: UserI
 
 
 @router.post("/experiments/{experiment_id}/results")
-def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResultsRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+def evaluate_experiment_results(experiment_id: str, req: RecordExperimentResultsRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     store = get_cro_store()
     exp = store.get_experiment(_tenant(user), experiment_id)
     if not exp:
@@ -1042,7 +1043,7 @@ def get_monitoring_history(domain: Optional[str] = None, limit: int = Query(defa
 
 
 @router.post("/reports/create", status_code=status.HTTP_201_CREATED)
-async def create_cro_report(req: CreateReportRequest, user: UserIdentity = Depends(get_current_user)) -> Dict[str, Any]:
+async def create_cro_report(req: CreateReportRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     if req.profile not in CRO_REPORT_PROFILES:
         raise HTTPException(status_code=422, detail=f"Unknown CRO report profile '{req.profile}'.")
     tenant = _tenant(user)
@@ -1193,7 +1194,7 @@ def _visual_events_conn():
 
     db_path = data_path("cro_visual_events.db")
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=10)
+    conn = db_connect(db_path, timeout=10)
     conn.row_factory = sqlite3.Row
     conn.execute(
         """

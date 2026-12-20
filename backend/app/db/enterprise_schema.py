@@ -13,6 +13,7 @@ Implements the 8 foundational tables from docs/ENTERPRISE_SAAS_UPGRADE_ROADMAP.m
 from app.core.config import data_path
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 from typing import Optional, Dict, Any, List
 
 ENTERPRISE_POSTGRES_SCHEMA = """
@@ -326,7 +327,7 @@ CREATE INDEX IF NOT EXISTS idx_scim_groups_org ON enterprise_scim_groups(org_id)
 def init_enterprise_schema(db_path: str = data_path("dristik_enterprise.db")):
     """Initializes the enterprise SQLite database schema if not present."""
     os.makedirs(os.path.dirname(db_path) if os.path.dirname(db_path) else ".", exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    conn = db_connect(db_path)
     try:
         conn.executescript(ENTERPRISE_SQLITE_SCHEMA)
         conn.commit()

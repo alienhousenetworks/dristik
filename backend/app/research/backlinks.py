@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -246,7 +247,7 @@ class DecisionStore:
                 note TEXT, decided_by TEXT, decided_at TEXT NOT NULL, PRIMARY KEY (org_id, project_id, domain))""")
 
     def _conn(self):
-        conn = sqlite3.connect(self.db_path, timeout=15)
+        conn = db_connect(self.db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         return conn
 

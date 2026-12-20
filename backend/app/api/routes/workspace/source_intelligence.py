@@ -329,6 +329,73 @@ def editorial(project_id: str, f: SourceFilters = Depends(), user: UserIdentity 
     return {"filters": f.echo(), "items": source_metrics.editorial_opportunities(ctx["rows"], ctx["classes"])}
 
 
+@router.get(BASE + "/sources/flow")
+def citation_flow(
+    project_id: str,
+    f: SourceFilters = Depends(),
+    top_domains: int = Query(12, ge=3, le=30),
+    user: UserIdentity = Depends(_read),
+) -> Dict[str, Any]:
+    """Sankey flow graph: AI Engine -> Source Category -> Top Cited Domains -> Brand vs Competitor Outcome."""
+    from collections import Counter
+
+    project = _project(user, project_id)
+    _ensure_backfill(user.org_id, project)
+    ctx = _context(user.org_id, project, f)
+    rows = ctx["rows"]
+    classes = ctx["classes"]
+
+    dom_counts = Counter(r.get("domain") or "unknown" for r in rows)
+    kept_domains = {d for d, _ in dom_counts.most_common(top_domains)}
+
+    node_index: Dict[tuple[str, str], int] = {}
+    nodes: List[Dict[str, Any]] = []
+
+    def nid(stage: str, label: str) -> int:
+        key = (stage, label)
+        if key not in node_index:
+            node_index[key] = len(nodes)
+            nodes.append({"name": label, "stage": stage})
+        return node_index[key]
+
+    edge_counts: Counter = Counter()
+    for r in rows:
+        eng_label = str(r.get("engine_key") or "unknown")
+        dom = str(r.get("domain") or "unknown")
+        cat = str((classes.get(dom) or {}).get("category") or r.get("category_at_observation") or "UNKNOWN")
+        dom_label = dom if dom in kept_domains else "Other domains"
+        brand_m = bool(r.get("brand_mentioned"))
+        comp_m = bool(r.get("competitors_mentioned"))
+        if brand_m and comp_m:
+            outcome = "Brand + Competitor"
+        elif brand_m:
+            outcome = "Your Brand Mentioned"
+        elif comp_m:
+            outcome = "Competitor Only"
+        else:
+            outcome = "Neither Mentioned"
+
+        a = nid("engine", eng_label)
+        b = nid("category", cat)
+        c = nid("domain", dom_label)
+        d = nid("outcome", outcome)
+        edge_counts[(a, b)] += 1
+        edge_counts[(b, c)] += 1
+        edge_counts[(c, d)] += 1
+
+    links = [
+        {"source": s, "target": t, "value": v}
+        for (s, t), v in sorted(edge_counts.items(), key=lambda kv: -kv[1])
+        if v > 0
+    ]
+    return {
+        "filters": f.echo(),
+        "total_citations": len(rows),
+        "nodes": nodes,
+        "links": links,
+    }
+
+
 # ------------------------------------------------------------------------------ citation opportunities
 class StatusBody(BaseModel):
     status: str = Field(..., pattern="^(open|dismissed)$")

@@ -241,7 +241,7 @@ class FactualGroundingPipeline:
         cls,
         claims: List[str],
         empirical_catalog: Dict[str, Any],
-        pages_content_map: Dict[str, str],
+        pages_content_map: Optional[Dict[str, str]] = None,
         use_llm: bool = True,
     ) -> FactualGroundingPipelineReport:
         validations: List[FactualValidationResult] = []

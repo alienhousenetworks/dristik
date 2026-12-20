@@ -442,9 +442,10 @@ def revoke_presented(token: str, client_id: Optional[str] = None) -> None:
 
 def connected_clients(org: str) -> List[Dict[str, Any]]:
     """OAuth grants (one per token family) still active for this organisation."""
-    rows = store.select("SELECT t.family_id, t.client_id, t.user_id, t.email, t.scopes_json, t.project_ids_json, MIN(t.created_at) first_at, "
-                        "MAX(t.last_used_at) last_used_at, SUM(t.use_count) uses, MAX(t.expires_at) expires_at, c.name client_name, c.kind client_kind, "
-                        "c.software FROM ig_tokens t LEFT JOIN ig_oauth_clients c ON c.client_id=t.client_id "
+    rows = store.select("SELECT t.family_id, MAX(t.client_id) client_id, MAX(t.user_id) user_id, MAX(t.email) email, MAX(t.scopes_json) scopes_json, "
+                        "MAX(t.project_ids_json) project_ids_json, MIN(t.created_at) first_at, "
+                        "MAX(t.last_used_at) last_used_at, SUM(t.use_count) uses, MAX(t.expires_at) expires_at, MAX(c.name) client_name, "
+                        "MAX(c.kind) client_kind, MAX(c.software) software FROM ig_tokens t LEFT JOIN ig_oauth_clients c ON c.client_id=t.client_id "
                         "WHERE t.org_id=? AND t.family_id IS NOT NULL AND t.kind='refresh' GROUP BY t.family_id ORDER BY first_at DESC", (org,))
     active = {r["family_id"] for r in store.select("SELECT DISTINCT family_id FROM ig_tokens WHERE org_id=? AND kind='refresh' AND revoked_at IS NULL "
                                                     "AND expires_at>?", (org, store.now()))}

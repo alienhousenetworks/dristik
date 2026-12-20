@@ -229,9 +229,11 @@ def test_scenario_05_marketplace_activation_and_aeo_questions():
         products=["50mm Prime Lens"],
         business_model="MARKETPLACE",
     )
-    cats = {q.question_category for q in u.questions}
-    assert len(cats) == 9
-    assert any("seller" in q.question_text.lower() for q in u.questions)
+    # Demand-driven universe (commit f280e70): no fixed 9-category template. Offline, the
+    # business model still adds one marketplace question, flagged as unverified demand.
+    seller_qs = [q for q in u.questions if "seller" in q.question_text.lower()]
+    assert seller_qs and all(not q.has_verified_demand for q in seller_qs)
+    assert any(q.question_category == "MARKETPLACE" for q in u.questions)
 
 
 # ---------------------------------------------------------------------------
@@ -256,7 +258,7 @@ def test_scenario_06_subscription_commerce():
         u.questions,
         [{"url": "https://box.test/products/monthly-coffee", "title": "RoastBox Coffee", "body_text": "Single Origin Subscription price $29 in stock renewal billing and subscription cancellation anytime."}],
     )
-    assert graph.total_questions == 9
+    assert graph.total_questions == len(u.questions)
     assert any(n.entity_name == "Single Origin Subscription" for n in graph.nodes)
 
 

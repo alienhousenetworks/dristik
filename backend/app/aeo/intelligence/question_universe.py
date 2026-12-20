@@ -178,6 +178,28 @@ def _infer_intent_and_stage(q_text: str) -> tuple[QuestionIntent, FunnelStage, B
     return QuestionIntent.INFORMATIONAL, FunnelStage.TOP_OF_FUNNEL, BusinessImportance.MEDIUM, "GENERAL_EVIDENCE"
 
 
+_SEED_STOPWORDS = {"the", "and", "for", "with", "from", "of", "a", "an", "in", "on", "by", "to"}
+
+
+def _mentions_seed(text: str, seed: str) -> bool:
+    """True when ``text`` names ``seed`` as whole words (plural/possessive allowed).
+
+    Prefix matches are rejected: autocomplete for brand "Perfora" returns "perforation" and
+    "perforated pizza peel", which are not questions about the brand.
+    """
+    low = (text or "").lower()
+    tokens = [t for t in re.findall(r"[a-z0-9]+", (seed or "").lower()) if t not in _SEED_STOPWORDS and len(t) >= 2]
+    if not low or not tokens:
+        return False
+    hits = sum(1 for t in tokens if re.search(r"\b" + re.escape(t) + r"(?:s|es|'s)?\b", low))
+    needed = len(tokens) if len(tokens) <= 2 else -(-len(tokens) * 3 // 5)  # all of 1-2 tokens, else 60%
+    return hits >= needed
+
+
+def _relevant_to_seeds(text: str, seeds: List[str]) -> bool:
+    return any(_mentions_seed(text, seed) for seed in seeds)
+
+
 def _fetch_google_autocomplete(seeds: List[str], timeout: float = 4.0, max_results: int = 12) -> List[str]:
     """Fetch real question suggestions from Google Suggest public endpoint."""
     results: List[str] = []
@@ -199,7 +221,7 @@ def _fetch_google_autocomplete(seeds: List[str], timeout: float = 4.0, max_resul
                         if not isinstance(s, str):
                             continue
                         norm = _normalize_question(s)
-                        if norm and norm.lower() not in seen:
+                        if norm and norm.lower() not in seen and _mentions_seed(norm, seed):
                             seen.add(norm.lower())
                             results.append(norm)
     except Exception:
@@ -226,7 +248,7 @@ def _fetch_serper_paa(seeds: List[str], timeout: float = 6.0, max_results: int =
                     continue
                 for item in resp.json().get("peopleAlsoAsk") or []:
                     q = _normalize_question(str(item.get("question") or ""))
-                    if q and q.lower() not in seen:
+                    if q and q.lower() not in seen and _relevant_to_seeds(q, seeds):
                         seen.add(q.lower())
                         results.append(q)
                         if len(results) >= max_results:
@@ -253,7 +275,7 @@ def _fetch_reddit_questions(seeds: List[str], timeout: float = 4.0, max_results:
                     low = title.lower()
                     if "?" in title or low.startswith(_INTERROGATIVE_PREFIXES):
                         norm = _normalize_question(title)
-                        if norm and 12 <= len(norm) <= 180 and norm.lower() not in seen:
+                        if norm and 12 <= len(norm) <= 180 and norm.lower() not in seen and _mentions_seed(norm, seed):
                             seen.add(norm.lower())
                             results.append(norm)
                             if len(results) >= max_results:
@@ -261,6 +283,14 @@ def _fetch_reddit_questions(seeds: List[str], timeout: float = 4.0, max_results:
     except Exception:
         pass
     return results
+
+
+# Business model -> (live lookup seed suffix, offline fallback question, topic cluster).
+# Fallback questions are flagged has_verified_demand=False, like the other entity fallbacks.
+_BUSINESS_MODEL_SEEDS: Dict[str, tuple[str, str, str]] = {
+    "MARKETPLACE": ("sellers", "How do sellers join {brand} and how are buyers protected?", "Marketplace Trust"),
+    "SUBSCRIPTION": ("subscription", "How does {brand} subscription renewal and cancellation work?", "Subscription Policy"),
+}
 
 
 class QuestionUniverseGenerator:
@@ -277,8 +307,10 @@ class QuestionUniverseGenerator:
         gsc_queries: Optional[List[str]] = None,
         support_tickets: Optional[List[str]] = None,
         enable_live_discovery: bool = True,
+        business_model: Optional[str] = None,
     ) -> QuestionUniverseReport:
         b = (brand_name or domain or "The company").strip()
+        bm = (business_model or "").strip().upper()
         cat = (category or "business").strip()
         prods = [p.strip() for p in (products or []) if isinstance(p, str) and p.strip()]
         faqs = faq_items or []
@@ -365,6 +397,10 @@ class QuestionUniverseGenerator:
         live_enabled = enable_live_discovery and os.getenv("AEO_DISABLE_LIVE_DISCOVERY", "").lower() not in {"1", "true", "yes"}
         if live_enabled:
             seeds = [b] + prods[:2] + ([cat] if cat.lower() not in {"business", "products", "general"} else [])
+            bm_seed = _BUSINESS_MODEL_SEEDS.get(bm)
+            if bm_seed:
+                # A lookup seed only: questions still come from live demand, never from a template.
+                seeds.append(f"{b} {bm_seed[0]}")
             paa_qs = _fetch_serper_paa(seeds)
             if paa_qs:
                 sources_used.append("LIVE_PEOPLE_ALSO_ASK")
@@ -397,6 +433,15 @@ class QuestionUniverseGenerator:
                     entity_type="product",
                 )
             _add_q(f"What does {b} offer in {cat}?", QuestionOriginStream.WEBSITE_CONTENT, "Brand Overview", has_verified_demand=False)
+            bm_seed = _BUSINESS_MODEL_SEEDS.get(bm)
+            if bm_seed:
+                _add_q(
+                    bm_seed[1].format(brand=b),
+                    QuestionOriginStream.WEBSITE_CONTENT,
+                    bm_seed[2],
+                    has_verified_demand=False,
+                    q_category=bm,
+                )
 
         intent_counts: Dict[str, int] = {}
         stream_counts: Dict[str, int] = {}
@@ -489,6 +534,7 @@ class QuestionUniverseGenerator:
         faq_items: Optional[List[Dict[str, str]]] = None,
         gsc_queries: Optional[List[str]] = None,
         enable_live_discovery: bool = True,
+        business_model: str = "ECOMMERCE_D2C",
     ) -> QuestionUniverseReport:
         """Commerce-focused wrapper delegating to demand-driven discovery."""
         return cls.generate_universe(
@@ -499,4 +545,5 @@ class QuestionUniverseGenerator:
             faq_items=faq_items,
             gsc_queries=gsc_queries,
             enable_live_discovery=enable_live_discovery,
+            business_model=business_model,
         )

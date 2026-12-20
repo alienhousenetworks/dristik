@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -51,7 +52,7 @@ def _now() -> str:
 def _db() -> sqlite3.Connection:
     from app.workspace.store import get_registry
 
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS project_gbp_changes (
         change_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, project_id TEXT NOT NULL, kind TEXT NOT NULL,

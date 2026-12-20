@@ -113,6 +113,20 @@ NODE_TYPES: Dict[str, Dict[str, Any]] = {
                     "ports": ["out"], "fields": [
                         {"key": "url", "label": "Webhook URL (https)", "type": "url", "required": True},
                         {"key": "payload", "label": "Send", "type": "inputs", "default": []}, *_RETRY]},
+    "slack_message": {"label": "Slack Message", "category": "output", "summary": "Post a summary or alert to a connected Slack channel.",
+                      "ports": ["out"], "fields": [
+                          {"key": "channel", "label": "Channel (e.g. #seo-alerts)", "type": "template", "required": True},
+                          {"key": "message", "label": "Message", "type": "template", "required": True},
+                          {"key": "include_steps", "label": "Attach summaries from", "type": "inputs", "default": []}, *_RETRY]},
+    "cms_publish": {"label": "CMS Stage / Publish", "category": "output", "summary": "Stage an approval-gated draft or push content to WordPress, Webflow, or Shopify.",
+                    "ports": ["out"], "fields": [
+                        {"key": "platform", "label": "CMS platform", "type": "select", "default": "wordpress",
+                         "options": [["wordpress", "WordPress"], ["webflow", "Webflow"], ["shopify", "Shopify"]]},
+                        {"key": "title", "label": "Post / page title", "type": "template", "required": True},
+                        {"key": "body", "label": "Markdown body", "type": "template", "required": True},
+                        {"key": "mode", "label": "Delivery mode", "type": "select", "default": "draft",
+                         "options": [["draft", "Save as CMS draft"], ["publish", "Publish live"]]},
+                        {"key": "require_approval", "label": "Require human approval before delivery", "type": "boolean", "default": True}, *_RETRY]},
     "notification": {"label": "Notification", "category": "output", "summary": "Send an alert by email or to the in-app inbox.", "ports": ["out"],
                      "fields": [
                          {"key": "channels", "label": "Channels", "type": "multiselect", "default": ["in_app"],
@@ -130,7 +144,7 @@ NODE_TYPES: Dict[str, Dict[str, Any]] = {
                    {"key": "max_tokens", "label": "Maximum tokens", "type": "number", "default": 6000, "min": 500, "max": 50000}, *_RETRY]},
 }
 AI_NODES = {"ai_agent", "content_generation", "report"}
-SIDE_EFFECT_NODES = {"notification", "integration"}
+SIDE_EFFECT_NODES = {"notification", "integration", "slack_message", "cms_publish"}
 CONDITION_OPERATORS = {"eq": "equals", "ne": "does not equal", "gt": "is greater than", "gte": "is at least", "lt": "is less than",
                        "lte": "is at most", "contains": "contains", "not_contains": "does not contain", "exists": "has a value",
                        "empty": "is empty", "not_empty": "is not empty"}

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -119,7 +120,7 @@ def conn() -> Iterator[sqlite3.Connection]:
     from app.workspace.store import get_registry
 
     path = get_registry().db_path
-    c = sqlite3.connect(path, timeout=15)
+    c = db_connect(path, timeout=15)
     c.row_factory = sqlite3.Row
     try:
         if path not in _ready:

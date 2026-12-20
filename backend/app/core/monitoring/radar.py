@@ -7,6 +7,7 @@ and generates regression alerts for ongoing retainer clients.
 import json
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -373,7 +374,7 @@ class RadarService:
 
     def _conn(self) -> sqlite3.Connection:
         path = self._db_path or _default_radar_db_path()
-        conn = sqlite3.connect(path, timeout=15)
+        conn = db_connect(path, timeout=15)
         conn.row_factory = sqlite3.Row
         conn.execute("""
             CREATE TABLE IF NOT EXISTS radar_subscriptions (

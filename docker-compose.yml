@@ -23,6 +23,9 @@ services:
       DATAFORSEO_PASSWORD: ${DATAFORSEO_PASSWORD:-}
       # The web container's nginx is one trusted proxy. Raise to 2 if another proxy (e.g. a CDN) sits in front.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      # Single server: true (the API also runs jobs and schedules).
+      # Multi-server (profile "enterprise"): false, and run the `worker` service instead.
+      RUN_BACKGROUND_WORKERS: ${RUN_BACKGROUND_WORKERS:-true}
     volumes:
       - ./backend:/app
       - dristik-data:/app/data
@@ -37,6 +40,43 @@ services:
       - timeout:2
       - attempts:3
       - rotate
+    restart: unless-stopped
+
+  # Background jobs and schedules, separate from the API so API servers can scale out.
+  # Start with: docker compose --profile enterprise up -d  (and RUN_BACKGROUND_WORKERS=false,
+  # DATABASE_URL=postgresql+psycopg://..., REDIS_URL=redis://redis:6379/0 in .env).
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["enterprise"]
+    command: ["python", "-m", "app.workers.run"]
+    shm_size: '1gb'
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-false}
+      PRODUCTION_DATA_INTEGRITY_MODE: ${PRODUCTION_DATA_INTEGRITY_MODE:-true}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET to at least 32 characters}
+      SYSTEM_ADMIN_PASSWORD: ${SYSTEM_ADMIN_PASSWORD:?Set a non-default SYSTEM_ADMIN_PASSWORD}
+      DATA_DIR: /app/data
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    volumes:
+      - ./backend:/app
+      - dristik-data:/app/data
+      - hf-cache:/home/app/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.run", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   web:

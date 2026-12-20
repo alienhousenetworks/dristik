@@ -14,6 +14,7 @@ import hmac
 import json
 import logging
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -112,7 +113,7 @@ class MonitorStore:
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path, timeout=15)
+        conn = db_connect(self.db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         try:
             yield conn

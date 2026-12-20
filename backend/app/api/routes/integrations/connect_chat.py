@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.api.routes.integrations import universal_connect as uc
 from app.api.routes.integrations import ai_onboarding as onboarding
 from app.api.routes.integrations import provider_adapters as providers
@@ -63,7 +63,7 @@ def _detect_handshake_content(text: str) -> bool:
 
 
 @router.post("")
-async def chat_with_connect(body: ConnectChatRequest, user: UserIdentity = Depends(get_current_user)):
+async def chat_with_connect(body: ConnectChatRequest, user: UserIdentity = Depends(require_permission("org:manage"))):
     user_msg = body.message.strip()
     now = time.time()
 

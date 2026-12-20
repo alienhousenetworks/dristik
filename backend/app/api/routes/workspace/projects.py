@@ -1621,6 +1621,18 @@ def youtube_video_audit(project_id: str, body: YoutubeAuditBody, user: UserIdent
     return _call(youtube.video_audit, user.org_id, body.video, body.target_keyword, refresh=body.refresh)
 
 
+@router.get("/{project_id}/youtube/citation-timestamps")
+def youtube_citation_timestamps(
+    project_id: str,
+    days: int = Query(90, ge=1, le=365),
+    user: UserIdentity = Depends(_read),
+) -> Dict[str, Any]:
+    from app.research import youtube
+
+    _call(get_registry().get_project, user.org_id, project_id)
+    return _call(youtube.extract_youtube_citation_timestamps, user.org_id, project_id, days=days)
+
+
 # ------------------------------------------------------------------ Google Business Profile changes
 class GbpChangeBody(BaseModel):
     kind: str

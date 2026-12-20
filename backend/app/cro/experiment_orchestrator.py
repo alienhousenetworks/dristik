@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -58,7 +59,7 @@ class CROExperimentOrchestrator:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=15)
+        db = db_connect(self.database_path, timeout=15)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA busy_timeout=15000")
         return db

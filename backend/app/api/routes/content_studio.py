@@ -195,7 +195,7 @@ class RepurposeRequest(BaseModel):
 @router.post("/analyze")
 def analyze_live_draft(
     req: AnalyzeDraftRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """Live deterministic SEO + AI citability + fabrication-risk optimizer."""
     return content_studio.analyze_draft(req.markdown, req.target_query)
@@ -222,7 +222,7 @@ def update_item_schedule(
 def repurpose_content_item(
     item_id: str,
     req: RepurposeRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     _owned_item(item_id, user)
     return content_studio.repurpose_item(item_id, formats=req.formats)

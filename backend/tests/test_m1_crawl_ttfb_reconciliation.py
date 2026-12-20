@@ -457,6 +457,7 @@ def test_repository_preserves_affected_urls_count_and_root_cause_id(tmp_path):
             FindingEvidence(evidence_id="ev_2", url="https://example.com/b", value="missing"),
         ],
     )
+    _seed_parent_audit(repo, "run_m1_repo")
     repo.persist_findings("run_m1_repo", [f])
     loaded = repo.get_persisted_findings("run_m1_repo")
     assert len(loaded) == 1
@@ -466,3 +467,13 @@ def test_repository_preserves_affected_urls_count_and_root_cause_id(tmp_path):
     ]
     assert loaded[0].affected_url_count == 2
     assert loaded[0].root_cause_id == "RC_SECURITY_HEADERS"
+
+
+def _seed_parent_audit(repo, analysis_id: str) -> None:
+    """Pages and findings reference their audit row; the pipeline saves it first (orchestrator.save_run)."""
+    with repo._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO audits (analysis_id, org_id, user_id, website_url, domain, status, created_at, updated_at) "
+            "VALUES (?, 'org_test', 'usr_test', 'https://example.com', 'example.com', 'queued', ?, ?)",
+            (analysis_id, "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
+        )

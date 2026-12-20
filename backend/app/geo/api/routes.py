@@ -9,7 +9,7 @@ from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_org_context
+from app.identity.deps import get_current_user, require_org_context, require_permission
 
 from app.geo.pipeline_store import (
     geo_pipeline_store,
@@ -99,7 +99,7 @@ class GeoTrendResponse(BaseModel):
 @router.post("/run", response_model=GeoSnapshotDetail)
 async def run_geo_pipeline_snapshot(
     req: RunGeoPipelineRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """
     Fires the fixed 6-prompt canonical query set at live LLM answer engines
@@ -573,7 +573,7 @@ class ManualSheetImportRequest(BaseModel):
 
 
 @router.post("/manual-samples/import")
-def manual_samples_import_endpoint(req: ManualSheetImportRequest, user: UserIdentity = Depends(get_current_user)):
+def manual_samples_import_endpoint(req: ManualSheetImportRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     """Import manual/browser AI answer sheet, compute visibility metrics, and extract competitor source gaps."""
     # The tenant is the signed-in organization; a client-supplied tenant_id is ignored.
     req.tenant_id = require_org_context(user)

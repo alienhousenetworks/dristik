@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
@@ -104,7 +105,7 @@ def new_id(prefix: str) -> str:
 
 
 def db() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_registry().db_path, timeout=20, isolation_level=None)
+    conn = db_connect(get_registry().db_path, timeout=20, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=20000")
     conn.executescript(_SCHEMA)

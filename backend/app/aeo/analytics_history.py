@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -61,7 +62,7 @@ class AeoAnalyticsHistoryStore:
         return psycopg2.connect(self._pg_url)
 
     def _connect_sqlite(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = db_connect(self.db_path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 

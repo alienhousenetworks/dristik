@@ -40,6 +40,7 @@ import logging
 import os
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -179,7 +180,7 @@ class Conn:
             path = url.split("sqlite:///", 1)[1] if url.startswith("sqlite:///") else url
             if path != ":memory:":
                 os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
-            self._c = sqlite3.connect(path, timeout=30)
+            self._c = db_connect(path, timeout=30)
             self._c.row_factory = sqlite3.Row
             self._c.execute("PRAGMA journal_mode=WAL")
             self._c.execute("PRAGMA busy_timeout=10000")

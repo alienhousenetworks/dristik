@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 router = APIRouter(prefix="/remediation", tags=["Developer Sync Engine"])
 
@@ -287,7 +287,7 @@ def get_developer_sync_engine() -> DeveloperSyncEngine:
 @router.post("/github/create-pr")
 def create_github_pr_endpoint(
     req: CreatePRRequest,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("patches:export_pr"))
 ):
     engine = get_developer_sync_engine()
     return engine.generate_github_pr_payload(req)
@@ -296,7 +296,7 @@ def create_github_pr_endpoint(
 @router.post("/jira/create-issue")
 def create_jira_issue_endpoint(
     req: CreateIssueRequest,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("patches:export_pr"))
 ):
     engine = get_developer_sync_engine()
     return engine.generate_jira_issue_payload(req)
@@ -305,7 +305,7 @@ def create_jira_issue_endpoint(
 @router.post("/linear/create-issue")
 def create_linear_issue_endpoint(
     req: CreateIssueRequest,
-    user: UserIdentity = Depends(get_current_user)
+    user: UserIdentity = Depends(require_permission("patches:export_pr"))
 ):
     engine = get_developer_sync_engine()
     return engine.generate_linear_issue_payload(req)

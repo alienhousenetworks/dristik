@@ -5,6 +5,7 @@ of the agency's organisation or project). Every section and figure carries its e
 tell what was measured, what was derived or estimated, and what was not available.
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import html
 import secrets
@@ -44,7 +45,7 @@ def _runs(p: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     from app.workspace.store import get_registry
 
-    c = sqlite3.connect(get_registry().db_path, timeout=15)
+    c = db_connect(get_registry().db_path, timeout=15)
     c.row_factory = sqlite3.Row
     try:
         rows = c.execute("SELECT prompt_text, engine_id, engine_name, brand_mentioned, brand_cited, cited_urls_json, competitors_mentioned_json, observed_at "

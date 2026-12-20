@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -30,7 +31,7 @@ class ExternalStore:
         self.ensure_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False)
+        conn = db_connect(self.path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
 

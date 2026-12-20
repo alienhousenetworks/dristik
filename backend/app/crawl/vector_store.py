@@ -8,6 +8,7 @@ import json
 import math
 import struct
 import sqlite3
+from app.db.compat import connect as db_connect
 import logging
 from typing import List, Dict, Any, Optional, Tuple
 from app.core.config import settings, data_path
@@ -51,7 +52,7 @@ class VectorStore:
         dir_name = os.path.dirname(self.db_path)
         if dir_name and not os.path.exists(dir_name):
             os.makedirs(dir_name, exist_ok=True)
-        return sqlite3.connect(self.db_path, check_same_thread=False)
+        return db_connect(self.db_path, check_same_thread=False)
 
     def _ensure_db(self) -> None:
         with self._get_connection() as conn:

@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import sqlite3
+from app.db.compat import connect as db_connect
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -37,7 +38,7 @@ class ResearchResult(Dict[str, Any]):
 def _db():
     from app.workspace.store import get_registry
 
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""CREATE TABLE IF NOT EXISTS research_cache (
         org_id TEXT NOT NULL, cache_key TEXT NOT NULL, path TEXT NOT NULL, result_json TEXT NOT NULL,

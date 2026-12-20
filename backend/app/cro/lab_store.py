@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -104,7 +105,7 @@ class LabStore:
                 PRIMARY KEY (content_hash, org_id, analysis_id))""")
 
     def _c(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=10)
+        conn = db_connect(self.db_path, timeout=10)
         conn.row_factory = sqlite3.Row
         return conn
 

@@ -7,6 +7,7 @@ consumption). There is no tool for arbitrary HTTP, SQL, code or file access; age
 this list, and only from the tools their node allows.
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import json
 from datetime import datetime, timedelta, timezone
@@ -135,7 +136,7 @@ def _answers(org: str, pid: str, days: int, limit: int = 200) -> List[Dict[str, 
     from app.workspace.store import get_registry
 
     out: List[Dict[str, Any]] = []
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         for sql in ("SELECT observation_id AS answer_id, prompt_text, engine_key AS engine_name, raw_content, observed_at FROM ai_visibility_observations "

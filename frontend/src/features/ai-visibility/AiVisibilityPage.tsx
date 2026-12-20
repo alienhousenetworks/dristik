@@ -15,7 +15,7 @@ import { PromptExplorerView, PromptPerformanceView } from './views/PromptViews';
 import { AlertsView, EvidenceDrawer, EvidenceView } from './views/EvidenceViews';
 import { SettingsPanel } from './views/SettingsPanel';
 import {
-  AttributeHeatmapView, CompetitorPerceptionView, NarrativeAlertsView, PerceptionDashboardView, PerceptionEnginesView,
+  AttributeHeatmapView, CompetitorPerceptionView, NarrativeAlertsView, ObjectionsView, PerceptionDashboardView, PerceptionEnginesView,
   PerceptionEvidenceView, SentimentTrendsView,
 } from './views/PerceptionViews';
 import {
@@ -23,7 +23,7 @@ import {
   RegionalPromptExplorerView,
 } from './views/GeoViews';
 import {
-  CitationHistoryView, ClassificationReviewView, CompetitorSourcesView, DomainExplorerView, OpportunitiesView, OwnershipView,
+  CitationFlowView, CitationHistoryView, ClassificationReviewView, CompetitorSourcesView, DomainExplorerView, OpportunitiesView, OwnershipView,
   PositionTimelineView, RetrievalView, SourceDashboardView,
 } from './views/SourceViews';
 
@@ -41,6 +41,7 @@ export const VIEWS = [
 /** Citation & source intelligence screens (second navigation row). */
 export const SOURCE_VIEWS = [
   ['src-dashboard', 'Source Intelligence'],
+  ['src-flow', 'Citation Flow (Sankey)'],
   ['src-history', 'Citation History'],
   ['src-timeline', 'Position Timeline'],
   ['src-retrieval', 'Retrieved vs Cited'],
@@ -66,6 +67,7 @@ export const PERCEPTION_VIEWS = [
   ['perc-trends', 'Sentiment Trends'],
   ['perc-heatmap', 'Attribute Heatmap'],
   ['perc-competitors', 'Competitor Perception'],
+  ['perc-objections', 'Recurring Objections'],
   ['perc-engines', 'Engine Comparison'],
   ['perc-alerts', 'Narrative Alerts'],
   ['perc-evidence', 'Supporting Evidence'],
@@ -197,6 +199,7 @@ export function AiVisibilityPage() {
       {view === 'perc-trends' && <SentimentTrendsView {...props} />}
       {view === 'perc-heatmap' && <AttributeHeatmapView {...props} />}
       {view === 'perc-competitors' && <CompetitorPerceptionView {...props} />}
+      {view === 'perc-objections' && <ObjectionsView {...props} />}
       {view === 'perc-engines' && <PerceptionEnginesView {...props} />}
       {view === 'perc-alerts' && <NarrativeAlertsView {...props} />}
       {view === 'perc-evidence' && <PerceptionEvidenceView {...props} />}
@@ -204,6 +207,7 @@ export function AiVisibilityPage() {
       {view === 'alerts' && <AlertsView {...props} />}
       {view === 'evidence' && <EvidenceView {...props} />}
       {view === 'src-dashboard' && <SourceDashboardView {...props} />}
+      {view === 'src-flow' && <CitationFlowView {...props} />}
       {view === 'src-history' && <CitationHistoryView {...props} />}
       {view === 'src-timeline' && <PositionTimelineView {...props} />}
       {view === 'src-retrieval' && <RetrievalView {...props} />}

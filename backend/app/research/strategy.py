@@ -13,6 +13,7 @@ Method (deterministic, documented in the response):
 Volumes and difficulty come from the keyword rows passed in (third-party estimates).
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import re
 from collections import Counter
@@ -125,7 +126,7 @@ def _strategy_db():
     import sqlite3
     from app.workspace.store import get_registry
 
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS project_keyword_strategies (

@@ -13,6 +13,7 @@ Includes:
 - Multi-provider cascade (Groq -> Together -> OpenRouter -> Deterministic Fallback)
 """
 import asyncio
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
@@ -523,7 +524,10 @@ _GLOBAL_RATE_LIMITERS: Dict[str, TokenBucketRateLimiter] = {
 # Per-event-loop in-flight concurrency semaphores to avoid cross-loop binding issues
 _PROVIDER_SEMAPHORES: Dict[Tuple[int, str], asyncio.Semaphore] = {}
 # Per-event-loop pooled HTTP clients (persistent keep-alive connections)
-_POOLED_HTTP_CLIENTS: Dict[int, httpx.AsyncClient] = {}
+# Keyed by the event loop itself (weakly), not id(loop): ids are reused once a loop is collected,
+# which would hand a new loop a client bound to a dead one.
+_POOLED_HTTP_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_NO_LOOP_CLIENT: Dict[str, httpx.AsyncClient] = {}
 
 
 def get_provider_semaphore(provider: str) -> asyncio.Semaphore:
@@ -550,22 +554,26 @@ def get_provider_semaphore(provider: str) -> asyncio.Semaphore:
 def _get_pooled_http_client() -> httpx.AsyncClient:
     """Return a shared keep-alive httpx.AsyncClient scoped to the active event loop."""
     try:
-        lid = id(asyncio.get_running_loop())
+        loop: Optional[asyncio.AbstractEventLoop] = asyncio.get_running_loop()
     except RuntimeError:
-        lid = 0
-    client = _POOLED_HTTP_CLIENTS.get(lid)
-    if client is None or client.is_closed:
+        loop = None
+    client = _POOLED_HTTP_CLIENTS.get(loop) if loop is not None else _NO_LOOP_CLIENT.get("client")
+    if client is None or getattr(client, "is_closed", False):
         client = httpx.AsyncClient(
             limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
         )
-        _POOLED_HTTP_CLIENTS[lid] = client
+        if loop is not None:
+            _POOLED_HTTP_CLIENTS[loop] = client
+        else:
+            _NO_LOOP_CLIENT["client"] = client
     return client
 
 
 async def close_pooled_http_clients() -> None:
     """Close pooled HTTP clients cleanly on shutdown."""
-    clients = list(_POOLED_HTTP_CLIENTS.values())
+    clients = list(_POOLED_HTTP_CLIENTS.values()) + list(_NO_LOOP_CLIENT.values())
     _POOLED_HTTP_CLIENTS.clear()
+    _NO_LOOP_CLIENT.clear()
     for client in clients:
         try:
             if not client.is_closed:

@@ -104,6 +104,24 @@ def setup(provider: str, sid: str, base: str, token: Optional[str], cfg: Dict[st
             f"URL: {url}. Format: NDJSON (or JSON). Sources: Edge, Static, Lambda, Firewall.",
             "Copy Vercel's signature verification secret into this source; every delivery is checked against x-vercel-signature.",
             "If Vercel asks for endpoint verification, paste its verification token into this source; it is returned as x-vercel-verify."]}
+    if provider == "akamai":
+        return {
+            "endpoint": url,
+            "steps": [
+                "Akamai Control Center → DataStream 2 → Create stream → Destination: Custom HTTPS.",
+                f"Endpoint URL: {url}. Custom header: X-Dristik-Token = {tok}.",
+                "Log format: JSON (one object per line). Enable fields: reqTimeSec, reqHost, reqMethod, reqPath, queryStr, statusCode, bytes, UA, cliIP, turnAroundTimeMSec, cacheStatus, securityRules, reqId.",
+            ],
+        }
+    if provider == "wordpress":
+        return {
+            "endpoint": url,
+            "steps": [
+                "Configure a lightweight WordPress mu-plugin or server log forwarder to POST JSON lines on AI bot user agents.",
+                f"Destination: {url}. Header: Authorization: Bearer {tok}.",
+                'JSON keys: {"timestamp","host","method","request_uri","status","user_agent","remote_addr","duration_ms"}.',
+            ],
+        }
     return {"endpoint": url, "steps": [
         f"POST log lines (JSON lines or Nginx/Apache combined format, optionally gzip) to {url}.",
         f"Authenticate with Authorization: Bearer {tok}" + (", and sign each request (required for this source)." if cfg.get("require_signature") else "."),
@@ -208,6 +226,17 @@ def performance(project_id: str, q: F = Depends(), user: UserIdentity = Depends(
     return analytics.performance(user.org_id, project_id, q.f)
 
 
+@router.get(S + "/citations-link")
+def citations_link(
+    project_id: str,
+    q: F = Depends(),
+    limit: int = Query(200, ge=1, le=500),
+    user: UserIdentity = Depends(_read),
+) -> Dict[str, Any]:
+    _project(user, project_id)
+    return analytics.crawl_vs_citations(user.org_id, project_id, q.f, limit=limit)
+
+
 @router.get(S + "/events")
 def events(project_id: str, q: F = Depends(), ids: Optional[str] = Query(None, max_length=2000), limit: int = Query(100, ge=1, le=500),
            offset: int = Query(0, ge=0), user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
@@ -226,7 +255,7 @@ def event(project_id: str, event_id: str, user: UserIdentity = Depends(_read)) -
 
 # ------------------------------------------------------------------------------ sources / ingestion history
 class SourceIn(BaseModel):
-    provider: str = Field(..., pattern="^(cloudflare|cloudfront|cloudfront_realtime|fastly|vercel|generic)$")
+    provider: str = Field(..., pattern="^(cloudflare|cloudfront|cloudfront_realtime|fastly|vercel|akamai|wordpress|generic)$")
     name: str = Field(..., min_length=1, max_length=120)
     service_ids: List[str] = Field(default_factory=list, max_length=20)      # fastly
     s3_bucket: Optional[str] = Field(None, max_length=63, pattern=r"^[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]$")

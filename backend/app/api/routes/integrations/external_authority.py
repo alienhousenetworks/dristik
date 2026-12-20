@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.connectors.authority.crypto import EncryptionKeyMissing
 from app.identity.authorizer import Authorizer, UserIdentity
-from app.identity.deps import get_current_user_optional
+from app.identity.deps import get_current_user_optional, require_permission
 
 router = APIRouter(prefix="/external-authority", tags=["External Authority"])
 
@@ -142,7 +142,7 @@ def health(
 @router.post("/oauth/start")
 def oauth_start(
     body: OAuthStartRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, str]:
     try:
         return _service().start_oauth(_project(user, body.project_id), body.provider, body.domain)
@@ -200,7 +200,7 @@ async def oauth_callback(request: Request, code: str = "", state: str = "", erro
 @router.post("/connect")
 def connect_api_key(
     body: ApiKeyConnectRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
     secret = {key: value for key, value in {
         "credential_mode": body.credential_mode,
@@ -218,7 +218,7 @@ def connect_api_key(
 @router.post("/disconnect")
 def disconnect(
     body: ProviderRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, str]:
     try:
         return _service().disconnect(_project(user, body.project_id), body.provider)
@@ -249,7 +249,7 @@ def properties(
 @router.post("/properties/select")
 def select_property(
     body: PropertySelectRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, str]:
     return _service().select_property(_project(user, body.project_id), body.provider, body.property_id, body.label)
 
@@ -257,7 +257,7 @@ def select_property(
 @router.put("/brand")
 def save_brand(
     body: BrandRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
     return _service().save_brand(_project(user, body.project_id), body.name, body.aliases)
 
@@ -273,7 +273,7 @@ def get_brand(
 @router.put("/competitors")
 def save_competitors(
     body: CompetitorsRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
     return _service().save_competitors(
         _project(user, body.project_id),
@@ -292,7 +292,7 @@ def get_competitors(
 @router.put("/local-business")
 def save_local(
     body: LocalBusinessRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("org:manage")),
 ) -> Dict[str, Any]:
     try:
         return _service().save_local_business(_project(user, body.project_id), body.model_dump())
@@ -312,7 +312,7 @@ def get_local(
 @router.post("/sync")
 def sync(
     body: SyncRequest,
-    user: Optional[UserIdentity] = Depends(get_current_user_optional),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     project = _project(user, body.project_id)
     try:

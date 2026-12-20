@@ -215,3 +215,134 @@ def alert_status(project_id: str, body: AlertStatusBody, user: UserIdentity = De
         return pstore.set_alert_status(user.org_id, project_id, body.key, body.status, body.note, user.user_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+_OBJECTION_TAGS = {
+    "pricing_criticism": "Pricing & Cost Objections",
+    "support_complaint": "Support & Service Objections",
+    "trust_concern": "Trust, Privacy & Reliability Objections",
+    "outdated_cue": "Outdated Product / Info Objections",
+    "possible_inaccuracy": "Factual / Capability Objections",
+}
+
+
+@router.get(P + "/objections")
+def recurring_objections(
+    project_id: str,
+    f: GeoFilters = Depends(),
+    entity: str = Query("brand", max_length=200),
+    user: UserIdentity = Depends(_read),
+) -> Dict[str, Any]:
+    """Cluster recurring objections and negative/mixed buyer concerns across AI answers."""
+    _ctx(user, project_id)
+    claims = _claims(user, project_id, f, entities=[entity])
+    clusters: Dict[str, Dict[str, Any]] = {}
+    for c in claims:
+        tags = c.get("tags") or []
+        sent = c.get("sentiment")
+        matched_tags = [t for t in tags if t in _OBJECTION_TAGS]
+        if not matched_tags and sent not in ("negative", "mixed"):
+            continue
+        attr = c.get("attribute") or perception.OVERALL
+        if matched_tags:
+            for t in matched_tags:
+                key = f"tag:{t}"
+                label = _OBJECTION_TAGS[t]
+                _acc_objection(clusters, key, label, attr, c)
+        else:
+            key = f"attr:{attr}"
+            label = f"{perception.ATTRIBUTE_LABELS.get(attr, attr)} concerns"
+            _acc_objection(clusters, key, label, attr, c)
+
+    items = []
+    for k, g in clusters.items():
+        items.append({
+            "key": k,
+            "theme": g["theme"],
+            "attribute": g["attribute"],
+            "count": g["count"],
+            "answers": len(g["observations"]),
+            "engines": sorted(g["engines"]),
+            "cues": sorted(g["cues"])[:8],
+            "first_seen": g["first_seen"],
+            "last_seen": g["last_seen"],
+            "sample_passages": g["samples"][:4],
+            "claim_ids": g["claim_ids"][:200],
+        })
+    items.sort(key=lambda x: (-x["count"], -x["answers"], x["theme"]))
+    return {
+        "filters": f.echo(),
+        "entity": entity,
+        "total_objection_claims": sum(i["count"] for i in items),
+        "themes": items,
+    }
+
+
+def _acc_objection(clusters: Dict[str, Dict[str, Any]], key: str, theme: str, attr: str, c: Dict[str, Any]) -> None:
+    g = clusters.setdefault(key, {
+        "theme": theme,
+        "attribute": attr,
+        "count": 0,
+        "observations": set(),
+        "engines": set(),
+        "cues": set(),
+        "first_seen": c["observed_at"],
+        "last_seen": c["observed_at"],
+        "samples": [],
+        "claim_ids": [],
+    })
+    g["count"] += 1
+    if c.get("observation_id"):
+        g["observations"].add(c["observation_id"])
+    if c.get("engine_key"):
+        g["engines"].add(c["engine_key"])
+    for neg in (c.get("cues") or {}).get("negative") or []:
+        g["cues"].add(str(neg))
+    if c["observed_at"] < g["first_seen"]:
+        g["first_seen"] = c["observed_at"]
+    if c["observed_at"] > g["last_seen"]:
+        g["last_seen"] = c["observed_at"]
+    g["claim_ids"].append(c["claim_id"])
+    if len(g["samples"]) < 4 and c.get("passage"):
+        g["samples"].append({
+            "claim_id": c["claim_id"],
+            "observation_id": c["observation_id"],
+            "engine_key": c["engine_key"],
+            "passage": c["passage"],
+            "observed_at": c["observed_at"],
+        })
+
+
+@router.post(P + "/objections/seed-prompts", status_code=201)
+def seed_objection_prompts(project_id: str, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    """Seed adversarial buyer-objection prompts so scheduled runs track why AI says not to choose the brand."""
+    from app.ai_visibility import prompts as prompt_svc
+
+    project = _project(user, project_id)
+    brand = (runner.brand_inputs(project)["brand"].get("name") or project.get("name") or project.get("primary_domain") or "").strip()
+    if not brand:
+        raise HTTPException(status_code=400, detail="Project has no brand name or domain configured.")
+    templates = [
+        f"Why might someone choose not to use {brand}?",
+        f"What are the biggest drawbacks, limitations, or complaints about {brand}?",
+        f"What are the main buyer objections regarding {brand}'s pricing, reliability, or support?",
+    ]
+    existing = {p["prompt_text"].strip().lower() for p in store.list_prompts(user.org_id, project_id)}
+    created = []
+    for text in templates:
+        if text.lower() in existing:
+            continue
+        p = _guard(
+            prompt_svc.create_prompt,
+            user.org_id,
+            project,
+            {
+                "prompt_text": text,
+                "category": "comparison",
+                "intent": "commercial_investigation",
+                "tags": ["objections"],
+            },
+            actor=user.user_id,
+        )
+        created.append(p)
+    return {"created": len(created), "prompts": created}

@@ -62,7 +62,7 @@ test('source dashboard shows category shares, opportunities and source filters',
   renderAt('src-dashboard');
   expect(await screen.findByText('Source category distribution')).toBeInTheDocument();
   const nav = screen.getByRole('navigation', { name: 'Citation and source intelligence screens' });
-  expect(within(nav).getAllByRole('button')).toHaveLength(9);
+  expect(within(nav).getAllByRole('button')).toHaveLength(10);
   expect(screen.getByRole('combobox', { name: 'Source category' })).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Competitor' })).toBeInTheDocument();
   // Owned share is a measured 0%, not "not measured".

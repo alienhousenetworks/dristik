@@ -10,6 +10,7 @@ the outreach types and a daily limit, and (2) approval of that exact message. Me
 the evidence checker and Brand FactCheck run on every draft. If SMTP is not configured nothing is marked as sent.
 """
 from __future__ import annotations
+from app.db.compat import connect as db_connect
 
 import asyncio
 import re
@@ -97,7 +98,7 @@ def _topic_terms(org: str, project: Dict[str, Any], extra: str = "") -> set:
     from app.workspace.store import get_registry
 
     t = research.terms(extra)
-    c = sqlite3.connect(get_registry().db_path, timeout=15)
+    c = db_connect(get_registry().db_path, timeout=15)
     try:
         for (txt,) in c.execute("SELECT prompt_text FROM project_prompts WHERE org_id=? AND project_id=? LIMIT 300", (org, project["project_id"])):
             t |= research.terms(txt)

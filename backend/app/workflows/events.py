@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -26,7 +27,7 @@ def _since(days: int) -> str:
 def _registry_rows(sql: str, args: Tuple) -> List[Dict[str, Any]]:
     from app.workspace.store import get_registry
 
-    c = sqlite3.connect(get_registry().db_path, timeout=15)
+    c = db_connect(get_registry().db_path, timeout=15)
     c.row_factory = sqlite3.Row
     try:
         return [dict(r) for r in c.execute(sql, args).fetchall()]
@@ -146,7 +147,7 @@ def report_due(org: str, project: Dict[str, Any]) -> Found:
     from app.core.config import settings
 
     domain = (project.get("primary_domain") or "").lower().removeprefix("www.")
-    c = sqlite3.connect(settings.AUTH_DATABASE_PATH, timeout=15)
+    c = db_connect(settings.AUTH_DATABASE_PATH, timeout=15)
     c.row_factory = sqlite3.Row
     try:
         rows = c.execute("SELECT schedule_id, website_url, cadence_days, next_run_at FROM recurring_audit_schedules WHERE org_id=? AND status='ACTIVE' "

@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 import sqlite3
+from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -105,7 +106,7 @@ class DeepCrawlStore:
             ensure_schema(db)
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.database_path, timeout=10)
+        db = db_connect(self.database_path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
         return db

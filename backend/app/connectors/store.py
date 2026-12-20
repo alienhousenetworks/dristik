@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -60,7 +61,7 @@ class ConnectorStore:
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        conn = sqlite3.connect(path)
+        conn = db_connect(path)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS connector_integrations (
                 integration_id TEXT PRIMARY KEY,

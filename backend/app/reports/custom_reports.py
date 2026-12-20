@@ -11,6 +11,7 @@ import html
 import json
 import os
 import sqlite3
+from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -29,7 +30,7 @@ WIDGET_CATALOG: List[Dict[str, str]] = _catalog()
 
 
 def _db() -> sqlite3.Connection:
-    conn = sqlite3.connect(get_registry().db_path, timeout=15)
+    conn = db_connect(get_registry().db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("""
         CREATE TABLE IF NOT EXISTS report_definitions (

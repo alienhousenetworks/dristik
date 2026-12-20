@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 from app.api.routes.audits.analyses import _get_org_run
 from app.core.config import settings
 from app.core.inference.model_router import ModelRouter
@@ -39,7 +39,7 @@ class CopilotQueryResponse(BaseModel):
 async def ask_audit_copilot(
     analysis_id: str,
     payload: CopilotQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:read")),
 ) -> CopilotQueryResponse:
     run = _get_org_run(analysis_id, user)
     if not run.report:

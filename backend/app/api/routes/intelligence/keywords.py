@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user
+from app.identity.deps import get_current_user, require_permission
 
 from app.domain.models import (
     KeywordGapReport,
@@ -42,7 +42,7 @@ def _owned_keyword(user: UserIdentity, keyword_id: str):
 @router.post("", response_model=TrackedKeyword, status_code=status.HTTP_201_CREATED)
 def add_tracked_keyword(
     payload: TrackedKeywordCreate,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> TrackedKeyword:
     """Add a new keyword to continuous daily SERP tracking for the signed-in organization."""
     try:
@@ -76,7 +76,7 @@ def list_tracked_keywords(
 def remove_tracked_keyword(
     keyword_id: str,
     project_id: str = Query("", description="Ignored. Keywords are scoped to the signed-in organization."),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """Remove a keyword from active tracking."""
     del project_id
@@ -112,7 +112,7 @@ def get_keyword_competitors(
 @router.post("/sync")
 def sync_project_keywords(
     payload: SyncKeywordsRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """
     Trigger on-demand or daily SERP sync for all active keywords of a project.
@@ -145,7 +145,7 @@ class KeywordGapRequest(BaseModel):
 @router.post("/gap", response_model=KeywordGapReport)
 def evaluate_keyword_gap(
     payload: KeywordGapRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> KeywordGapReport:
     """
     Evaluates competitor keyword gaps and computes traffic opportunity.

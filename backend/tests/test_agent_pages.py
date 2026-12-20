@@ -75,7 +75,7 @@ def test_edge_scripts_never_embed_the_key():
         assert "GPTBot" in s["code"] and "axp_" not in s["code"].replace("axp_key", "").replace("axp_config", "")
         assert s["setup"] and s["notes"]
     with pytest.raises(ValueError):
-        edge.script("akamai", "https://x", {})
+        edge.script("not-a-platform", "https://x", {})
 
 
 @pytest.fixture

@@ -220,6 +220,7 @@ function Editor({ pid, c, meta }: { pid: string; c: ContentDetail; meta: StudioM
   const [md, setMd] = useState(c.current?.markdown ?? '');
   const [schema, setSchema] = useState(c.current?.schema_jsonld ?? '');
   const [note, setNote] = useState('');
+  const [preview, setPreview] = useState(false);
   const save = useGMutation<{ id: string }>(pid, 'put', (b) => `/studio/content/${b.id}`, () => ({ markdown: md, schema_jsonld: schema, note }));
   const gates = useGMutation<{ id: string }>(pid, 'post', (b) => `/studio/content/${b.id}/gates`, () => ({}));
   const tr = useGMutation<{ id: string; action: string; note?: string }>(pid, 'post', (b) => `/studio/content/${b.id}/transition`, (b) => ({ action: b.action, note: b.note ?? '' }));
@@ -229,15 +230,51 @@ function Editor({ pid, c, meta }: { pid: string; c: ContentDetail; meta: StudioM
   const [a, setA] = useState<number | undefined>(undefined);
   const [b2, setB2] = useState<number | undefined>(undefined);
   const diff = useDiff(pid, c.content_id, a, b2);
+  const insertSnippet = (snippet: string) => {
+    if (!editable) return;
+    setMd((prev) => (prev ? `${prev.replace(/\s+$/, '')}\n\n${snippet}\n` : `${snippet}\n`));
+  };
   return (
     <div className="grid gap-3 xl:grid-cols-[1fr_380px]">
       <div className="space-y-3">
-        <Card title={`Editor — v${c.current_version ?? 0}`} actions={<span className="text-[11px] text-ink-muted">Cite evidence inline: [C:claim_id] for approved brand claims, [S1] for research sources, [VERIFY: …] for facts to confirm.</span>}>
+        <Card
+          title={`Editor — v${c.current_version ?? 0}`}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-ink-muted">Cite inline: [C:claim_id], [S1], [VERIFY: …]</span>
+              <button type="button" className={btn} onClick={() => setPreview((p) => !p)}>
+                {preview ? 'Hide preview' : 'Side-by-side preview'}
+              </button>
+            </div>
+          }
+        >
           {c.status === 'IN_REVIEW' && <p className="mb-2 text-[12px] text-severity-high">In review: withdraw it from review to edit.</p>}
           {(c.status === 'APPROVED' || c.status === 'PUBLISHED') && <p className="mb-2 text-[12px] text-severity-high">Saving creates a new version and returns the piece to draft; the approval does not carry over.</p>}
-          <label className="text-[11px] text-ink-secondary">Content (Markdown)
-            <textarea aria-label="Content markdown" className={`${input} font-mono`} rows={22} value={md} disabled={!editable} onChange={(e) => setMd(e.target.value)} />
-          </label>
+          <div className="mb-2 flex flex-wrap items-center gap-1 rounded-control border border-line-subtle bg-elevated p-1.5 text-[11px]" role="toolbar" aria-label="Markdown formatting and block commands">
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('## Section heading')}>/h2 Heading</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('### Direct answer\nConcise 40–60 word factual answer. [C:claim_id]')}>/answer Block</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('| Criteria | Our Product | Alternative |\n| --- | --- | --- |\n| Pricing | ... | ... |')}>/table Compare</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('## Frequently Asked Questions\n\n### Question?\nDirect factual answer. [S1]')}>/faq Block</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('> Key takeaway backed by verified data. [C:claim_id]')}>/callout Quote</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('[C:claim_id]')}>+ Brand Claim</button>
+            <button type="button" className={btn} disabled={!editable} onClick={() => insertSnippet('[VERIFY: confirm figure before publish]')}>+ Verify Flag</button>
+          </div>
+          <div className={preview ? 'grid gap-3 lg:grid-cols-2' : undefined}>
+            <label className="block text-[11px] text-ink-secondary">Content (Markdown)
+              <textarea aria-label="Content markdown" className={`${input} font-mono`} rows={22} value={md} disabled={!editable} onChange={(e) => setMd(e.target.value)} />
+            </label>
+            {preview && (
+              <div className="rounded-control border border-line-subtle bg-canvas p-3 text-[13px] leading-relaxed overflow-y-auto max-h-[500px]" aria-label="Markdown live preview">
+                {md.split(/\n{2,}/).filter(Boolean).map((block, idx) => {
+                  if (block.startsWith('### ')) return <h3 key={idx} className="mt-3 text-[14px] font-semibold">{block.slice(4)}</h3>;
+                  if (block.startsWith('## ')) return <h2 key={idx} className="mt-4 text-[16px] font-semibold">{block.slice(3)}</h2>;
+                  if (block.startsWith('# ')) return <h1 key={idx} className="text-[18px] font-bold">{block.slice(2)}</h1>;
+                  if (block.startsWith('> ')) return <blockquote key={idx} className="my-2 border-l-2 border-accent pl-3 text-ink-secondary">{block.slice(2)}</blockquote>;
+                  return <p key={idx} className="my-2 whitespace-pre-wrap">{block}</p>;
+                })}
+              </div>
+            )}
+          </div>
           <label className="mt-2 block text-[11px] text-ink-secondary">Structured data (JSON-LD; leave empty to derive it from the content)
             <textarea aria-label="Structured data" className={`${input} font-mono`} rows={6} value={schema} disabled={!editable} onChange={(e) => setSchema(e.target.value)} />
           </label>

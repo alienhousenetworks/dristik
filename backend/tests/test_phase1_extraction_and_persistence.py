@@ -221,6 +221,8 @@ def test_phase1_db_persist_and_reload_pages_with_sections_no_collision():
 
     with tempfile.TemporaryDirectory() as tmp:
         repo = AuditRepository(db_path=str(Path(tmp) / "audit.db"))
+        _seed_parent_audit(repo, "run_a")
+        _seed_parent_audit(repo, "run_b")
         repo.persist_crawl_pages("run_a", [page])
         repo.persist_crawl_pages("run_b", [page])
 
@@ -234,3 +236,13 @@ def test_phase1_db_persist_and_reload_pages_with_sections_no_collision():
         assert reloaded.footer_info["emails"] == ["hello@acmecloud.io"]
         assert reloaded.render_status == "playwright_ok"
         assert reloaded.body_text == "Full extracted body text."
+
+
+def _seed_parent_audit(repo, analysis_id: str) -> None:
+    """Pages and findings reference their audit row; the pipeline saves it first (orchestrator.save_run)."""
+    with repo._get_conn() as conn:
+        conn.execute(
+            "INSERT INTO audits (analysis_id, org_id, user_id, website_url, domain, status, created_at, updated_at) "
+            "VALUES (?, 'org_test', 'usr_test', 'https://example.com', 'example.com', 'queued', ?, ?)",
+            (analysis_id, "2026-01-01T00:00:00+00:00", "2026-01-01T00:00:00+00:00"),
+        )

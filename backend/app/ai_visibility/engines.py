@@ -126,6 +126,12 @@ ENGINES: Dict[str, Engine] = {e.key: e for e in (
     Engine("deepseek", "DeepSeek", "DeepSeek", (
         Method("deepseek", "DeepSeek API", API_MODEL_ONLY, "deepseek"),
     )),
+    Engine("mistral", "Mistral", "Mistral AI", (
+        Method("mistral", "Mistral API", API_MODEL_ONLY, "mistral"),
+    ), note="Parametric knowledge from Mistral API."),
+    Engine("qwen", "Qwen", "Alibaba Cloud", (
+        Method("qwen", "Qwen API (DashScope / OpenRouter)", API_MODEL_ONLY, "qwen"),
+    ), note="Parametric knowledge from Qwen API."),
     Engine("meta_ai", "Meta AI", "Meta", (), supported=False,
            note="Meta AI has no public API or collection integration; it cannot be monitored."),
 )}

@@ -68,7 +68,7 @@ test('perception dashboard shows the band, uncertain passages and opens the pass
   renderAt('perc-dashboard');
   expect(await screen.findByText('How AI describes your brand, by attribute')).toBeInTheDocument();
   const nav = screen.getByRole('navigation', { name: 'Perception screens' });
-  expect(within(nav).getAllByRole('button')).toHaveLength(7);
+  expect(within(nav).getAllByRole('button')).toHaveLength(8);
   expect(screen.getByText(/not a universal sentiment standard/)).toBeInTheDocument();
   expect(screen.getByText('Acme may have hidden fees.')).toBeInTheDocument();
   fireEvent.click(screen.getAllByTitle('Show the passages behind this score')[0]!);

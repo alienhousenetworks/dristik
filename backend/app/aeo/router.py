@@ -183,7 +183,7 @@ def create_aeo_remediation(
 
 
 @router.post("/{analysis_id}/aeo-remediations/{proposal_id}/approve")
-def approve_aeo_remediation(analysis_id: str, proposal_id: str, user: UserIdentity = Depends(get_current_user)):
+def approve_aeo_remediation(analysis_id: str, proposal_id: str, user: UserIdentity = Depends(require_permission("patches:approve"))):
     """Approve a pending AEO remediation proposal for execution."""
     require_analysis(analysis_id, user)
     tenant_id = getattr(user, "org_id", None) or getattr(user, "tenant_id", None) or "default"
@@ -202,7 +202,7 @@ def execute_aeo_remediation(
     analysis_id: str,
     proposal_id: str,
     body: _ExecuteRemediationBody,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
     """Execute an approved AEO remediation proposal (GitHub PR / downloadable patch) with stale-hash guard."""
     require_analysis(analysis_id, user)
@@ -229,7 +229,7 @@ def verify_aeo_remediation(
     analysis_id: str,
     proposal_id: str,
     body: _VerifyRemediationBody,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ):
     """Record post-execution re-crawl verification outcome for an AEO remediation proposal."""
     require_analysis(analysis_id, user)

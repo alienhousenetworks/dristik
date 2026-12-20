@@ -678,7 +678,7 @@ def get_audit_comparison(
 def generate_audit_deliverables_manifest(
     analysis_id: str,
     payload: Optional[DeliverableRequest] = None,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     """Returns the 5 enterprise report deliverables and ticket export pack for the audit."""
     run = _get_org_run(analysis_id, user)
