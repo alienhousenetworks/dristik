@@ -9,11 +9,13 @@ import json
 import logging
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.security.privacy_governance import IngestionRateLimiter
 
 logger = logging.getLogger("dristik.analytics.ingestion")
+
+from app.api.deprecation import retired
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -155,7 +157,11 @@ def get_telemetry_snippet(site_key: str, base_url: str = ""):
     }
 
 
-@router.get("/platform-capabilities")
+@router.get(
+    "/platform-capabilities",
+    deprecated=True,
+    dependencies=[Depends(retired("/api/v1/platform/capabilities"))],
+)
 def get_builtin_platform_capabilities():
     """Return which built-in (zero-setup) platform capabilities are currently active."""
     from app.domain.capability import get_platform_managed_capabilities

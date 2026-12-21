@@ -50,11 +50,15 @@ Baseline before changes: `pytest tests` → 3383 passed, 25 skipped (SQLite). Af
 
 ### Position tracking (fixed: f38a9c4)
 - Added rank-drop and lost-top-10 alerts and the ranking update email.
-- Open: two rank trackers coexist. One is `/intelligence/keywords` (the SEO workspace panel, ExternalStore); the other is `/projects/{id}/rankings` (the Position Tracking page). A keyword added to both is checked and billed twice. Choose one before merging them.
+- Fixed 2026-12-22: one rank tracker. Position Tracking (`/projects/{id}/rankings`) is kept because it carries device, country, competitors, SERP features, AI Overview ownership, drop alerts and the update email. `app/research/rank_merge.py` moves legacy `/intelligence/keywords` keywords and their history into the project whose domain matches, once and idempotently. The daily scheduler runs the merge and no longer pays for legacy SERP checks. The legacy routes return 410 `RANK_TRACKER_MERGED` with the replacement path and any keyword that matched no project. The SEO workspace panel now reads Position Tracking data. Keyword gap (`POST /intelligence/keywords/gap`) stays.
 
-### Frontend parity (measured; open)
-- `scripts/api_frontend_parity.py` → `docs/API_FRONTEND_PARITY.md`. Of 1320 routes, 855 have a frontend caller (297 of those matched by a hook fragment, which should be spot-checked). 389 customer-classified routes have no caller, plus 13 admin and 63 internal.
-- Open: each customer route needs a decision: build a screen, keep it API-only (public API or MCP), or deprecate it. Building 389 screens is not a single batch.
+### Frontend parity (fixed 2026-12-22: every customer route has a decision)
+- `scripts/api_frontend_parity.py` → `docs/API_FRONTEND_PARITY.md`. The "389 with no screen" count was mostly a scanner limit. It missed hook base functions (`const base = (pid) => ...`), `${encodeURIComponent(..)}` paths, imported `API_BASE` links, relative export file names, and the Explore page, which renders forms for 490 operations from `capabilities.json`. With those fixed, of 1320 routes: 1031 are called by a screen, 159 are reached only from Explore, 30 are retired, 35 have a recorded decision (3 screen, 32 API-only), 65 are internal by design, and 0 are undecided.
+- Screens built: YouTube "Videos cited in AI answers" (`/youtube/citation-timestamps`) and patch version history in Remediation (`/remediation/patches/{id}/versions`).
+- Retired with `Deprecation`/`Sunset: 2027-03-31`/`Link: successor-version` headers (`app/api/deprecation.py`): the legacy Google integrations router (`/integrations/status|gsc|ga4|keywords|backlinks|telemetry|crux`), the unprefixed `/ai-connections*` aliases, `/analytics/platform-capabilities`, and Ask AI execution cancel. Executions finish inside the request, and cancel was relabelling finished runs as cancelled; it now returns 409.
+- API-only, with a reason per rule (`scripts/route_decisions.py`): Universal AI Connect task/chat/artifact routes that AI assistants call with their own key, the capability manifest, Ask AI plan preview, CRO evidence files, and others.
+- Guard: `tests/test_route_decisions.py` runs `api_frontend_parity.py --check`, which fails when a new customer route has no screen, no Explore entry, no decision and is not retired. `gen_capabilities.py` leaves retired routes off the Explore page.
+- Still open: the 159 Explore-only operations work but use generic forms. Whether any of them deserves a dedicated screen is a product call, area by area.
 
 ## Not done in this pass
 - Load, security and failure-injection suites (Phase 5) need a staging server.

@@ -491,11 +491,21 @@ def list_executions(org_id: str, project_id: str) -> List[Dict[str, Any]]:
     ]
 
 
+def execution_exists(org_id: str, project_id: str, execution_id: str) -> bool:
+    with _conn() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM ask_ai_executions WHERE execution_id = ? AND org_id = ? AND project_id = ?",
+            (execution_id, org_id, project_id),
+        ).fetchone()
+    return row is not None
+
+
 def cancel_execution(org_id: str, project_id: str, execution_id: str) -> bool:
     with _conn() as conn:
         cur = conn.execute(
             "UPDATE ask_ai_executions SET status = 'cancelled', updated_at = ? "
-            "WHERE execution_id = ? AND org_id = ? AND project_id = ?",
+            "WHERE execution_id = ? AND org_id = ? AND project_id = ? "
+            "AND status NOT IN ('completed', 'failed', 'cancelled')",
             (_now(), execution_id, org_id, project_id),
         )
         conn.commit()

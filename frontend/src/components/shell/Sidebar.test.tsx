@@ -33,15 +33,20 @@ describe('sidebar modes', () => {
     renderAt('/p/prj_a/audits');
     expect(await screen.findByRole('link', { name: 'Audit mode' })).toHaveAttribute('aria-current', 'true');
     expect(group('Audits')).toBeInTheDocument();
-    expect(group('SEO Intelligence')).toBeNull();
+    expect(group('Search & SEO')).toBeNull();
     expect(group('Workspace')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: 'Report mode' }));
     expect(group('Reports & PDFs')).toBeInTheDocument();
+    expect(group('Scorecards & Progress')).toBeInTheDocument();
+    expect(group('Verification & Appendices')).toBeInTheDocument();
     expect(group('Audits')).toBeNull();
 
     fireEvent.click(screen.getByRole('link', { name: 'Analysis mode' }));
-    expect(group('SEO Intelligence')).toBeInTheDocument();
+    expect(group('Search & SEO')).toBeInTheDocument();
+    expect(group('AI Visibility (GEO & AEO)')).toBeInTheDocument();
+    expect(group('Conversion & Content')).toBeInTheDocument();
+    expect(group('Investigate & Fix')).toBeInTheDocument();
   });
 
   it('keeps the last mode on pages shared by all modes', async () => {

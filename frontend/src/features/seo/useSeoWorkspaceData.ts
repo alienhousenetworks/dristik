@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
+import type { RankingsPayload } from '@/features/projects/api';
+import { useActiveProject } from '@/stores/projectStore';
 import type { ForensicFinding } from '@/components/drawers/FindingDetailContent';
 import type { SeoSectionId } from './seoSections';
 import type {
@@ -90,18 +92,44 @@ export function useSeoWorkspaceData(opts: {
     retry: false,
   });
 
+  // One rank tracker: keyword rows and movement come from Position Tracking for the active project.
+  const { project } = useActiveProject();
+  const projectId = project?.project_id;
+  const rankingsKey = ['projects', 'rankings', projectId ?? '', 30];
+  const fetchRankings = () => api.get<RankingsPayload>(`/projects/${projectId}/rankings`, { days: 30 });
   const keywordsQuery = useQuery({
-    queryKey: ['seo', 'keywords'],
-    queryFn: () => api.get<TrackedKeywordItem[]>('/intelligence/keywords'),
-    enabled: hasAudit && section === 'keywords',
+    queryKey: rankingsKey,
+    queryFn: fetchRankings,
+    enabled: hasAudit && section === 'keywords' && Boolean(projectId),
     retry: false,
+    select: (d: RankingsPayload): TrackedKeywordItem[] =>
+      d.rows.map((r) => ({
+        keyword_id: `${r.keyword}|${r.country}`,
+        domain: project?.primary_domain ?? '',
+        keyword: r.keyword,
+        target_url: r.url,
+        current_position: r.position,
+        previous_position: r.history.length > 1 ? (r.history[r.history.length - 2]?.position ?? null) : null,
+        position_delta: r.change,
+        search_volume: null,
+        serp_features: r.features,
+        last_checked_at: r.checked_at,
+      })),
   });
 
   const keywordMovementQuery = useQuery({
-    queryKey: ['seo', 'keywords-movement'],
-    queryFn: () => api.get<KeywordMovementSummary>('/intelligence/keywords/movement-summary'),
-    enabled: hasAudit && section === 'keywords',
+    queryKey: rankingsKey,
+    queryFn: fetchRankings,
+    enabled: hasAudit && section === 'keywords' && Boolean(projectId),
     retry: false,
+    select: (d: RankingsPayload): KeywordMovementSummary => ({
+      total_tracked: d.summary.tracked,
+      top_3_count: d.summary.distribution.top3,
+      page_1_count: d.summary.distribution.top3 + d.summary.distribution.top10,
+      improved_count: d.summary.improved,
+      declined_count: d.summary.declined,
+      ai_overview_count: d.summary.ai_overviews.present,
+    }),
   });
 
   const externalAuthorityQuery = useQuery({

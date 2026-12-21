@@ -150,8 +150,8 @@ def main(classification_csv: str, out_path: str) -> None:
     for path, item in spec["paths"].items():
         for method, op in item.items():
             key = (method, path)
-            if key not in wanted:
-                continue
+            if key not in wanted or op.get("deprecated"):
+                continue  # retired routes stay off the Explore page
             tag = (op.get("tags") or [wanted[key]])[0]
             area = TAG_TO_AREA.get(tag)
             if not area:
@@ -191,7 +191,8 @@ def main(classification_csv: str, out_path: str) -> None:
                 "danger": method == "delete" or bool(DANGER.search(short)),
             })
     ops.sort(key=lambda o: ([a["id"] for a in AREAS].index(o["area"]), o["tag"], o["path"], o["method"]))
-    missing = set(wanted) - {(o["method"].lower(), "/api/v1" + o["path"]) for o in ops}
+    retired = {(m, p) for p, item in spec["paths"].items() for m, op in item.items() if isinstance(op, dict) and op.get("deprecated")}
+    missing = set(wanted) - retired - {(o["method"].lower(), "/api/v1" + o["path"]) for o in ops}
     if missing:
         raise SystemExit(f"{len(missing)} classified endpoints are not in the OpenAPI schema: {sorted(missing)[:5]}")
     areas = [{k: v for k, v in a.items() if k != "tags"} | {"tags": a["tags"]} for a in AREAS]

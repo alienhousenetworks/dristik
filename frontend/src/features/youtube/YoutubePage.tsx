@@ -7,7 +7,7 @@ import { MeasurementBadge, actionLink } from '@/components/measurement/MetricCar
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
 import type { MeasurementStatus, MetricAction } from '@/components/measurement/types';
-import { useSetYoutubeChannel, useYoutubeAudit, useYoutubeChannel, useYoutubeKeyword } from '@/features/projects/api';
+import { useSetYoutubeChannel, useYoutubeAiCitations, useYoutubeAudit, useYoutubeChannel, useYoutubeKeyword } from '@/features/projects/api';
 
 const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString());
 
@@ -121,6 +121,46 @@ function AuditTab({ projectId }: { projectId: string }) {
   );
 }
 
+const clock = (secs: number) => {
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = String(secs % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+};
+
+function AiCitationsCard({ projectId }: { projectId: string }) {
+  const q = useYoutubeAiCitations(projectId);
+  return (
+    <section aria-label="Videos cited in AI answers" className="rounded-card border border-line-subtle bg-surface p-4 text-[13px]">
+      <h2 className="text-[14px] font-semibold text-ink-primary">Videos cited in AI answers (last 90 days)</h2>
+      <p className="mt-0.5 text-[12px] text-ink-muted">YouTube links that AI engines gave in your tracked prompts, and the moment in the video they pointed to.</p>
+      {q.isLoading ? <LoadingSkeleton rows={2} /> : q.error ? <ErrorState error={q.error} /> : !q.data?.videos.length ? (
+        <p className="mt-2 text-[12px] text-ink-secondary">
+          No AI answer cited a YouTube video yet. Citations come from your AI visibility prompt runs. <Link to="/ai-visibility" className="text-accent">Open AI visibility →</Link>
+        </p>
+      ) : (
+        <table className="mt-2 w-full text-[12px]">
+          <thead className="text-left text-ink-muted"><tr><th className="py-1 font-medium">Video</th><th className="font-medium">Citations</th><th className="font-medium">Engines</th><th className="font-medium">Moments cited</th><th className="font-medium">Last cited</th></tr></thead>
+          <tbody>
+            {q.data.videos.map((v) => {
+              const moments = [...v.timestamps_seconds.map(clock), ...v.inline_timestamps];
+              return (
+                <tr key={v.video_id} className="border-t border-line-subtle">
+                  <td className="py-1.5"><a href={v.url} target="_blank" rel="noreferrer" className="text-accent">{v.title || v.video_id}</a></td>
+                  <td>{v.citations}</td>
+                  <td>{v.engines.join(', ') || '—'}</td>
+                  <td>{moments.length ? [...new Set(moments)].join(', ') : 'whole video'}</td>
+                  <td>{new Date(v.last_cited).toLocaleDateString()}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export function YoutubePage() {
   const navigate = useNavigate();
   const { project, isLoading } = useActiveProject();
@@ -137,6 +177,7 @@ export function YoutubePage() {
         ))}
       </div>
       {tab === 'keyword' ? <KeywordTab projectId={project.project_id} /> : <AuditTab projectId={project.project_id} />}
+      <AiCitationsCard projectId={project.project_id} />
     </div>
   );
 }

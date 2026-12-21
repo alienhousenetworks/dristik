@@ -17,11 +17,17 @@ from app.integrations.google_connectors import (
 from app.domain.enums import MetricProvenanceState
 import json
 
+from app.api.deprecation import retired
+
+# Retired 2026-12-21: the Integrations Center (/integrations-center), Real Performance Data
+# (/integrations/performance/*) and Position Tracking (/projects/{id}/rankings) replace every route here.
+# They keep answering until the sunset date in app.api.deprecation, with Deprecation/Sunset headers.
 router = APIRouter(
     prefix="/integrations",
     tags=["First-Party Analytics & External Connectors"],
+    deprecated=True,
     # Every route here reads tenant data, so a signed-in user is mandatory.
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(get_current_user), Depends(retired("/api/v1/integrations/performance/status"))],
 )
 
 

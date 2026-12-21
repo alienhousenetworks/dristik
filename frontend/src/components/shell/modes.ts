@@ -11,7 +11,19 @@ export const APP_MODES: { id: AppMode; label: string; entry: string; icon: Lucid
 
 const MODE_PATHS: [AppMode, string[]][] = [
   ['audit', ['/audits', '/execution', '/agents']],
-  ['report', ['/reports', '/bi']],
+  [
+    'report',
+    [
+      '/reports',
+      '/bi',
+      '/dashboard/score-trends',
+      '/dashboard/outcomes',
+      '/dashboard/health',
+      '/remediation/roadmap',
+      '/findings/register',
+      '/evidence/integrity',
+    ],
+  ],
   [
     'analysis',
     ['/dashboard', '/seo', '/geo', '/aeo', '/cro', '/copywriting', '/content', '/local', '/findings', '/evidence',

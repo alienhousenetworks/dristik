@@ -18,6 +18,7 @@ import { integrationsApi } from '@/api/integrations';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ConfirmDialog } from '@/components/states/ConfirmDialog';
+import { PatchHistory } from './PatchHistory';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import { RoadmapView } from './RoadmapView';
@@ -740,6 +741,8 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
                     </pre>
                   </div>
                 ) : null}
+
+                {activePatchId ? <PatchHistory patchId={activePatchId} /> : null}
               </>
             ) : null}
           </div>

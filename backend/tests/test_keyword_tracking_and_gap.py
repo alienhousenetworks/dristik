@@ -170,39 +170,22 @@ def test_keywords_fastapi_endpoints():
             "organization_name": "Keyword Org",
         })
         assert signup.status_code == 200, signup.text
-        # Add keyword
-        res = client.post("/api/v1/intelligence/keywords", json={
-            "project_id": "test_e2e_proj",
-            "domain": "acme.com",
-            "keyword": "enterprise workflow automation",
-            "intent": "Commercial",
-            "tags": ["core", "enterprise"],
-        })
-        assert res.status_code == 201
-        data = res.json()
-        kw_id = data["keyword_id"]
-        assert data["keyword"] == "enterprise workflow automation"
+        # The legacy organisation-level tracker is retired: one tracker (Position Tracking) remains.
+        for method, url in (("post", "/api/v1/intelligence/keywords"), ("get", "/api/v1/intelligence/keywords"),
+                            ("get", "/api/v1/intelligence/keywords/movement-summary"),
+                            ("post", "/api/v1/intelligence/keywords/sync"),
+                            ("delete", "/api/v1/intelligence/keywords/kw_x"),
+                            ("get", "/api/v1/intelligence/keywords/kw_x/history")):
+            kwargs = {"json": {"domain": "acme.com", "keyword": "x", "project_id": ""}} if method == "post" else {}
+            res = getattr(client, method)(url, **kwargs)
+            assert res.status_code == 410, (method, url, res.text)
+            assert res.json()["detail"]["replacement"] == "/api/v1/projects/{project_id}/rankings"
 
-        # List keywords
-        res = client.get("/api/v1/intelligence/keywords?project_id=test_e2e_proj")
-        assert res.status_code == 200
-        items = res.json()
-        assert any(i["keyword_id"] == kw_id for i in items)
-
-        # Movement summary
-        res = client.get("/api/v1/intelligence/keywords/movement-summary?project_id=test_e2e_proj")
-        assert res.status_code == 200
-
-        # Gap analysis endpoint
+        # Gap analysis stays
         res = client.post("/api/v1/intelligence/keywords/gap", json={
             "target_domain": "acme.com",
             "competitor_domains": ["rival.com"],
             "project_id": "test_e2e_proj",
         })
         assert res.status_code == 200
-        gap_data = res.json()
-        assert "opportunities" in gap_data
-
-        # Delete keyword
-        res = client.delete(f"/api/v1/intelligence/keywords/{kw_id}?project_id=test_e2e_proj")
-        assert res.status_code == 200
+        assert "opportunities" in res.json()

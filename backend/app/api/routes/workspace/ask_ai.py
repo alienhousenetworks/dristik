@@ -23,6 +23,8 @@ from app.identity.authorizer import UserIdentity
 from app.identity.deps import require_permission
 from app.workspace.store import ProjectNotFound, get_registry
 
+from app.api.deprecation import retired
+
 router = APIRouter(prefix="/projects/{project_id}/ask-ai", tags=["Ask AI"])
 
 _read = require_permission("audit:read")
@@ -178,12 +180,22 @@ def create_execution(project_id: str, body: ExecutionCreateRequest, user: UserId
     )
 
 
-@router.post("/executions/{execution_id}/cancel")
+@router.post(
+    "/executions/{execution_id}/cancel",
+    deprecated=True,
+    dependencies=[Depends(retired("/api/v1/projects/{project_id}/ask-ai/executions"))],
+)
 def cancel_execution(project_id: str, execution_id: str, user: UserIdentity = Depends(_write)):
+    """Retired: delegated executions finish inside the request, so there is never a running one to cancel.
+
+    Kept until the sunset date. It no longer relabels a finished execution as cancelled.
+    """
     _verify_project(user, project_id)
-    if not store.cancel_execution(user.org_id, project_id, execution_id):
-        raise HTTPException(status_code=404, detail="Execution not found.")
-    return {"cancelled": True}
+    if store.cancel_execution(user.org_id, project_id, execution_id):
+        return {"cancelled": True}
+    if store.execution_exists(user.org_id, project_id, execution_id):
+        raise HTTPException(status_code=409, detail="This execution already finished; there is nothing to cancel.")
+    raise HTTPException(status_code=404, detail="Execution not found.")
 
 
 # ---- Phase 5: Approval-Gated Operational Actions ----

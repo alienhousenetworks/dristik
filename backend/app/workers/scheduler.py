@@ -20,7 +20,6 @@ from typing import Any, Dict, List, Optional
 
 from app.connectors.authority.service import ExternalAuthorityService
 from app.connectors.authority.store import ExternalStore
-from app.intelligence.serp_tracker import serp_tracking_engine
 
 logger = logging.getLogger("dristik.scheduler")
 
@@ -503,22 +502,18 @@ class DristikScheduler:
         }
 
     async def _run_daily_serp_sync(self) -> int:
-        """Runs SERP tracking for all projects with active tracked keywords."""
-        with self.store._connect() as conn:
-            projects = conn.execute(
-                "SELECT DISTINCT project_id, domain FROM project_keywords WHERE is_active=1"
-            ).fetchall()
+        """Fold any legacy-tracker keywords into Position Tracking (one tracker, no double SERP spend).
 
-        total_synced = 0
-        for p in projects:
-            p_id = p["project_id"]
-            p_domain = p["domain"]
-            res = serp_tracking_engine.sync_keyword_serp(
-                project_id=p_id,
-                domain=p_domain,
-            )
-            total_synced += res.get("synced_count", 0)
-        return total_synced
+        Position checks themselves run hourly in ``rank_tracking.run_all_due``; this no longer calls a
+        provider. Returns the number of keywords migrated.
+        """
+        from app.research.rank_merge import merge_all
+
+        result = await asyncio.to_thread(merge_all)
+        if result.get("unmapped"):
+            logger.warning("Rank tracker merge: %d legacy keyword(s) match no project domain and were left as-is.",
+                           result["unmapped"])
+        return int(result.get("migrated", 0))
 
     async def _run_weekly_sync(self) -> None:
         """Enqueues GSC and GA4 first-party analytics sync for all connected projects."""

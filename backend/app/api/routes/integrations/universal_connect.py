@@ -31,6 +31,8 @@ from app.identity.authorizer import Authorizer, UserIdentity
 from app.domain.enums import UserRole
 from app.identity.deps import get_current_user, get_current_user_optional, require_permission
 
+from app.api.deprecation import retired
+
 router = APIRouter(tags=["Universal AI Connect"])
 MCP_VERSION = "2025-03-26"
 MAX_ARTIFACT_BYTES = int(os.getenv("DRISTIK_CONNECT_MAX_ARTIFACT_BYTES", str(25 * 1024 * 1024)))
@@ -592,7 +594,7 @@ async def get_mcp_user(
 
 
 @router.post("/connect/ai-connections", status_code=201)
-@router.post("/ai-connections", status_code=201)
+@router.post("/ai-connections", status_code=201, deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections"))])
 async def create_ai_connection(
     body: AIConnectionCreate,
     user: UserIdentity = Depends(require_permission("org:manage")),
@@ -644,7 +646,7 @@ async def create_ai_connection(
 
 
 @router.get("/connect/ai-connections")
-@router.get("/ai-connections")
+@router.get("/ai-connections", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections"))])
 async def list_ai_connections(user: UserIdentity = Depends(require_permission("org:manage"))):
     with _db() as conn:
         rows = conn.execute(
@@ -655,7 +657,7 @@ async def list_ai_connections(user: UserIdentity = Depends(require_permission("o
 
 
 @router.post("/connect/ai-connections/validate")
-@router.post("/ai-connections/validate")
+@router.post("/ai-connections/validate", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/validate"))])
 def validate_ai_connection(body: AIConnectionValidate):
     """Validate credentials without returning secrets or granting additional permissions."""
     key_hash = hashlib.sha256(body.api_key.encode("utf-8")).hexdigest()
@@ -672,7 +674,7 @@ def validate_ai_connection(body: AIConnectionValidate):
 
 
 @router.post("/connect/ai-connections/{connection_id}/rotate")
-@router.post("/ai-connections/{connection_id}/rotate")
+@router.post("/ai-connections/{connection_id}/rotate", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/{connection_id}/rotate"))])
 async def rotate_ai_connection(
     connection_id: str,
     user: UserIdentity = Depends(require_permission("org:manage")),
@@ -707,7 +709,7 @@ async def rotate_ai_connection(
 
 
 @router.post("/connect/ai-connections/{connection_id}/revoke")
-@router.post("/ai-connections/{connection_id}/revoke")
+@router.post("/ai-connections/{connection_id}/revoke", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/{connection_id}/revoke"))])
 async def revoke_ai_connection(connection_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     now = time.time()
     with _db() as conn:
@@ -723,7 +725,7 @@ async def revoke_ai_connection(connection_id: str, user: UserIdentity = Depends(
 
 
 @router.delete("/connect/ai-connections/{connection_id}")
-@router.delete("/ai-connections/{connection_id}")
+@router.delete("/ai-connections/{connection_id}", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/{connection_id}"))])
 async def delete_ai_connection(connection_id: str, user: UserIdentity = Depends(require_permission("org:manage"))):
     with _db() as conn:
         row = conn.execute("SELECT id FROM uc_ai_connections WHERE id=? AND org_id=?", (connection_id, user.org_id)).fetchone()
@@ -735,7 +737,7 @@ async def delete_ai_connection(connection_id: str, user: UserIdentity = Depends(
 
 
 @router.delete("/connect/ai-connections/cleanup-revoked")
-@router.delete("/ai-connections/cleanup-revoked")
+@router.delete("/ai-connections/cleanup-revoked", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/cleanup-revoked"))])
 async def cleanup_revoked_connections(user: UserIdentity = Depends(require_permission("org:manage"))):
     with _db() as conn:
         revoked = conn.execute("SELECT id FROM uc_ai_connections WHERE status='revoked' AND org_id=?", (user.org_id,)).fetchall()
@@ -785,7 +787,7 @@ class ConnectionTestProbe(BaseModel):
 
 
 @router.post("/connect/ai-connections/{connection_id}/test-message")
-@router.post("/ai-connections/{connection_id}/test-message")
+@router.post("/ai-connections/{connection_id}/test-message", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/{connection_id}/test-message"))])
 async def test_ai_connection_message(
     connection_id: str,
     probe: ConnectionTestProbe,
@@ -896,7 +898,7 @@ async def test_ai_connection_message(
 
 
 @router.get("/connect/ai-connections/{connection_id}/activity")
-@router.get("/ai-connections/{connection_id}/activity")
+@router.get("/ai-connections/{connection_id}/activity", deprecated=True, dependencies=[Depends(retired("/api/v1/connect/ai-connections/{connection_id}/activity"))])
 async def get_ai_connection_activity(
     connection_id: str,
     user: UserIdentity = Depends(require_permission("org:manage")),

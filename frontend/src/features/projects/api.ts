@@ -1392,6 +1392,27 @@ export interface YoutubeAuditPayload {
   score_method?: string;
 }
 
+export interface YoutubeAiCitation {
+  video_id: string;
+  url: string;
+  title: string;
+  citations: number;
+  engines: string[];
+  timestamps_seconds: number[];
+  inline_timestamps: string[];
+  observation_ids: string[];
+  last_cited: string;
+}
+
+/** YouTube videos that AI answers cited for this project, with any moment (timestamp) they pointed at. */
+export function useYoutubeAiCitations(projectId: string | null | undefined, days = 90) {
+  return useQuery({
+    queryKey: ['projects', 'yt-ai-citations', projectId ?? '', days],
+    queryFn: () => api.get<{ days: number; total_videos: number; videos: YoutubeAiCitation[] }>(`/projects/${projectId}/youtube/citation-timestamps`, { days: String(days) }),
+    enabled: Boolean(projectId),
+  });
+}
+
 export function useYoutubeChannel(projectId: string | null | undefined) {
   return useQuery({
     queryKey: ['projects', 'yt-channel', projectId ?? ''],

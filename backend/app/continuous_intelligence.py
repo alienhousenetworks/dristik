@@ -151,21 +151,23 @@ async def execute_continuous_run(profile,run_id,trigger_type):
         findings=payload.get("findings") or payload.get("issues") or []
         tracked_keywords = []
         try:
-            from app.intelligence.serp_tracker import serp_tracking_engine
+            from app.research import rank_tracking
+            from app.research.rank_merge import _project_for
+            from app.workspace.store import get_registry
+
+            project = _project_for(get_registry().list_projects(profile["org_id"]), profile["domain"])
+            rep = rank_tracking.report(profile["org_id"], project, days=30) if project else {"rows": []}
             tracked_keywords = [
                 {
-                    "keyword": item.keyword,
-                    "target_url": item.target_url,
-                    "intent": item.intent,
-                    "current_position": item.current_position,
-                    "previous_position": item.previous_position,
-                    "position_delta": item.position_delta,
-                    "has_ai_overview": item.has_ai_overview,
-                    "has_featured_snippet": item.has_featured_snippet,
-                    "data_status": "MEASURED_SERP_TRACKING",
+                    "keyword": r["keyword"],
+                    "target_url": r["url"],
+                    "current_position": r["position"],
+                    "position_delta": r["change"],
+                    "has_ai_overview": r["ai_overview_present"],
+                    "has_featured_snippet": "featured_snippet" in (r["features"] or []),
+                    "data_status": "OBSERVED_SERP_TRACKING",
                 }
-                for item in serp_tracking_engine.list_keywords(profile["org_id"], active_only=True)
-                if (item.domain or "").lower().removeprefix("www.") == profile["domain"]
+                for r in rep["rows"] if r["checked"]
             ]
         except Exception as keyword_exc:
             logger.info("Keyword tracking context unavailable for %s: %s", profile["domain"], type(keyword_exc).__name__)
