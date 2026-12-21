@@ -113,9 +113,17 @@ def test_phase3_funnel_journey_and_replay():
         funnel = CROFunnelEngine(ev_store).compute_funnel(
             tenant_id="t1", domain="shop.test", step_events=["page_view", "purchase"]
         )
-        assert funnel.status == "MEASURED"
+        # Two sessions: counts are observed, but rates are not presented as a measurement.
+        assert funnel.status == "INSUFFICIENT_DATA" and "30" in (funnel.note or "")
         assert funnel.total_sessions_entered == 2
         assert funnel.overall_conversion_rate == 0.5
+
+        many = [CROBehavioralEvent(tenant_id="t1", domain="big.test", session_id=f"b{i}", anonymous_id=f"b{i}",
+                                   event_name=name, page_url="/", occurred_at=f"2026-12-17T11:{i:02d}:0{j}Z")
+                for i in range(40) for j, name in enumerate(["page_view", "purchase"][: 2 if i % 4 == 0 else 1])]
+        ev_store.ingest_events(many)
+        big = CROFunnelEngine(ev_store).compute_funnel(tenant_id="t1", domain="big.test", step_events=["page_view", "purchase"])
+        assert big.status == "MEASURED" and big.total_sessions_entered == 40 and big.overall_conversion_rate == 0.25
 
         graph = CROJourneyEngine(ev_store).build_session_graph(tenant_id="t1", domain="shop.test")
         assert graph.status == "MEASURED"

@@ -48,10 +48,16 @@ class ConversionMetricsReport(BaseModel):
     funnel_steps: List[Dict[str, Any]] = Field(default_factory=list)
     by_device: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
     avg_sdk_load_ms: Optional[float] = None
+    # MEASURED | INSUFFICIENT_DATA (rates indicative only) | NOT_MEASURED (no eligible visitors)
+    data_status: str = "NOT_MEASURED"
+    min_visitors_required: int = 0
     disclosure: str = (
         "Excludes bots/internal traffic and non-consented sessions. "
         "Revenue reflects reconciled transactions net of refunds; form submissions are never counted as revenue."
     )
+
+
+MIN_FUNNEL_VISITORS = 30  # same floor as the CRO behavioral funnel engine
 
 
 class ConversionAttributionEngine:
@@ -310,6 +316,9 @@ class ConversionAttributionEngine:
                 funnel_steps=funnel_out,
                 by_device=by_device,
                 avg_sdk_load_ms=round(sum(sdk_loads) / len(sdk_loads), 2) if sdk_loads else None,
+                data_status=("NOT_MEASURED" if eligible == 0 else
+                             "INSUFFICIENT_DATA" if eligible < MIN_FUNNEL_VISITORS else "MEASURED"),
+                min_visitors_required=MIN_FUNNEL_VISITORS,
             )
         finally:
             conn.close()

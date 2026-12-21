@@ -56,6 +56,7 @@ def test_conversion_attribution_agents_and_heatmaps(tmp_path):
     assert rep.reconciled_net_revenue == 1300.0  # 1500 - 200 refund
     assert rep.by_device["mobile"]["eligible_visitors"] == 3
     assert rep.avg_sdk_load_ms == 4.2
+    assert rep.data_status == "INSUFFICIENT_DATA" and rep.min_visitors_required == 30  # 3 visitors
 
     # 6 Behavioral AI Agents
     agents_out = BehavioralAgentSuite.analyze(org_id="org_1", domain="perforacare.com", db_path=db)

@@ -27,8 +27,10 @@ class FunnelStepMetrics(BaseModel):
 
 class FunnelAnalysisResult(BaseModel):
     domain: str
-    status: str  # MEASURED | NOT_MEASURED
+    status: str  # MEASURED | INSUFFICIENT_DATA | NOT_MEASURED
     data_source: str
+    min_sessions_required: int = 0
+    note: Optional[str] = None
     total_sessions_entered: int = 0
     overall_conversion_rate: Optional[float] = None
     steps: List[FunnelStepMetrics] = Field(default_factory=list)
@@ -37,6 +39,11 @@ class FunnelAnalysisResult(BaseModel):
 
 def _parse_ts(ts: str) -> float:
     return datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+
+
+# Below this many sessions entering step 1, rates are reported as counts with INSUFFICIENT_DATA:
+# at n < 30, one session moves a conversion rate by more than 3 points.
+MIN_FUNNEL_SESSIONS = 30
 
 
 class CROFunnelEngine:
@@ -112,9 +119,19 @@ class CROFunnelEngine:
             )
 
         overall = round(step_counts[-1] / entered, 4) if entered > 0 else None
+        if entered <= 0:
+            status, note = "NOT_MEASURED", None
+        elif entered < MIN_FUNNEL_SESSIONS:
+            status = "INSUFFICIENT_DATA"
+            note = (f"Only {entered} session(s) entered the funnel; at least {MIN_FUNNEL_SESSIONS} are needed before "
+                    "conversion and abandonment rates mean anything. Counts are observed; rates are indicative only.")
+        else:
+            status, note = "MEASURED", None
         return FunnelAnalysisResult(
             domain=domain,
-            status="MEASURED" if entered > 0 else "NOT_MEASURED",
+            status=status,
+            note=note,
+            min_sessions_required=MIN_FUNNEL_SESSIONS,
             data_source=self.event_store.backend_name,
             total_sessions_entered=entered,
             overall_conversion_rate=overall,
