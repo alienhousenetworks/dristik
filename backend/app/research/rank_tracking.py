@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from app.db.compat import connect as db_connect
 import threading
@@ -37,6 +38,9 @@ CTR_METHOD = ("Visibility = mean expected CTR of your positions ÷ CTR of positi
               "4→8%, 5→7%, 6→5%, 7→4%, 8–9→3%, 10→2.5%, 11–20→1%, below 20→0.")
 FEATURE_TYPES = {"featured_snippet", "people_also_ask", "local_pack", "ai_overview", "video", "images", "top_stories",
                  "shopping", "knowledge_graph", "related_searches", "twitter", "carousel", "answer_box", "perspectives"}
+MAX_DIGEST_RECIPIENTS = 10
+EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[a-z]{2,}$", re.I)
+NOT_RANKING = 101  # stand-in position for "not in the top 100" when computing a change
 _running: set = set()
 _run_lock = threading.Lock()
 
@@ -73,6 +77,11 @@ class RankStore:
                 conn.execute("ALTER TABLE project_rank_checks ADD COLUMN ai_overview_refs TEXT NOT NULL DEFAULT '[]'")
             if "ai_overview_text" not in cols:
                 conn.execute("ALTER TABLE project_rank_checks ADD COLUMN ai_overview_text TEXT")
+            scols = {r[1] for r in conn.execute("PRAGMA table_info(project_rank_settings)")}
+            for col, ddl in (("digest_enabled", "INTEGER NOT NULL DEFAULT 0"), ("digest_recipients", "TEXT NOT NULL DEFAULT '[]'"),
+                             ("last_digest_at", "TEXT"), ("last_digest_status", "TEXT")):
+                if col not in scols:
+                    conn.execute(f"ALTER TABLE project_rank_settings ADD COLUMN {col} {ddl}")
 
     def _conn(self):
         conn = db_connect(self.db_path, timeout=15)
@@ -105,6 +114,49 @@ class RankStore:
                          "VALUES (?, ?, ?, ?, ?) ON CONFLICT(org_id, project_id) DO UPDATE SET last_run_at = excluded.last_run_at, "
                          "last_run_status = excluded.last_run_status, last_run_detail = excluded.last_run_detail",
                          (org_id, project_id, datetime.now(timezone.utc).isoformat(), status, detail[:300]))
+
+    # ------------------------------------------------------------ ranking update email
+    def digest_settings(self, org_id: str, project_id: str) -> Dict[str, Any]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT digest_enabled, digest_recipients, last_digest_at, last_digest_status "
+                               "FROM project_rank_settings WHERE org_id = ? AND project_id = ?", (org_id, project_id)).fetchone()
+        if row is None:
+            return {"enabled": False, "recipients": [], "last_sent_at": None, "last_status": None}
+        return {"enabled": bool(row["digest_enabled"]), "recipients": json.loads(row["digest_recipients"] or "[]"),
+                "last_sent_at": row["last_digest_at"], "last_status": row["last_digest_status"]}
+
+    def save_digest(self, org_id: str, project_id: str, *, enabled: bool, recipients: List[str]) -> Dict[str, Any]:
+        clean = list(dict.fromkeys(r.strip().lower() for r in recipients if r and r.strip()))
+        bad = [r for r in clean if not EMAIL_RE.match(r)]
+        if bad:
+            raise ValueError(f"Not a valid email address: {bad[0]}")
+        if len(clean) > MAX_DIGEST_RECIPIENTS:
+            raise ValueError(f"Up to {MAX_DIGEST_RECIPIENTS} recipients.")
+        if enabled and not clean:
+            raise ValueError("Add at least one recipient to turn on the ranking update email.")
+        with self._conn() as conn:
+            conn.execute("INSERT INTO project_rank_settings (org_id, project_id, digest_enabled, digest_recipients) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT(org_id, project_id) DO UPDATE SET digest_enabled = excluded.digest_enabled, "
+                         "digest_recipients = excluded.digest_recipients",
+                         (org_id, project_id, int(enabled), json.dumps(clean)))
+        return self.digest_settings(org_id, project_id)
+
+    def mark_digest(self, org_id: str, project_id: str, status: str) -> None:
+        with self._conn() as conn:
+            conn.execute("UPDATE project_rank_settings SET last_digest_at = ?, last_digest_status = ? "
+                         "WHERE org_id = ? AND project_id = ?",
+                         (datetime.now(timezone.utc).isoformat(), status[:120], org_id, project_id))
+
+    def projects_with_digest(self) -> List[Tuple[str, str]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT org_id, project_id FROM project_rank_settings WHERE digest_enabled = 1").fetchall()
+        return [(r["org_id"], r["project_id"]) for r in rows]
+
+    def latest_check_at(self, org_id: str, project_id: str) -> Optional[str]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT MAX(checked_at) AS at FROM project_rank_checks WHERE org_id = ? AND project_id = ?",
+                               (org_id, project_id)).fetchone()
+        return row["at"] if row else None
 
     def record(self, org_id: str, project_id: str, keyword: str, country: str, device: str, obs: Dict[str, Any]) -> None:
         with self._conn() as conn:
@@ -247,6 +299,11 @@ def due_keywords(org_id: str, project_id: str, *, force: bool = False) -> List[D
     return [k for k in tracked if force or (last.get((k["keyword"], k["country"])) or "") < cutoff]
 
 
+def run_in_progress(org_id: str, project_id: str) -> bool:
+    with _run_lock:
+        return (org_id, project_id) in _running
+
+
 def run_project(org_id: str, project_id: str, *, force: bool = False, limit: int = MAX_CHECKS_PER_RUN) -> Dict[str, Any]:
     """Check due tracked keywords. Stops at the first budget/connection block, recording why."""
     from app.workspace.store import get_registry
@@ -282,6 +339,45 @@ def run_project(org_id: str, project_id: str, *, force: bool = False, limit: int
     finally:
         with _run_lock:
             _running.discard(key)
+
+
+def moves(org_id: str, project_id: str, *, days: int = 60) -> List[Dict[str, Any]]:
+    """Per tracked keyword, its last two checks on the project's tracking device and the change between them.
+
+    Only keywords with two observations count: a keyword checked once has no movement, and a keyword missing
+    from both checks (not in the top 100 either time) has nothing to report. ``change`` is positive when the
+    keyword moved up; "not in the top 100" counts as position 101.
+    """
+    from app.workspace.store import get_registry
+
+    store = get_store()
+    device = store.settings(org_id, project_id)["device"]
+    tracked = {(k["keyword"], k["country"]) for k in get_registry().list_keywords(org_id, project_id, tracked_only=True)}
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    last2: Dict[Tuple[str, str], List[sqlite3.Row]] = {}
+    for row in store.history(org_id, project_id, since):
+        key = (row["keyword"], row["country"])
+        if row["device"] != device or key not in tracked:
+            continue
+        pair = last2.setdefault(key, [])
+        pair.append(row)
+        if len(pair) > 2:
+            pair.pop(0)
+    out = []
+    for (keyword, country), pair in last2.items():
+        if len(pair) < 2:
+            continue
+        prev, cur = pair
+        a, b = prev["position"], cur["position"]
+        if a is None and b is None:
+            continue
+        out.append({
+            "keyword": keyword, "country": country, "previous": a, "current": b,
+            "change": (NOT_RANKING if a is None else a) - (NOT_RANKING if b is None else b),
+            "url": cur["url"], "previous_checked_at": prev["checked_at"], "checked_at": cur["checked_at"],
+            "previous_check_id": prev["check_id"], "check_id": cur["check_id"],
+        })
+    return out
 
 
 def run_all_due() -> int:

@@ -1051,6 +1051,60 @@ export function useSaveRankSettings(projectId: string) {
   });
 }
 
+export interface RankDigestSettings {
+  enabled: boolean;
+  recipients: string[];
+  last_sent_at: string | null;
+  last_status: string | null;
+}
+
+export interface RankMove {
+  keyword: string;
+  country: string;
+  previous: number | null;
+  current: number | null;
+  change: number;
+  url: string | null;
+  checked_at: string;
+}
+
+export interface RankDigestPayload {
+  settings: RankDigestSettings;
+  preview: {
+    status: string;
+    reason: string | null;
+    latest_check_at: string | null;
+    counts: Record<'compared' | 'up' | 'down' | 'unchanged' | 'entered_top10' | 'left_top10' | 'new_ranking' | 'lost_ranking', number>;
+    gains: RankMove[];
+    losses: RankMove[];
+    ideas: { keyword: string; country: string; search_volume: number | null }[];
+  };
+}
+
+export function useRankDigest(projectId: string | null | undefined) {
+  return useQuery({
+    queryKey: ['projects', 'rankings', projectId ?? '', 'digest'],
+    queryFn: () => api.get<RankDigestPayload>(`/projects/${projectId}/rankings/digest`),
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useSaveRankDigest(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { enabled: boolean; recipients: string[] }) => api.put<RankDigestSettings>(`/projects/${projectId}/rankings/digest`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects', 'rankings', projectId, 'digest'] }),
+  });
+}
+
+export function useSendRankDigest(projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { recipients?: string[] }) => api.post<{ status: string; recipients: number; subject: string }>(`/projects/${projectId}/rankings/digest/send`, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects', 'rankings', projectId, 'digest'] }),
+  });
+}
+
 // ------------------------------------------------------------------ backlinks
 export interface BacklinkSummaryPayload extends Omit<ResearchMeta, 'market'> {
   domain: string;

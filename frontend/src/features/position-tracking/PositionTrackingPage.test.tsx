@@ -21,10 +21,16 @@ const payload = {
   evidence: { positions: 'OBSERVED', source: 'DataForSEO live Google SERP (top 100)', scope: 'desktop, per keyword market' },
 };
 
+const digest = {
+  settings: { enabled: false, recipients: ['seo@acme.io'], last_sent_at: null, last_status: null },
+  preview: { status: 'OBSERVED', reason: null, latest_check_at: null, gains: [], losses: [], ideas: [{ keyword: 'crm demo', country: 'US', search_volume: 900 }],
+    counts: { compared: 2, up: 1, down: 1, unchanged: 0, entered_top10: 1, left_top10: 1, new_ranking: 0, lost_ranking: 0 } },
+};
+
 vi.mock('@/stores/projectStore', () => ({ useActiveProject: () => ({ project, isLoading: false }) }));
 vi.mock('@/api/client', async (orig) => {
   const actual = await orig<typeof import('@/api/client')>();
-  return { ...actual, api: { ...actual.api, get: vi.fn(async () => payload), post, put } };
+  return { ...actual, api: { ...actual.api, get: vi.fn(async (url: string) => (url.endsWith('/digest') ? digest : payload)), post, put } };
 });
 
 import { PositionTrackingPage } from './PositionTrackingPage';
@@ -44,4 +50,18 @@ test('shows observed positions, AI overview ownership and filters', async () => 
   await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/rankings/check', {}));
   fireEvent.change(screen.getByLabelText('Frequency'), { target: { value: 'daily' } });
   await waitFor(() => expect(put).toHaveBeenCalledWith('/projects/prj_1/rankings/settings', { frequency: 'daily', device: 'desktop' }));
+});
+
+test('ranking update email: preview, enable and send now', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter><PositionTrackingPage /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/1 entered \/ 1 left the top 10/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Recipients')).toHaveValue('seo@acme.io');
+  fireEvent.click(screen.getByRole('checkbox'));
+  await waitFor(() => expect(put).toHaveBeenCalledWith('/projects/prj_1/rankings/digest', { enabled: true, recipients: ['seo@acme.io'] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith('/projects/prj_1/rankings/digest/send', { recipients: ['seo@acme.io'] }));
 });

@@ -30,6 +30,7 @@ const THRESHOLD_UNIT: Record<string, string> = {
   ai_visibility_drop: 'points',
   search_clicks_drop: '%',
   ai_traffic_drop: '%',
+  rank_drop: 'positions',
 };
 
 function AlertRow({ alert, onAck, busy }: { alert: ProjectAlert; onAck: () => void; busy: boolean }) {

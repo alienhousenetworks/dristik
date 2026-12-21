@@ -33,6 +33,8 @@ DEFAULT_RULES: Dict[str, Dict[str, Any]] = {
     "ai_traffic_drop": {"enabled": True, "threshold": 30.0, "min_sessions": 20},  # % vs previous 7 days
     "prompt_visibility_lost": {"enabled": True},                   # tracked prompt stopped mentioning you
     "engine_visibility_decline": {"enabled": True, "threshold": 10.0},  # mention-rate points, this vs last week
+    "rank_drop": {"enabled": True, "threshold": 5.0},              # Google positions lost between two checks
+    "lost_top10": {"enabled": True},                               # tracked keyword fell out of the top 10
 }
 RULE_LABELS = {
     "site_health_drop": "Site health score dropped",
@@ -43,6 +45,8 @@ RULE_LABELS = {
     "ai_traffic_drop": "AI-referred visits dropped",
     "prompt_visibility_lost": "A tracked AI prompt stopped mentioning you",
     "engine_visibility_decline": "Your visibility on an AI engine declined",
+    "rank_drop": "A tracked keyword dropped in Google",
+    "lost_top10": "A tracked keyword fell out of the Google top 10",
 }
 EVAL_MIN_INTERVAL = timedelta(minutes=10)
 DELIVERY_TIMEOUT_S = 8.0
@@ -633,13 +637,68 @@ def _tracked_prompt_rules(org: str, project: Dict[str, Any], rules: Dict[str, An
                     })
 
 
+def _rank_rules(org: str, project: Dict[str, Any], rules: Dict[str, Any], alerts: List[Dict], checks: List[Dict]) -> None:
+    """Compare each tracked keyword's last two position checks. One alert per rule per batch of checks.
+
+    A keyword already reported for its latest check is not reported again, so a tracking run that finishes
+    over several hours never repeats a drop in a later alert.
+    """
+    from app.research import rank_tracking
+
+    wanted = [r for r in ("rank_drop", "lost_top10") if rules[r]["enabled"]]
+    if not wanted:
+        return
+    mv = [m for m in rank_tracking.moves(org, project["project_id"]) if m["previous"] is not None]
+    if not mv:
+        for r in wanted:
+            checks.append(_check(r, MeasurementStatus.NOT_MEASURED.value,
+                                 "Needs two position checks of a tracked keyword that ranked in the top 100."))
+        return
+    reported: set = set()
+    for a in get_monitor_store().list(org, project["project_id"], limit=200):
+        if a["rule"] in ("rank_drop", "lost_top10"):
+            reported.update((a["rule"], c) for c in (a.get("evidence") or {}).get("check_ids") or [])
+
+    def emit(rule: str, hits: List[Dict[str, Any]], title: str, detail_fn) -> None:
+        hits = [m for m in hits if (rule, m["check_id"]) not in reported]
+        if not hits:
+            return
+        ids = sorted(m["check_id"] for m in hits)
+        worst = min(m["change"] for m in hits)
+        alerts.append({
+            "rule": rule, "severity": "high" if len(hits) >= 5 or worst <= -20 else "medium",
+            "fingerprint": f"{rule}:" + hashlib.sha256(",".join(ids).encode()).hexdigest()[:20],
+            "title": title.format(n=len(hits), s="" if len(hits) == 1 else "s"),
+            "detail": "; ".join(detail_fn(m) for m in hits[:5]) + (" …" if len(hits) > 5 else ""),
+            "evidence": {"check_ids": ids, "source": "Position Tracking (DataForSEO live Google SERP, top 100)",
+                         "keywords": [{k: m[k] for k in ("keyword", "country", "previous", "current", "change", "url",
+                                                          "previous_checked_at", "checked_at")} for m in hits]},
+        })
+
+    def pos(p: Optional[int]) -> str:
+        return ">100" if p is None else str(p)
+
+    if "rank_drop" in wanted:
+        threshold = rules["rank_drop"]["threshold"]
+        drops = sorted((m for m in mv if m["change"] <= -threshold), key=lambda m: m["change"])
+        checks.append(_check("rank_drop", "EVALUATED",
+                             f"{len(drops)} of {len(mv)} keyword(s) lost {threshold:g}+ positions since the previous check."))
+        emit("rank_drop", drops, "{n} tracked keyword{s} dropped in Google",
+             lambda m: f"“{m['keyword']}” {pos(m['previous'])} → {pos(m['current'])}")
+    if "lost_top10" in wanted:
+        lost = [m for m in mv if m["previous"] <= 10 and (m["current"] is None or m["current"] > 10)]
+        checks.append(_check("lost_top10", "EVALUATED", f"{len(lost)} keyword(s) left the top 10 since the previous check."))
+        emit("lost_top10", lost, "{n} keyword{s} fell out of the Google top 10",
+             lambda m: f"“{m['keyword']}” {m['previous']} → {pos(m['current'])}")
+
+
 def evaluate(org: str, project: Dict[str, Any], *, deliver: bool = True) -> Dict[str, Any]:
     store = get_monitor_store()
     settings = store.settings(org, project["project_id"])
     rules = settings["rules"]
     alerts: List[Dict[str, Any]] = []
     checks: List[Dict[str, Any]] = []
-    for fn in (_audit_rules, _ai_rules, _search_rule, _traffic_rule, _tracked_prompt_rules):
+    for fn in (_audit_rules, _ai_rules, _search_rule, _traffic_rule, _tracked_prompt_rules, _rank_rules):
         try:
             fn(org, project, rules, alerts, checks)
         except Exception as exc:  # one broken source must not hide the others

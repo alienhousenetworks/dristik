@@ -833,6 +833,52 @@ def rank_settings(project_id: str, body: RankSettingsBody, user: UserIdentity = 
                  device=body.device)
 
 
+class RankDigestBody(BaseModel):
+    enabled: bool = False
+    recipients: List[str] = Field(default_factory=list, max_length=20)
+
+
+class RankDigestSendBody(BaseModel):
+    recipients: Optional[List[str]] = Field(None, max_length=10)
+
+
+@router.get("/{project_id}/rankings/digest")
+def rank_digest(project_id: str, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    """Ranking update email settings plus a preview of what the next email would say (no provider call)."""
+    from app.research import rank_digest as digest, rank_tracking
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    return {"settings": rank_tracking.get_store().digest_settings(user.org_id, project_id),
+            "preview": digest.build(user.org_id, project)}
+
+
+@router.put("/{project_id}/rankings/digest")
+def rank_digest_settings(project_id: str, body: RankDigestBody, user: UserIdentity = Depends(_manage)) -> Dict[str, Any]:
+    from app.research import rank_tracking
+
+    _call(get_registry().get_project, user.org_id, project_id)
+    return _call(rank_tracking.get_store().save_digest, user.org_id, project_id, enabled=body.enabled,
+                 recipients=body.recipients)
+
+
+@router.post("/{project_id}/rankings/digest/send")
+def rank_digest_send(project_id: str, body: RankDigestSendBody, user: UserIdentity = Depends(_manage)) -> Dict[str, Any]:
+    """Email the ranking update now: to the given addresses (a test) or to the saved recipients."""
+    from app.research import rank_digest as digest, rank_tracking
+
+    project = _call(get_registry().get_project, user.org_id, project_id)
+    if body.recipients:
+        bad = [r for r in body.recipients if not rank_tracking.EMAIL_RE.match(r.strip())]
+        if bad:
+            raise HTTPException(status_code=400, detail=f"Not a valid email address: {bad[0]}")
+    out = digest.send(user.org_id, project, recipients=[r.strip() for r in body.recipients] if body.recipients else None)
+    if out["status"] in ("NOT_CONFIGURED", "NOT_MEASURED"):
+        raise HTTPException(status_code=400, detail=out["detail"])
+    if out["status"] == "FAILED":
+        raise HTTPException(status_code=502, detail=f"Email not sent: {out['detail']}")
+    return out
+
+
 @router.post("/{project_id}/rankings/check", status_code=202)
 def rank_check_now(project_id: str, background: BackgroundTasks, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     """Check every tracked keyword now (spends provider credits; budgets apply)."""

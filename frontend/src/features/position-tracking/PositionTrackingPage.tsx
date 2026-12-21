@@ -1,13 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from '@/lib/projectRouting';
-import { ArrowDown, ArrowUp, RefreshCw, Quote } from 'lucide-react';
+import { ArrowDown, ArrowUp, Mail, RefreshCw, Quote } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { MeasurementBadge } from '@/components/measurement/MetricCard';
 import { relativeTime, type MeasurementStatus } from '@/components/measurement/types';
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
-import { useRankCheckNow, useRankings, useSaveRankSettings, type RankRow } from '@/features/projects/api';
+import { useRankCheckNow, useRankDigest, useRankings, useSaveRankDigest, useSaveRankSettings, useSendRankDigest, type RankRow } from '@/features/projects/api';
 
 const DAYS = [7, 30, 90] as const;
 
@@ -35,6 +35,47 @@ function Spark({ history }: { history: RankRow['history'] }) {
     <svg width={w} height={h} aria-hidden className="text-accent">
       <polyline points={pts.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} />
     </svg>
+  );
+}
+
+function DigestCard({ projectId, frequency }: { projectId: string; frequency: string }) {
+  const q = useRankDigest(projectId);
+  const save = useSaveRankDigest(projectId);
+  const send = useSendRankDigest(projectId);
+  const [recipients, setRecipients] = useState('');
+  const cfg = q.data?.settings;
+  useEffect(() => {
+    if (cfg) setRecipients(cfg.recipients.join(', '));
+  }, [cfg]);
+  if (!cfg) return null;
+  const list = recipients.split(/[\s,;]+/).map((r) => r.trim()).filter(Boolean);
+  const c = q.data?.preview.counts;
+  return (
+    <section aria-label="Ranking update email" className="space-y-2 rounded-card border border-line-subtle bg-surface p-3 text-[12px]">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="inline-flex items-center gap-1 font-medium text-ink-primary"><Mail className="h-3.5 w-3.5" /> Ranking update email</span>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={cfg.enabled} disabled={save.isPending} onChange={(e) => save.mutate({ enabled: e.target.checked, recipients: list })} />
+          Email after each {frequency === 'daily' ? 'daily' : 'weekly'} check
+        </label>
+        <input aria-label="Recipients" value={recipients} onChange={(e) => setRecipients(e.target.value)} placeholder="you@company.com, team@company.com" className="min-w-[260px] flex-1 rounded-control border border-line-subtle bg-surface px-2 py-1" />
+        <button type="button" disabled={save.isPending} onClick={() => save.mutate({ enabled: cfg.enabled, recipients: list })} className="rounded-control border border-line-subtle px-2 py-1 hover:border-accent disabled:opacity-50">Save</button>
+        <button type="button" disabled={send.isPending || !list.length} onClick={() => send.mutate({ recipients: list })} className="rounded-control border border-line-subtle px-2 py-1 hover:border-accent disabled:opacity-50">Send now</button>
+      </div>
+      {c && c.compared ? (
+        <p className="text-ink-secondary">
+          Next email: <span className="text-status-ok">{c.up} up</span> · <span className="text-status-failed">{c.down} down</span> · {c.entered_top10} entered / {c.left_top10} left the top 10
+          {q.data?.preview.ideas.length ? ` · ${q.data.preview.ideas.length} keyword ideas` : ''}
+        </p>
+      ) : <p className="text-ink-muted">Movement appears after each keyword has been checked twice.</p>}
+      <p className="text-ink-muted">
+        {cfg.last_sent_at ? `Last sent ${relativeTime(cfg.last_sent_at)} (${cfg.last_status}). ` : ''}
+        Sent once per tracking window, only when new checks ran. Drops of 5+ positions and keywords leaving the top 10 also raise <Link to="/dashboard/alerts" className="underline">alerts</Link>.
+      </p>
+      {send.data ? <p className="text-status-ok">Sent “{send.data.subject}” to {send.data.recipients} recipient(s).</p> : null}
+      {save.error ? <ErrorState error={save.error} /> : null}
+      {send.error ? <ErrorState error={send.error} /> : null}
+    </section>
   );
 }
 
@@ -197,6 +238,7 @@ export function PositionTrackingPage() {
         </span>
         {settings.error ? <ErrorState error={settings.error} /> : null}
       </div>
+      <DigestCard projectId={pid} frequency={d.settings.frequency} />
       <p className="text-[11px] text-ink-muted">Positions are observed from {d.evidence.source}. {s.visibility.method}</p>
     </div>
   );

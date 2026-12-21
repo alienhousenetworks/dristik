@@ -218,6 +218,14 @@ class DristikScheduler:
             except Exception as exc:
                 self._release_lock(f"hourly:rank:{hour_str}")
                 logger.warning("Rank tracking run failed: %s", exc)
+            try:  # ranking update emails go out after the checks, once per tracking window
+                from app.research.rank_digest import send_all_due as send_rank_digests
+
+                emailed = await asyncio.to_thread(send_rank_digests)
+                if emailed:
+                    executed.append(f"rank_digests_{emailed}")
+            except Exception as exc:
+                logger.warning("Ranking update emails failed: %s", exc)
 
         # 1b4. Dristik's own backlink verification (daily; visits known linking pages, no provider spend)
         if getattr(self, "_last_link_verify_day", None) != today_str and self._acquire_lock(f"daily:link_verify:{today_str}", ttl_seconds=86400):
