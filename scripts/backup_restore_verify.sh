@@ -1,47 +1,71 @@
 #!/usr/bin/env bash
-# Automated Backup & Restore Verification Script for Dristik Unified Database
+# Backup & restore verification for every Dristik database.
+#
+#   scripts/backup_restore_verify.sh [DATA_DIR] [BACKUP_DIR]
+#
+# SQLite mode (default): Dristik keeps one SQLite file per store (projects, audits, GEO, enterprise,
+# AEO, authority, ...). Every *.db / *.sqlite3 file in DATA_DIR is copied with the online backup API
+# (safe while the app runs, WAL included), then each copy is restored to a scratch file and checked
+# with PRAGMA integrity_check. The run fails if any file fails.
+#
+# PostgreSQL mode (DATABASE_URL=postgresql...): pg_dump -Fc of the whole database (every sq_* schema),
+# then pg_restore --list must read the archive back. Restoring into a scratch database is done with
+# RESTORE_VERIFY_URL=postgresql://.../scratch (it is dropped and recreated: never point it at production).
 set -euo pipefail
 
-DB_PATH="${1:-$(cd "$(dirname "$0")/.." && pwd)/backend/data/dristik.db}"
-BACKUP_DIR="${2:-/tmp/dristik_backups}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DATA_DIR="${1:-${DATA_DIR:-$ROOT/backend/data}}"
+BACKUP_DIR="${2:-${BACKUP_DIR:-/tmp/dristik_backups}}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$BACKUP_DIR"
+DEST="$BACKUP_DIR/$STAMP"
+mkdir -p "$DEST"
 
-if [[ ! -f "$DB_PATH" ]]; then
-  echo "Database file not found at $DB_PATH" >&2
-  exit 1
+if [[ "${DATABASE_URL:-}" == postgres* ]]; then
+  PG_URL="${DATABASE_URL/postgresql+psycopg:/postgresql:}"
+  OUT="$DEST/dristik.pgdump"
+  pg_dump --format=custom --no-owner --dbname="$PG_URL" --file="$OUT"
+  TABLES=$(pg_restore --list "$OUT" | grep -c " TABLE " || true)
+  [[ "$TABLES" -gt 0 ]] || { echo "pg_dump archive has no tables: FAILED" >&2; exit 2; }
+  if [[ -n "${RESTORE_VERIFY_URL:-}" ]]; then
+    pg_restore --clean --if-exists --no-owner --dbname="$RESTORE_VERIFY_URL" "$OUT"
+    echo "Restored into scratch database."
+  fi
+  echo "PostgreSQL backup PASSED ($TABLES tables) -> $OUT"
+  exit 0
 fi
 
-BACKUP_FILE="$BACKUP_DIR/dristik_${STAMP}.db"
-RESTORE_TEST_FILE="$BACKUP_DIR/restore_verify_${STAMP}.db"
+[[ -d "$DATA_DIR" ]] || { echo "Data directory not found: $DATA_DIR" >&2; exit 1; }
+shopt -s nullglob
+FILES=("$DATA_DIR"/*.db "$DATA_DIR"/*.sqlite3)
+[[ ${#FILES[@]} -gt 0 ]] || { echo "No SQLite databases in $DATA_DIR" >&2; exit 1; }
 
-# 1. Hot-safe SQLite backup via Python sqlite3.backup API
-python3 - "$DB_PATH" "$BACKUP_FILE" <<'PY'
-import sqlite3, sys
-src = sqlite3.connect(sys.argv[1])
-dst = sqlite3.connect(sys.argv[2])
-with dst:
-    src.backup(dst)
-src.close()
-dst.close()
+python3 - "$DEST" "${FILES[@]}" <<'PY'
+import os, sqlite3, sys, tempfile
+
+dest, files = sys.argv[1], sys.argv[2:]
+failed = 0
+for src_path in files:
+    name = os.path.basename(src_path)
+    out = os.path.join(dest, name)
+    try:
+        src = sqlite3.connect(f"file:{src_path}?mode=ro", uri=True)
+        dst = sqlite3.connect(out)
+        with dst:
+            src.backup(dst)
+        src.close(); dst.close()
+        fd, scratch = tempfile.mkstemp(suffix=".db"); os.close(fd)
+        r, s = sqlite3.connect(out), sqlite3.connect(scratch)
+        with s:
+            r.backup(s)
+        r.close()
+        ok = s.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = s.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0]
+        s.close(); os.remove(scratch)
+        status = "ok" if ok == "ok" else f"FAILED ({ok})"
+    except Exception as exc:
+        status, tables = f"FAILED ({type(exc).__name__}: {exc})", 0
+    failed += status != "ok"
+    print(f"{status:>6}  {tables:>4} tables  {name}")
+print(f"{len(files) - failed}/{len(files)} databases backed up and verified -> {dest}")
+sys.exit(2 if failed else 0)
 PY
-
-# 2. Restore copy & run PRAGMA integrity_check
-cp "$BACKUP_FILE" "$RESTORE_TEST_FILE"
-INTEGRITY=$(python3 - "$RESTORE_TEST_FILE" <<'PY'
-import sqlite3, sys
-c = sqlite3.connect(sys.argv[1])
-res = c.execute("PRAGMA integrity_check;").fetchone()[0]
-tables = c.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table';").fetchone()[0]
-c.close()
-print(f"{res}:{tables}")
-PY
-)
-
-rm -f "$RESTORE_TEST_FILE"
-if [[ "$INTEGRITY" != ok:* ]]; then
-  echo "Restore integrity check FAILED: $INTEGRITY" >&2
-  exit 2
-fi
-
-echo "Backup & restore verification PASSED ($INTEGRITY tables) -> $BACKUP_FILE"

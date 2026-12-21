@@ -60,3 +60,11 @@ def test_endpoint(provider):  # noqa: F811
     c, _, _ = _setup()
     body = c.get("/api/v1/platform/capabilities").json()
     assert body["capabilities"] and "method" in body and sum(body["summary"].values()) == len(body["capabilities"])
+
+
+def test_sqlite_in_production_is_degraded(provider, monkeypatch):  # noqa: F811
+    _, _, org = _setup()
+    monkeypatch.setattr("app.core.config.settings.ENVIRONMENT", "production", raising=False)
+    monkeypatch.setattr("app.db.compat.postgres_enabled", lambda: False)
+    cap = _by_id(org)["platform.database"]
+    assert cap["status"] == "DEGRADED" and "sqlite_to_postgres" in cap["detail"]

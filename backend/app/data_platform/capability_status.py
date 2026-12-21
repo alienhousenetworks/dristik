@@ -98,7 +98,14 @@ def _database(org: str) -> Dict[str, Any]:
         store.select("SELECT 1 AS ok", ())
         from app.db.compat import postgres_enabled
 
+        from app.core.config import settings
+
         engine = "PostgreSQL" if postgres_enabled() else "SQLite"
+        if engine == "SQLite" and str(getattr(settings, "ENVIRONMENT", "")).lower() in ("production", "prod"):
+            return _cap("platform.database", "Database", "platform", DEGRADED,
+                        "SQLite in production: one server only, no concurrent workers across hosts. Migrate with "
+                        "`python -m app.db.sqlite_to_postgres` and set DATABASE_URL (docs/MULTI_SERVER_POSTGRES.md).",
+                        evidence={"engine": engine})
         return _cap("platform.database", "Database", "platform", OPERATIONAL, f"{engine} reachable.",
                     evidence={"engine": engine})
     except Exception as exc:
