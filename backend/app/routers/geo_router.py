@@ -1115,8 +1115,63 @@ def list_monitoring_schedules(
     domain: Optional[str] = Query(default=None),
     user: UserIdentity = Depends(require_permission("audit:read")),
 ) -> Dict[str, Any]:
+    from app.geo.schedule_runner import next_run_at
+
     store = get_geo_store()
-    return {"schedules": [s.model_dump() for s in store.list_schedules(_tenant(user), domain=domain)]}
+    return {"schedules": [{**s.model_dump(), "next_run_at": next_run_at(s)}
+                          for s in store.list_schedules(_tenant(user), domain=domain)]}
+
+
+class UpdateScheduleRequest(BaseModel):
+    enabled: Optional[bool] = None
+    cadence: Optional[str] = Field(default=None, pattern="^(daily|weekly|monthly)$")
+    platforms: Optional[List[str]] = None
+    max_budget_per_run_usd: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+
+
+def _schedule_or_404(user: UserIdentity, schedule_id: str):
+    sched = get_geo_store().get_schedule(_tenant(user), schedule_id)
+    if not sched:
+        raise HTTPException(status_code=404, detail="Monitoring schedule not found.")
+    return sched
+
+
+@router.patch("/monitoring/schedules/{schedule_id}")
+def update_monitoring_schedule(schedule_id: str, req: UpdateScheduleRequest,
+                               user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+    """Pause/resume or edit a schedule. A paused schedule is never claimed by the dispatcher."""
+    from app.geo.schedule_runner import next_run_at
+
+    sched = _schedule_or_404(user, schedule_id)
+    for field, value in req.model_dump(exclude_none=True).items():
+        setattr(sched, field, value)
+    get_geo_store().save_schedule(sched)
+    _audit_log(user, "geo.schedule.update", "geo_schedule", schedule_id, req.model_dump(exclude_none=True))
+    return {"schedule": {**sched.model_dump(), "next_run_at": next_run_at(sched)}}
+
+
+@router.delete("/monitoring/schedules/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_monitoring_schedule(schedule_id: str, user: UserIdentity = Depends(require_permission("audit:create"))):
+    _schedule_or_404(user, schedule_id)
+    get_geo_store().delete_schedule(_tenant(user), schedule_id)
+    _audit_log(user, "geo.schedule.delete", "geo_schedule", schedule_id, {})
+
+
+@router.post("/monitoring/schedules/{schedule_id}/run", status_code=status.HTTP_202_ACCEPTED)
+def run_monitoring_schedule_now(schedule_id: str, background_tasks: BackgroundTasks,
+                                user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
+    """Run a schedule now (live provider calls, capped by its per-run budget)."""
+    from app.geo import schedule_runner
+
+    store = get_geo_store()
+    sched = _schedule_or_404(user, schedule_id)
+    if schedule_runner.is_running(sched):
+        raise HTTPException(status_code=409, detail="This schedule is already running.")
+    if not schedule_runner.claim(store, sched, force=True):
+        raise HTTPException(status_code=409, detail="This schedule was just started by another worker.")
+    background_tasks.add_task(schedule_runner.run_schedule, sched, store)
+    _audit_log(user, "geo.schedule.run", "geo_schedule", schedule_id, {})
+    return {"schedule_id": schedule_id, "status": "RUNNING"}
 
 
 @router.post("/monitoring/schedules", status_code=status.HTTP_201_CREATED)

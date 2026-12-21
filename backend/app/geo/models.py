@@ -750,6 +750,9 @@ class GEOMonitoringSchedule(GEOCanonicalRecord):
     enabled: bool = True
     last_run_at: Optional[str] = None
     last_audit_id: Optional[str] = None
+    last_run_status: Optional[str] = None  # RUNNING | COMPLETED | PARTIAL | FAILED | CANCELLED
+    last_run_detail: Optional[str] = None
+    run_count: int = 0
     checks_enabled: List[str] = Field(
         default_factory=lambda: [
             "new_brand_mentions",

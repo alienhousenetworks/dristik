@@ -1240,6 +1240,37 @@ class GEOStore:
             conn.commit()
         return sched
 
+    def get_schedule(self, tenant_id: str, schedule_id: str) -> Optional[GEOMonitoringSchedule]:
+        with self._conn() as conn:
+            row = conn.execute("SELECT payload_json FROM geo_monitoring_schedules WHERE tenant_id = ? AND schedule_id = ?",
+                               (tenant_id, schedule_id)).fetchone()
+        return GEOMonitoringSchedule.model_validate_json(row["payload_json"]) if row else None
+
+    def delete_schedule(self, tenant_id: str, schedule_id: str) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute("DELETE FROM geo_monitoring_schedules WHERE tenant_id = ? AND schedule_id = ?",
+                               (tenant_id, schedule_id))
+            conn.commit()
+        return bool(cur.rowcount)
+
+    def list_enabled_schedules(self) -> List[GEOMonitoringSchedule]:
+        """Every enabled schedule across tenants. Scheduler use only."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT payload_json FROM geo_monitoring_schedules WHERE enabled = 1 ORDER BY updated_at").fetchall()
+        return [GEOMonitoringSchedule.model_validate_json(r["payload_json"]) for r in rows]
+
+    def claim_schedule(self, sched: GEOMonitoringSchedule, expected_updated_at: str) -> bool:
+        """Compare-and-set on updated_at: exactly one worker wins a due schedule, even across processes."""
+        sched.updated_at = _now_iso()
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE geo_monitoring_schedules SET payload_json = ?, updated_at = ?, enabled = ? "
+                "WHERE schedule_id = ? AND tenant_id = ? AND updated_at = ?",
+                (sched.model_dump_json(), sched.updated_at, 1 if sched.enabled else 0, sched.schedule_id,
+                 sched.tenant_id, expected_updated_at))
+            conn.commit()
+        return cur.rowcount == 1
+
     def list_schedules(self, tenant_id: str, domain: Optional[str] = None) -> List[GEOMonitoringSchedule]:
         with self._conn() as conn:
             if domain:

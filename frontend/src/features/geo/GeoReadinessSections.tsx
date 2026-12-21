@@ -6,6 +6,7 @@ import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { ScoreRing } from '@/components/trust/ScoreRing';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
 import type { GeoSectionProps } from './GeoObservedSections';
+import { GeoSchedulesCard } from './GeoSchedulesCard';
 import type { GeoCrawlerRow, GeoDataQualityState, GeoHistoryRow } from './geoTypes';
 import {
   Callout,
@@ -555,7 +556,7 @@ function delta(a: number | null | undefined, b: number | null | undefined): stri
   return d >= 0 ? `+${d}` : String(d);
 }
 
-export function ChangesSection({ section, data }: GeoSectionProps) {
+export function ChangesSection({ section, data, audit }: GeoSectionProps) {
   const history = data.historyQuery.data?.history ?? [];
   const alerts = data.alertsQuery.data?.alerts ?? [];
   const schedules = data.schedulesQuery.data?.schedules ?? [];
@@ -606,20 +607,7 @@ export function ChangesSection({ section, data }: GeoSectionProps) {
           emptyDescription="Alerts are produced when an audit completes and differs from the previous run (new/lost mentions and citations, competitor shifts, misinformation)."
         />
         <Card title="Monitoring schedules">
-          {schedules.length === 0 ? (
-            <p className="text-[12px] text-ink-muted">No monitoring schedules saved for this domain.</p>
-          ) : (
-            <ul className="space-y-1.5 text-[12px]">
-              {schedules.map((s) => (
-                <li key={s.schedule_id} className="flex flex-wrap items-center gap-2">
-                  <Pill>{s.cadence}</Pill>
-                  <span className="font-mono text-[11px]">{(s.platforms ?? []).join(', ')}</span>
-                  <span className="text-ink-muted">last run {fmtDate(s.last_run_at) ?? 'never'}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-2 text-[11px] text-ink-muted">Schedules are saved but not run automatically yet, so no next-run time is shown.</p>
+          <GeoSchedulesCard domain={audit.domain} schedules={schedules} />
         </Card>
       </QueryGate>
     </div>

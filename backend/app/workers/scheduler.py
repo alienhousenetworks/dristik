@@ -254,6 +254,19 @@ class DristikScheduler:
                 except Exception as exc:
                     logger.warning("AI visibility monitoring run failed to start: %s", exc)
 
+        # 1b5b. Scheduled GEO monitoring: run due geo_monitoring_schedules as monitoring-mode GEO audits (background)
+        if getattr(self, "_last_geo_sched_hour", None) != now.strftime("%Y-%m-%dT%H"):
+            task = getattr(self, "_geo_sched_task", None)
+            if task is None or task.done():
+                try:
+                    from app.geo.schedule_runner import run_all_due as run_geo_schedules
+
+                    self._geo_sched_task = asyncio.create_task(run_geo_schedules())
+                    self._last_geo_sched_hour = now.strftime("%Y-%m-%dT%H")
+                    executed.append("geo_schedules_started")
+                except Exception as exc:
+                    logger.warning("GEO schedule dispatch failed to start: %s", exc)
+
         # 1b6. AI Shopping: automatic catalogue syncs and due shopping-question runs (hourly check, background)
         if getattr(self, "_last_shopping_hour", None) != now.strftime("%Y-%m-%dT%H"):
             task = getattr(self, "_shopping_task", None)

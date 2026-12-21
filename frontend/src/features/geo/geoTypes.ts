@@ -570,6 +570,10 @@ export interface GeoSchedule {
   platforms?: string[];
   enabled?: boolean;
   last_run_at?: string | null;
+  last_run_status?: string | null;
+  last_run_detail?: string | null;
+  last_audit_id?: string | null;
+  next_run_at?: string | null;
 }
 
 export interface GeoSchedulesPayload {
