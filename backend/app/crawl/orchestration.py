@@ -16,6 +16,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import logging
+
 from app.crawl.url_discovery import DiscoveredUrl
 from app.core.config import settings, data_path
 
@@ -124,6 +126,41 @@ class PriorityCrawlQueue:
         return url_hash in self._queued_hashes
 
 
+_log = logging.getLogger(__name__)
+_CHECKPOINT_SQL = ("CREATE TABLE IF NOT EXISTS crawl_checkpoints (run_id TEXT PRIMARY KEY, state_json TEXT NOT NULL, "
+                   "updated_at REAL NOT NULL)")
+
+
+def _checkpoint_db_path() -> str:
+    return os.getenv("CRAWL_CHECKPOINT_DB") or data_path("crawl_checkpoints.db")
+
+
+def save_checkpoint_db(run_id: str, state_json: str) -> None:
+    from app.db.compat import connect as db_connect
+
+    conn = db_connect(_checkpoint_db_path(), timeout=15)
+    try:
+        conn.execute(_CHECKPOINT_SQL)
+        conn.execute("INSERT INTO crawl_checkpoints (run_id, state_json, updated_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(run_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at",
+                     (run_id, state_json, time.time()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def load_checkpoint_db(run_id: str) -> Optional[str]:
+    from app.db.compat import connect as db_connect
+
+    conn = db_connect(_checkpoint_db_path(), timeout=15)
+    try:
+        conn.execute(_CHECKPOINT_SQL)
+        row = conn.execute("SELECT state_json FROM crawl_checkpoints WHERE run_id = ?", (run_id,)).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
 class CrawlScheduler:
     """
     Manages rate-limiting, concurrency, robots rules, exclusions, and state checkpoints.
@@ -201,21 +238,34 @@ class CrawlScheduler:
             "discovered_urls": discovered_urls or [],
             "timestamp": time.time(),
         }
+        # Shared database first: a retry may run on another worker host, where a local file does not exist.
+        payload = json.dumps(state)
+        try:
+            save_checkpoint_db(self.run_id, payload)
+        except Exception as exc:
+            _log.warning("Crawl checkpoint for %s not saved to the database: %s", self.run_id, type(exc).__name__)
         try:
             self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-            chk_file = self.checkpoint_dir / "crawl_checkpoint.json"
-            chk_file.write_text(json.dumps(state, indent=2))
-        except Exception:
-            pass
+            (self.checkpoint_dir / "crawl_checkpoint.json").write_text(payload)
+        except Exception as exc:
+            _log.debug("Crawl checkpoint file for %s not written: %s", self.run_id, type(exc).__name__)
         return state
 
     def restore_from_checkpoint(self, checkpoint_path: Optional[Path] = None) -> bool:
         """Restores queue and crawled state from a saved checkpoint file."""
-        target_path = checkpoint_path or (self.checkpoint_dir / "crawl_checkpoint.json")
-        if not target_path.exists():
-            return False
+        raw_text: Optional[str] = None
+        if checkpoint_path is None:
+            try:
+                raw_text = load_checkpoint_db(self.run_id)
+            except Exception as exc:
+                _log.warning("Crawl checkpoint for %s not read from the database: %s", self.run_id, type(exc).__name__)
+        if raw_text is None:
+            target_path = checkpoint_path or (self.checkpoint_dir / "crawl_checkpoint.json")
+            if not target_path.exists():
+                return False
+            raw_text = target_path.read_text(encoding="utf-8")
         try:
-            raw = json.loads(target_path.read_text(encoding="utf-8"))
+            raw = json.loads(raw_text)
             self.crawled_urls = set(raw.get("crawled_urls", []))
             self.failed_urls = dict(raw.get("failed_urls", {}))
             self.excluded_urls = set(raw.get("excluded_urls", []))
