@@ -299,9 +299,63 @@ def _alerts(org: str) -> Dict[str, Any]:
     return _cap("monitoring.alerts", "Alerts", "monitoring", status, detail, last_run_at=rows[0]["created_at"])
 
 
+REMEDIATION_PLATFORMS = ("github", "wordpress", "webflow", "shopify")
+LEVEL_STATUS = {"WRITE_VERIFIED": OPERATIONAL, "WRITE_SUPPORTED": READY, "DRY_RUN": READY, "WRITE_FAILED": FAILED,
+                "NOT_EXERCISED": NOT_CONFIGURED}
+
+
+def remediation_levels(org: str) -> Dict[str, Dict[str, Any]]:
+    """Per platform, the strongest level its real deployments have reached for this organisation.
+
+    WRITE_VERIFIED: a live deployment whose post-deployment outcome check completed. WRITE_SUPPORTED: a live
+    deployment succeeded, not verified yet. DRY_RUN: preview-only applies. WRITE_FAILED: only failed attempts.
+    NOT_EXERCISED: never deployed here, so nothing is claimed.
+    """
+    from app.remediation.store import remediation_store
+
+    with remediation_store._connect() as db:
+        deps = [dict(r) for r in db.execute(
+            "SELECT deployment_id, provider, execution_mode, status, deployed_at, rolled_back_at FROM remediation_deployments "
+            "WHERE org_id = ? ORDER BY deployed_at DESC LIMIT 500", (org,)).fetchall()]
+        try:
+            verified = {r[0] for r in db.execute(
+                "SELECT DISTINCT deployment_id FROM outcome_attribution_jobs WHERE org_id = ? AND status = 'COMPLETED'", (org,)).fetchall()}
+        except Exception:
+            verified = set()
+    out: Dict[str, Dict[str, Any]] = {}
+    for platform in REMEDIATION_PLATFORMS:
+        mine = [d for d in deps if platform in str(d["provider"]).lower()]
+        live_ok = [d for d in mine if d["status"] == "DEPLOYED" and str(d["execution_mode"]).upper() == "LIVE"]
+        if any(d["deployment_id"] in verified for d in live_ok):
+            level = "WRITE_VERIFIED"
+        elif live_ok:
+            level = "WRITE_SUPPORTED"
+        elif any(d["status"] == "DEPLOYED" for d in mine):
+            level = "DRY_RUN"
+        elif mine:
+            level = "WRITE_FAILED"
+        else:
+            level = "NOT_EXERCISED"
+        out[platform] = {"level": level, "deployments": len(mine), "live_succeeded": len(live_ok),
+                         "last_deployed_at": mine[0]["deployed_at"] if mine else None}
+    return out
+
+
+def _remediation(org: str) -> List[Dict[str, Any]]:
+    detail = {"WRITE_VERIFIED": "Live deployment succeeded and its post-deployment check passed.",
+              "WRITE_SUPPORTED": "Live deployment succeeded; post-deployment verification has not completed yet.",
+              "DRY_RUN": "Only preview (dry-run) applies so far; nothing written live.",
+              "WRITE_FAILED": "Every deployment attempt failed.",
+              "NOT_EXERCISED": "Never deployed for this organisation; write support is not claimed until it is."}
+    return [_cap(f"remediation.{p}", f"Remediation: {p.title() if p != 'github' else 'GitHub'}", "remediation",
+                 LEVEL_STATUS[v["level"]], f"{v['level']}: {detail[v['level']]}", last_run_at=v["last_deployed_at"],
+                 evidence=v) for p, v in remediation_levels(org).items()]
+
+
 CHECKS: List[Callable[[str], Any]] = [
     _database, lambda o: _heartbeat("worker", "Background worker"), lambda o: _heartbeat("scheduler", "Scheduler"),
     _job_queue, _email, _seo_audits, _rank_tracking, _geo_schedules, _ai_visibility, _integrations, _alerts,
+    _remediation,
 ]
 
 

@@ -68,3 +68,35 @@ def test_sqlite_in_production_is_degraded(provider, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.db.compat.postgres_enabled", lambda: False)
     cap = _by_id(org)["platform.database"]
     assert cap["status"] == "DEGRADED" and "sqlite_to_postgres" in cap["detail"]
+
+
+def test_remediation_levels_from_real_deployments(provider):  # noqa: F811
+    from app.remediation.store import remediation_store
+
+    _, _, org = _setup()
+    levels = cs.remediation_levels(org)
+    assert {v["level"] for v in levels.values()} == {"NOT_EXERCISED"}
+
+    def dep(provider_name, mode, status):
+        return remediation_store.record_deployment(patch_id="p1", analysis_id="a1", org_id=org, integration_id="i1",
+                                                   provider=provider_name, execution_mode=mode, status=status)
+
+    dep("WORDPRESS", "PREVIEW_ONLY", "DEPLOYED")
+    dep("SHOPIFY", "LIVE", "FAILED")
+    gh = dep("GITHUB", "LIVE", "DEPLOYED")
+    dep("WEBFLOW", "LIVE", "DEPLOYED")
+    with remediation_store._connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS outcome_attribution_jobs (job_id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, "
+                   "patch_id TEXT NOT NULL, analysis_id TEXT NOT NULL, org_id TEXT NOT NULL, target_url TEXT, milestone TEXT NOT NULL, "
+                   "tier TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'SCHEDULED', result_json TEXT NOT NULL DEFAULT '{}', "
+                   "executed_at TEXT, created_at TEXT NOT NULL)")
+        db.execute("INSERT INTO outcome_attribution_jobs (job_id, deployment_id, patch_id, analysis_id, org_id, milestone, tier, due_at, "
+                   "status, created_at) VALUES ('j1', ?, 'p1', 'a1', ?, 'T+1d', 'fast', 'x', 'COMPLETED', 'x')", (gh["deployment_id"], org))
+        db.commit()
+    levels = cs.remediation_levels(org)
+    assert levels["github"]["level"] == "WRITE_VERIFIED"
+    assert levels["webflow"]["level"] == "WRITE_SUPPORTED"
+    assert levels["wordpress"]["level"] == "DRY_RUN"
+    assert levels["shopify"]["level"] == "WRITE_FAILED"
+    caps = _by_id(org)
+    assert caps["remediation.github"]["status"] == "OPERATIONAL" and caps["remediation.shopify"]["status"] == "FAILED"
