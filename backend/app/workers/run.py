@@ -78,6 +78,9 @@ async def _main() -> None:
     while not stop.is_set():
         if task_queue.is_running:
             _beat()  # the container health check reads this file
+            from app.data_platform.capability_status import safe_beat
+
+            await asyncio.to_thread(safe_beat, "worker", "worker service")
         try:
             await asyncio.wait_for(stop.wait(), timeout=15)
         except asyncio.TimeoutError:

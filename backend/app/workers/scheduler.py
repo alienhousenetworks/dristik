@@ -152,6 +152,15 @@ class DristikScheduler:
         week_str = f"{now.year}-W{now.isocalendar()[1]}"
         month_str = f"{now.year}-{now.month:02d}"
         self.last_run_at = now.isoformat()
+        try:  # shared heartbeats: the capability status page reads these from any API server
+            from app.data_platform.capability_status import safe_beat
+            from app.workers.queue import task_queue
+
+            await asyncio.to_thread(safe_beat, "scheduler")
+            if task_queue.is_running:
+                await asyncio.to_thread(safe_beat, "worker", "in-process")
+        except Exception as exc:
+            logger.debug("Heartbeat failed: %s", exc)
 
         if not self._acquire_lock("scheduler_tick", ttl_seconds=max(self.interval * 2, 120)):
             return {

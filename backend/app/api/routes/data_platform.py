@@ -25,6 +25,14 @@ def _actor(user: UserIdentity) -> str:
 
 
 # ------------------------------------------------------------------------------ AI usage and cost
+@router.get("/capabilities")
+def capabilities(user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    """Computed capability status for this organisation (dependency checks + last real execution)."""
+    from app.data_platform import capability_status
+
+    return capability_status.compute(user.org_id)
+
+
 @router.get("/ai-usage")
 def ai_usage(days: int = Query(30, ge=1, le=365), project_id: Optional[str] = None, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
     return {**ai_ledger.summary(user.org_id, days, project_id), "budgets": ai_ledger.budget_status(user.org_id)}
