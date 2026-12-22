@@ -29,8 +29,8 @@ export function contextValue(name: string, op: Operation, ctx: WorkContext): str
     case 'project_id':
       return ctx.projectId ?? undefined;
     case 'analysis_id':
-    case 'run_id':
       return ctx.auditId ?? undefined;
+    case 'run_id': // workflow and monitoring runs use run_id too; only audit-run tags mean the audit
     case 'audit_id':
       return ANALYSIS_AUDIT_TAGS.has(op.tag) ? ctx.auditId ?? undefined : undefined;
     case 'domain':
@@ -70,7 +70,11 @@ export function initialBody(schema: JsonSchema | null, op: Operation, ctx: WorkC
   const out: Record<string, unknown> = {};
   for (const [key, prop] of Object.entries(schema.properties)) {
     const fromContext = contextValue(key, op, ctx);
-    if (fromContext !== undefined && (prop.type !== 'array' || Array.isArray(fromContext))) {
+    // A list from context (competitor domains) only fits a list of strings, not objects or a map.
+    const fits = Array.isArray(fromContext)
+      ? prop.type === 'array' && (prop.items?.type ?? 'string') === 'string'
+      : prop.type !== 'array' || (prop.items?.type ?? 'string') === 'string';
+    if (fromContext !== undefined && fits) {
       out[key] = prop.type === 'array' && typeof fromContext === 'string' ? [fromContext] : fromContext;
     } else if (prop.default !== undefined) {
       out[key] = prop.default;

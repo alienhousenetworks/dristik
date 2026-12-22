@@ -72,7 +72,7 @@ class RunBody(BaseModel):
 
 
 class DecideBody(BaseModel):
-    decision: str
+    decision: str = Field(..., json_schema_extra={"enum": ["approved", "rejected"]})
     note: str = Field("", max_length=2000)
 
 

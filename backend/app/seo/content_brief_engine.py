@@ -47,6 +47,10 @@ class SerpCompetitorPageData(BaseModel):
 
 class SerpContentBrief(BaseModel):
     target_keyword: str
+    # "serp_competitors" when built from the competitor pages given; "template" when none were given,
+    # in which case headings, FAQs and word counts are a generic starting point, not measured.
+    basis: str = "serp_competitors"
+    basis_note: Optional[str] = None
     competitor_sample_size: int = 0
     recommended_word_count_min: int = 1200
     recommended_word_count_max: int = 2200
@@ -71,6 +75,9 @@ class ContentBriefEngine:
             # Fallback baseline when no live competitor pages are provided
             return SerpContentBrief(
                 target_keyword=kw,
+                basis="template",
+                basis_note="No competitor pages were given, so this is a generic outline, not one measured from ranking pages. "
+                           "Pass competitor_pages to get word counts, headings and terms from the pages that rank.",
                 competitor_sample_size=0,
                 essential_headings=[
                     f"What is {kw.title()}?",

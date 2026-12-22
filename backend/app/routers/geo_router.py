@@ -177,7 +177,7 @@ class ApproveEntityFactRequest(BaseModel):
 
 
 class UpdateTaskStatusRequest(BaseModel):
-    status: str = Field(..., pattern="^(open|in_progress|blocked)$")
+    status: str = Field(..., pattern="^(open|in_progress|blocked)$", json_schema_extra={"enum": ["open", "in_progress", "blocked"]})
     owner: Optional[str] = None
 
 

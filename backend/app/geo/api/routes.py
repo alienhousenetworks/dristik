@@ -65,6 +65,8 @@ from app.geo.remediation_classifier import (
     AeoRemediationPack,
 )
 
+from app.geo.pipeline_runner import EnginesNotConfigured
+
 router = APIRouter(
     prefix="/geo-pipeline",
     tags=["GEO/AEO Pipeline"],
@@ -115,6 +117,12 @@ async def run_geo_pipeline_snapshot(
             org_id=org_id,
         )
         return snapshot
+    except EnginesNotConfigured as exc:
+        raise HTTPException(status_code=424, detail={
+            "code": "AI_ENGINES_NOT_CONFIGURED",
+            "message": f"{exc} Connect at least one AI answer engine (OpenAI, Gemini, Perplexity, Anthropic, xAI) first.",
+            "action": "/integrations",
+        })
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to execute live GEO pipeline: {str(exc)}")
 

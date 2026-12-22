@@ -154,7 +154,7 @@ def evidence(project_id: str, f: GeoFilters = Depends(), entity: Optional[str] =
 
 
 class ReviewBody(BaseModel):
-    sentiment: str = Field(..., max_length=20)
+    sentiment: str = Field(..., max_length=20, json_schema_extra={"enum": ["positive", "negative", "neutral", "mixed", "uncertain"]})
     score: Optional[float] = None
     note: str = Field("", max_length=500)
 
@@ -180,7 +180,7 @@ def clear_review(project_id: str, claim_id: str, user: UserIdentity = Depends(_w
 
 
 class RuleBody(BaseModel):
-    kind: str = Field(..., max_length=20)
+    kind: str = Field(..., max_length=20, json_schema_extra={"enum": ["incorrect", "outdated"]})
     phrase: str = Field(..., max_length=200)
     correct_fact: str = Field("", max_length=500)
 
@@ -204,7 +204,7 @@ def delete_rule(project_id: str, rule_id: str, user: UserIdentity = Depends(_wri
 
 class AlertStatusBody(BaseModel):
     key: str = Field(..., max_length=300)
-    status: str = Field(..., max_length=20)
+    status: str = Field(..., max_length=20, json_schema_extra={"enum": ["open", "acknowledged", "dismissed"]})
     note: str = Field("", max_length=500)
 
 

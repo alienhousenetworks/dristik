@@ -79,6 +79,24 @@ describe('work context', () => {
     expect(body).toEqual({ website_url: 'https://acme.io', competitors: ['rival.io'], depth: 2 });
   });
 
+  it('fills run_id with the audit only on audit-run operations', () => {
+    expect(contextValue('run_id', op({ tag: 'Workflows' }), ctx)).toBeUndefined();
+    expect(contextValue('run_id', op({ tag: 'Continuous Website Intelligence' }), ctx)).toBeUndefined();
+    expect(contextValue('run_id', op({ tag: 'Analyses' }), ctx)).toBe('aud_9');
+  });
+
+  it('does not put competitor domains into fields that expect objects or a map', () => {
+    const body = initialBody(
+      { type: 'object', properties: {
+        competitors: { type: 'array', items: { type: 'object', properties: { domain: { type: 'string' } } } },
+        competitor_domains: { type: 'object' },
+      } },
+      op({}),
+      ctx,
+    );
+    expect(body).toEqual({});
+  });
+
   it('turns list responses into labelled options', () => {
     const opts = extractOptions({ items: [{ goal_id: 'g1', name: 'Signup' }, { goal_id: 'g2' }, { goal_id: 'g1', name: 'dup' }] }, 'goal_id');
     expect(opts).toEqual([{ value: 'g1', label: 'Signup — g1' }, { value: 'g2', label: 'g2' }]);

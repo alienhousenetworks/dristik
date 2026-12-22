@@ -89,7 +89,7 @@ def approve_profile(project_id: str, body: VersionBody, user: UserIdentity = Dep
 
 # ------------------------------------------------------------------------------ documents
 class DocumentBody(BaseModel):
-    kind: str = Field(..., max_length=20)
+    kind: str = Field(..., max_length=20, json_schema_extra={"enum": ["url", "document_chunk", "note"]})
     filename: str = Field(..., min_length=1, max_length=300)
     content_base64: str = Field(..., min_length=1, max_length=21_000_000)
     title: str = Field("", max_length=300)
@@ -332,7 +332,7 @@ def fc_alerts(project_id: str, kind: str, days: int = Query(30, ge=1, le=730), u
 
 class AlertStatusBody(BaseModel):
     key: str = Field(..., max_length=300)
-    status: str = Field(..., max_length=20)
+    status: str = Field(..., max_length=20, json_schema_extra={"enum": ["open", "acknowledged", "resolved", "dismissed"]})
     note: str = Field("", max_length=500)
 
 
@@ -402,7 +402,7 @@ async def impersonation_recheck(project_id: str, body: RecheckBody, user: UserId
 
 
 class ReviewBody(BaseModel):
-    status: str = Field(..., max_length=20)
+    status: str = Field(..., max_length=20, json_schema_extra={"enum": ["open", "confirmed", "dismissed", "official", "competitor"]})
     note: str = Field("", max_length=500)
 
 

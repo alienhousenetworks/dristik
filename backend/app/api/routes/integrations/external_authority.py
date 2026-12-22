@@ -88,6 +88,16 @@ def _service():
     return get_service()
 
 
+def _own_project(org_id: str, project_id: str) -> bool:
+    from app.workspace.store import get_registry
+
+    try:
+        get_registry().get_project(org_id, project_id)
+        return True
+    except Exception:  # noqa: BLE001 - not a project of this organization
+        return False
+
+
 def _project(user: Optional[UserIdentity], requested: Optional[str]) -> str:
     """Stored connector data belongs to the signed-in organization.
 
@@ -99,6 +109,8 @@ def _project(user: Optional[UserIdentity], requested: Optional[str]) -> str:
     if not org_id or org_id in ("org_default", "default"):
         raise HTTPException(status_code=403, detail="Valid organization context required.")
     if requested and requested != org_id:
+        if _own_project(org_id, requested):
+            return org_id  # connector data is kept per organization; a project of it resolves to the org
         if not Authorizer.is_system(user) and not Authorizer.can_access_org(user, requested):
             raise HTTPException(status_code=403, detail="Cross-tenant access forbidden")
         return requested

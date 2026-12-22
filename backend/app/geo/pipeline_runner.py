@@ -241,6 +241,10 @@ def _extract_ordinal_position(text: str, brand: str, domain: str) -> Optional[in
     return None
 
 
+
+class EnginesNotConfigured(RuntimeError):
+    """No AI answer engine has credentials, so a live run cannot observe anything."""
+
 class GeoPipelineRunner:
     def __init__(self, store=geo_pipeline_store):
         self.store = store
@@ -284,7 +288,7 @@ class GeoPipelineRunner:
         active_engines = [e for e in configured_engines if e.get("active", True) and e.get("api_key")]
 
         if not active_engines:
-            raise RuntimeError("No configured live AI answer engines; no GEO snapshot was created.")
+            raise EnginesNotConfigured("No configured live AI answer engines; no GEO snapshot was created.")
 
         # 3. Fire concurrent queries across engines and prompts
         query_records: List[GeoQueryRecord] = []

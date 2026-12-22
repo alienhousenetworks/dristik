@@ -296,7 +296,7 @@ def topics(project_id: str, days: int = Query(90, ge=7, le=365), country: Option
 
 class OppStatusBody(BaseModel):
     key: str = Field(..., max_length=300)
-    status: str = Field(..., max_length=20)
+    status: str = Field(..., max_length=20, json_schema_extra={"enum": ["open", "planned", "done", "dismissed"]})
     note: str = Field("", max_length=500)
 
 

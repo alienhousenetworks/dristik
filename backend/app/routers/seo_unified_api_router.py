@@ -1032,6 +1032,7 @@ class IndexNowSubmitRequest(BaseModel):
 
 
 class DriftCompareRequest(BaseModel):
+    url: Optional[str] = Field(None, description="Page URL; defaults to current_page.url or baseline_page.url.")
     baseline_page: Dict[str, Any]
     current_page: Dict[str, Any]
 
@@ -1039,8 +1040,6 @@ class DriftCompareRequest(BaseModel):
 class ContentBriefRequest(BaseModel):
     target_keyword: str = Field(..., min_length=1)
     competitor_pages: List[Dict[str, Any]] = Field(default_factory=list)
-    existing_page_url: Optional[str] = None
-    existing_word_count: int = 0
 
 
 @router.post("/indexnow/submit")
@@ -1064,8 +1063,9 @@ def compare_seo_drift_endpoint(
     require_org_context(user)
     from app.seo.audit.drift_analyzer import SeoDriftAnalyzer
 
-    result = SeoDriftAnalyzer().compare_page(req.baseline_page, req.current_page)
-    return result.model_dump(mode="json") if hasattr(result, "model_dump") else dict(result)
+    url = req.url or req.current_page.get("url") or req.baseline_page.get("url") or ""
+    findings = SeoDriftAnalyzer.compare_page(url, req.baseline_page, req.current_page)
+    return {"url": url, "count": len(findings), "findings": [f.model_dump(mode="json") for f in findings]}
 
 
 @router.post("/content-brief/generate")
@@ -1081,8 +1081,6 @@ def generate_content_brief_endpoint(
     brief = ContentBriefEngine().generate_brief(
         target_keyword=req.target_keyword,
         competitor_pages=pages,
-        existing_page_url=req.existing_page_url,
-        existing_word_count=req.existing_word_count,
     )
     return brief.model_dump(mode="json") if hasattr(brief, "model_dump") else dict(brief)
 

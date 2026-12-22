@@ -203,7 +203,7 @@ def domain_detail(project_id: str, domain: str, f: SourceFilters = Depends(),
 
 
 class ClassificationBody(BaseModel):
-    category: str = Field(..., max_length=20)
+    category: str = Field(..., max_length=20, json_schema_extra={"enum": ["OWNED", "COMPETITOR", "EDITORIAL", "UGC", "REFERENCE", "OTHER", "UNKNOWN"]})
     note: str = Field("", max_length=500)
     competitor_name: str = Field("", max_length=120)
 
@@ -398,7 +398,7 @@ def citation_flow(
 
 # ------------------------------------------------------------------------------ citation opportunities
 class StatusBody(BaseModel):
-    status: str = Field(..., pattern="^(open|dismissed)$")
+    status: str = Field(..., pattern="^(open|dismissed)$", json_schema_extra={"enum": ["open", "dismissed"]})
     reason: str = Field("", max_length=500)
 
 
