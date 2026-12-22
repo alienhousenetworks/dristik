@@ -147,6 +147,33 @@ def _coerce(v: Any, pg_type: str) -> Any:
             return None
         if s.lower() in ("true", "false"):
             return 1 if s.lower() == "true" else 0
+    if isinstance(v, (int, float)) and pg_type.startswith("timestamp"):
+        try:
+            dt = datetime.fromtimestamp(float(v), tz=timezone.utc)
+            return dt.isoformat() if "time zone" in pg_type else dt.replace(tzinfo=None).isoformat()
+        except (OSError, OverflowError, ValueError):
+            return v
+    if isinstance(v, str) and pg_type.startswith("timestamp"):
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            dt = datetime.fromtimestamp(float(s), tz=timezone.utc)
+            return dt.isoformat() if "time zone" in pg_type else dt.replace(tzinfo=None).isoformat()
+        except (OSError, OverflowError, ValueError):
+            return s
+    if pg_type == "boolean" and isinstance(v, (int, str)):
+        if isinstance(v, int):
+            return bool(v)
+        s = v.strip().lower()
+        if s in ("true", "1", "yes"):
+            return True
+        if s in ("false", "0", "no"):
+            return False
+        if not s:
+            return None
+    if pg_type in ("json", "jsonb") and isinstance(v, str) and not v.strip():
+        return None
     return v
 
 
