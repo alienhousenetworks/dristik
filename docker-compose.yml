@@ -100,7 +100,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-dristik}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dristik}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -114,7 +114,7 @@ services:
     image: redis:7-alpine
     profiles: ["enterprise"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
