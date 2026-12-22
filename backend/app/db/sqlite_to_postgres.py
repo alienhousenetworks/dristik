@@ -209,6 +209,12 @@ def migrate(paths: Iterable[str], dry_run: bool = False) -> Dict[str, Any]:
             entry: Dict[str, Any] = {"file": absolute, "tables": []}
             for schema, only in targets:
                 with compat.connect_schema(schema) as dst:
+                    if not dry_run:
+                        # Legacy SQLite stores ran without PRAGMA foreign_keys=ON and may hold orphan child rows.
+                        try:
+                            dst._raw.execute("SET session_replication_role = 'replica'")
+                        except Exception:
+                            logger.warning("Could not set session_replication_role=replica for %s; strict FK checks remain active.", schema)
                     for table in tables:
                         if only is not None and table.lower() not in only:
                             continue
