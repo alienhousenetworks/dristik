@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Search, Wrench } from 'lucide-react';
+import { ChevronDown, ChevronRight, ExternalLink, Search, Wrench } from 'lucide-react';
+import { Link } from '@/lib/projectRouting';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
 import { useActiveAudit } from '@/lib/useActiveAudit';
@@ -168,9 +169,20 @@ function ScopedToolsBody({
             ) : null}
           </div>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-2">
           {activeOp ? (
-            <OperationPanel key={activeOp.id} op={activeOp} ctx={ctx} />
+            <>
+              <div className="flex justify-end">
+                <Link
+                  to={`${scope === 'project' ? '/explore' : '/workspace/explore'}/tool/${encodeURIComponent(activeOp.id)}`}
+                  className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-elevated px-2.5 py-1 text-[12px] font-medium text-accent hover:bg-surface"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open dedicated screen
+                </Link>
+              </div>
+              <OperationPanel key={activeOp.id} op={activeOp} ctx={ctx} />
+            </>
           ) : (
             <div className="rounded-control border border-line-subtle p-4 text-[12px] text-ink-muted">
               Select an operation to configure and run it.

@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Search, ExternalLink } from 'lucide-react';
+import { Link } from '@/lib/projectRouting';
 import { isSystemAdmin } from '@/api/types';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
@@ -176,9 +177,20 @@ export function ExplorePage({ scope }: { scope: 'project' | 'workspace' }) {
           </div>
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 space-y-2">
           {selected ? (
-            <OperationPanel key={`${selected.id}:${ctx.projectId ?? ''}:${ctx.auditId ?? ''}`} op={selected} ctx={ctx} />
+            <>
+              <div className="flex justify-end">
+                <Link
+                  to={`${scope === 'project' ? '/explore' : '/workspace/explore'}/tool/${encodeURIComponent(selected.id)}`}
+                  className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-surface px-2.5 py-1 text-[12px] font-medium text-accent hover:bg-elevated"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open dedicated screen
+                </Link>
+              </div>
+              <OperationPanel key={`${selected.id}:${ctx.projectId ?? ''}:${ctx.auditId ?? ''}`} op={selected} ctx={ctx} />
+            </>
           ) : (
             <EmptyState title="Choose a capability" description="Pick one from the list to see what it needs and run it." />
           )}

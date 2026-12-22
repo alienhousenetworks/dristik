@@ -58,6 +58,7 @@ const CroExperimentCreatePage = lazy(() => import('@/features/cro/CroExperimentP
 const CroExperimentDetailPage = lazy(() => import('@/features/cro/CroExperimentPages').then((m) => ({ default: m.CroExperimentDetailPage })));
 const CroAuditDetailPage = lazy(() => import('@/features/cro/CroAuditDetailPage').then((m) => ({ default: m.CroAuditDetailPage })));
 const ExplorePage = lazy(() => import('@/features/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
+const CapabilityDetailPage = lazy(() => import('@/features/explore/CapabilityDetailPage').then((m) => ({ default: m.CapabilityDetailPage })));
 const KeywordResearchPage = lazy(() => import('@/features/keyword-research/KeywordResearchPage').then((m) => ({ default: m.KeywordResearchPage })));
 const PositionTrackingPage = lazy(() => import('@/features/position-tracking/PositionTrackingPage').then((m) => ({ default: m.PositionTrackingPage })));
 const BacklinkResearchPage = lazy(() => import('@/features/backlink-research/BacklinkResearchPage').then((m) => ({ default: m.BacklinkResearchPage })));
@@ -427,7 +428,9 @@ const IMPLEMENTED_ROUTES: Record<string, ReactNode> = {
 /** Section pages with their own sub-routes (`/seo/<section>`, ...). Logical paths. */
 const WILDCARD_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/explore', element: withSuspense(<ExplorePage scope="project" />) },
+  { path: '/explore/tool/:slug', element: withSuspense(<CapabilityDetailPage scope="project" />) },
   { path: '/workspace/explore', element: withSuspense(<ExplorePage scope="workspace" />) },
+  { path: '/workspace/explore/tool/:slug', element: withSuspense(<CapabilityDetailPage scope="workspace" />) },
   { path: '/seo/*', element: withSuspense(<SeoWorkspacePage />) },
   { path: '/geo/*', element: withSuspense(<GeoWorkspacePage />) },
   { path: '/aeo/*', element: withSuspense(<AeoWorkspacePage />) },
