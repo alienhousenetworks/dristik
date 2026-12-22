@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -294,6 +295,12 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
       ) : (
         <InvoiceForm />
       )}
+      <ScopedToolsPanel
+        title="Payment Tiers & Verification Operations"
+        description="Inspect pricing tiers, verify payments, and grant admin credits (staff only)."
+        prefixes={['/payments/']}
+        scope="workspace"
+      />
     </div>
   );
 }

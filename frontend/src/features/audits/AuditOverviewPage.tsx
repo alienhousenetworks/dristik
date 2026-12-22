@@ -10,6 +10,7 @@ import { auditStatusLabel } from '@/features/dashboard/api';
 import { AuditInsightsPanel } from './AuditInsightsPanel';
 import { AuditReviewPanel } from './AuditReviewPanel';
 import { AuditUsagePanel } from '@/features/audits/AuditUsagePanel';
+import { AuditDiagnosticsPanel } from '@/features/audits/AuditDiagnosticsPanel';
 import { DeleteAuditButton } from '@/features/audits/DeleteAuditButton';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -108,6 +109,7 @@ export function AuditOverviewPage() {
       {id ? <AuditInsightsPanel analysisId={id} domain={run?.website_url ?? null} /> : null}
 
       {id ? <AuditUsagePanel analysisId={id} /> : null}
+      {id ? <AuditDiagnosticsPanel analysisId={id} /> : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {cards.map((c) => {

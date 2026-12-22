@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useNavigate } from '@/lib/projectRouting';
 import { BellRing, Check, RefreshCw } from 'lucide-react';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -304,6 +305,11 @@ export function ProjectAlertsPage() {
 
       <ComparePanel projectId={project.project_id} />
       <RulesPanel projectId={project.project_id} />
+      <ScopedToolsPanel
+        title="Continuous Intelligence & Radar Operations"
+        description="Inspect continuous intelligence entitlements, profiles, runs, and Radar subscriptions."
+        prefixes={['/continuous-intelligence/', '/radar/']}
+      />
     </div>
   );
 }

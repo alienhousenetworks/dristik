@@ -1,4 +1,5 @@
 import { RankTrackingPanel } from './RankTrackingPanel';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { PageSpeedPanel } from './PageSpeedPanel';
 import { SeoReportsPanel } from './SeoReportsPanel';
 import { useMemo, useState } from 'react';
@@ -296,6 +297,11 @@ export function SeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Seo
       ) : null}
 
       <CategoryRegisterPanel auditId={selectedAuditId} pillar="SEO" sectionId={activeSectionId} />
+      <ScopedToolsPanel
+        title="Advanced SEO Engine Operations"
+        description="Generate content briefs, compare SEO drift, fetch monthly reports, connect SEO providers, and run orchestrator audits."
+        prefixes={['/seo/']}
+      />
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>

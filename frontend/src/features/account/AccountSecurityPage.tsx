@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useLocation } from 'react-router-dom';
 import { Link } from '@/lib/projectRouting';
 import { api, ApiError } from '@/api/client';
@@ -85,6 +86,12 @@ export function AccountSecurityPage() {
         </div>
       ) : null}
       {methodsQuery.data ? <DeleteAccountPanel hasPassword={methodsQuery.data.password} /> : null}
+      <ScopedToolsPanel
+        title="API Keys & Session Refresh"
+        description="Create, list, and revoke personal API keys or refresh your session token."
+        prefixes={['/auth/api-keys', '/auth/refresh']}
+        scope="workspace"
+      />
     </div>
   );
 }

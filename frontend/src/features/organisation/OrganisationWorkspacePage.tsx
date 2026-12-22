@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -115,6 +116,12 @@ export function OrganisationWorkspacePage({
           <VisitorPrivacyPanel />
         </div>
       )}
+      <ScopedToolsPanel
+        title="Organisation API Operations"
+        description="List accessible organisations via the workspace API."
+        prefixes={['/orgs']}
+        scope="workspace"
+      />
     </div>
   );
 }

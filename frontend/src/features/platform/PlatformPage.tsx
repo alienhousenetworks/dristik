@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { Tabs } from '@/features/geo-studio/ui';
 import { CapabilitiesView } from './CapabilitiesView';
@@ -33,6 +34,12 @@ export function PlatformPage() {
       {view === 'evidence' && <EvidenceView kind={params.get('kind') ?? ''} id={params.get('id') ?? ''} go={go} />}
       {view === 'health' && <HealthView go={go} />}
       {view === 'entities' && <EntitiesView />}
+      <ScopedToolsPanel
+        title="Enterprise Ops, DLQ & Readiness Operations"
+        description="Replay DLQ jobs, check connector health, ops metrics, readiness-34, history comparisons, reconciliation, and canonical URL helper."
+        prefixes={['/enterprise/', '/platform/canonical-url', '/deep-crawls/']}
+        scope="workspace"
+      />
     </div>
   );
 }

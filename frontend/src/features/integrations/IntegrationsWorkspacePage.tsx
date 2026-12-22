@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { NavLink, useNavigate } from '@/lib/projectRouting';
@@ -285,6 +286,12 @@ export function IntegrationsWorkspacePage() {
         creditBalance={catalogQuery.data?.credit_balance ?? null}
         open={Boolean(openProvider)}
         onClose={() => setOpenKey(null)}
+      />
+      <ScopedToolsPanel
+        title="Connector, Search & AI Onboarding Operations"
+        description="Manage low-level connectors, audit events, Google Search performance status, and AI onboarding submissions."
+        prefixes={['/connectors', '/integrations/performance/', '/connect/ai-onboarding/']}
+        scope="workspace"
       />
     </div>
   );

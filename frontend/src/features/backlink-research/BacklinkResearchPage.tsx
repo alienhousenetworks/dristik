@@ -20,9 +20,11 @@ import {
 } from '@/features/projects/api';
 import type { MetricAction } from '@/components/measurement/types';
 import { BacklinkAnchors, BacklinkHistory } from './BacklinkHistory';
+import { WarehouseLinksTab } from './WarehouseLinksTab';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 
-type Tab = 'overview' | 'links' | 'anchors' | 'history' | 'gap' | 'audit';
-const TABS: Record<Tab, string> = { overview: 'Overview', links: 'Backlinks', anchors: 'Anchor text', history: 'Changes', gap: 'Backlink Gap', audit: 'Audit' };
+type Tab = 'overview' | 'links' | 'anchors' | 'history' | 'gap' | 'audit' | 'warehouse';
+const TABS: Record<Tab, string> = { overview: 'Overview', links: 'Backlinks', anchors: 'Anchor text', history: 'Changes', gap: 'Backlink Gap', audit: 'Audit', warehouse: 'Warehouse' };
 const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString());
 const RISK_TONE: Record<string, string> = { high: 'text-status-failed', medium: 'text-status-degraded', low: 'text-ink-secondary', info: 'text-ink-muted', none: 'text-ink-muted' };
 
@@ -296,6 +298,18 @@ export function BacklinkResearchPage() {
       {tab === 'history' ? <BacklinkHistory projectId={project.project_id} domain={domain} /> : null}
       {tab === 'gap' ? <Gap projectId={project.project_id} defaults={project.competitors.map((c) => c.hostname).slice(0, 4)} /> : null}
       {tab === 'audit' ? <Audit projectId={project.project_id} /> : null}
+      {tab === 'warehouse' ? (
+        <WarehouseLinksTab
+          projectId={project.project_id}
+          domain={domain}
+          defaultCompetitors={project.competitors.map((c) => c.hostname).slice(0, 4)}
+        />
+      ) : null}
+      <ScopedToolsPanel
+        title="External Authority Providers & Sync"
+        description="Connect external authority data sources, check coverage, inspect findings, and track sync jobs."
+        prefixes={['/external-authority/']}
+      />
     </div>
   );
 }

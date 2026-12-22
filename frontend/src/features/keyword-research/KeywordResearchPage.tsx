@@ -9,6 +9,7 @@ import { relativeTime, type MeasurementStatus } from '@/components/measurement/t
 import { cn } from '@/lib/cn';
 import { useActiveProject } from '@/stores/projectStore';
 import { SavedStrategies } from './SavedStrategies';
+import { WarehouseTab } from './WarehouseTab';
 import {
   useKeywordMagic,
   useKeywordOverview,
@@ -24,8 +25,8 @@ import {
   type ResearchMeta,
 } from '@/features/projects/api';
 
-type Tab = 'overview' | 'magic' | 'gap' | 'strategy' | 'saved';
-const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', magic: 'Keyword ideas', gap: 'Keyword Gap', strategy: 'Strategy Builder', saved: 'Saved' };
+type Tab = 'overview' | 'magic' | 'gap' | 'strategy' | 'saved' | 'warehouse';
+const TAB_LABEL: Record<Tab, string> = { overview: 'Overview', magic: 'Keyword ideas', gap: 'Keyword Gap', strategy: 'Strategy Builder', saved: 'Saved', warehouse: 'Warehouse' };
 const BUCKETS: { id: GapBucket; label: string; hint: string }[] = [
   { id: 'missing', label: 'Missing', hint: 'Every competitor ranks, you do not' },
   { id: 'weak', label: 'Weak', hint: 'You rank below every competitor' },
@@ -429,6 +430,7 @@ export function KeywordResearchPage() {
       {tab === 'gap' ? <GapTab projectId={project.project_id} defaults={project.competitors.map((c) => c.hostname).slice(0, 4)} country={country} onSave={saveKws} /> : null}
       {tab === 'strategy' ? <StrategyTab projectId={project.project_id} seed={query} country={country} /> : null}
       {tab === 'saved' ? <SavedTab projectId={project.project_id} /> : null}
+      {tab === 'warehouse' ? <WarehouseTab projectId={project.project_id} country={country} /> : null}
     </div>
   );
 }

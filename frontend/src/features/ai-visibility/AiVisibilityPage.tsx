@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useSearchParams } from 'react-router-dom';
 import { useNavigate } from '@/lib/projectRouting';
 import { Play, RefreshCw, Settings2 } from 'lucide-react';
@@ -219,6 +220,11 @@ export function AiVisibilityPage() {
 
       <EvidenceDrawer pid={pid} observationId={evidenceId} onClose={() => setEvidenceId(null)} />
       {showSettings && <SettingsPanel pid={pid} onClose={() => setShowSettings(false)} />}
+      <ScopedToolsPanel
+        title="Advanced AI Citations & Benchmark Tools"
+        description="Run live AI citation queries, query-bank sandboxes, GEO benchmarks, and inspect the project GEO registry."
+        prefixes={['/intelligence/', '/projects/{project_id}/ai-visibility/geo/registry']}
+      />
     </div>
   );
 }

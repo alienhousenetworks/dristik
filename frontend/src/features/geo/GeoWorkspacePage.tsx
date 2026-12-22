@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
@@ -255,6 +256,11 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
       )}
 
       <CategoryRegisterPanel auditId={coreAnalysisId} pillar="GEO" sectionId={activeSectionId} />
+      <ScopedToolsPanel
+        title="Advanced GEO & Pipeline Tools"
+        description="Run citation-gap, share-of-model, crawler-log, demand-mining, SRO, rank-signal, entity-approval, and remediation-pack operations directly for this project."
+        prefixes={['/geo-pipeline/', '/geo/', '/geo-analytics']}
+      />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { useSearchParams } from 'react-router-dom';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ModuleReportButton } from '@/components/reports/ModuleReportButton';
 import { Tabs } from '@/features/geo-studio/ui';
@@ -47,6 +48,12 @@ export function IntegrationsCenterPage() {
       {view === 'mcp' && <McpView />}
       {view === 'permissions' && <PermissionsView pid={project?.project_id} />}
       {view === 'security' && <SecurityView />}
+      <ScopedToolsPanel
+        title="Integrations Center API Operations"
+        description="Browse raw integration connections, synced records by entity, and usage metrics."
+        prefixes={['/integrations-center/']}
+        scope="workspace"
+      />
     </div>
   );
 }

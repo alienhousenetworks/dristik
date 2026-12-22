@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@/lib/projectRouting';
 import { api, ApiError } from '@/api/client';
@@ -219,6 +220,12 @@ export function AdminWorkspacePage() {
           )}
         </div>
       )}
+      <ScopedToolsPanel
+        title="System, Commercial & Contact Operations"
+        description="Manage org/user lifecycle, maintenance cleanup, plans, commercial economics, integrity seals, and contact submissions."
+        prefixes={['/system/', '/commercial/', '/contact']}
+        scope="workspace"
+      />
     </div>
   );
 }

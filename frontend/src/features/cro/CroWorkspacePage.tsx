@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
@@ -454,6 +455,11 @@ export function CroWorkspacePage({ initialTab = 'overview' }: { initialTab?: Cro
       )}
 
       <CategoryRegisterPanel auditId={selectedAuditId} pillar="CRO" sectionId={activeSectionId} />
+      <ScopedToolsPanel
+        title="Advanced CRO Operations"
+        description="Create business profiles and deploy or verify CRO remediation packs."
+        prefixes={['/cro/']}
+      />
 
       <FindingDrawer finding={selectedFinding} onClose={() => setSelectedFinding(null)} />
     </div>

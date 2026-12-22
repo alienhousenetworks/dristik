@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
@@ -108,6 +109,11 @@ export function ToolsPage() {
           </details>
         </div>
       ) : null}
+      <ScopedToolsPanel
+        title="More Diagnostic & Content Tools"
+        description="Run AI crawler checker, AI visibility gap, grounded content draft, and weekly check-in tools."
+        prefixes={['/tools/']}
+      />
     </div>
   );
 }

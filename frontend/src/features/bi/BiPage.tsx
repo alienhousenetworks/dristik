@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { Empty } from '@/features/brand-vault/ui';
@@ -44,6 +45,11 @@ export function BiPage() {
       {view === 'sharing' && <SharingView {...props} />}
       {view === 'exports' && <ExportsView {...props} />}
       {view === 'history' && <HistoryView {...props} />}
+      <ScopedToolsPanel
+        title="BI & OData Feed Endpoints"
+        description="Inspect and test live BI datasets, OData metadata, projects, and identity endpoints for PowerBI, Tableau, and Looker."
+        prefixes={['/bi-feeds/']}
+      />
     </div>
   );
 }
