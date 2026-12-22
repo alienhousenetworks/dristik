@@ -22,6 +22,7 @@ import logging
 import os
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from app.db import compat
@@ -98,6 +99,15 @@ def _copy_table(src: sqlite3.Connection, dst: "compat.PgConnection", table: str,
         result["error"] = "no shared columns"
         return result
 
+    col_types = {
+        str(r[0]).lower(): str(r[1]).lower()
+        for r in dst._raw.execute(
+            "SELECT column_name, data_type FROM information_schema.columns "
+            "WHERE table_schema = %s AND table_name = %s",
+            (dst.schema, table.lower()),
+        ).fetchall()
+    }
+    types = [col_types.get(c.lower(), "") for c in cols]
     col_sql = ", ".join(f'"{c}"' for c in cols)
     insert = f'INSERT OR IGNORE INTO "{table}" ({col_sql}) VALUES ({", ".join("?" for _ in cols)})'
     cursor = src.execute(f'SELECT {col_sql} FROM "{table}"')
@@ -106,7 +116,7 @@ def _copy_table(src: sqlite3.Connection, dst: "compat.PgConnection", table: str,
         if not batch:
             break
         dst.execute("BEGIN")
-        dst.executemany(insert, [tuple(_value(v) for v in row) for row in batch])
+        dst.executemany(insert, [tuple(_coerce(v, t) for v, t in zip(row, types)) for row in batch])
         dst.commit()
 
     _advance_sequences(dst, table)
@@ -114,8 +124,30 @@ def _copy_table(src: sqlite3.Connection, dst: "compat.PgConnection", table: str,
     return result
 
 
-def _value(v: Any) -> Any:
-    return bytes(v) if isinstance(v, memoryview) else v
+def _coerce(v: Any, pg_type: str) -> Any:
+    if isinstance(v, memoryview):
+        return bytes(v)
+    if isinstance(v, str) and pg_type in ("double precision", "real", "numeric"):
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            try:
+                dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            except ValueError:
+                return v
+    if isinstance(v, str) and pg_type in ("bigint", "integer", "smallint"):
+        s = v.strip()
+        if not s:
+            return None
+        if s.lower() in ("true", "false"):
+            return 1 if s.lower() == "true" else 0
+    return v
 
 
 def _advance_sequences(dst: "compat.PgConnection", table: str) -> None:
