@@ -165,6 +165,41 @@ export function DeliverablesWorkspacePage({
       {/* Always show the 5 main PDFs for the active audit */}
       <FiveBooksPanel auditId={selectedAuditId} showExtras={mode !== 'catalog'} />
 
+      {selectedAuditId ? (
+        <section
+          className="space-y-2.5 rounded-card border border-line-subtle bg-surface p-4"
+          aria-label="Executive Deck & Structured Exports"
+        >
+          <div>
+            <h3 className="text-[14px] font-semibold text-ink-primary">
+              Executive Deck &amp; Structured Exports
+            </h3>
+            <p className="text-[12px] text-ink-secondary">
+              Direct access to the presentation deck, slide manifest, enterprise SEO assessment, and 7 core deliverables (A–G).
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {[
+              { label: 'Executive Deck (HTML)', href: `${API_BASE}/reports/${selectedAuditId}/executive-deck` },
+              { label: 'Deck Manifest (JSON)', href: `${API_BASE}/reports/${selectedAuditId}/deck-manifest` },
+              { label: 'Enterprise SEO (JSON)', href: `${API_BASE}/reports/${selectedAuditId}/seo/enterprise` },
+              { label: '7 Core Deliverables (JSON)', href: `${API_BASE}/reports/${selectedAuditId}/deliverables` },
+            ].map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-[12px] font-medium text-ink-primary hover:border-accent hover:text-accent"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {item.label}
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {mode === 'library' ? (
         analyses.length === 0 ? (
           <EmptyState

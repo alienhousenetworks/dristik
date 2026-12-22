@@ -19,6 +19,7 @@ import { PageHeader } from '@/components/shell/PageHeader';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { ConfirmDialog } from '@/components/states/ConfirmDialog';
 import { PatchHistory } from './PatchHistory';
+import { RoiEstimatorCard } from './RoiEstimatorCard';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import { RoadmapView } from './RoadmapView';
@@ -748,6 +749,8 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
           </div>
         </div>
       )}
+
+      {tab === 'overview' || tab === 'patches' ? <RoiEstimatorCard /> : null}
 
       <ConfirmDialog
         open={Boolean(pendingAction)}
