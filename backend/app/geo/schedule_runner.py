@@ -86,9 +86,19 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
     """Run one already-claimed schedule. Always records a terminal status on the schedule."""
     from app.geo.orchestrator import GEOAuditOrchestrator
 
+    from app.data_platform.ai_ledger import ai_context
+    from app.domain.commercial import plan_limits
+
     store = store or get_geo_store()
     now = _now()
     status, detail, audit_id = "FAILED", None, None
+    budget = sched.max_budget_per_run_usd
+    left = plan_limits.monitoring_budget_left(sched.tenant_id)
+    if left is not None and left < 0.01:
+        status, detail = "SKIPPED", "This month's AI budget for the plan is used up; the schedule runs again next month or after an upgrade."
+        return _finish(store, sched, status, detail, None)
+    if left is not None:
+        budget = min(float(budget or left), left)
     try:
         orch = GEOAuditOrchestrator(
             tenant_id=sched.tenant_id,
@@ -96,14 +106,15 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
             brand_name=sched.brand_name or None,
             platforms_requested=list(sched.platforms),
             mode="monitoring",
-            budget_usd=sched.max_budget_per_run_usd,
+            budget_usd=budget,
             allow_live_provider_calls=True,
             idempotency_key=f"geo-schedule:{sched.schedule_id}:{_window_key(sched, now)}",
             provider_overrides=provider_overrides,
             store=store,
         )
         audit_id = orch.audit_id
-        result = await orch.run()
+        with ai_context(sched.tenant_id, feature="geo_monitoring", execution_id=audit_id):
+            result = await orch.run()
         audit = (result or {}).get("audit") or orch.audit.model_dump()
         raw = str(audit.get("status") or "").upper()
         status = {"COMPLETED": "COMPLETED", "PARTIAL": "PARTIAL", "CANCELLED": "CANCELLED"}.get(raw, "FAILED")
@@ -112,12 +123,17 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
     except Exception as exc:  # recorded on the schedule; the next window retries
         logger.warning("GEO schedule %s failed: %s", sched.schedule_id, type(exc).__name__, exc_info=True)
         detail = f"{type(exc).__name__}: {exc}"[:300]
+    return _finish(store, sched, status, detail, audit_id)
+
+
+def _finish(store: GEOStore, sched: GEOMonitoringSchedule, status: str, detail: Optional[str], audit_id: Optional[str]) -> Dict[str, Any]:
     fresh = store.get_schedule(sched.tenant_id, sched.schedule_id)
     if fresh is None:  # deleted while running
         return {"schedule_id": sched.schedule_id, "status": status, "audit_id": audit_id}
     fresh.last_run_status, fresh.last_run_detail = status, detail
     fresh.last_audit_id = audit_id or fresh.last_audit_id
-    fresh.run_count = (fresh.run_count or 0) + 1
+    if status != "SKIPPED":
+        fresh.run_count = (fresh.run_count or 0) + 1
     store.save_schedule(fresh)
     return {"schedule_id": sched.schedule_id, "status": status, "audit_id": audit_id, "detail": detail}
 

@@ -58,6 +58,19 @@ export const usd = (v: number | null | undefined, digits = 4) => (v === null || 
 export const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Number(v).toLocaleString());
 
 export const useUsage = (days: number) => useQuery({ queryKey: [...KEY, 'usage', days], queryFn: () => api.get<Usage>(`${B}/ai-usage`, { days }) });
+export interface UnitStat { samples: number; p50_usd: number; p90_usd: number; mean_usd: number; max_usd: number; total_usd: number }
+export interface UnitCosts {
+  days: number; scope: string; calls_read: number; truncated: boolean; notes: string;
+  per_call: (UnitStat & { feature: string; label: string })[];
+  per_check_by_engine: (UnitStat & { engine: string })[];
+  per_execution: (UnitStat & { feature: string; label: string })[];
+  per_project_month: UnitStat & { top: { org_id: string; project_id: string; cost_usd: number; monthly_usd: number }[] };
+  unpriced_calls: Record<string, number>;
+}
+export const useUnitCosts = (days: number, allOrgs: boolean) => useQuery({
+  queryKey: [...KEY, 'unit-costs', days, allOrgs],
+  queryFn: () => api.get<UnitCosts>(`${B}/ai-usage/unit-costs`, { days, ...(allOrgs ? { all_orgs: true } : {}) }),
+});
 export const useCalls = (feature?: string, execution_id?: string) => useQuery({
   queryKey: [...KEY, 'calls', feature ?? '', execution_id ?? ''],
   queryFn: () => api.get<{ calls: AiCall[] }>(`${B}/ai-usage/calls`, { ...(feature ? { feature } : {}), ...(execution_id ? { execution_id } : {}), limit: 100 }),

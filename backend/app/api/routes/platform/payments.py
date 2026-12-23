@@ -565,6 +565,13 @@ def admin_grant_credits(
     return {"org_id": req.org_id, "credits_added": req.credits, "new_credit_balance": new_bal}
 
 
+# Structured, enforced limits for each monitoring plan (app/domain/commercial/plan_limits.py is the source).
+from app.domain.commercial.plan_limits import MONITORING_LIMITS as _MONITORING_LIMITS  # noqa: E402
+
+for _plan in MONITORING_PLANS:
+    _plan["limits"] = dict(_MONITORING_LIMITS[_plan["id"]])
+
+
 @router.get("/plans")
 def get_plans():
     """Returns the full catalog of Dristik audit tiers, credit packs, and continuous monitoring plans."""
@@ -996,3 +1003,11 @@ async def razorpay_webhook(request: Request):
         return {"ok": True, "ignored": "amount_mismatch"}
     _voucher, credits_added, _balance = _fulfil_order(order_id, payment_id, "webhook", target_url=None, org_id=None)
     return {"ok": True, "order_id": order_id, "credits_added": credits_added}
+
+
+@router.get("/usage")
+def plan_usage(user: UserIdentity = Depends(get_current_user)):
+    """The organisation's plan, its limits, what is used this month and what is left."""
+    from app.domain.commercial import plan_limits
+
+    return plan_limits.usage(user.org_id)

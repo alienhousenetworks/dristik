@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.domain.commercial.plan_limits import PlanLimitReached
 from app.ai_visibility import engines as eng
 from app.ai_visibility import metrics, prompts, runner, store
 from app.identity.authorizer import UserIdentity
@@ -97,6 +98,8 @@ def _guard(fn, *args, **kwargs):
         raise HTTPException(status_code=409, detail=str(exc))
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except PlanLimitReached as exc:
+        raise HTTPException(status_code=402, detail={"code": exc.code, "limit": exc.limit, "message": str(exc)})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

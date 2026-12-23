@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { useAuth } from '@/features/auth-public/useAuth';
 import { Card, Empty, Loading, Td, Th, Tile, btn, input, primary, sel } from '@/features/brand-vault/ui';
 import {
-  actions, errText, num, useAct, useBudgets, useCalls, useClasses, useEntities, useExecutions, useHealth, useRecent, useTrace, useUsage, usd,
-  type Agg, type Budget, type Check, type Envelope, type Execution,
+  actions, errText, num, useAct, useBudgets, useCalls, useClasses, useEntities, useExecutions, useHealth, useRecent, useTrace, useUnitCosts, useUsage, usd,
+  type Agg, type Budget, type UnitStat, type Check, type Envelope, type Execution,
 } from './api';
 
 type Go = (v: string, extra?: Record<string, string>) => void;
@@ -77,9 +78,50 @@ function limitText(b: Budget) {
   return `${num(b.max_concurrent)} at once`;
 }
 
+function UnitRows({ rows }: { rows: (UnitStat & { name: string })[] }) {
+  if (!rows.length) return <Empty>No priced AI calls in this period.</Empty>;
+  return (
+    <table className="w-full text-[12px]">
+      <thead><tr><Th>Unit</Th><Th>Samples</Th><Th>p50</Th><Th>p90</Th><Th>Mean</Th><Th>Max</Th><Th>Total</Th></tr></thead>
+      <tbody>{rows.map((r) => (
+        <tr key={r.name}><Td>{r.name}</Td><Td>{num(r.samples)}</Td><Td>{usd(r.p50_usd, 4)}</Td><Td>{usd(r.p90_usd, 4)}</Td>
+          <Td>{usd(r.mean_usd, 4)}</Td><Td>{usd(r.max_usd, 4)}</Td><Td>{usd(r.total_usd, 2)}</Td></tr>))}</tbody>
+    </table>
+  );
+}
+
+/** Real cost per check, per audit run and per project-month, measured from the ledger. */
+export function UnitCostsCard({ days, staff }: { days: number; staff: boolean }) {
+  const [allOrgs, setAllOrgs] = useState(false);
+  const q = useUnitCosts(days, allOrgs);
+  const d = q.data;
+  const unpriced = d ? Object.values(d.unpriced_calls).reduce((a, b) => a + b, 0) : 0;
+  return (
+    <Card title="Cost per unit" actions={staff ? (
+      <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={allOrgs} onChange={(e) => setAllOrgs(e.target.checked)} /> All organisations</label>
+    ) : undefined}>
+      <Loading q={q} />
+      {d && <div className="space-y-3">
+        <p className="text-[11px] text-ink-muted">{d.notes}{unpriced ? ` ${num(unpriced)} unpriced call(s) are not included.` : ''}{d.truncated ? ' Only the most recent calls were read.' : ''}</p>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+          <Tile label="One AI check (p90)" value={usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p90_usd ?? 0, 4)}
+            sub={`p50 ${usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p50_usd ?? 0, 4)} · one prompt on one engine`} />
+          <Tile label="One audit (p90)" value={usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p90_usd ?? 0, 3)}
+            sub={`p50 ${usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p50_usd ?? 0, 3)} · per audit run`} />
+          <Tile label="One project-month (p90)" value={usd(d.per_project_month.p90_usd, 2)} sub={`p50 ${usd(d.per_project_month.p50_usd, 2)} · ${num(d.per_project_month.samples)} project(s)`} />
+        </div>
+        <UnitRows rows={d.per_check_by_engine.map((r) => ({ ...r, name: `Check · ${r.engine}` }))} />
+        <UnitRows rows={d.per_execution.map((r) => ({ ...r, name: `Run · ${r.label}` }))} />
+      </div>}
+      <Err e={q.error} />
+    </Card>
+  );
+}
+
 export function UsageView() {
   const [days, setDays] = useState(30);
   const q = useUsage(days);
+  const me = useAuth().user;
   const budgets = useBudgets();
   const [feature, setFeature] = useState('');
   const calls = useCalls(feature || undefined);
@@ -100,6 +142,7 @@ export function UsageView() {
           <Tile label="Output tokens" value={num(d.totals.output_tokens)} />
           <Tile label="Unpriced calls" value={num(d.totals.unpriced)} sub="No price available: excluded from cost, not counted as free" />
         </div>
+        <UnitCostsCard days={days} staff={Boolean(me?.permissions?.includes('system:manage'))} />
         <Card title="Spend by feature"><AggTable rows={d.by_feature} keyLabel="Feature" /></Card>
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="By provider and model"><AggTable rows={d.by_model} keyLabel="Provider / model" /></Card>

@@ -143,6 +143,12 @@ def _with_mode(org: str, project: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.post("", status_code=201)
 def create_project(body: ProjectCreate, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
+    from app.domain.commercial import plan_limits
+
+    try:
+        plan_limits.check_new_project(user.org_id)
+    except plan_limits.PlanLimitReached as exc:
+        raise HTTPException(status_code=402, detail={"code": exc.code, "limit": exc.limit, "message": str(exc)}) from exc
     return _call(
         get_registry().create_project,
         user.org_id,

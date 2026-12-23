@@ -47,12 +47,17 @@ def plan(org_id: str, project: Dict[str, Any], *, force: bool = False, prompt_id
         prompts = [p for p in prompts if p["prompt_id"] in wanted]
     last = store.last_observed(org_id, pid)
     fallback = default_engines(cfg)
+    from app.domain.commercial import plan_limits
+
+    engine_cap = plan_limits.max_engines(org_id)  # the plan's engines per prompt
     slots = []
     for p in prompts:
         every = FREQUENCY.get(p["tracking_frequency"])
         if every is None and not force:  # manual prompts run only on request
             continue
         engines_for = engine_keys or p["engines"] or fallback
+        if engine_cap:
+            engines_for = list(engines_for)[:engine_cap]
         for ek in engines_for:
             for loc in p["locations"]:
                 lk = store.location_key(loc)
@@ -181,6 +186,14 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
         slots = plan(org_id, project, force=force, prompt_ids=prompt_ids, engine_keys=engine_keys)
         if not slots:
             return {"status": "NOTHING_DUE", "planned": 0, "detail": "No prompt is due on any engine."}
+        # Pre-flight: reserve prompts x engines against the plan's monthly checks and AI budget before any call.
+        from app.domain.commercial import plan_limits
+
+        gate = plan_limits.citation_allowance(org_id, len(slots))
+        if gate["allowed"] <= 0:
+            return {"status": "LIMIT_REACHED", "planned": 0, "detail": gate["reason"]}
+        limited_note = gate["reason"]
+        slots = slots[: gate["allowed"]]
         cfg = store.settings(org_id, project_id)
         from app.source_intel import service as source_service
 
@@ -219,6 +232,8 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
                   f"{counts.get(eng.UNAVAILABLE, 0)} unavailable, {counts.get(eng.EMPTY, 0)} empty.")
         if blocked:
             detail += f" Stopped: {next(iter(blocked.values()))}"
+        if limited_note:
+            detail += f" {limited_note}"
         store.finish_run(run_id, dict(counts), status, detail)
         if cfg.get("enrich_sources", True) and ok:
             try:

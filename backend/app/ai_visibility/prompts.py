@@ -160,6 +160,10 @@ def create_prompt(org_id: str, project: Dict[str, Any], data: Dict[str, Any], *,
         raise PromptConflict(f"This prompt is already tracked ({existing[text.lower()]}).")
     if len(existing) >= MAX_PROMPTS_PER_PROJECT:
         raise ValueError(f"A project can track at most {MAX_PROMPTS_PER_PROJECT} prompts.")
+    if data.get("enabled", True):
+        from app.domain.commercial import plan_limits
+
+        plan_limits.check_new_prompts(org_id)
     default = _default_market(project)
     values = {
         "prompt_text": text,

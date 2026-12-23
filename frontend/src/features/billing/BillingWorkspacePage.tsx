@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { PlansCatalog, type PlansResponse } from './PlansCatalog';
 import { InvoiceForm } from './InvoiceForm';
+import { PlanUsage } from './PlanUsage';
 
 type BillingTab = 'overview' | 'plans' | 'addons' | 'invoices';
 
@@ -130,6 +131,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
           <ErrorState error={balanceQuery.error} onRetry={() => void balanceQuery.refetch()} />
         ) : (
           <div className="space-y-5">
+            <PlanUsage />
             <div className="rounded-card border border-line-subtle bg-surface p-6">
               <div className="text-[12px] font-medium text-ink-muted">
                 Available Audit Credits

@@ -38,6 +38,17 @@ def ai_usage(days: int = Query(30, ge=1, le=365), project_id: Optional[str] = No
     return {**ai_ledger.summary(user.org_id, days, project_id), "budgets": ai_ledger.budget_status(user.org_id)}
 
 
+@router.get("/ai-usage/unit-costs")
+def ai_unit_costs(days: int = Query(30, ge=1, le=365), all_orgs: bool = False, user: UserIdentity = Depends(_read)) -> Dict[str, Any]:
+    """Real cost per check, per audit and per project-month from the ledger. Staff may ask across every organisation."""
+    from app.data_platform import unit_costs
+    from app.identity.authorizer import Authorizer
+
+    if all_orgs and not Authorizer.is_system(user):
+        raise HTTPException(status_code=403, detail="Only platform staff can see costs across organisations.")
+    return unit_costs.report(None if all_orgs else user.org_id, days)
+
+
 @router.get("/ai-usage/calls")
 def ai_calls(feature: Optional[str] = None, execution_id: Optional[str] = None, limit: int = Query(200, ge=1, le=1000),
              user: UserIdentity = Depends(_read)) -> Dict[str, Any]:

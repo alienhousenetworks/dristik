@@ -217,7 +217,8 @@ def _age(observation_ids, days):
                          [(ts, i) for i in observation_ids])
 
 
-def test_run_records_every_slot_and_metrics_exclude_failures(fakes):
+def test_run_records_every_slot_and_metrics_exclude_failures(fakes, monkeypatch):
+    monkeypatch.setenv("ENFORCE_PLAN_LIMITS", "false")  # four engines on one prompt; plan limits are tested in test_plan_limits
     c, pid, org = _setup()
     base = f"/api/v1/projects/{pid}/ai-visibility"
     c.post(base + "/prompts", json={"prompt_text": "What is the best CRM software?", "engines": ["perplexity", "claude",
