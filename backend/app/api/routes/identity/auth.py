@@ -73,10 +73,98 @@ def signup(body: SignupBody, response: Response):
 def login(body: LoginBody, response: Response):
     try:
         user, token = service.login(body.email, body.password)
+    except service.MfaRequired as req:
+        # No session yet: the browser finishes with POST /auth/login/2fa and this challenge.
+        return {"user": None, "mfa_required": True, "challenge": req.challenge}
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     _set_session_cookie(response, token)
     return {"user": service.public_user(user)}
+
+
+class MfaLoginBody(BaseModel):
+    challenge: str = Field(..., min_length=10, max_length=200)
+    code: Optional[str] = Field(None, max_length=12)
+    recovery_code: Optional[str] = Field(None, max_length=20)
+
+
+@router.post("/login/2fa")
+def login_2fa(body: MfaLoginBody, response: Response):
+    """Second step of a password sign-in for an account with two-factor on."""
+    from app.identity import mfa
+
+    try:
+        user, token = service.complete_mfa_login(body.challenge, body.code, body.recovery_code)
+    except mfa.MfaError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    _set_session_cookie(response, token)
+    return {"user": service.public_user(user)}
+
+
+class MfaCodeBody(BaseModel):
+    code: str = Field(..., min_length=6, max_length=12)
+
+
+class MfaDisableBody(BaseModel):
+    code: Optional[str] = Field(None, max_length=12)
+    recovery_code: Optional[str] = Field(None, max_length=20)
+
+
+def _local_only(user: UserIdentity) -> None:
+    if (getattr(user, "auth_provider", "local") or "local") != "local":
+        raise HTTPException(status_code=409, detail="You sign in with Google or SSO; set up two-factor with that provider.")
+
+
+@router.get("/2fa")
+def mfa_status(user: UserIdentity = Depends(get_current_user)):
+    from app.identity import mfa
+
+    return mfa.status(user.user_id, user.org_id)
+
+
+@router.post("/2fa/setup")
+def mfa_setup(user: UserIdentity = Depends(get_current_user)):
+    """Creates a new authenticator secret (not active until confirmed with a code)."""
+    from app.identity import mfa
+
+    _local_only(user)
+    try:
+        return mfa.begin_setup(user.user_id, user.email)
+    except mfa.MfaError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/2fa/enable")
+def mfa_enable(body: MfaCodeBody, user: UserIdentity = Depends(get_current_user)):
+    """Turns two-factor on and returns recovery codes. They are shown once."""
+    from app.identity import mfa
+
+    _local_only(user)
+    try:
+        return {"enabled": True, "recovery_codes": mfa.confirm_setup(user.user_id, body.code)}
+    except mfa.MfaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/2fa/recovery-codes")
+def mfa_recovery_codes(body: MfaCodeBody, user: UserIdentity = Depends(get_current_user)):
+    from app.identity import mfa
+
+    try:
+        return {"recovery_codes": mfa.regenerate_recovery_codes(user.user_id, body.code)}
+    except mfa.MfaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/2fa/disable")
+def mfa_disable(body: MfaDisableBody, user: UserIdentity = Depends(get_current_user)):
+    from app.identity import mfa
+
+    try:
+        mfa.disable(user.user_id, user.org_id, body.code, body.recovery_code)
+    except mfa.MfaError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"enabled": False}
 
 
 @router.post("/logout")

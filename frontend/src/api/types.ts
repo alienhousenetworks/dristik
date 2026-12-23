@@ -66,6 +66,10 @@ export interface UserIdentity {
   org_name?: string | null;
   auth_provider?: string | null;
   permissions?: string[];
+  /** Two-factor sign-in is on for this user. */
+  mfa_enabled?: boolean;
+  /** The organisation requires two-factor and this user has not set it up yet. */
+  mfa_setup_required?: boolean;
 }
 
 export function isSystemAdmin(user: UserIdentity | null | undefined): boolean {

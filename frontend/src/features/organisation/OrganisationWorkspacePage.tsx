@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -11,8 +11,9 @@ import { MembersPanel, type OrgMember } from "./MembersPanel";
 import { PortfolioPanel } from "./PortfolioPanel";
 import { VisitorPrivacyPanel } from "./VisitorPrivacyPanel";
 import { useAuth } from "@/features/auth-public/useAuth";
+import { SecurityPanel } from "./SecurityPanel";
 
-type OrgTab = "overview" | "white-label" | "sso";
+type OrgTab = "overview" | "white-label" | "sso" | "security";
 
 interface OrgPayload {
   org_id?: string;
@@ -27,6 +28,7 @@ export function OrganisationWorkspacePage({
   initialTab?: OrgTab;
 }) {
   const [tab, setTab] = useState<OrgTab>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]);
   const orgQuery = useQuery({
     queryKey: ["orgs", "me"],
     queryFn: () => api.get<OrgPayload>("/orgs/me"),
@@ -51,6 +53,7 @@ export function OrganisationWorkspacePage({
             ["overview", "Overview & Members"],
             ["white-label", "White-Label Branding"],
             ["sso", "SSO / SCIM"],
+            ["security", "Sign-in security"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -70,7 +73,9 @@ export function OrganisationWorkspacePage({
         ))}
       </div>
 
-      {tab === "sso" ? (
+      {tab === "security" ? (
+        <SecurityPanel canManage={Boolean(me?.permissions?.includes("org:manage"))} />
+      ) : tab === "sso" ? (
         <div className="space-y-4">
           <SamlPanel />
           <ScimPanel />

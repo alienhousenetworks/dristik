@@ -71,3 +71,44 @@ def remove_member(user_id: str, user: UserIdentity = Depends(require_permission(
 @router.get("")
 def list_orgs(user: UserIdentity = Depends(require_permission("orgs:list_all"))):
     return {"organizations": get_store().list_organizations()}
+
+
+# ------------------------------------------------------------------ sign-in security
+class SecurityBody(BaseModel):
+    require_mfa: bool
+
+
+@router.get("/me/security")
+def org_security(user: UserIdentity = Depends(get_current_user)):
+    from app.identity import mfa
+
+    members = get_store().list_members(user.org_id)
+    local = [m for m in members if (getattr(m, "auth_provider", "local") or "local") == "local" and m.is_active]
+    return {
+        "require_mfa": mfa.org_requires(user.org_id),
+        "password_members": len(local),
+        "password_members_without_mfa": sum(1 for m in local if not mfa.is_enabled(m.user_id)),
+    }
+
+
+@router.put("/me/security")
+def set_org_security(body: SecurityBody, user: UserIdentity = Depends(require_permission("org:manage"))):
+    """Require two-factor sign-in for every member who signs in with a password."""
+    from app.identity import mfa
+
+    if body.require_mfa and (getattr(user, "auth_provider", "local") or "local") == "local" and not mfa.is_enabled(user.user_id):
+        raise HTTPException(status_code=409, detail="Turn on two-factor for your own account first.")
+    mfa.set_org_requires(user.org_id, body.require_mfa, user.user_id)
+    return org_security(user)
+
+
+@router.delete("/me/members/{user_id}/mfa")
+def reset_member_mfa(user_id: str, user: UserIdentity = Depends(require_permission("team:manage"))):
+    """For a member who lost their phone and recovery codes: they set two-factor up again at next sign-in."""
+    from app.identity import mfa
+
+    member = get_store().get_user(user_id)
+    if not member or member.org_id != user.org_id:
+        raise HTTPException(status_code=404, detail="Member not found.")
+    mfa.admin_reset(user_id)
+    return {"ok": True}

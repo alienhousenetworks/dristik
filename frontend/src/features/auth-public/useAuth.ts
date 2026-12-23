@@ -19,7 +19,16 @@ export function useAuth() {
 
   const loginMutation = useMutation({
     mutationFn: (body: { email: string; password: string }) =>
-      api.post<{ user: UserIdentity }>('/auth/login', body),
+      api.post<{ user: UserIdentity | null; mfa_required?: boolean; challenge?: string }>('/auth/login', body),
+    onSuccess: (data) => {
+      // With two-factor on there is no session yet: the page asks for the code next.
+      if (data.user) queryClient.setQueryData(AUTH_QUERY_KEY, data.user);
+    },
+  });
+
+  const loginMfaMutation = useMutation({
+    mutationFn: (body: { challenge: string; code?: string; recovery_code?: string }) =>
+      api.post<{ user: UserIdentity }>('/auth/login/2fa', body),
     onSuccess: (data) => {
       queryClient.setQueryData(AUTH_QUERY_KEY, data.user);
     },
@@ -50,6 +59,7 @@ export function useAuth() {
     isLoading: meQuery.isLoading,
     error: meQuery.error,
     login: loginMutation,
+    loginMfa: loginMfaMutation,
     signup: signupMutation,
     logout: logoutMutation,
   };

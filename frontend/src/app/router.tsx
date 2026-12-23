@@ -299,6 +299,11 @@ function ProtectedShell() {
     return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
 
+  // The organisation requires two-factor and this member has not set it up: only the setup screen works.
+  if (user.mfa_setup_required && location.pathname !== '/account/security') {
+    return <Navigate to="/account/security" replace />;
+  }
+
   return (
     <AppShell
       user={user}
@@ -447,6 +452,8 @@ const WILDCARD_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/oauth/consent', element: withSuspense(<OAuthConsentPage />) },
   { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
   { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
+  { path: '/organisation/security', element: withSuspense(<OrganisationWorkspacePage initialTab="security" />) },
+  { path: '/account/security', element: withSuspense(<OrganisationWorkspacePage initialTab="security" />) },
   { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },
   { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
   { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },

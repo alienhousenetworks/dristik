@@ -47,11 +47,21 @@ def public_user(user: UserIdentity) -> dict:
         "last_login_at": user.last_login_at,
         "auth_provider": getattr(user, "auth_provider", "local") or "local",
         "avatar_url": getattr(user, "avatar_url", None),
+        **_mfa_flags(user),
         "permissions": sorted(
             p for p in ALL_PERMISSIONS
             if Authorizer.has_permission(user, p)
         ),
     }
+
+
+def _mfa_flags(user: UserIdentity) -> dict:
+    try:
+        from app.identity import mfa
+
+        return {"mfa_enabled": mfa.is_enabled(user.user_id), "mfa_setup_required": mfa.setup_required(user)}
+    except Exception:  # noqa: BLE001 - the profile must load even if the two-factor tables are unavailable
+        return {"mfa_enabled": False, "mfa_setup_required": False}
 
 
 def _slugify(name: str) -> str:
@@ -175,6 +185,14 @@ def signup(full_name: str, email: str, password: str, organization_name: str) ->
     return user, token
 
 
+class MfaRequired(Exception):
+    """The password was right and the account uses two-factor: finish with the challenge token."""
+
+    def __init__(self, challenge: str):
+        super().__init__("Two-factor code required.")
+        self.challenge = challenge
+
+
 def login(email: str, password: str) -> Tuple[UserIdentity, str]:
     store = get_store()
     mail = (email or "").strip().lower()
@@ -188,6 +206,23 @@ def login(email: str, password: str) -> Tuple[UserIdentity, str]:
         _login_failures[mail] = recent
         raise ValueError("Incorrect email or password.")
     _login_failures.pop(mail, None)
+    from app.identity import mfa
+
+    if mfa.is_enabled(user.user_id):
+        raise MfaRequired(mfa.start_challenge(user.user_id))
+    token = new_token()
+    store.create_session(user.user_id, token, settings.SESSION_DAYS)
+    return user, token
+
+
+def complete_mfa_login(challenge: str, code: Optional[str], recovery_code: Optional[str]) -> Tuple[UserIdentity, str]:
+    from app.identity import mfa
+
+    user_id = mfa.complete_challenge(challenge, code, recovery_code)
+    store = get_store()
+    user = store.get_user(user_id)
+    if not user or not user.is_active:
+        raise mfa.MfaError("This account is not active.")
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token

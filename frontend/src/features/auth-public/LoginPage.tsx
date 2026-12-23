@@ -10,7 +10,10 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const { login } = useAuth();
+  const { login, loginMfa } = useAuth();
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [useRecovery, setUseRecovery] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
   const returnTo = (location.state as { from?: string } | null)?.from || '/';
@@ -18,7 +21,12 @@ export function LoginPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await login.mutateAsync({ email, password });
+      const res = await login.mutateAsync({ email, password });
+      if (res.mfa_required && res.challenge) {
+        setChallenge(res.challenge);
+        setCode('');
+        return;
+      }
       navigate(returnTo, { replace: true });
     } catch {
       // Displayed inline below from login.error
@@ -31,6 +39,56 @@ export function LoginPage() {
       : login.error instanceof Error
         ? login.error.message
         : null;
+
+  const submitCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!challenge) return;
+    try {
+      await loginMfa.mutateAsync(useRecovery ? { challenge, recovery_code: code.trim() } : { challenge, code: code.trim() });
+      navigate(returnTo, { replace: true });
+    } catch (err) {
+      // An expired or exhausted challenge needs the password again.
+      if (err instanceof ApiError && /again/i.test(String(err.detail))) setChallenge(null);
+    }
+  };
+  const mfaErr = loginMfa.error instanceof ApiError ? loginMfa.error.detail : loginMfa.error instanceof Error ? loginMfa.error.message : null;
+
+  if (challenge) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
+        <div className="w-full max-w-sm rounded-card border border-line-subtle bg-surface p-7">
+          <h1 className="text-[18px] font-semibold text-ink-primary">Two-factor sign-in</h1>
+          <p className="mt-1 text-[12px] text-ink-secondary">
+            {useRecovery ? 'Enter one of your recovery codes.' : 'Enter the 6-digit code from your authenticator app.'}
+          </p>
+          <form onSubmit={(e) => void submitCode(e)} className="mt-5 space-y-4">
+            <input
+              aria-label={useRecovery ? 'Recovery code' : 'Authentication code'}
+              autoFocus
+              autoComplete="one-time-code"
+              inputMode={useRecovery ? 'text' : 'numeric'}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder={useRecovery ? 'abc123-def456' : '123456'}
+              className="w-full rounded-control border border-line-subtle bg-surface px-3 py-2.5 text-center font-mono text-[18px] tracking-widest"
+            />
+            {mfaErr ? (
+              <div role="alert" className="rounded-control border border-[var(--sev-critical)]/30 bg-[var(--sev-critical-bg)] px-3 py-2 text-[12px] text-[var(--sev-critical)]">{mfaErr}</div>
+            ) : null}
+            <button type="submit" disabled={loginMfa.isPending || !code.trim()} className="w-full rounded-control bg-accent px-4 py-2.5 text-[14px] font-medium text-white hover:bg-accent-hover disabled:opacity-60">
+              {loginMfa.isPending ? 'Checking…' : 'Verify'}
+            </button>
+          </form>
+          <div className="mt-4 flex justify-between text-[12px] text-ink-secondary">
+            <button type="button" className="hover:text-accent hover:underline" onClick={() => { setUseRecovery(!useRecovery); setCode(''); }}>
+              {useRecovery ? 'Use authenticator code' : 'Use a recovery code'}
+            </button>
+            <button type="button" className="hover:text-accent hover:underline" onClick={() => setChallenge(null)}>Back</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">

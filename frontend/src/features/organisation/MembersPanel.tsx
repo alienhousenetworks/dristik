@@ -11,6 +11,7 @@ export interface OrgMember {
   full_name?: string | null;
   role: string;
   role_label?: string | null;
+  mfa_enabled?: boolean;
   is_system?: boolean;
   is_active?: boolean;
   last_login_at?: string | null;
@@ -31,6 +32,10 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
   const refresh = () => void qc.invalidateQueries({ queryKey: ['orgs', 'me'] });
   const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'analyst' });
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const resetMfa = useMutation({
+    mutationFn: (id: string) => api.delete(`/orgs/me/members/${encodeURIComponent(id)}/mfa`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['orgs', 'me'] }),
+  });
 
   const invite = useMutation({
     mutationFn: () => api.post('/orgs/me/members', form),
@@ -62,6 +67,7 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
             <tr>
               <th className="px-5 py-2 font-medium">Name</th>
               <th className="px-3 py-2 font-medium">Role</th>
+              <th className="px-3 py-2 font-medium">Two-factor</th>
               <th className="px-3 py-2 font-medium">Last sign-in</th>
               <th className="px-5 py-2" />
             </tr>
@@ -102,6 +108,19 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
                         ))}
                       </select>
                     )}
+                  </td>
+                  <td className="px-3 py-2 text-ink-secondary">
+                    {(m.auth_provider ?? 'local') !== 'local' ? 'Via SSO' : m.mfa_enabled ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span className="text-status-ok">On</span>
+                        {locked ? null : (
+                          <button type="button" className="text-[12px] hover:underline" disabled={resetMfa.isPending}
+                            onClick={() => { if (window.confirm(`Reset two-factor for ${m.full_name ?? m.email}? They set it up again at next sign-in.`)) resetMfa.mutate(m.user_id); }}>
+                            Reset
+                          </button>
+                        )}
+                      </span>
+                    ) : 'Off'}
                   </td>
                   <td className="px-3 py-2 text-ink-secondary">{m.last_login_at ? new Date(m.last_login_at).toLocaleDateString() : 'Never'}</td>
                   <td className="px-5 py-2 text-right">
