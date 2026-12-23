@@ -38,6 +38,8 @@ interface UiState {
   toggleSidebar: () => void;
   setAppMode: (mode: AppMode) => void;
   toggleGroup: (groupId: string) => void;
+  /** Explicit open/closed state, for menus whose default depends on the current page. */
+  setGroupOpen: (groupId: string, open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setContext: (partial: Partial<ActiveContext>) => void;
   selectAudit: (audit: { analysis_id: string; domain: string; status: string }) => void;
@@ -89,6 +91,8 @@ export const useUiStore = create<UiState>()(
             [groupId]: !s.expandedGroups[groupId],
           },
         })),
+      setGroupOpen: (groupId, open) =>
+        set((s) => ({ expandedGroups: { ...s.expandedGroups, [groupId]: open } })),
       setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
       setContext: (partial) =>
         set((s) => ({ context: { ...s.context, ...partial } })),

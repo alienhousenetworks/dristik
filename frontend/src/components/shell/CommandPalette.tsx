@@ -4,7 +4,7 @@ import { Search } from 'lucide-react';
 import { useNavigate } from '@/lib/projectRouting';
 import { toProjectPath } from '@/app/projectScope';
 import { useActiveProject } from '@/stores/projectStore';
-import { NAV_GROUPS } from './navigation';
+import { NAV_GROUPS, allGroupItems } from './navigation';
 import { useUiStore } from '@/stores/uiStore';
 
 export function CommandPalette({ isStaff }: { isStaff: boolean }) {
@@ -27,7 +27,7 @@ export function CommandPalette({ isStaff }: { isStaff: boolean }) {
 
   const routes = useMemo(() => {
     const all = NAV_GROUPS.filter((g) => (!g.staffOnly || isStaff) && (g.scope === 'workspace' || project)).flatMap((g) =>
-      g.items.map((item) => ({
+      allGroupItems(g).map((item) => ({
         group: g.scope === 'project' && project ? `${project.name} · ${g.label}` : g.label,
         label: item.label,
         to: g.scope === 'project' ? toProjectPath(item.to, project?.project_id) : item.to,

@@ -56,3 +56,21 @@ describe('sidebar modes', () => {
     expect(screen.getByRole('link', { name: 'Ask AI' })).toHaveAttribute('aria-current', 'page');
   });
 });
+
+describe('sidebar sub-sections', () => {
+  it('opens the sub-section holding the current page and collapses the others', async () => {
+    useUiStore.setState({ appMode: 'analysis', expandedGroups: {} });
+    renderAt('/p/prj_a/geo/citations');
+    const observed = await screen.findByRole('button', { name: /GEO · Observed in AI/ });
+    expect(observed).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: 'Citations & Sources' })).toHaveAttribute('aria-current', 'page');
+    const readiness = screen.getByRole('button', { name: /GEO · Site Readiness/ });
+    expect(readiness).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('link', { name: 'Knowledge Graph' })).toBeNull();
+
+    fireEvent.click(readiness);
+    expect(screen.getByRole('link', { name: 'Knowledge Graph' })).toBeInTheDocument();
+    fireEvent.click(observed);
+    expect(screen.queryByRole('link', { name: 'Citations & Sources' })).toBeNull();
+  });
+});

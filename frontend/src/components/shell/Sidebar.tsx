@@ -6,7 +6,7 @@ import { useActiveProject } from '@/stores/projectStore';
 import { useUiStore } from '@/stores/uiStore';
 import { cn } from '@/lib/cn';
 import { APP_MODES, modeForPath, type AppMode } from './modes';
-import { NAV_GROUPS, type NavGroup } from './navigation';
+import { NAV_GROUPS, allGroupItems, type NavGroup, type NavItem, type NavSubgroup } from './navigation';
 
 function isActive(logicalPath: string, to: string): boolean {
   const [path] = to.split(/[?#]/);
@@ -18,6 +18,84 @@ function SectionLabel({ children, collapsed }: { children: string; collapsed: bo
   return (
     <li className="px-2.5 pb-1 pt-3 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-ink-muted">
       {children}
+    </li>
+  );
+}
+
+function NavItemLink({ item, active, href }: { item: NavItem; active: boolean; href: (to: string) => string }) {
+  return (
+    <li>
+      <Link
+        to={href(item.to)}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'flex items-center justify-between rounded-control px-2.5 py-1.5 text-[13px] transition-colors duration-micro',
+          active ? 'bg-ink-primary font-medium text-surface' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary',
+        )}
+      >
+        <span className="truncate" title={item.label}>{item.label}</span>
+        {item.badge ? (
+          <span
+            className={cn(
+              'ml-2 rounded border px-1 font-mono text-[10px]',
+              active ? 'border-transparent text-accent-lime' : 'border-line-subtle text-ink-muted',
+            )}
+          >
+            {item.badge}
+          </span>
+        ) : null}
+      </Link>
+    </li>
+  );
+}
+
+function NavSubgroupItem({
+  groupId,
+  subgroup,
+  activeItem,
+  href,
+}: {
+  groupId: string;
+  subgroup: NavSubgroup;
+  activeItem: NavItem | undefined;
+  href: (to: string) => string;
+}) {
+  const key = `${groupId}:${subgroup.id}`;
+  const stored = useUiStore((s) => s.expandedGroups[key]);
+  const setGroupOpen = useUiStore((s) => s.setGroupOpen);
+  const containsActive = Boolean(activeItem && subgroup.items.includes(activeItem));
+  // Opening a page inside a sub-section opens it; after that the user's choice sticks.
+  useEffect(() => {
+    if (containsActive) setGroupOpen(key, true);
+  }, [containsActive, activeItem, key, setGroupOpen]);
+  const isOpen = stored ?? containsActive;
+
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => setGroupOpen(key, !isOpen)}
+        aria-expanded={isOpen}
+        className={cn(
+          'flex w-full items-center gap-1.5 rounded-control px-2.5 py-1.5 text-left text-[11.5px] font-semibold uppercase tracking-[0.06em] transition-colors duration-micro',
+          containsActive ? 'text-ink-primary' : 'text-ink-muted hover:bg-elevated hover:text-ink-primary',
+        )}
+      >
+        {isOpen ? (
+          <ChevronDown className="h-3 w-3 shrink-0" />
+        ) : (
+          <ChevronRight className="h-3 w-3 shrink-0" />
+        )}
+        <span className="flex-1 truncate">{subgroup.label}</span>
+        <span className="font-mono text-[10px] font-normal text-ink-muted">{subgroup.items.length}</span>
+      </button>
+      {isOpen ? (
+        <ul className="mb-1 ml-[13px] mt-0.5 space-y-0.5 border-l border-line-subtle pl-2">
+          {subgroup.items.map((item) => (
+            <NavItemLink key={item.to} item={item} active={item === activeItem} href={href} />
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }
@@ -34,10 +112,10 @@ function NavGroupItem({
   href: (to: string) => string;
 }) {
   const expandedGroups = useUiStore((s) => s.expandedGroups);
-  const toggleGroup = useUiStore((s) => s.toggleGroup);
+  const setGroupOpen = useUiStore((s) => s.setGroupOpen);
   const Icon = group.icon;
   // The most specific matching item is the active one (/dashboard/alerts over /dashboard).
-  const activeItem = group.items
+  const activeItem = allGroupItems(group)
     .filter((i) => isActive(logicalPath, i.to))
     .sort((a, b) => b.to.length - a.to.length)[0];
   const isGroupActive = Boolean(activeItem) || logicalPath === group.entry;
@@ -66,7 +144,7 @@ function NavGroupItem({
     <li>
       <button
         type="button"
-        onClick={() => toggleGroup(group.id)}
+        onClick={() => setGroupOpen(group.id, !isOpen)}
         aria-expanded={isOpen}
         className={cn(
           'flex w-full items-center justify-between rounded-control px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-micro',
@@ -85,37 +163,12 @@ function NavGroupItem({
       </button>
       {isOpen ? (
         <ul className="mt-0.5 space-y-0.5 pl-7 pr-1">
-          {group.items.map((item) => {
-            const active = item === activeItem;
-            return (
-              <li key={item.to}>
-                <Link
-                  to={href(item.to)}
-                  aria-current={active ? 'page' : undefined}
-                  className={cn(
-                    'flex items-center justify-between rounded-control px-2.5 py-1.5 text-[13px] transition-colors duration-micro',
-                    active
-                      ? 'bg-ink-primary font-medium text-surface'
-                      : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary',
-                  )}
-                >
-                  <span className="truncate">{item.label}</span>
-                  {item.badge ? (
-                    <span
-                      className={cn(
-                        'ml-2 rounded border px-1 font-mono text-[10px]',
-                        active
-                          ? 'border-transparent text-accent-lime'
-                          : 'border-line-subtle text-ink-muted',
-                      )}
-                    >
-                      {item.badge}
-                    </span>
-                  ) : null}
-                </Link>
-              </li>
-            );
-          })}
+          {group.items.map((item) => (
+            <NavItemLink key={item.to} item={item} active={item === activeItem} href={href} />
+          ))}
+          {group.subgroups?.map((sub) => (
+            <NavSubgroupItem key={sub.id} groupId={group.id} subgroup={sub} activeItem={activeItem} href={href} />
+          ))}
         </ul>
       ) : null}
     </li>

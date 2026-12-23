@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { SectionPager } from '@/components/shell/SectionPager';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
@@ -139,33 +140,13 @@ export function AeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Aeo
         }
       />
 
-      {/* 15-Section + Exports Navigation Architecture */}
-      <nav
-        aria-label="AEO Enterprise sections"
-        className="flex flex-wrap gap-1 border-b border-line-subtle pb-3"
-        role="tablist"
-      >
-        {visibleSections.map((s) => {
-          const active = s.id === activeSectionId;
-          return (
-            <button
-              key={s.id}
-              role="tab"
-              type="button"
-              aria-selected={active}
-              onClick={() => navigatePreservingAudit(s.path)}
-              className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
-                active
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
-              }`}
-            >
-              {s.number ? <span className="font-mono text-[10px] opacity-70">{s.number}</span> : null}
-              <span>{s.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <SectionPager
+        ariaLabel="AEO Enterprise sections"
+        trail={activeSectionId === 'overview' ? ['AEO'] : ['AEO', 'Answer Engines']}
+        sections={visibleSections}
+        activeId={activeSectionId}
+        onNavigate={navigatePreservingAudit}
+      />
 
       <AeoAiStatusPanel evaluations={data.reportQuery.data?.dynamic_sandbox_evaluations} />
 

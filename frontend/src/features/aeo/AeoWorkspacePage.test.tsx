@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
-import { NAV_GROUPS } from '@/components/shell/navigation';
+import { NAV_GROUPS, allGroupItems } from '@/components/shell/navigation';
 import { AEO_SECTIONS, resolveAeoSectionFromPath } from './aeoSections';
 import { AeoWorkspacePage } from './AeoWorkspacePage';
 
@@ -101,7 +101,7 @@ describe('AEO Intelligence Workspace (15-section + Exports architecture)', () =>
     expect(AEO_SECTIONS).toHaveLength(16);
     // AEO lives inside the "AI Visibility (GEO & AEO)" sidebar group.
     const group = NAV_GROUPS.find((g) => g.id === 'geo');
-    for (const s of AEO_SECTIONS) expect(group?.items.some((item) => item.to === s.path)).toBe(true);
+    for (const s of AEO_SECTIONS) expect(allGroupItems(group!).some((item) => item.to === s.path)).toBe(true);
     for (const s of AEO_SECTIONS) {
       expect(resolveAeoSectionFromPath(s.path)).toBe(s.id);
     }
@@ -121,12 +121,19 @@ describe('AEO Intelligence Workspace (15-section + Exports architecture)', () =>
       expect(screen.getByText(/Read-only audit repository/i)).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /Competitor Answers/i }));
+    // Jump through the pager (the full section list lives in the sidebar).
+    fireEvent.click(screen.getByRole('button', { name: /Next section: Content Structure/i }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Previous section: Answer Library/i })).toBeInTheDocument(),
+    );
+    cleanup();
+    renderAeo('/aeo/competitors');
     await waitFor(() =>
       expect(screen.getByText(/No competitor answer bakeoff was executed/i)).toBeInTheDocument(),
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: /Exports/i }));
+    cleanup();
+    renderAeo('/aeo/exports');
     await waitFor(() =>
       expect(screen.getByText('Certified AEO Reports & CSV Deliverables')).toBeInTheDocument(),
     );
