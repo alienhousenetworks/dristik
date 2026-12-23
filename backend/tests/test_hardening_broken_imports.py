@@ -115,10 +115,15 @@ async def test_rank_signal_judge_asks_the_configured_model(monkeypatch):
 
 
 def test_enterprise_schema_survives_a_removed_data_folder(tmp_path):
+    from app.db.compat import connect
     from app.db.enterprise_schema import init_enterprise_schema
 
     db = tmp_path / "d" / "e.db"
     init_enterprise_schema(str(db))
-    shutil.rmtree(db.parent)
+    shutil.rmtree(db.parent, ignore_errors=True)
     init_enterprise_schema(str(db))
-    assert db.exists()
+    conn = connect(str(db))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM enterprise_scim_groups").fetchone()[0] == 0
+    finally:
+        conn.close()
