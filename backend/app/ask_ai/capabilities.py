@@ -64,13 +64,11 @@ def _connected_integrations(org_id: str) -> Dict[str, Dict[str, Any]]:
     """Read real integration connection statuses for an org without exposing secrets."""
     statuses: Dict[str, Dict[str, Any]] = {}
     try:
-        from app.connectors.store import get_connector_store
+        from app.connectors.store import connector_store
 
-        store = get_connector_store()
-        rows = store.list_integrations(org_id) if hasattr(store, "list_integrations") else []
-        for r in rows or []:
-            item = dict(r) if not isinstance(r, dict) else r
-            provider = str(item.get("provider") or item.get("connector_type") or "").strip().lower()
+        for r in connector_store.list_integrations(org_id):
+            item = r.model_dump(mode="json")
+            provider = str(item.get("provider") or "").strip().lower()
             if not provider:
                 continue
             state = str(item.get("status") or "").strip().lower()
@@ -78,7 +76,7 @@ def _connected_integrations(org_id: str) -> Dict[str, Dict[str, Any]]:
                 "provider": provider,
                 "status": "connected" if state in ("connected", "active", "verified") else (state or "not_connected"),
                 "connected": state in ("connected", "active", "verified"),
-                "label": item.get("display_name") or provider.replace("_", " ").title(),
+                "label": item.get("name") or provider.replace("_", " ").title(),
                 "oauth_start_path": f"/api/v1/integrations/hub/oauth/{provider}/start",
             }
     except Exception as exc:

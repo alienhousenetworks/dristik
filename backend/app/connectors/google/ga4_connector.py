@@ -8,17 +8,14 @@ Extracts empirical visitor metrics:
 - events
 - traffic sources
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 import json
-import os
 import math
 
-from app.core.config import settings
 from app.connectors.base.interface import BaseConnector
 from app.connectors.base.telemetry_interface import ExternalTelemetryConnector, ExternalTelemetryResult
 from app.connectors.base.models import (
-    ConnectorCredentials,
     ConnectorHealth,
     PatchApplicationResult,
     RollbackResult,

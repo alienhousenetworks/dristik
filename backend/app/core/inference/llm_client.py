@@ -28,7 +28,7 @@ from typing import Callable, Dict, Any, Optional, List, Tuple
 import uuid
 import httpx
 from app.core.config import settings, Settings, ANTHROPIC_DEFAULT_FAST
-from app.core.inference.pricing import extract_provider_cost, provider_billed_usd
+from app.core.inference.pricing import extract_provider_cost
 
 logger = logging.getLogger("dristik.llm_client")
 

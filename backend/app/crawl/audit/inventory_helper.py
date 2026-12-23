@@ -9,8 +9,6 @@ from app.domain.models import (
     CanonicalUrlEntry,
     CanonicalUrlRegistry,
     CrawlInventory,
-    CrawlManifest,
-    ExecutiveReport,
 )
 
 

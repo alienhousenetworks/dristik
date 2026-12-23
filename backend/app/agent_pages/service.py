@@ -24,7 +24,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
-import httpx
 
 from app.agent_pages import bots, compiler, store
 

@@ -3,9 +3,9 @@ Dristik AI Strategy Simulator
 Projects Conservative, Balanced, and Aggressive remediation postures with confidence intervals.
 Does not present speculative numerical guarantees.
 """
-from typing import List, Dict, Any
+from typing import List
 from app.orchestration.mission.state import SimulationScenario
-from app.domain.models import OverallScoreResult, Finding
+from app.domain.models import Finding
 
 class StrategySimulator:
     """

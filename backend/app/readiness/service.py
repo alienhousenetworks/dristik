@@ -15,7 +15,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urljoin, urlsplit
 
-import httpx
 
 from app.agent_pages.service import own_hosts, url_key
 from app.readiness import citation as cit

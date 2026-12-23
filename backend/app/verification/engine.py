@@ -12,35 +12,28 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 import uuid
 
 from app.verification.acceptance_criteria import (
-    AcceptanceCriteriaFactory,
     acceptance_criteria_factory,
 )
 from app.verification.models import (
-    EvidenceComparisonRecord,
     MachineAcceptanceCriterion,
     RegressionCheckResult,
-    TestExecutionResult,
     VerificationRunReport,
     VerificationState,
 )
 from app.verification.regression_engine import (
-    CrossDisciplineRegressionEngine,
     cross_discipline_regression_engine,
 )
 from app.verification.retester import (
-    IndependentRetester,
     independent_retester,
 )
 from app.verification.state_machine import (
-    VerificationStateMachine,
     verification_state_machine,
 )
 from app.verification.test_registry import (
-    VerificationTestRegistry,
     verification_test_registry,
 )
 

@@ -9,13 +9,12 @@ from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db.enterprise_schema import init_enterprise_schema
-from app.domain.enums import UserRole
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import require_permission
 import logging
 logger = logging.getLogger(__name__)
 

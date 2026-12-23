@@ -17,7 +17,6 @@ from app.reporting.layered.executive_report import ExecutiveReportBuilder
 from app.reporting.layered.finding_detail import FindingDetailPageBuilder
 from app.reporting.layered.generation_engine import LayeredReportGenerationEngine
 from app.reporting.layered.models import (
-    EvidenceExplorerDTO,
     ExecutiveReportData,
     FindingDetailPageData,
     GeneratedDocumentArtifact,

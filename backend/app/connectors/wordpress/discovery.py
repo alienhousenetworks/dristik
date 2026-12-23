@@ -5,7 +5,7 @@ Discovers real WordPress pages, posts, REST API namespaces,
 and indicators of installed SEO integrations.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import httpx
 

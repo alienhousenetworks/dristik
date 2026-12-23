@@ -4,9 +4,9 @@ Routes requested capabilities to either:
 1. $0 Deterministic Analyzer Engines (Fast, repeatable, zero token cost)
 2. Cognitive Worker Pool (Tier B SLM -> Tier C Reasoning -> Tier D High Reasoning)
 """
-from typing import Dict, Any, List, Optional
-from app.domain.capability import CAPABILITY_REGISTRY, CapabilitySpec, ExecutionTier, CapabilityDomain
-from app.domain.models import PageEvidence, CrawlManifest, Claim
+from typing import Dict, Any, List
+from app.domain.capability import CAPABILITY_REGISTRY, ExecutionTier
+from app.domain.models import CrawlManifest
 from app.domain.enums import Category, Severity
 from app.cognition.blackboard import CognitiveBlackboard
 

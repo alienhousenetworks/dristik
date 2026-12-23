@@ -6,11 +6,15 @@ Generates machine-readable CSV exports for:
 """
 from __future__ import annotations
 
+from app.aeo.reporting.exports import generate_aeo_remediation_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_question_dataset_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_live_benchmark_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_brand_facts_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_evidence_ledger_csv  # noqa: F401 - used by other modules
 import io
-from typing import Any, List, Optional
-from urllib.parse import urlparse
+from typing import List
 
-from app.domain.models import ExecutiveReport, Finding, PageReport
+from app.domain.models import ExecutiveReport, Finding
 from app.domain.csv_export import SafeCsvWriter
 
 
@@ -271,12 +275,5 @@ def generate_geo_remediation_csv(report: ExecutiveReport) -> str:
 
 
 # --- Answer Engine Optimization (AEO) CSV Exports (Delegated to app.aeo.reporting) ---
-from app.aeo.reporting.exports import (
-    generate_aeo_remediation_csv,
-    generate_aeo_question_dataset_csv,
-    generate_aeo_live_benchmark_csv,
-    generate_aeo_brand_facts_csv,
-    generate_aeo_evidence_ledger_csv,
-)
 
 

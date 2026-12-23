@@ -5,7 +5,7 @@ Splits commercial analysis into:
 - Task B: Reason-Then-JSON Commercial Positioning Diagnosis (`business_position`)
 """
 import json
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.models import BusinessProfile

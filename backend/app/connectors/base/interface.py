@@ -3,7 +3,7 @@ Dristik AI Connector Abstract Base Class
 Defines the uniform lifecycle interface for all platform integrations.
 """
 from abc import ABC, abstractmethod
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from app.domain.models import RemediationPatch
 from app.connectors.base.models import (
     ConnectorCredentials,

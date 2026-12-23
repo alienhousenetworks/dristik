@@ -28,7 +28,7 @@ reject rule-based detections instead of confirming them all.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 from app.orchestration.finding_ai import _get, clean_text, finding_evidence_ids, has_measured_evidence
 

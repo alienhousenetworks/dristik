@@ -3,7 +3,6 @@ Dristik AI Model Router & Multi-Provider Inference Gateway
 Provides capability-based routing, 70B-hardened prompt compilation, two-pass reason-then-json execution,
 JSON auto-repair, adaptive backoff, and number hallucination sanitization.
 """
-import asyncio
 import json
 import logging
 import time

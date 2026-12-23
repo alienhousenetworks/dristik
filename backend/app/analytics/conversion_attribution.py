@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.db.enterprise_intelligence_schema import connect_enterprise_db

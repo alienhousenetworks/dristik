@@ -2,8 +2,8 @@
 Dristik AI Industry Policy Packs & Audit Modes
 Provides domain-specific evaluation weights, required entities, and audit mode configurations.
 """
-from typing import Dict, Any, List
-from pydantic import BaseModel, Field
+from typing import Dict, List
+from pydantic import BaseModel
 
 class IndustryPolicy(BaseModel):
     industry_id: str

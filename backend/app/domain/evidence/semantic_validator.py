@@ -4,20 +4,14 @@ Validates that claims, findings, and statements have genuine, traceable,
 and semantically congruent supporting evidence. Enforces Audit 1 standards.
 """
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional, Set, Tuple
+from typing import List, Optional, Tuple
 import re
-from datetime import datetime, timezone
 
-from app.domain.models import Claim, Finding, PageEvidence
+from app.domain.models import Claim, Finding
 from app.domain.enums import (
     VerificationStatus,
-    ClaimType,
-    ClaimSourceType,
-    Severity,
-    ProvenanceType,
     CollectionStatus,
 )
-from app.domain.evidence.models import Evidence
 from app.domain.evidence.store import EvidenceStore
 
 

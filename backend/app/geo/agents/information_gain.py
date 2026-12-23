@@ -3,7 +3,7 @@ Information Gain Agent:
 Measures non-derivative insights, unique statistics, original research,
 and proprietary claims that earn LLM citation authority.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 

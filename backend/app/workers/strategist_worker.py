@@ -4,7 +4,7 @@ Isolates single root bottleneck using Theory of Constraints from verified claims
 Calculates composite ICE scores deterministically in code.
 """
 import json
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from app.workers.base_worker import BaseCognitiveWorker
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, VerificationStatus

@@ -17,7 +17,6 @@ from app.intelligence.competitive.resolution.rejection_store import rejection_st
 from app.intelligence.competitive.benchmark import (
     competitor_benchmark_engine,
     CompetitiveBenchmarkResult,
-    CompetitorPillarScores,
 )
 from app.intelligence.competitive.engine import competitive_intelligence_engine
 from app.intelligence.competitive.models import DristikCompetitiveReport

@@ -8,10 +8,9 @@ Produces:
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from typing import Any, Dict
 
-from app.domain.models import ExecutiveReport, Finding, FindingStatus
+from app.domain.models import ExecutiveReport
 
 
 def _esc_text_or_list(value: Any, default: str) -> str:

@@ -4,7 +4,7 @@ Dynamically provisions reusable workers into specialist teams (Technical, Busine
 and executes planned capability tasks in parallel.
 """
 import asyncio
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from app.inference.model_router import ModelRouter
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain

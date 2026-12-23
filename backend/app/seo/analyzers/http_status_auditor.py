@@ -8,7 +8,7 @@ Classifies crawled URLs into status buckets:
 Surfaces source URLs and anchor text for all broken links (Industry Standard Screaming Frog model).
 """
 from __future__ import annotations
-from typing import List, Tuple, Optional, Dict, Any
+from typing import List, Tuple, Optional
 from app.domain.models import PageEvidence, HttpStatusBreakdown, HttpStatusItem, BrokenLinkRecord, Finding, FindingEvidence
 from app.domain.enums import Category, Severity
 

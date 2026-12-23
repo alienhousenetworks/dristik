@@ -24,8 +24,8 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from typing import Any, Dict, List, Optional, Sequence
-from pydantic import BaseModel, Field
+from typing import Any, Dict, Optional, Sequence
+from pydantic import BaseModel
 
 from app.db.verification_historical_schema import connect_verification_history_db
 from app.governance.data_reliability import utc_now_iso

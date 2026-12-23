@@ -6,7 +6,7 @@ computing cross-phase hashes and verifying terminal states.
 from __future__ import annotations
 
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List
 from app.reporting.contracts.subphase_contract import (
     ExecutionStatus,
     PhaseReportContract,

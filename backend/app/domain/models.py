@@ -17,7 +17,6 @@ from app.domain.enums import (
     ClaimType,
     PublicationStatus,
     ReleaseStatus,
-    UserRole,
     DataResidency,
     PatchRiskLevel,
     PatchOperation,
@@ -35,11 +34,8 @@ from app.domain.enums import (
     RubricConfidence,
     Materiality,
     EvidenceClass,
-    EvidenceSubtype,
     FindingLifecycle,
     AiVisibilityStatus,
-    GeoDimensionKey,
-    QueryClass,
     FindingClassification,
     ImpactLevel,
     ClaimSourceType,
@@ -1013,10 +1009,6 @@ class Finding(BaseModel):
             "materiality": self.materiality.value if hasattr(self.materiality, "value") else str(self.materiality),
             "source_agreement": int(self.source_agreement or 0),
         }
-
-    @property
-    def id(self) -> str:
-        return self.finding_id
 
     @property
     def recommended_fix(self) -> str:

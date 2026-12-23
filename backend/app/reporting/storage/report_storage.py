@@ -9,7 +9,7 @@ from app.core.config import data_path
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Optional
 
 from app.reporting.contracts.subphase_contract import (
     PhaseReportContract,

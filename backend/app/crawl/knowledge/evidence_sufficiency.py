@@ -6,7 +6,7 @@ conflicting, or entirely absent for a given buyer inquiry before synthesis.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from pydantic import BaseModel, Field
 
 from app.crawl.retrieval.hybrid_retriever import RetrievedEvidenceChunk, _tokenize

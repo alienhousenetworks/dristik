@@ -14,7 +14,7 @@ Compares two audit runs across all 9 dimensions:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List
 
 
 def _g(obj: Any, key: str, default: Any = None) -> Any:

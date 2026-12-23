@@ -19,7 +19,7 @@ Audits the assembled ExecutiveReport across 12 critical dimensions:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from app.crawl.audit.inventory_helper import build_canonical_url_registry, get_canonical_crawl_inventory
 from app.remediation.deduplicator import build_root_cause_links
@@ -28,8 +28,6 @@ from app.domain.models import (
     ConsistencyAuditReport,
     ExecutiveReport,
     Finding,
-    SchemaValidationReport,
-    SecurityAuditReport,
 )
 
 logger = logging.getLogger("dristik.audit.consistency_engine")

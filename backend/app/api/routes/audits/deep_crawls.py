@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import zlib
 from datetime import datetime, timezone
 from typing import Optional
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 from urllib.robotparser import RobotFileParser
 from weakref import WeakKeyDictionary
 

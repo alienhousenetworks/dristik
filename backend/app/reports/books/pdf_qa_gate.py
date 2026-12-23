@@ -12,7 +12,7 @@ from __future__ import annotations
 import io
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import List
 
 _PRINTED_PAGE_RX = re.compile(r"\bPage\s+(\d+)\s+of\s+(\d+)\b", re.I)
 _CURRENCY_CLAIM_RX = re.compile(r"(?:\$|USD\s*)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|million|thousand|/mo|per month|revenue))", re.I)

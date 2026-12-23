@@ -5,12 +5,10 @@ Extracts raw text, identifies brand mentions and citations, computes deltas, and
 """
 import re
 import uuid
-import asyncio
 import logging
 from typing import Dict, Any, List, Optional
 import httpx
 
-from app.core.config import settings
 from app.geo.citations.tracker import (
     ai_citation_tracker,
     get_configured_ai_engines,

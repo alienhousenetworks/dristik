@@ -14,7 +14,7 @@ Enforces identical benchmark prompt sets, time windows, and engine parameters ac
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from pydantic import BaseModel, Field
 
 

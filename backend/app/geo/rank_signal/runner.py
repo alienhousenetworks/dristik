@@ -123,6 +123,21 @@ JudgeFn = Callable[[str, str, str, str], Awaitable[Tuple[Optional[str], float]]]
 RewriteFn = Callable[[SignalDef, str, str, str], Awaitable[Tuple[Optional[Tuple[str, str, str]], float]]]
 
 
+# Planning estimates used against the run's budget cap; the AI ledger records the real cost of each call.
+_EST_JUDGE_USD = 0.0004
+_EST_REWRITE_USD = 0.0012
+
+
+async def _ask_model(*, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float) -> str:
+    from app.core.inference.model_router import ModelRouter
+
+    res = await ModelRouter().generate_prose_detailed(
+        "geo_rank_signal", system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
+    if res["error"]:
+        raise RuntimeError(f"The AI model did not answer: {res['error']}")
+    return res["text"]
+
+
 class RankSignalRunner:
     """Runs controlled paired A/B passage trials with pair caching and credit accounting."""
 
@@ -133,37 +148,29 @@ class RankSignalRunner:
         self._pair_cache.clear()
 
     async def _default_judge(self, keyword: str, a: str, b: str, model: str) -> Tuple[Optional[str], float]:
-        from app.core.inference.model_router import model_router
-
         user_msg = f"Query: {keyword}\n\n[Passage A]\n{a}\n\n[Passage B]\n{b}"
-        resp = await model_router.generate_text(
+        text = await _ask_model(
             system_prompt=JUDGE_SYSTEM,
             user_prompt=user_msg,
-            model_override=model or None,
             max_tokens=16,
             temperature=0.0,
         )
-        choice = parse_judge_choice(resp.text if hasattr(resp, "text") else str(resp))
-        cost = float(getattr(resp, "cost_usd", 0.0) or 0.0004)
-        return choice, cost
+        choice = parse_judge_choice(text)
+        return choice, _EST_JUDGE_USD
 
     async def _default_rewrite(
         self, signal: SignalDef, passage_text: str, keyword: str, model: str
     ) -> Tuple[Optional[Tuple[str, str, str]], float]:
-        from app.core.inference.model_router import model_router
-
         feat = signal.feature.replace("{keyword}", keyword)
         user_msg = f"Query: {keyword}\nFeature: {feat}\n\nPassage:\n{passage_text}"
-        resp = await model_router.generate_text(
+        text = await _ask_model(
             system_prompt=REWRITE_SYSTEM,
             user_prompt=user_msg,
-            model_override=model or None,
             max_tokens=600,
             temperature=0.2,
         )
-        raw = resp.text if hasattr(resp, "text") else str(resp)
-        cost = float(getattr(resp, "cost_usd", 0.0) or 0.0012)
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip()).strip()
+        cost = _EST_REWRITE_USD
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()).strip()
         try:
             data = json.loads(cleaned)
             w = str(data.get("with") or "").strip()
@@ -208,6 +215,12 @@ class RankSignalRunner:
         started_at = datetime.now(timezone.utc).isoformat()
         j_fn = judge_fn or self._default_judge
         r_fn = rewrite_fn or self._default_rewrite
+        # The router picks the model from the configured provider; report the one that really answers.
+        if judge_fn is None or rewrite_fn is None:
+            from app.core.inference.model_router import ModelRouter
+            routed = ModelRouter()._select_model("geo_rank_signal")
+            judge_model = routed if judge_fn is None else judge_model
+            rewrite_model = routed if rewrite_fn is None else rewrite_model
 
         yield (
             "start",

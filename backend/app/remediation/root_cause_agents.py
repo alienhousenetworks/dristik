@@ -17,7 +17,7 @@ without generating conflicting fixes:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import List
 from app.remediation.models import (
     AgentRecommendation,
     RemediationTaskRecord,

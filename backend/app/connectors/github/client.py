@@ -3,7 +3,7 @@ Dristik AI GitHub API Client
 Manages authentication, repository inspection, branch creation, file commits, and Pull Requests.
 """
 import httpx
-from typing import Dict, Any, Optional
+from typing import Dict, Optional
 from app.connectors.base.models import ConnectorCredentials, ConnectorHealth
 from app.domain.enums import ConnectorType, ConnectorHealthStatus
 

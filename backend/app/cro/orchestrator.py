@@ -27,10 +27,9 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Coroutine, Dict, List, Optional, Sequence
+from typing import Any, Callable, Coroutine, Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
 
 from app.core.security.ssrf import is_safe_url
 from app.cro.browser_testing import CROBrowserTestingEngine
@@ -41,7 +40,6 @@ from app.cro.models import (
     CROAudit,
     CROAuditStatus,
     CROInteractionTest,
-    CROPage,
     CROPageElement,
     CRORecommendation,
     CROSnapshot,

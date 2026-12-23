@@ -10,7 +10,7 @@ import hashlib
 import re
 import urllib.parse
 from enum import Enum
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 from pydantic import BaseModel, Field
 
 

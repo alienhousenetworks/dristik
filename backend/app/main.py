@@ -156,7 +156,7 @@ def verify_docs_access(
 
 
 import json
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 @app.get("/docs", include_in_schema=False)
 def get_documentation(_user: UserIdentity = Depends(verify_docs_access)):

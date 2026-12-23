@@ -6,7 +6,7 @@ and multi-dimensional scoring breakdowns. All graphics render self-contained SVG
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 _STATUS_LABEL = {
     "VERIFIED": "Verified (directly measured)",

@@ -13,7 +13,7 @@ from enum import Enum
 import re
 from typing import Any, Literal, Optional, Tuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, field_validator
 
 
 class AIOperationStatus(str, Enum):

@@ -7,14 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 import re
-import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, Field
 
@@ -27,7 +25,6 @@ from app.geo.metrics import (
     calculate_response_impressions,
     wilson_score_interval,
     continuous_confidence_interval,
-    calculate_sample_variance,
 )
 
 # Compared by value: app.geo and its app.intelligence.geo alias can load separate module copies.

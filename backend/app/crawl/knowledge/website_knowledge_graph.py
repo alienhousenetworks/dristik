@@ -21,10 +21,8 @@ from app.crawl.knowledge.primitives import (
     EntityNode,
     EntityRelationship,
     KieClaimType,
-    KieEvidenceState,
     KnowledgeSourceTier,
     PageKnowledgeClassification,
-    PageRole,
 )
 from app.crawl.knowledge.claim_extractor import AtomicClaimExtractor
 from app.crawl.knowledge.page_classifier import PageKnowledgeClassifier

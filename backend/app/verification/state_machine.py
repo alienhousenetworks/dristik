@@ -27,7 +27,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.verification.models import (
     EvidenceComparisonRecord,
     RegressionCheckResult,
-    VerificationRunReport,
     VerificationState,
 )
 from app.verification.retester import (

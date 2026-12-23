@@ -7,7 +7,7 @@ generating evidence-backed CROMonitoringAlert records persisted in CROStore.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence
+from typing import List, Optional, Sequence
 
 from app.cro.models import (
     CROAudit,

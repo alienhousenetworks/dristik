@@ -10,7 +10,6 @@ from typing import List, Dict, Any, Set
 from datetime import datetime, timezone
 from app.reports.deck.models import (
     DeckBlueprint,
-    SlideBlueprint,
     DeckLintResult,
     DeckLintIssue,
     SlideLayoutType

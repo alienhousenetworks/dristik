@@ -4,7 +4,6 @@ Scrapes 2 competitor homepages using the identical CrawlerService pipeline,
 evaluates 5-pillar scores under the same deterministic rubric, and computes
 relative ranks, peer averages, competitive moats, and critical vulnerability gaps.
 """
-import re
 import asyncio
 import logging
 from typing import List, Dict, Any, Optional, Tuple

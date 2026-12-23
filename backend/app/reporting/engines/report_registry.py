@@ -5,14 +5,10 @@ consolidated phase reports, tracking statuses, hashes, and download endpoints.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from app.reporting.contracts.subphase_contract import (
-    ExecutionStatus,
-    PhaseReportContract,
     SubPhaseReportContract,
 )
 from app.reporting.engines.pdf_renderer import ProgressivePDFRenderer

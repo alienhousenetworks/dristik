@@ -6,10 +6,9 @@ reconciles duplicate entities, flags schema contradictions, and synthesizes a si
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
-from typing import Any, Dict, List, Optional, Set, Tuple
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List, Optional, Tuple
+from pydantic import BaseModel
 
 logger = logging.getLogger("dristik.knowledge_graph")
 

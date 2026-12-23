@@ -3,12 +3,11 @@ Dristik AI Mission Director
 Top-level strategic mission planner and dynamic capability selector.
 Decomposes user objectives into an adaptive execution plan tailored to site complexity and business type.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 from app.core.config import settings
 from app.orchestration.mission.state import MissionState, WebsiteTarget, MissionObjective, BudgetState
-from app.orchestration.mission.policies import get_industry_policy
-from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier
+from app.domain.capability import CAPABILITY_REGISTRY
 
 class MissionDirector:
     """

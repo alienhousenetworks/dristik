@@ -26,7 +26,6 @@ from typing import Dict, List, Optional, Tuple
 
 from app.domain.enums import (
     FindingLifecycle,
-    RubricConfidence,
     Severity,
     Category,
 )

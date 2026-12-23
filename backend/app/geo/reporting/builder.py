@@ -20,7 +20,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.crawl.browser import BrowserRenderService
 from app.db.geo_schema import GEOStore, get_geo_store

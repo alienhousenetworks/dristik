@@ -10,7 +10,6 @@ from __future__ import annotations
 from app.core.config import data_path
 import hashlib
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple

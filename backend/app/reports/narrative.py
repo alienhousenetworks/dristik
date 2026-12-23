@@ -7,7 +7,6 @@ from typing import Dict, Any, List, Optional
 from app.domain.models import BusinessProfile, Finding, OverallScoreResult, ThreeWayComparison
 from app.scoring.calibration import (
     commercial_sort_key,
-    prose_overclaims,
     rewrite_outcome_overclaims,
     technical_sort_key,
 )

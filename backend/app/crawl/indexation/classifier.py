@@ -22,21 +22,19 @@ from __future__ import annotations
 
 import re
 import hashlib
-from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlparse, urljoin
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 from app.domain.models import (
     PageEvidence,
     CrawlManifest,
     Finding,
-    FindingEvidence,
     IndexationPageStatus,
     RenderedVsRawDelta,
     IndexationAuditRollup,
 )
-from app.domain.enums import Category, Severity, VerificationStatus
-from app.evidence.models import EvidenceRef
+from app.domain.enums import Category, Severity
 
 
 def _normalize_url(url: Optional[str]) -> str:

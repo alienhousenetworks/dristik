@@ -5,7 +5,7 @@ Scans for prompt injection attacks, secrets, API keys, and PII before passing to
 """
 import re
 import hashlib
-from typing import Tuple, List, Dict
+from typing import Tuple, List
 from app.domain.models import UntrustedObservation
 
 # High-risk prompt injection patterns found in adversarial web pages

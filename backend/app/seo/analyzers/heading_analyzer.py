@@ -5,7 +5,7 @@ Evaluates H1-H6 tags per page and sitewide:
 - Evaluates H1 -> H2 -> H3 outline tree hierarchy to detect broken structures
 """
 import hashlib
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from collections import defaultdict
 from app.domain.models import PageEvidence, HeadingIssueItem, HeadingHierarchyRollup, Finding, FindingEvidence
 from app.domain.enums import Category, Severity

@@ -11,7 +11,7 @@ Also computes:
 - Dynamic llms.txt and AI bot robots.txt directives (GPTBot, PerplexityBot, ClaudeBot, Google-Extended)
 """
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from urllib.parse import urlparse
 from app.domain.models import (
     PageEvidence,

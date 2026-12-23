@@ -27,8 +27,8 @@ from __future__ import annotations
 import html
 import logging
 import re
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence
 
 logger = logging.getLogger("dristik.plain_english_engine")
 

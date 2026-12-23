@@ -2,7 +2,7 @@
 Dristik AI Deterministic Evidence Retriever (Deterministic RAG)
 Filters, scores, and bounds evidence slices for specialist cognitive agents.
 """
-from typing import List, Dict, Any, Optional
+from typing import List
 from app.domain.evidence.models import Evidence
 from app.domain.evidence.store import EvidenceStore
 

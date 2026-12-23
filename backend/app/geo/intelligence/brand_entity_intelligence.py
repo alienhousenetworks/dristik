@@ -22,7 +22,6 @@ from __future__ import annotations
 import re
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 

@@ -14,7 +14,6 @@ import socket
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-import httpx
 
 BOTS: List[Dict[str, Any]] = [
     {"token": "GPTBot", "operator": "OpenAI", "purpose": "training", "ranges": ["https://openai.com/gptbot.json"]},

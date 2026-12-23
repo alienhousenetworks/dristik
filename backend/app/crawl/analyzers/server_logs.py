@@ -8,9 +8,7 @@ from __future__ import annotations
 import re
 import socket
 import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Optional, Set
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger("dristik.server_logs")

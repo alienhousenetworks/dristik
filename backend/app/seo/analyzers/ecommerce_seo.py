@@ -8,15 +8,14 @@ Evaluates:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from app.domain.enums import Category, EvidenceClass, FindingStatus, RubricConfidence, Severity
+from app.domain.enums import Category, EvidenceClass, FindingStatus, Severity
 from app.domain.models import (
     EcommerceSeoAuditReport,
     FacetedFilterTrap,
     Finding,
-    FindingEvidence,
     PageEvidence,
     ProductSchemaIssue,
 )

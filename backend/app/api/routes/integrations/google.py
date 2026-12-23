@@ -4,7 +4,7 @@ Manages first-party Google Search Console, Google Analytics 4, and external keyw
 Fail-closed authentication and zero synthetic fallbacks.
 """
 import os
-from fastapi import APIRouter, Depends, Query, Body, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException
 from typing import Dict, Any, Optional
 from pydantic import BaseModel
 from app.core.config import settings

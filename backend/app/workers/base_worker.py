@@ -4,7 +4,6 @@ Base class for the 8 reusable cognitive workers in the autonomous workforce.
 """
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
-from datetime import datetime
 from pydantic import BaseModel, Field
 from app.inference.model_router import ModelRouter
 from app.cognition.blackboard import CognitiveBlackboard

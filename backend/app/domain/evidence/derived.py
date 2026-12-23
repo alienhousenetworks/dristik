@@ -11,7 +11,7 @@ Mandatory 5 Derived Metrics:
 5. Citation Readiness
 """
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from app.domain.models import DerivedMetric, CrawlManifest
 from app.domain.evidence.store import EvidenceStore
 

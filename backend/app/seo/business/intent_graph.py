@@ -4,8 +4,8 @@ Maps buyer problem-solving paths:
 User Problem -> Search Query -> Intent -> Topic -> Website Page -> Answer -> CTA -> Conversion.
 Identifies broken commercial acquisition paths and lost opportunities.
 """
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
+from typing import List, Optional
+from pydantic import BaseModel
 from app.domain.models import PageEvidence, BusinessProfile
 
 class IntentPath(BaseModel):

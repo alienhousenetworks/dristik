@@ -4,7 +4,6 @@ Coordinates the 4-level cognitive architecture, dynamic cognitive teams, Evidenc
 hypothesis formulation, causal bottleneck discovery, AI search simulation, and validated remediation.
 """
 import asyncio
-import json
 import logging
 import os
 import time
@@ -87,12 +86,10 @@ def _prior_audit_snapshots(repository: Any, org_id: Any, domain: str, analysis_i
 from app.core.config import settings
 from app.core.constants import FORBIDDEN_TENANT_IDENTIFIERS
 
-from app.aeo.analytics_history import aeo_analytics_history_store
 from app.aeo.scoring import AeoMetricsCalculator
 from app.domain.models import AnalysisRun, ExecutiveReport, CrawlManifest, Finding, FindingEvidence
 from app.db.models import StageCheckpoint
 from app.domain.enums import AnalysisStage, Category, Severity
-from app.domain.capability import CAPABILITY_REGISTRY
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.orchestration.cognition.decision_engine import DecisionEngine
 from app.orchestration.cognition.hypotheses import HypothesisEngine
@@ -119,14 +116,12 @@ from app.crawl.page_intelligence import PageIntelligenceAgent
 from app.domain.evidence.site_facts import extract_site_facts
 from app.remediation.patch_pack import generate_character_safe_copy, generate_whatsapp_summary
 from app.seo.competitive.bakeoff import CommercialBakeoffEngine
-from app.seo.competitive.benchmark import build_competitor_seo_parity_matrix
 from app.seo.business.understanding import BusinessUnderstandingOrchestrator
 from app.orchestration.integrity_gate import integrity_gate
 from app.orchestration.pipeline_trace import start_worker as _wspan, spans_guard as _spans_guard
 from app.orchestration.pipeline_dag import (
     get_pipeline_controller,
     GraphNodeStatus,
-    ActivityEvent,
     NODES_REGISTRY,
     SECTIONS_REGISTRY,
     PILLAR_TO_SECTION,
@@ -139,9 +134,7 @@ from app.orchestration.agent_pool import topological_waves
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
 from app.reporting.contracts.subphase_contract import (
     ConfidenceLevel,
-    EvidenceTokenReference,
     ExecutionStatus,
-    ReportFinding,
     SubPhaseReportContract,
 )
 from app.reporting.engines.report_registry import get_report_registry
@@ -3624,7 +3617,7 @@ class AnalysisOrchestrator:
                     try:
                         from app.core.config import data_path
                         from app.cro.conversion_intelligence import build_conversion_intelligence
-                        from app.cro.conversion_lab import discover, merge_static, run_lab, static_page_result
+                        from app.cro.conversion_lab import merge_static, run_lab, static_page_result
 
                         raw_map = getattr(blackboard, "raw_html_map", None) or {}
                         status_by_url = {

@@ -10,7 +10,7 @@ Notice: Automated accessibility screening is not proof of full WCAG 2.2 AA confo
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.cro.accessibility.wcag_auditor import DeepWcagAuditor

@@ -25,19 +25,16 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from app.connectors.seo_connector_manager import seo_connector_manager
 from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
 from app.identity.access import require_analysis, require_org_context
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.identity.deps import get_current_user, require_permission
 from app.orchestration.orchestrator import orchestrator as main_orchestrator
 from app.routers.seo_orchestrator_router import ACTIVE_ORCHESTRATORS, open_event_stream, register_orchestrator
-from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
 from app.seo.audit.orchestration.execution_state import AuditConfig, AuditMode
 from app.seo.audit.orchestrator import SEOAuditOrchestrator
 from app.seo.audit.qa.seo_qa_validator import SeoQaValidator
 from app.seo.audit.remediation.post_audit_remediation_engine import PostAuditRemediationEngine
-from app.seo.audit.scoring.mathematical_score_engine import MathematicalScoreEngine
 from app.seo.enterprise.assessment_cache import get_enterprise_assessment
 from app.seo.reporting.enterprise_pdf_engine import enterprise_pdf_engine
 

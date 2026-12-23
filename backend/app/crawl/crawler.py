@@ -56,11 +56,11 @@ from app.crawl.response_limits import (
     read_response_limited,
     read_response_prefix,
 )
-from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue, coerce_crawl_profile
-from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
+from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, coerce_crawl_profile
+from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer
 from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
 from app.crawl.coverage_reporter import CrawlCoverageReporter
-from app.crawl.url_frontier import UrlFrontier, UrlCrawlState
+from app.crawl.url_frontier import UrlFrontier
 from app.crawl.template_discovery import build_page_template_intelligence, expansion_cap
 
 

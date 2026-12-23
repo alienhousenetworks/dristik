@@ -4,12 +4,11 @@ Renders complete master DeckBlueprint into a responsive, presentation-ready 16:9
 complete with SVG vector data visualizations, keyboard navigation, and institutional dark aesthetics.
 """
 import html
-from typing import Dict, Any, List, Optional
+from typing import List, Optional
 from app.reports.deck.models import (
     DeckBlueprint,
     SlideBlueprint,
     SlideLayoutType,
-    DeckChartType,
     ChartDataSpec,
     CardSpec
 )

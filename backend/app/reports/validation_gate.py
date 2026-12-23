@@ -11,12 +11,8 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 from app.domain.models import (
     ExecutiveReport,
     Finding,
-    RoadmapItem,
-    CodePatch,
-    OverallScoreResult,
-    CategoryScore,
 )
-from app.domain.enums import Severity, Category, PublicationStatus
+from app.domain.enums import PublicationStatus
 import logging
 logger = logging.getLogger(__name__)
 try:

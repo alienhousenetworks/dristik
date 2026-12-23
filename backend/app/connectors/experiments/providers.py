@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 from typing import Any, Callable, Dict, List, Optional, Sequence
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.core.config import settings
 from app.cro.experimentation_engine import calculate_required_sample_size, compute_srm_chi_square_p

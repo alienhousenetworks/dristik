@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 
-from app.domain.models import TelemetryData, StageCostRecord, SubStepCostRecord
+from app.domain.models import TelemetryData
 from app.core.inference.pricing import _LIST_USD_PER_MILLION, canonical_provider
 
 logger = logging.getLogger(__name__)

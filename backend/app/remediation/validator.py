@@ -5,7 +5,7 @@ free of malicious scripts, and safe for production staging.
 """
 import json
 import re
-from typing import Dict, Any, List, Optional
+from typing import List
 from pydantic import BaseModel, Field
 from app.domain.models import CodePatch
 

@@ -12,10 +12,8 @@ Implements the 8 foundational tables from docs/ENTERPRISE_SAAS_UPGRADE_ROADMAP.m
 """
 from app.core.config import data_path
 import os
-import sqlite3
 import threading
 from app.db.compat import connect as db_connect, tables_ready
-from typing import Optional, Dict, Any, List
 
 ENTERPRISE_POSTGRES_SCHEMA = """
 -- 1. Organizations & Tenancy
@@ -333,6 +331,7 @@ _ready_lock = threading.Lock()
 def init_enterprise_schema(db_path: str = data_path("dristik_enterprise.db")):
     """Creates the enterprise tables, once per process and database (callers run this before every query)."""
     key = os.path.realpath(db_path)
+    os.makedirs(os.path.dirname(key), exist_ok=True)
     with _ready_lock:
         if key in _ready:
             conn = db_connect(db_path)

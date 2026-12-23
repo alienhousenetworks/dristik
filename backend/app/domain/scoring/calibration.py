@@ -8,7 +8,6 @@ may be described as stopping an outcome only when `blocks` names that outcome.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple

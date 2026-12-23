@@ -16,7 +16,6 @@ from app.seo.reporting.seo_chapter_visuals import chapter_panel, evidence_mix_ch
 from app.seo.reporting.seo_chapter_agentic_audit import (
     generate_chapter_narrative,
     generate_chapter_data_table,
-    get_chapter_agent,
 )
 
 _INDEX_PATH = Path(__file__).with_name("seo_audit_index.json")

@@ -18,12 +18,9 @@ from app.seo.competitive.metrics.search_metrics import search_metrics_calculator
 from app.seo.competitive.metrics.technical_metrics import technical_metrics_calculator
 from app.seo.competitive.models import (
     CausalAdvantageExplanation,
-    CompetitiveEvidenceItem,
     CompetitiveEvidenceTableRow,
-    CompetitiveGapDimension,
     CompetitorEvidenceItem,
     CompetitorProfile,
-    CompetitorType,
     DimensionScore,
     DristikCompetitiveReport,
     EvidenceConfidence,

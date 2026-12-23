@@ -5,7 +5,6 @@ Maps causal chains:
 Observed Symptoms -> Inferred Root Cause -> Business Consequence -> Prescribed Remediation -> Expected Mechanism -> Verification -> Projected Outcome.
 """
 from typing import List, Dict, Any, Optional
-from pydantic import Field
 from app.domain.models import Claim, BusinessProfile, Finding, CausalDiagnosticChain
 from app.domain.enums import Category, Severity
 

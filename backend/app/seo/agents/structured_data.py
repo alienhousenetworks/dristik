@@ -3,7 +3,7 @@ Structured Data & Knowledge Graph Agent:
 Validates Schema.org JSON-LD markups, microdata, entity connectivity,
 and rich snippet eligibility across crawled templates.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

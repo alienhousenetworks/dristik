@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from app.evidence.models import Evidence, EvidenceRef
+from app.evidence.models import EvidenceRef
 from app.connectors.base.telemetry_interface import ExternalTelemetryResult
 from app.connectors.base.models import ConnectorCredentials
 from app.domain.enums import ConnectorType

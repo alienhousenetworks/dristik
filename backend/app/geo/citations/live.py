@@ -16,7 +16,7 @@ import re
 import inspect
 import time
 from typing import Dict, Any, List, Optional, Tuple
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -163,7 +163,6 @@ def _sqlite_cache_path() -> str:
 
 def _sqlite_conn():
     import os
-    import sqlite3
     path = _sqlite_cache_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     conn = db_connect(path, timeout=2.0)

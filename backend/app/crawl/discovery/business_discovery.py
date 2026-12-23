@@ -3,12 +3,11 @@ Business Perspective Understanding Agent:
 Analyzes the business model, Ideal Customer Profile (ICP), monetization architecture,
 target audience, and commercial search intent from crawled evidence and user declarations.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType
 from app.evidence.retriever import EvidenceRetriever
-from app.inference.prompt_compiler import load_prompt
 
 
 class BusinessPerspectiveAgent(BaseAgent):

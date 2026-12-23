@@ -11,7 +11,7 @@ from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from app.db.enterprise_schema import init_enterprise_schema

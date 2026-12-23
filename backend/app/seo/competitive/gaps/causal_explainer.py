@@ -6,7 +6,7 @@ the target domain across search, GEO, and technical execution.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from app.seo.competitive.models import (
     CausalAdvantageExplanation,
     CompetitiveGapDimension,

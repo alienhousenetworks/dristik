@@ -3,10 +3,9 @@ Blackboard Adjudication & Evidence Grounding Auditor
 Cross-references specialist findings against deterministic evidence tokens (ev_NNN, ext_NNN)
 and crawl manifest facts. Purges ungrounded claims and enforces confidence integrity.
 """
-from typing import List, Dict, Any, Tuple
-import re
+from typing import List
 from pydantic import BaseModel, Field
-from app.domain.models import ExecutiveReport, Finding, Severity
+from app.domain.models import ExecutiveReport
 
 
 class AdjudicatedFinding(BaseModel):

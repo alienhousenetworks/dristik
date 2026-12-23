@@ -9,7 +9,7 @@ Enforces mathematical rigor on sampled diagnostic metrics:
 from __future__ import annotations
 
 import math
-from typing import Any, Optional
+from typing import Optional
 
 from app.governance.models import SampledMetricRecord, _utcnow
 

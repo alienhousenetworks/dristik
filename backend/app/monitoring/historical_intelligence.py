@@ -15,7 +15,7 @@ Guards against confounding real performance shifts with crawl coverage variance 
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from app.monitoring.models import (
     HistoricalDisciplineDelta,

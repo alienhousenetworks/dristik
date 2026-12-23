@@ -11,9 +11,8 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
-from app.cognition.blackboard import CognitiveBlackboard
 
 logger = logging.getLogger("dristik.pipeline_dag")
 

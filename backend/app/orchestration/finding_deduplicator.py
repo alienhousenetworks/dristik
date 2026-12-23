@@ -6,9 +6,8 @@ to single canonical findings backed by granular evidence records.
 """
 from __future__ import annotations
 
-import re
 import uuid
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.enums import RootCauseTaxonomy, Severity, Category, FindingStatus
 from app.domain.canonical_audit_model import CanonicalFinding, EvidenceRecord

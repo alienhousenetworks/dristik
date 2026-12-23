@@ -4,7 +4,7 @@ Computes unified character and line-level diffs for RemediationPatch inspection.
 Produces formatted visual snippets for dashboard presentation and Pull Request bodies.
 """
 import difflib
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.domain.models import RemediationPatch
 
 class DiffEngine:

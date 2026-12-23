@@ -7,10 +7,9 @@ Executes or models deterministic Google Lighthouse audits:
 - SEO (crawling/indexing essentials, viewport, meta tags)
 - Raw vs Rendered DOM differential analysis (client-side JS hydration gap detection)
 """
-from typing import Dict, Any, Optional, List, Tuple
+from typing import Dict, Any, Optional
 from urllib.parse import urlparse
 import math
-import re
 import os
 import shutil
 from bs4 import BeautifulSoup

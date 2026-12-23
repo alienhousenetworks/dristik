@@ -17,11 +17,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import html
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from app.evidence_integrity import validate_score
 from app.reports.snapshot_provenance import (
     format_audit_execution_metadata,
     render_snapshot_provenance_bar,
@@ -35,7 +33,6 @@ from app.reports.publishing_engine import (
     PublicationHtmlRenderer,
     PublicationMetadata,
     PdfPublishingPipeline,
-    PdfQualityAssurance,
     PdfValidationReport,
     _esc,
 )
@@ -719,10 +716,8 @@ def compute_toc_pagination(manifest: Dict[str, Any]) -> Dict[str, int]:
 
 
 from app.reports.plain_english_engine import (
-    PlainEnglishEngine,
     generate_section_explanation,
     render_section_business_callout,
-    render_plain_english_finding_card,
 )
 
 
@@ -2757,7 +2752,6 @@ def _build_ch_cro_trust(report: Any, manifest: Dict[str, Any]) -> str:
 
 
 def _build_ch_cro_visual_hierarchy(report: Any, manifest: Dict[str, Any]) -> str:
-    from app.cro.cro_chapter_visuals import cro_ten_dimension_scorecard_svg
     from app.cro.visual_inspector import VIEWPORT_PROFILES, VIEWPORT_DISCLOSURE
 
     all_findings = _report_findings(report)
@@ -2983,7 +2977,6 @@ def _build_ch_cro_checkout(report: Any, manifest: Dict[str, Any]) -> str:
 
 def _build_ch_cro_experiments(report: Any, manifest: Dict[str, Any]) -> str:
     from app.cro.cro_chapter_visuals import cro_ten_dimension_scorecard_svg
-    from app.cro.scoring import CroScoringEngine
 
     all_findings = _report_findings(report)
     findings = [

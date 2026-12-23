@@ -2,7 +2,7 @@
 Dristik AI Enterprise Policy Engine (Plane 0)
 Evaluates capability access, regional model constraints, hard budget stops, and HITL gating rules.
 """
-from typing import Dict, Any, Optional, List
+from typing import Optional, List
 from app.domain.enums import PolicyDecisionType, DataResidency, Severity
 from app.domain.capability import ExecutionTier
 

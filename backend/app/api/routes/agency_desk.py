@@ -186,16 +186,6 @@ class AgencyDeskStore:
             ).fetchone()
         return self._row_to_dict(row) if row else None
 
-    def revoke_packet(self, packet_id: str, org_id: str) -> bool:
-        now_s = _iso(_now())
-        with self._connect() as db:
-            cur = db.execute(
-                "UPDATE agency_approval_packets SET revoked_at = ?, updated_at = ? "
-                "WHERE packet_id = ? AND org_id = ? AND revoked_at IS NULL",
-                (now_s, now_s, packet_id, org_id),
-            )
-            return cur.rowcount > 0
-
 
 agency_desk_store = AgencyDeskStore()
 

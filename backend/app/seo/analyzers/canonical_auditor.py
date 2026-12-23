@@ -11,10 +11,9 @@ Audits HTML canonical directives across crawled pages against Google Search Cent
 """
 from __future__ import annotations
 import hashlib
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from urllib.parse import urlparse
-from pydantic import BaseModel, Field
 
 from app.domain.models import (
     PageEvidence,

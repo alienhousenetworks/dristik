@@ -4,7 +4,6 @@ Formulates falsifiable hypotheses regarding growth bottlenecks before deep reaso
 and updates Bayesian posterior confidence as evidence is accumulated.
 """
 from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
 from app.orchestration.mission.state import Hypothesis
 from app.domain.models import PageEvidence, Claim, Finding, HypothesisMatrixItem
 from app.evidence.store import EvidenceStore

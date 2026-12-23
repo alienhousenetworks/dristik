@@ -14,7 +14,7 @@ Compares target domain vs approved competitors across 8 canonical Generative Eng
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from app.competitive.models import (
     CompetitiveGeoComparison,

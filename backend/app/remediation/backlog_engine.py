@@ -24,8 +24,6 @@ import logging
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from app.domain.canonical_audit_model import CanonicalFinding
-from app.domain.models import Finding
 from app.remediation.models import RemediationTaskRecord, TaskStatus
 
 logger = logging.getLogger("dristik.remediation.backlog")

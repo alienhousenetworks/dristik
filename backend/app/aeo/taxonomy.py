@@ -7,8 +7,8 @@ cited, and accurately represented across answer-producing search systems.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import Dict, List
 
 
 @dataclass(frozen=True)

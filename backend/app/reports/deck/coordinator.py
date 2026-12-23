@@ -8,9 +8,9 @@ Sequences the institutional multi-stage presentation pipeline:
 5. Multi-Pass Quality Linting (interpretation, scale, lineage, non-repetition)
 6. Dual Output Rendering (Native PPTX binary & Interactive 16:9 Vector HTML)
 """
-from typing import Tuple, Optional
+from typing import Tuple
 from app.domain.models import ExecutiveReport
-from app.reports.deck.models import DeckBlueprint, DeckLintResult
+from app.reports.deck.models import DeckBlueprint
 from app.reports.deck.architect import DeckArchitectAgent
 from app.reports.deck.data_analyst import DeckDataAnalystAgent
 from app.reports.deck.pptx_builder import DeckPptxBuilderAgent

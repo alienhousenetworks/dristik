@@ -20,7 +20,7 @@ import statistics
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from app.workspace.measurement import EvidenceClass, MeasurementStatus, MetricScope, absent, measured
+from app.workspace.measurement import MeasurementStatus, MetricScope, absent, measured
 
 logger = logging.getLogger(__name__)
 

@@ -27,7 +27,6 @@ from app.db.models.audit import (
     ScoreExplanationDimension,
     StageCheckpoint,
 )
-from app.core.constants import FORBIDDEN_TENANT_IDENTIFIERS
 from app.db.connection import get_unified_engine, is_postgres_url, resolve_default_sqlite_path
 from app.db.schema import SQLITE_SCHEMA
 

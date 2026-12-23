@@ -15,10 +15,9 @@ import json
 import re
 import time
 import xml.etree.ElementTree as ET
-from typing import Dict, Any, List, Optional, Tuple
-from urllib.parse import urlparse, urljoin
+from typing import List, Optional
+from urllib.parse import urlparse
 
-import httpx
 try:
     from bs4 import BeautifulSoup
 except ImportError:

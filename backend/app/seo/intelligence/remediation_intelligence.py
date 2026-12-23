@@ -23,8 +23,8 @@ and trackable post-fix state transitions.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from typing import Any, Dict, List
+from pydantic import BaseModel
 
 
 class PostFixStatus(str, Enum):

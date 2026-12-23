@@ -7,11 +7,7 @@ from typing import List, Dict, Any, Tuple
 import hashlib
 from app.reports.deck.models import (
     DeckBlueprint,
-    SlideBlueprint,
-    SlideLayoutType,
-    DeckChartType,
-    ChartDataSpec,
-    CardSpec
+    SlideLayoutType
 )
 from app.domain.models import ExecutiveReport
 

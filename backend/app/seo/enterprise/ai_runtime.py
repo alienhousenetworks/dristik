@@ -92,14 +92,11 @@ def resolve_live_ai_runner(
     capability: str = "seo_verification",
     model_tier: str = "reasoning_model",
 ) -> Runner:
-    """Resolve a live ModelRouter-backed runner unless deterministic_only mode is forced."""
+    """ModelRouter-backed runner when the caller passes a router, else the deterministic one (no paid AI calls)."""
     try:
         from app.core.config import settings
         if str(getattr(settings, "AI_DEPTH_MODE", "") or "").lower() == "deterministic_only":
             return default_ai_runner
-        if model_router is None:
-            from app.core.inference.router import ModelRouter
-            model_router = ModelRouter()
         if model_router is not None and hasattr(model_router, "generate_structured"):
             return build_model_router_runner(
                 model_router,

@@ -8,7 +8,7 @@ coverage-adjusted partial scoring when essential inputs are missing.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from app.domain.enums import (
     EvidenceStatus,

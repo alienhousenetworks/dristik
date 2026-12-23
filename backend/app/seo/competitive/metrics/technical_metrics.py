@@ -6,7 +6,7 @@ Zero-fake policy: If a site has not been crawled, emits status=UNMEASURED.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 from app.domain.models import PageEvidence
 from app.seo.competitive.models import (
     CompetitorEvidenceItem,

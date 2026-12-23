@@ -6,7 +6,7 @@ headings, Core Web Vitals (strict INP, LCP, CLS), and content hashes.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from difflib import SequenceMatcher
 
 from app.domain.enums import Category, Severity

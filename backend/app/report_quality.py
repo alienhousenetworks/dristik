@@ -6,9 +6,7 @@ validate_report_payload before persisting or exporting a final report.
 from __future__ import annotations
 
 import hashlib
-import re
 from typing import Any, Iterable
-from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 

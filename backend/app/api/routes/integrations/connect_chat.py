@@ -8,22 +8,19 @@ Powers the interactive chatbot in the AI Connection section for:
 from __future__ import annotations
 
 import json
-import os
 import re
-import sqlite3
 import time
-import uuid
-from typing import Any, Literal
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import require_permission
 from app.api.routes.integrations import universal_connect as uc
 from app.api.routes.integrations import ai_onboarding as onboarding
-from app.api.routes.integrations import provider_adapters as providers
+from app.api.routes.integrations import provider_adapters as providers  # noqa: F401 - registers handlers on import
 
 router = APIRouter(prefix="/connect/chat", tags=["Dristik Connect Chat"])
 

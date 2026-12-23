@@ -13,7 +13,7 @@ not your Search Console data). Buckets follow the usual definitions:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.research import client
 from app.workspace.hostnames import normalize_hostname

@@ -16,7 +16,7 @@ decorative images must carry empty alt="" per W3C WCAG guidelines.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 

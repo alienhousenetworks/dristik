@@ -1,6 +1,6 @@
 # from sqlalchemy import Column, String, Integer, DateTime, ForeignKey, Text
 from datetime import datetime, timezone
-from app.db.base import Base, Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+from app.db.base import Base, Column, String, Integer, DateTime, ForeignKey, Text
 
 class CrawlPage(Base):
     __tablename__ = "crawl_pages"

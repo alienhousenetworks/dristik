@@ -5,7 +5,7 @@ detecting crawl change-logs, and streaming monthly regression alerts.
 """
 import json
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.intelligence.monitoring.radar import radar_service, RadarSubscription, RadarDiffResult

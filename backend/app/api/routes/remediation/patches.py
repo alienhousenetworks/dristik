@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable, List, Optional, Dict, Any
 from urllib.parse import urlparse
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.domain.models import RemediationPatch, RoiInput, RoiEstimate, VerificationResult, RemediationVerificationReport

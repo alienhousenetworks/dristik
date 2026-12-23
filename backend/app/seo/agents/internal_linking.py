@@ -3,7 +3,7 @@ Internal Linking & PageRank Flow Agent:
 Analyzes site architecture depth, internal link equity distribution,
 anchor text quality, and orphan page risk.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

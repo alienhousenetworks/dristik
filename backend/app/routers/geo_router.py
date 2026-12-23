@@ -38,7 +38,6 @@ from app.geo.models import (
     GEOEntityFactStatus,
     GEOPromptCategory,
     GEOPromptRun,
-    GEOTaskStatus,
     GEOTestPrompt,
     GEOTestingMode,
 )
@@ -56,7 +55,7 @@ from app.geo.reporting.section_registry import GEO_REPORT_PROFILES
 from app.geo.response_analyzer import analyze_prompt_run_response
 from app.geo.verification_engine import GEOIndependentVerificationEngine
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_org_context, require_permission
+from app.identity.deps import require_org_context, require_permission
 
 router = APIRouter(prefix="/geo", tags=["GEO Enterprise Intelligence"])
 

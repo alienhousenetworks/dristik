@@ -3,7 +3,7 @@ Dristik AI Extractor Worker (Level 1 Perception & Semantic Extraction)
 Extracts business identity, ICP, products/services, entities, pricing models,
 claims, CTAs, and semantic relationships with strict selector and content-hash provenance.
 """
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from app.workers.base_worker import BaseCognitiveWorker
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.models import BusinessProfile

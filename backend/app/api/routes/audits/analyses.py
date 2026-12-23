@@ -569,7 +569,7 @@ async def start_analysis(
     # Enqueue onto the durable background job queue so server restarts recover in-flight audits.
     # When the background worker loop is not running (e.g., isolated unit TestClient without lifespan),
     # process the queued job via FastAPI BackgroundTasks so existing API tests execute seamlessly.
-    import app.workers.audit_tasks  # ensure 'audit.execute' handler is registered
+    import app.workers.audit_tasks  # ensure 'audit.execute' handler is registered  # noqa: F401 - registers handlers on import
     from app.workers.queue import task_queue
 
     site_type = request.site_type or request.industry
@@ -1057,7 +1057,6 @@ async def generate_audit_dynamic_sandbox(
 
         # Build simulations from the evaluations we just produced
         from app.crawl.knowledge.primitives import GroundedAnswerSimulation, KieAnswerRisk
-        from app.crawl.knowledge.primitives import ClaimGroundingResult
         sim_list = []
         for ev in evaluations:
             grounding = ev.grounding_ratio or 0.0
@@ -1067,7 +1066,6 @@ async def generate_audit_dynamic_sandbox(
                     risk = KieAnswerRisk(risk)
                 except Exception:
                     risk = KieAnswerRisk.LOW
-            from app.crawl.knowledge.primitives import GroundedAnswerSimulation
             sim_obj = GroundedAnswerSimulation(
                 question_id=ev.question_id,
                 candidate_answer=ev.crawled_answer or "",
@@ -1125,7 +1123,7 @@ def get_ki_graph(
     """
     from app.crawl.knowledge.website_knowledge_graph import WebsiteKnowledgeGraph
     from app.crawl.knowledge.grounded_simulator import (
-        GroundedAnswerSimulator, AiVisibilityIndexCalculator
+        AiVisibilityIndexCalculator
     )
     from app.crawl.knowledge.primitives import GroundedAnswerSimulation, KieAnswerRisk
 

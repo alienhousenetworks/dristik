@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from app.crawl.browser import BrowserRenderService
 from app.reporting.contracts.subphase_contract import (

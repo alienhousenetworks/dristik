@@ -3,7 +3,7 @@ Crawling & Discovery Agent:
 Coordinates native HTTP fetchers, headless browser rendering, robots.txt,
 sitemap verification, and multi-page link topology discovery.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

@@ -6,14 +6,13 @@ Provides the foundation for intent-aware retrieval routing in the Query Planner.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import List
 from urllib.parse import urlparse
 
 from app.domain.models import PageEvidence
 from app.crawl.knowledge.primitives import (
     PageRole,
     PageKnowledgeClassification,
-    KnowledgeSourceTier,
 )
 
 

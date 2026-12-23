@@ -7,7 +7,6 @@ structured CROBusinessProfile, CROGoal registry, CROAudience list, and audit sco
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 

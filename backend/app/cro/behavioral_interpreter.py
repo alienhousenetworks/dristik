@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from app.cro.models import EvidenceProvenance, EvidenceSourceType, EvidenceStatus
+from app.cro.models import EvidenceStatus
 
 
 class PrioritizedOpportunity(BaseModel):

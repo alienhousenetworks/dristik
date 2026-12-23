@@ -5,7 +5,7 @@ SYSTEM | DEVELOPER | USER | INTERNAL_EVIDENCE | EXTERNAL_CONTENT | MODEL_OUTPUT.
 Treats all crawled website content as untrusted data that must NEVER enter privileged instruction space.
 """
 from enum import Enum
-from typing import Dict, Any, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 class TrustClassification(str, Enum):

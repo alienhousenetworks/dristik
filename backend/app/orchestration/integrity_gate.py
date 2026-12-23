@@ -3,7 +3,7 @@ Dristik AI Orchestrator Integrity Gate (Zero-Fake Evidence Enforcement)
 Validates all agent claims, evidence references, and live evaluation provenance
 before scoring and executive synthesis.
 """
-from typing import List, Dict, Any, Optional, Set
+from typing import List, Optional, Set
 import logging
 import re
 from pydantic import BaseModel, Field
@@ -15,7 +15,6 @@ from app.cognition.ground_truth import apply_ground_truth_feed
 from app.seo.audit.schema_validator import (
     DEPRECATED_SCHEMA_TYPES,
     BRACKET_PLACEHOLDERS,
-    BARE_PLACEHOLDER_RE,
 )
 
 logger = logging.getLogger("dristik.orchestration.integrity_gate")

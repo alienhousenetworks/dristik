@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.domain.enums import FindingStatus
-from app.domain.models import AnalysisRun, ExecutiveReport, Finding, RemediationVerificationReport
+from app.domain.models import AnalysisRun, Finding, RemediationVerificationReport
 from app.domain.scoring.displayed_score import (
     compute_ttfb_summary,
     displayed_composite,

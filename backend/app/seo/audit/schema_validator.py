@@ -8,10 +8,9 @@ catches unreplaced placeholder tokens, and verifies @context / @type conformance
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Set
 
 BRACKET_PLACEHOLDERS = (
     "[Business Name]",

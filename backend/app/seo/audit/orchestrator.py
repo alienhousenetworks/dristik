@@ -20,20 +20,18 @@ import logging
 import os
 import sqlite3
 import time
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from app.connectors.seo_connector_manager import ConnectorManager, seo_connector_manager
+from app.connectors.seo_connector_manager import ConnectorManager
 from app.db.seo_orchestrator_schema import (
     connect_seo_db,
     default_seo_db_path,
     init_seo_orchestrator_schema,
 )
-from app.domain.models import CrawlInventory
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
-from app.seo.audit.orchestration.dag import AuditDAG, DAGNode, DAGStage
+from app.seo.audit.orchestration.dag import AuditDAG, DAGNode
 from app.seo.audit.orchestration.event_store import EventStore
 from app.seo.audit.orchestration.execution_state import (
     AuditConfiguration,
@@ -812,8 +810,8 @@ class SEOAuditOrchestrator:
                     if not crux_lcp:
                         try:
                             from app.connectors.crux.connector import CruxConnector, resolve_crux_api_key
-                            from app.connectors.models import ConnectorCredentials, ConnectorType
-                            key = resolve_crux_api_key(creds)
+                            from app.connectors.base.models import ConnectorCredentials, ConnectorType
+                            key = resolve_crux_api_key(creds.get("api_key"))
                             crux_conn = CruxConnector(ConnectorCredentials(provider=ConnectorType.CRUX, api_key=key))
                             crux_res = await crux_conn.fetch_telemetry(self.domain)
                             if crux_res.is_connected and crux_res.metrics:

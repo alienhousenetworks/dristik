@@ -22,7 +22,7 @@ from app.seo.seo_tools import (
     generate_weekly_seo_checkin,
 )
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, get_current_user_optional, require_permission
+from app.identity.deps import get_current_user_optional, require_permission
 
 router = APIRouter(prefix="/tools", tags=["SEO & AI Search Tools"])
 

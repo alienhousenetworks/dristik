@@ -5,7 +5,7 @@ Enforces strict zero-trust IP filtering to prevent SSRF and crawler exploits.
 import ipaddress
 import socket
 from urllib.parse import urlparse
-from typing import Tuple, Optional, List
+from typing import Tuple, Optional
 
 BLOCKED_IP_NETWORKS = [
     ipaddress.ip_network("127.0.0.0/8"),       # Loopback

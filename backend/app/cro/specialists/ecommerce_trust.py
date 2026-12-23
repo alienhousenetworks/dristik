@@ -10,7 +10,7 @@ Implements Phases 13 and 14:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import List
 
 from bs4 import BeautifulSoup
 

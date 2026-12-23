@@ -2,6 +2,8 @@
 Dristik AI HTML Analyzer & Semantic Content Distiller
 Extracts structured headings, body copy, and distills raw HTML (90% token reduction).
 """
+from app.crawl.analyzers.visible import distill_semantic_content  # noqa: F401 - used by other modules
+from app.crawl.analyzers.visible import heading_text  # noqa: F401 - used by other modules
 import re
 from typing import Dict, Any, List, Optional
 try:
@@ -16,10 +18,7 @@ except ImportError:
 from app.evidence.store import EvidenceStore
 from app.crawl.analyzers.visible import (
     CHROME_CLASS_TOKENS,
-    distill_semantic_content,
-    extract_main_root,
     extract_visible_page,
-    heading_text,
 )
 
 # Re-exported so existing tests/crawler imports keep working.

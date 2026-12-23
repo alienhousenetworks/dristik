@@ -19,12 +19,12 @@ Executes 10 Sub-phases:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import urlparse, urljoin
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
-from app.domain.models import PageEvidence, Finding, FindingEvidence, EvidenceRef
+from app.domain.models import PageEvidence, Finding
 from app.domain.enums import Category, Severity, EvidenceClass
 
 

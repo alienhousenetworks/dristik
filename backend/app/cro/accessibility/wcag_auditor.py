@@ -19,7 +19,7 @@ Audits comprehensive accessibility standards across crawled DOM:
 - Screen-reader table semantics (<th>, scope) & viewport zoom locking (WCAG 1.4.4)
 """
 import re
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Optional, Tuple
 from pathlib import Path
 from bs4 import BeautifulSoup
 

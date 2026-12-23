@@ -7,10 +7,9 @@ import os
 import json
 import urllib.parse
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, status, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from pydantic import BaseModel, Field
-import httpx
 
 from app.domain.models import Integration
 from app.domain.enums import ConnectorType, ConnectorHealthStatus

@@ -12,7 +12,6 @@ import re
 from typing import List, Optional
 from urllib.parse import urlparse
 
-import httpx
 
 from app.crawl.robots import evaluate_robots
 from app.domain.models import AgentReadinessReport, AgentReadinessSignal, CrawlManifest, PageEvidence

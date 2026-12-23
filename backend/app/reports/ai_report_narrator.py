@@ -26,7 +26,6 @@ from app.reports.narrative_validator import (
     build_scorecard_vars,
     inspect_bundle_for_raw_digits,
     validate_and_hydrate_bundle,
-    verified_findings_for_reporting,
 )
 
 logger = logging.getLogger("dristik.reports.ai_report_narrator")

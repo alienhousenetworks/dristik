@@ -26,8 +26,6 @@ from app.seo.reporting.canonical_seo_pdf_bridge import (
 )
 from app.seo.reporting.seo_chapter_registry import (
     ChapterDefinition,
-    MASTER_63_CHAPTERS,
-    MASTER_9_APPENDICES,
     StandardChapterAnatomy,
     get_chapters_for_profile,
 )

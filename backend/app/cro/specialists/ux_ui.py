@@ -9,7 +9,7 @@ Implements Phases 7, 8, 15, and 16:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import List
 
 from bs4 import BeautifulSoup
 

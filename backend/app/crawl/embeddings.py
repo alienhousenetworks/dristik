@@ -6,11 +6,10 @@ Supports:
 Adheres strictly to E5 specification with 'passage: ' and 'query: ' prefixes.
 """
 import os
-import time
 import logging
 import hashlib
 import httpx
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Optional
 from app.core.config import settings
 
 logger = logging.getLogger("dristik.embedding_service")

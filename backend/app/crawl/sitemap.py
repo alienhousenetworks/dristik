@@ -6,7 +6,7 @@ and URL tier classification (P1 high-conversion -> P4 archival).
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import List, Optional, Set
+from typing import List, Optional
 from urllib.parse import urlparse
 
 

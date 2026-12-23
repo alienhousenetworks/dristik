@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
-from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from app.domain.models import PageEvidence

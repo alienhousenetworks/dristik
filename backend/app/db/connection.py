@@ -10,7 +10,6 @@ import logging
 import os
 import sqlite3
 from app.db.compat import connect as db_connect
-from pathlib import Path
 from typing import Dict, Optional
 
 from sqlalchemy.engine import Engine

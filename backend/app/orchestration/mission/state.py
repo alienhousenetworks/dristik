@@ -5,7 +5,7 @@ Strongly typed, serializable, and resumable state model for mission orchestratio
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
-from app.domain.enums import AnalysisStage, Category, Severity, VerificationStatus
+from app.domain.enums import AnalysisStage
 from app.domain.models import (
     PageEvidence,
     CrawlManifest,

@@ -6,7 +6,7 @@ Active endpoints for AEO analytics, intelligence, and historical scorecards.
 """
 import hashlib
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field

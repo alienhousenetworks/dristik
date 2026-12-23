@@ -3,10 +3,10 @@ Dristik AI Temporal Intelligence & Audit Timeline
 Tracks historical snapshots of audits, scores, and findings to answer:
 'What changed? What improved? What became worse? Which recommendations were implemented?'
 """
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from datetime import datetime
 from pydantic import BaseModel, Field
-from app.domain.models import OverallScoreResult, Finding, CodePatch
+from app.domain.models import OverallScoreResult, Finding
 
 class AuditSnapshot(BaseModel):
     snapshot_id: str

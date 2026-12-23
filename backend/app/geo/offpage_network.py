@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional, Set
-from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from app.geo.citation_gap import (

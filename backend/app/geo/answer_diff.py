@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import re
 import uuid
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
-from app.domain.models import CanonicalEntityFact, AiClaimRecord
+from app.domain.models import CanonicalEntityFact
 
 
 ClaimVerificationStatus = Literal["VERIFIED", "UNVERIFIED", "CONTRADICTION"]

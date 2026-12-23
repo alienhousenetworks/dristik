@@ -6,13 +6,12 @@ Re-fetching later can prove the stored body is exactly what was hashed at fetch 
 """
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.evidence.provenance import canonical_bytes, sha256_bytes
 

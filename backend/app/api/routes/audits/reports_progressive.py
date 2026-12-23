@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.identity.access import require_analysis

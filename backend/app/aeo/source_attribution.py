@@ -5,7 +5,7 @@ traceability, not that the cited source semantically proves the claim.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Iterable, List, Optional
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import html
 import math
-from typing import List, Optional, Sequence, Tuple
+from typing import Optional, Sequence, Tuple
 
 from app.reporting.monthly.monthly_models import AuditScorePoint, DailyPoint, MonthlyVisitsEventPoint
 

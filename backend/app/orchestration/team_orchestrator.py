@@ -5,7 +5,7 @@ routes capabilities to optimal execution tiers (Deterministic, SLM, Reasoning, H
 and coordinates parallel execution waves.
 """
 import asyncio
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from app.core.inference.model_router import ModelRouter
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier

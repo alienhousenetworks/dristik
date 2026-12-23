@@ -4,7 +4,7 @@ from app.db.compat import connect as db_connect
 import json, logging, sqlite3, uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 from app.core.config import settings
 

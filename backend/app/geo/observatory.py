@@ -13,8 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.domain.models import BusinessProfile

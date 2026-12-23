@@ -5,10 +5,10 @@ there is one implementation of normalization and role ordering.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set
 from urllib.parse import urldefrag, urljoin, urlparse
 
 

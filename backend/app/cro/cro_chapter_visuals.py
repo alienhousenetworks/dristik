@@ -11,8 +11,7 @@ Renders:
 from __future__ import annotations
 
 import html
-import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional
 
 
 def _esc(value: Any) -> str:

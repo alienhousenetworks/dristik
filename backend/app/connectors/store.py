@@ -5,9 +5,6 @@ Credentials are persisted in SQLite and encrypted with AES-256-GCM under
 CREDENTIAL_ENCRYPTION_KEY (see app.connectors.crypto_keyring). Legacy rows keyed
 from AUTH_SECRET still decrypt and are re-encrypted with the active key on load.
 """
-import base64
-import hashlib
-import hmac
 import json
 import logging
 import os

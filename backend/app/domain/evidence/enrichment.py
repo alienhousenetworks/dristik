@@ -11,8 +11,7 @@ import logging
 import os
 import socket
 import ssl
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from urllib.parse import urlparse
 
 import httpx

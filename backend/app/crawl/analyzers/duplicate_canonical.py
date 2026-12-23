@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.parse
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 from pydantic import BaseModel, Field
 
 

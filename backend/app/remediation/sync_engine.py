@@ -5,14 +5,14 @@ Converts Dristik audit findings into:
 2. 1-Click Jira Software / Linear Issue Tickets
 """
 import os
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from app.core.security.safe_http import safe_client
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import require_permission
 
 router = APIRouter(prefix="/remediation", tags=["Developer Sync Engine"])
 

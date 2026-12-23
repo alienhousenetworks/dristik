@@ -16,7 +16,6 @@ Handles multi-page document formatting and integrity certification:
 from __future__ import annotations
 
 import re
-import uuid
 from typing import Any, Optional
 
 from app.reporting.layered.models import (

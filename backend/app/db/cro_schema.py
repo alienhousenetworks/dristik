@@ -8,10 +8,9 @@ from __future__ import annotations
 
 from app.core.config import data_path
 import json
-import os
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -21,15 +20,12 @@ from app.cro.models import (
     CROAudit,
     CROBusinessProfile,
     CROExperiment,
-    CROExperimentResult,
     CROFinding,
     CROFunnel,
-    CROFunnelStep,
     CROGoal,
     CROHypothesis,
     CROInteractionTest,
     CROJourney,
-    CROJourneyStep,
     CROMonitoringAlert,
     CROMonitoringSchedule,
     CROPage,
@@ -39,7 +35,6 @@ from app.cro.models import (
     CRORemediationTask,
     CROReport,
     CROSnapshot,
-    CROVariant,
     CROVerification,
 )
 from app.db.compat import ensure_schema

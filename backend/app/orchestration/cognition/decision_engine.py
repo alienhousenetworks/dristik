@@ -8,7 +8,6 @@ from app.domain.enums import (
     VerificationStatus,
     EvidenceConfidence,
     Category,
-    Severity,
     ImpactLevel,
     ConfidenceBand,
     SourceIntegrityLabel,

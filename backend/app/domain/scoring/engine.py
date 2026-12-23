@@ -10,7 +10,6 @@ from app.domain.models import (
     OverallScoreResult,
     BusinessProfile,
     CheckResult,
-    LLMJudgeRecord,
     AuditScopeInfo,
     HonestScores,
     GeoReadinessReport,

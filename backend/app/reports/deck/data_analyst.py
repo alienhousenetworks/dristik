@@ -3,15 +3,14 @@ Deck Quantitative & Visual Data Agent (deck.data_analyst.v1)
 Binds verified empirical data from ExecutiveReport, CrawlManifest, and findings
 into rich chart specifications and structured slide cards with zero simulated numbers.
 """
-from typing import Dict, Any, List, Optional
+from typing import List, Optional
 from app.reports.deck.models import (
     DeckBlueprint,
-    SlideBlueprint,
     DeckChartType,
     ChartDataSpec,
     CardSpec
 )
-from app.domain.models import ExecutiveReport, Finding, Severity
+from app.domain.models import ExecutiveReport, Severity
 
 
 class DeckDataAnalystAgent:

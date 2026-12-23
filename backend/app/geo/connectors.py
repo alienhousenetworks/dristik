@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.connectors.authority.crypto import EncryptionKeyMissing, decrypt_json, encrypt_json

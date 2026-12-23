@@ -3,7 +3,7 @@ Technical SEO Agent:
 Evaluates HTTP status codes, redirect loops, canonical compliance,
 robots directives, HTTPS/HSTS, and clean URL structure.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

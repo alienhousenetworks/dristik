@@ -6,7 +6,7 @@ to measure AI crawler activity, crawl frequency, blocked paths, and crawl budget
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any
 from pydantic import BaseModel, Field
 
 from app.workspace.ai_crawlers import AI_BOTS as _CANONICAL_AI_BOTS

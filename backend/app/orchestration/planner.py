@@ -3,9 +3,8 @@ Dristik AI Adaptive Information-Gain Planner
 Formulates capability execution schedules, detects evidence uncertainty,
 and dynamically plans adaptive investigation loops.
 """
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from app.domain.models import CrawlManifest
-from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier
 
 class AdaptiveMissionPlanner:
     def plan_mission(self, manifest: CrawlManifest) -> Dict[str, Any]:

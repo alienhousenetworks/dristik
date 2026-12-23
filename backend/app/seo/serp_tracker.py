@@ -16,7 +16,7 @@ from app.domain.models import (
     KeywordSerpSnapshot,
     TrackedKeyword,
 )
-from app.connectors.authority.store import ExternalStore, default_db_path
+from app.connectors.authority.store import ExternalStore
 
 logger = logging.getLogger("dristik.serp_tracker")
 

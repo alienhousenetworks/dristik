@@ -34,8 +34,6 @@ from app.cro.experimentation_engine import (
 from app.cro.models import (
     CROAudit,
     CROAuditStatus,
-    CROBusinessModelType,
-    CROBusinessProfile,
     CROExperiment,
     CROExperimentStatus,
     CROGoal,

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query
 from app.data_platform.ai_ledger import ai_context
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_org_context, require_permission
@@ -44,9 +44,7 @@ from app.geo.sentiment_engine import (
 )
 from app.geo.semantic_retrieval import (
     semantic_retrieval_analyzer,
-    rag_retrieval_simulator,
     ControlledRetrievalReport,
-    RagSimulationReport,
     RetrievalAnalysisConfig,
 )
 from app.geo.offpage_network import (
