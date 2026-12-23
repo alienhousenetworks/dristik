@@ -50,6 +50,8 @@ def frontend_paths():
         if ".test." in f.name or "__tests__" in f.parts:
             continue
         text = f.read_text(encoding="utf-8", errors="ignore")
+        # Scoped tool panels take path prefixes as filters (prefixes={['/system/', '/contact']}); not API calls.
+        text = re.sub(r"prefixes=\{\[[^\]]*\]\}", "", text)
         # Resolve file-level path constants used as prefixes: const B = '/platform'; `${B}/capabilities`.
         consts = dict(re.findall(r"""const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*['"`](/[A-Za-z0-9_\-/{}$.:]*)['"`]""", text))
         for name, value in consts.items():

@@ -22,7 +22,7 @@ describe('capability manifest', () => {
   it('covers every operation with a known area and unique id', () => {
     const areas = new Set(manifest.areas.map((a) => a.id));
     const ids = new Set<string>();
-    expect(manifest.operations.length).toBeGreaterThan(400);
+    expect(manifest.operations.length).toBeGreaterThan(200);
     for (const o of manifest.operations) {
       expect(areas.has(o.area)).toBe(true);
       expect(ids.has(o.id)).toBe(false);

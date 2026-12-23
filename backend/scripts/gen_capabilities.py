@@ -134,8 +134,51 @@ def list_source(path: str, param: str, get_paths: set) -> Optional[str]:
     return None
 
 
+def screen_called() -> set:
+    """(method-agnostic) API paths that a designed screen calls, so Explore does not list them twice.
+
+    Uses the same scanner as scripts/api_frontend_parity.py, exact path matches only, and ignores
+    the Explore feature itself and its scoped tool panels.
+    """
+    import importlib.util
+
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    spec = importlib.util.spec_from_file_location("parity", os.path.join(root, "scripts", "api_frontend_parity.py"))
+    parity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(parity)
+    calls = parity.frontend_paths()
+    out = {}
+    for p, files in calls.items():
+        real = [f.split(" (")[0] for f in files if "features/explore/" not in f and "ScopedToolsPanel" not in f]
+        if real:
+            out[p] = real
+    return out, parity
+
+
+_VERB_CACHE: Dict[str, str] = {}
+
+
+def _sends(method: str, files: List[str]) -> bool:
+    """True when one of the files sends `method` (api.post(, 'PATCH', method: 'put' ...)."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    rx = re.compile(rf"(\.{method}\s*[<(])|(['\"]{method}['\"])", re.I)
+    for f in files:
+        if f not in _VERB_CACHE:
+            try:
+                with open(os.path.join(root, f), encoding="utf-8", errors="ignore") as fh:
+                    _VERB_CACHE[f] = fh.read()
+            except OSError:
+                _VERB_CACHE[f] = ""
+        if rx.search(_VERB_CACHE[f]):
+            return True
+    return False
+
+
 def main(classification_csv: str, out_path: str) -> None:
     from app.main import app
+
+    called_paths, parity = screen_called()
+    on_screen = set()
 
     spec = app.openapi()
     components = spec.get("components", {}).get("schemas", {})
@@ -152,6 +195,11 @@ def main(classification_csv: str, out_path: str) -> None:
             key = (method, path)
             if key not in wanted or op.get("deprecated"):
                 continue  # retired routes stay off the Explore page
+            rx = parity.to_regex(path)
+            callers = [f for p, fs in called_paths.items() if rx.match(p) for f in fs]
+            if callers and (method == "get" or _sends(method, callers)):
+                on_screen.add(key)
+                continue  # a designed screen already does this; listing it here too only confuses
             tag = (op.get("tags") or [wanted[key]])[0]
             area = TAG_TO_AREA.get(tag)
             if not area:
@@ -192,7 +240,7 @@ def main(classification_csv: str, out_path: str) -> None:
             })
     ops.sort(key=lambda o: ([a["id"] for a in AREAS].index(o["area"]), o["tag"], o["path"], o["method"]))
     retired = {(m, p) for p, item in spec["paths"].items() for m, op in item.items() if isinstance(op, dict) and op.get("deprecated")}
-    missing = set(wanted) - retired - {(o["method"].lower(), "/api/v1" + o["path"]) for o in ops}
+    missing = set(wanted) - retired - on_screen - {(o["method"].lower(), "/api/v1" + o["path"]) for o in ops}
     if missing:
         raise SystemExit(f"{len(missing)} classified endpoints are not in the OpenAPI schema: {sorted(missing)[:5]}")
     areas = [{k: v for k, v in a.items() if k != "tags"} | {"tags": a["tags"]} for a in AREAS]
@@ -200,7 +248,8 @@ def main(classification_csv: str, out_path: str) -> None:
     with open(out_path, "w") as f:
         json.dump(manifest, f, separators=(",", ":"), sort_keys=False)
         f.write("\n")
-    print(f"{len(ops)} operations in {len(AREAS)} areas -> {out_path} ({os.path.getsize(out_path) // 1024} KiB)")
+    print(f"{len(ops)} operations in {len(AREAS)} areas -> {out_path} ({os.path.getsize(out_path) // 1024} KiB); "
+          f"{len(on_screen)} left off because a screen already calls them")
 
 
 if __name__ == "__main__":
