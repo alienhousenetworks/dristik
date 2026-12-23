@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from app.core.security.client_ip import client_ip
 from app.crawler_telemetry import alerts, analytics, ingest, parsers, registry, s3, store
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import require_permission
@@ -452,7 +453,7 @@ def alert_action(project_id: str, alert_id: str, action: str, body: AlertAction,
 
 # ------------------------------------------------------------------------------ public ingestion
 def _client_ip(request: Request) -> Optional[str]:
-    return request.client.host if request.client else None
+    return client_ip(request) or None
 
 
 async def _read_body(request: Request) -> bytes:
