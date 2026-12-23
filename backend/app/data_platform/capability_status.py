@@ -161,6 +161,19 @@ def _email(org: str) -> Dict[str, Any]:
                 "Set RESEND_API_KEY or SMTP_HOST/SMTP_FROM: scheduled reports and ranking emails cannot be sent.")
 
 
+def _error_reporting(org: str) -> Dict[str, Any]:
+    from app.data_platform import client_errors
+
+    seen = client_errors.last_24h()
+    ev = {"frontend_errors_24h": seen["events"], "distinct_24h": seen["distinct"]}
+    if not (os.getenv("SENTRY_DSN") or "").strip():
+        return _cap("platform.error_reporting", "Error reporting", "platform", DEGRADED,
+                    "Frontend and backend errors are logged and listed for staff, but SENTRY_DSN is not set, so nobody is alerted.",
+                    evidence=ev)
+    return _cap("platform.error_reporting", "Error reporting", "platform", OPERATIONAL,
+                f"Sentry receives backend and frontend errors; {seen['events']} frontend error event(s) in 24h.", evidence=ev)
+
+
 # ------------------------------------------------------------------ features
 def _seo_audits(org: str) -> Dict[str, Any]:
     from app.workers.queue import task_queue
@@ -354,7 +367,7 @@ def _remediation(org: str) -> List[Dict[str, Any]]:
 
 CHECKS: List[Callable[[str], Any]] = [
     _database, lambda o: _heartbeat("worker", "Background worker"), lambda o: _heartbeat("scheduler", "Scheduler"),
-    _job_queue, _email, _seo_audits, _rank_tracking, _geo_schedules, _ai_visibility, _integrations, _alerts,
+    _job_queue, _email, _error_reporting, _seo_audits, _rank_tracking, _geo_schedules, _ai_visibility, _integrations, _alerts,
     _remediation,
 ]
 

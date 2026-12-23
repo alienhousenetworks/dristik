@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { createBrowserRouter, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, useLocation, useNavigate, type RouteObject } from 'react-router-dom';
+import { RouteErrorPage } from '@/components/states/RouteErrorPage';
 import { AppShell } from '@/components/shell/AppShell';
 import { LoadingSkeleton } from '@/components/states/DataStates';
 import { LoginPage } from '@/features/auth-public/LoginPage';
@@ -468,7 +469,11 @@ const pageRoutes = [
 const projectPages = pageRoutes.filter((r) => isProjectScoped(r.path));
 const workspacePages = pageRoutes.filter((r) => !isProjectScoped(r.path));
 
-export const router = createBrowserRouter([
+/** Every top-level route reports crashes and shows a recovery screen instead of React Router's default. */
+const withErrorPages = (routes: RouteObject[]): RouteObject[] =>
+  routes.map((r) => (r.errorElement ? r : { ...r, errorElement: <RouteErrorPage /> }));
+
+export const router = createBrowserRouter(withErrorPages([
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: withSuspense(<SignupPage />) },
   { path: '/forgot-password', element: withSuspense(<ForgotPasswordPage />) },
@@ -501,4 +506,4 @@ export const router = createBrowserRouter([
       { path: '*', element: <NotFoundPage /> },
     ],
   },
-]);
+]));
