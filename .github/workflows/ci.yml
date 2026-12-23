@@ -48,10 +48,11 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-ci.txt
+            backend/constraints.txt
       - name: Install dependencies
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -r requirements.txt -r requirements-ci.txt
+          pip install -c constraints.txt -r requirements.txt -r requirements-ci.txt \
+            --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Static check (undefined names, unused imports that break at runtime)
         run: |
           python -m pyflakes app | grep ": undefined name '" | grep -v "in __all__" && exit 1 || true
@@ -98,10 +99,11 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-ci.txt
+            backend/constraints.txt
       - name: Install dependencies
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install -r requirements.txt -r requirements-ci.txt
+          pip install -c constraints.txt -r requirements.txt -r requirements-ci.txt \
+            --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Create suite database
         run: PGPASSWORD=dristik psql -h localhost -U dristik -d dristik_test -c "CREATE DATABASE dristik_suite"
       - name: Tests on PostgreSQL

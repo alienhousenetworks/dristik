@@ -61,6 +61,7 @@ export interface UserIdentity {
   is_system_admin?: boolean;
   /** Backend flag for platform system users. */
   is_system?: boolean;
+  org_id?: string | null;
   organization_id?: string | null;
   organization_name?: string | null;
   org_name?: string | null;

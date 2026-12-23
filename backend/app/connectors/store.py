@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import sqlite3
-from app.db.compat import connect as db_connect
+from app.db.compat import connect as db_connect, tables_ready
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -50,6 +50,7 @@ class ConnectorStore:
         self._integrations: Dict[str, Integration] = {}
         self._credentials: Dict[str, ConnectorCredentials] = {}
         self._version: int = -1
+        self._schema_ready: set = set()
         self.unreadable_rows: int = 0
         self._load()
 
@@ -61,7 +62,16 @@ class ConnectorStore:
         directory = os.path.dirname(path)
         if directory:
             os.makedirs(directory, exist_ok=True)
+        # Every integration lookup opens a connection, so the tables are created once per process and database.
         conn = db_connect(path)
+        if not tables_ready(conn, path, self._schema_ready, "connector_store_meta"):
+            self._create_tables(conn)
+            conn.commit()
+            self._schema_ready.add(path)
+        return conn
+
+    @staticmethod
+    def _create_tables(conn: sqlite3.Connection) -> None:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS connector_integrations (
                 integration_id TEXT PRIMARY KEY,
@@ -124,7 +134,6 @@ class ConnectorStore:
             )
         """)
         conn.execute("INSERT OR IGNORE INTO connector_store_meta (id, version) VALUES (1, 0)")
-        return conn
 
     def _db_version(self, conn: sqlite3.Connection) -> int:
         row = conn.execute("SELECT version FROM connector_store_meta WHERE id = 1").fetchone()
@@ -132,7 +141,10 @@ class ConnectorStore:
 
     def _bump_version(self, conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE connector_store_meta SET version = version + 1 WHERE id = 1")
-        self._version = self._db_version(conn)
+        new = self._db_version(conn)
+        # Skipping a number means another process changed something this one has not read yet: stay stale, reload next time.
+        if new == self._version + 1:
+            self._version = new
 
     def _refresh_if_stale(self) -> None:
         """Reload when another worker process changed integrations since our last read."""
@@ -226,6 +238,7 @@ class ConnectorStore:
 
     def persist(self, integration: Integration) -> None:
         """Write the current integration row, including a status updated after a health check."""
+        self._refresh_if_stale()  # never write back credentials another process has replaced, or a deleted row
         if integration.integration_id in self._integrations:
             self._integrations[integration.integration_id] = integration
             self._write(integration)
@@ -236,6 +249,11 @@ class ConnectorStore:
         self._refresh_if_stale()
         clean_org = org_id.strip()
         return [i for i in self._integrations.values() if i.org_id == clean_org]
+
+    def all_integrations(self, provider: ConnectorType) -> List[Integration]:
+        """Every organisation's integrations of one provider: only for webhooks that name an account, not a tenant."""
+        self._refresh_if_stale()
+        return [i for i in self._integrations.values() if i.provider == provider]
 
     def begin_action(self, org_id: str, integration_id: str, idempotency_key: str, action: str) -> Dict[str, Any]:
         """Reserve an action key exactly once per tenant/integration."""
@@ -299,10 +317,7 @@ class ConnectorStore:
 
     def get_integration_for_org(self, integration_id: str, org_id: str) -> Optional[Integration]:
         """Resolve an integration only inside its tenant boundary."""
-        integration = self._integrations.get(integration_id)
-        if integration is None:
-            self._refresh_if_stale()
-            integration = self._integrations.get(integration_id)
+        integration = self.get_integration(integration_id)
         if integration is None or integration.org_id != org_id:
             return None
         return integration
@@ -363,6 +378,7 @@ class ConnectorStore:
         return events
 
     def get_integration(self, integration_id: str) -> Optional[Integration]:
+        self._refresh_if_stale()  # another API server may have disconnected it
         return self._integrations.get(integration_id)
 
     def get_connector_for_org(self, integration_id: str, org_id: str) -> Optional[BaseConnector]:
@@ -418,10 +434,12 @@ class ConnectorStore:
 
     def get_credentials(self, integration_id: str) -> Optional[ConnectorCredentials]:
         """Internal-only credential access for adapter and update operations; never serialize to clients."""
+        self._refresh_if_stale()
         return self._credentials.get(integration_id)
 
     def update_credentials(self, integration_id: str, credentials: ConnectorCredentials) -> Optional[Integration]:
         """Replace encrypted credentials and roll back in-memory state if persistence fails."""
+        self._refresh_if_stale()
         integration = self._integrations.get(integration_id)
         if integration is None:
             return None
@@ -525,7 +543,8 @@ class ConnectorStore:
             # Never pick another tenant's first connected provider when caller omits scope.
             return ExternalTelemetryService(gsc=None, ga4=None, crux=None, external_seo=None)
 
-        for integ_id, integ in self._integrations.items():
+        self._refresh_if_stale()
+        for integ_id, integ in list(self._integrations.items()):
             if integ.org_id != org_id:
                 continue
             creds = self._credentials.get(integ_id, ConnectorCredentials(provider=integ.provider))

@@ -211,11 +211,13 @@ CREATE TABLE IF NOT EXISTS project_crawler_logs (
 def _conn():
     import sqlite3
 
+    from app.workspace.db_schema import ensure_schema
     from app.workspace.store import get_registry
 
-    conn = db_connect(get_registry().db_path, timeout=15)
+    path = get_registry().db_path
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.executescript(_SCHEMA)
+    ensure_schema(conn, path, "ai_crawlers", _SCHEMA)
     return conn
 
 

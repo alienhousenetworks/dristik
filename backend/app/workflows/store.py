@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from app.db.compat import connect as db_connect
+from app.db.compat import connect as db_connect, ensure_schema
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
@@ -105,10 +105,11 @@ def new_id(prefix: str) -> str:
 
 
 def db() -> sqlite3.Connection:
-    conn = db_connect(get_registry().db_path, timeout=20, isolation_level=None)
+    path = get_registry().db_path
+    conn = db_connect(path, timeout=20, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=20000")
-    conn.executescript(_SCHEMA)
+    ensure_schema(conn, path, _SCHEMA)
     return conn
 
 
@@ -357,6 +358,16 @@ def _node(r: sqlite3.Row) -> Dict[str, Any]:
 def nodes(rid: str) -> Dict[str, Dict[str, Any]]:
     with conn() as c:
         return {r["node_id"]: _node(r) for r in c.execute("SELECT * FROM wf_node_runs WHERE run_id=?", (rid,)).fetchall()}
+
+
+def node_progress(rids: Sequence[str]) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Status and attempt of every step of many runs, without their (large) inputs and outputs."""
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {r: {} for r in rids}
+    with conn() as c:
+        for chunk in (list(rids)[i:i + 400] for i in range(0, len(rids), 400)):
+            for r in c.execute(f"SELECT run_id, node_id, status, attempt FROM wf_node_runs WHERE run_id IN ({','.join('?' * len(chunk))})", chunk).fetchall():
+                out[r["run_id"]][r["node_id"]] = {"status": r["status"], "attempt": r["attempt"]}
+    return out
 
 
 def set_node(rid: str, nid: str, **kw: Any) -> None:

@@ -4,7 +4,7 @@ Automates continuous monthly monitoring of saved commercial buyer prompts,
 detects crawl change-log diffs (H1, meta, schema, pricing), calculates citation score deltas,
 and generates regression alerts for ongoing retainer clients.
 """
-import json
+import logging
 import os
 import sqlite3
 from app.db.compat import connect as db_connect
@@ -14,6 +14,10 @@ from difflib import SequenceMatcher
 from typing import List, Dict, Optional, Any
 from urllib.parse import urlparse
 from pydantic import BaseModel, Field, field_validator
+
+logger = logging.getLogger(__name__)
+MAX_HISTORY = 60  # pulses kept per subscription (five years of monthly runs)
+
 
 class RadarSubscription(BaseModel):
     subscription_id: str
@@ -369,8 +373,6 @@ def _default_radar_db_path() -> str:
 class RadarService:
     def __init__(self, db_path: Optional[str] = None):
         self._db_path = db_path
-        self._subscriptions: Dict[str, RadarSubscription] = {}
-        self._initialized = False
 
     def _conn(self) -> sqlite3.Connection:
         path = self._db_path or _default_radar_db_path()
@@ -388,41 +390,34 @@ class RadarService:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_radar_subs_org ON radar_subscriptions(org_id)")
         return conn
 
-    def _ensure_loaded(self) -> None:
-        if self._initialized:
-            return
-        self._initialized = True
+    def _load(self, where: str, params: tuple) -> List[RadarSubscription]:
+        """Read from the database every time: another API server may have written since."""
+        conn = self._conn()
         try:
-            conn = self._conn()
+            rows = conn.execute(f"SELECT payload_json FROM radar_subscriptions {where}", params).fetchall()
+        finally:
+            conn.close()
+        subs = []
+        for r in rows:
             try:
-                rows = conn.execute("SELECT subscription_id, payload_json FROM radar_subscriptions").fetchall()
-                for r in rows:
-                    try:
-                        sub = RadarSubscription.model_validate_json(r["payload_json"])
-                        self._subscriptions[sub.subscription_id] = sub
-                    except Exception:
-                        continue
-            finally:
-                conn.close()
-        except Exception:
-            pass
+                subs.append(RadarSubscription.model_validate_json(r["payload_json"]))
+            except ValueError:
+                logger.warning("Skipping an unreadable radar subscription", exc_info=True)
+        return subs
 
     def _persist(self, sub: RadarSubscription) -> None:
+        conn = self._conn()
         try:
-            conn = self._conn()
-            try:
-                conn.execute(
-                    "INSERT INTO radar_subscriptions (subscription_id, org_id, domain, payload_json, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?) "
-                    "ON CONFLICT(subscription_id) DO UPDATE SET payload_json=excluded.payload_json, "
-                    "updated_at=excluded.updated_at",
-                    (sub.subscription_id, sub.org_id, sub.domain, sub.model_dump_json(), datetime.now().isoformat()),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-        except Exception:
-            pass
+            conn.execute(
+                "INSERT INTO radar_subscriptions (subscription_id, org_id, domain, payload_json, updated_at) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(subscription_id) DO UPDATE SET payload_json=excluded.payload_json, "
+                "updated_at=excluded.updated_at",
+                (sub.subscription_id, sub.org_id, sub.domain, sub.model_dump_json(), datetime.now().isoformat()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def create_subscription(
         self,
@@ -433,7 +428,6 @@ class RadarService:
         initial_scores: Optional[Dict[str, float]] = None,
         initial_snapshot: Optional[Dict[str, Any]] = None,
     ) -> RadarSubscription:
-        self._ensure_loaded()
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
             raise ValueError(f"Valid tenant org_id required for radar subscription; '{org_id}' is forbidden.")
         clean_org_id = org_id.strip()
@@ -457,19 +451,17 @@ class RadarService:
             last_scores=initial_scores or {},
             last_snapshot=initial_snapshot or {}
         )
-        self._subscriptions[sub_id] = sub
         self._persist(sub)
         return sub
 
     def get_subscription(self, subscription_id: str) -> Optional[RadarSubscription]:
-        self._ensure_loaded()
-        return self._subscriptions.get(subscription_id)
+        subs = self._load("WHERE subscription_id = ?", (subscription_id,))
+        return subs[0] if subs else None
 
     def list_subscriptions(self, org_id: Optional[str] = None) -> List[RadarSubscription]:
-        self._ensure_loaded()
         if org_id:
-            return [s for s in self._subscriptions.values() if s.org_id == org_id]
-        return list(self._subscriptions.values())
+            return self._load("WHERE org_id = ? ORDER BY updated_at", (org_id,))
+        return self._load("ORDER BY updated_at", ())
 
     def run_pulse_check(
         self,
@@ -477,8 +469,7 @@ class RadarService:
         current_snapshot: Optional[Dict[str, Any]] = None,
         new_scores: Optional[Dict[str, float]] = None,
     ) -> RadarDiffResult:
-        self._ensure_loaded()
-        sub = self._subscriptions.get(subscription_id)
+        sub = self.get_subscription(subscription_id)
         if not sub:
             raise ValueError(f"Subscription {subscription_id} not found.")
 
@@ -587,7 +578,7 @@ class RadarService:
         citation_measurement = {"provenance": "NOT_MEASURED", "detail": "No live citation snapshot is stored for this domain."}
         try:
             from app.geo.pipeline_store import geo_pipeline_store
-            snap = geo_pipeline_store.get_latest_snapshot(sub.domain)
+            snap = geo_pipeline_store.get_latest_snapshot(sub.domain, org_id=sub.org_id)
             if snap and (snap.engines_measured_count or 0) > 0 and snap.overall_score is not None:
                 citation_measurement = {
                     "provenance": "MEASURED",
@@ -667,7 +658,7 @@ class RadarService:
         sub.last_run_id = run_id
         sub.last_scores = curr_scores
         sub.last_snapshot = curr_snap
-        sub.history.append(diff.model_dump())
+        sub.history = [*sub.history, diff.model_dump()][-MAX_HISTORY:]
         self._persist(sub)
 
         return diff

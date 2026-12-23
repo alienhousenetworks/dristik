@@ -16,12 +16,15 @@ import sqlite3
 from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app.connectors.authority.service import ExternalAuthorityService
 from app.connectors.authority.store import ExternalStore
 
 logger = logging.getLogger("dristik.scheduler")
+
+LEASE_SECONDS = 300  # a dead worker blocks a job for at most this long; live workers renew
 
 
 class DristikScheduler:
@@ -32,6 +35,8 @@ class DristikScheduler:
         self._last_serp_day: Optional[str] = None
         self._last_weekly_week: Optional[str] = None
         self._last_monthly_month: Optional[str] = None
+        self._background: Dict[str, asyncio.Task] = {}
+        self._background_done: Dict[str, str] = {}
         self.total_jobs_executed = 0
         self.last_run_at: Optional[str] = None
         self.store = ExternalStore()
@@ -63,6 +68,7 @@ class DristikScheduler:
                 (lock_name,),
             ).fetchone()
             if row is None or row["expires_at"] <= now_iso:
+                conn.execute("DELETE FROM scheduler_locks WHERE expires_at <= ?", (now_iso,))  # past days and hours
                 conn.execute(
                     """
                     INSERT INTO scheduler_locks (lock_name, owner_id, expires_at)
@@ -87,6 +93,15 @@ class DristikScheduler:
         finally:
             conn.close()
 
+    def _renew_lock(self, lock_name: str) -> None:
+        expires_iso = (datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)).isoformat()
+        try:
+            with db_connect(self.store.path, timeout=15) as conn:
+                conn.execute("UPDATE scheduler_locks SET expires_at = ? WHERE lock_name = ? AND owner_id = ?",
+                             (expires_iso, lock_name, self.owner_id))
+        except sqlite3.Error as exc:
+            logger.warning("Failed to renew scheduler lock %s: %s", lock_name, exc)
+
     def _release_lock(self, lock_name: str) -> None:
         """Release a lease if still held by this worker."""
         try:
@@ -99,7 +114,7 @@ class DristikScheduler:
             logger.warning("Failed to release scheduler lock %s: %s", lock_name, exc)
 
     async def start(self) -> None:
-        if self._running:
+        if self.is_running:
             return
         self._running = True
         self._task = asyncio.create_task(self._loop())
@@ -113,15 +128,20 @@ class DristikScheduler:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        background = [t for t in self._background.values() if not t.done()]
+        for t in background:
+            t.cancel()  # releases its lock, so another worker can take the job over
+        await asyncio.gather(*background, return_exceptions=True)
         logger.info("Dristik Autonomous Scheduler stopped.")
 
     @property
     def is_running(self) -> bool:
-        return self._running
+        # The flag alone would stay true after the loop task has died, and start() could then never revive it.
+        return self._running and self._task is not None and not self._task.done()
 
     def status(self) -> Dict[str, Any]:
         return {
-            "running": self._running,
+            "running": self.is_running,
             "interval_seconds": self.interval,
             "total_jobs_executed": self.total_jobs_executed,
             "last_run_at": self.last_run_at,
@@ -161,7 +181,7 @@ class DristikScheduler:
         except Exception as exc:
             logger.debug("Heartbeat failed: %s", exc)
 
-        if not self._acquire_lock("scheduler_tick", ttl_seconds=max(self.interval * 2, 120)):
+        if not self._acquire_lock("scheduler_tick", ttl_seconds=LEASE_SECONDS):
             return {
                 "timestamp": self.last_run_at,
                 "tasks_executed": [],
@@ -169,9 +189,115 @@ class DristikScheduler:
             }
 
         try:
-            return await self._run_tick(now, today_str, hour_str, week_str, month_str)
+            async with self._lease_kept("scheduler_tick"):
+                return await self._run_tick(now, today_str, hour_str, week_str, month_str)
         finally:
             self._release_lock("scheduler_tick")
+
+    @staticmethod
+    def _background_jobs(now: datetime) -> List[Tuple[str, str, Callable[[], Awaitable[Any]]]]:
+        """(name, period key, job). A job runs once per period; imports are lazy so one broken module stops one job."""
+        minute, hour, day = now.strftime("%Y-%m-%dT%H:%M"), now.strftime("%Y-%m-%dT%H"), now.strftime("%Y-%m-%d")
+
+        async def ai_visibility() -> None:  # due tracked prompts on each engine (projects that enabled it)
+            from app.ai_visibility.runner import run_all_due
+            await run_all_due()
+
+        async def geo_schedules() -> None:  # due geo_monitoring_schedules as monitoring-mode GEO audits
+            from app.geo.schedule_runner import run_all_due
+            await run_all_due()
+
+        async def ai_shopping() -> None:  # automatic catalogue syncs and due shopping-question runs
+            from app.shopping.catalog import sync_all_due
+            from app.shopping.monitor import run_all_due
+            await sync_all_due()
+            await run_all_due()
+
+        async def agent_pages() -> None:  # recompile (and publish when allowed) the pages that changed
+            from app.agent_pages.service import check_all_due
+            await check_all_due()
+
+        async def workflows_tick() -> None:  # schedules, trigger events, approvals, retries, runs whose worker died
+            from app.workflows.service import tick
+            await tick()
+
+        async def geo_studio_tick() -> None:  # scheduled publications, outreach follow-up drafts, re-verification
+            from app.geo_studio.tick import tick
+            await tick()
+
+        async def agency_pitch_tick() -> None:  # expire pitches, purge after retention, settle and close jobs
+            from app.agency_pitch.service import tick
+            await tick()
+
+        async def integrations_tick() -> None:  # syncs, token refresh, alerts, Slack deliveries, scheduled reports
+            from app.enterprise_integrations.scheduler import tick
+            await tick()
+
+        async def data_health_tick() -> None:  # daily data-health re-check (run_due skips <24h)
+            from app.data_platform.integrity import run_due
+            await asyncio.to_thread(run_due)
+
+        async def custom_reports_tick() -> None:  # due daily/weekly/monthly custom reports
+            from app.reports.custom_reports import dispatch_due_schedules
+            await asyncio.to_thread(dispatch_due_schedules)
+
+        async def deep_recrawl() -> None:  # weekly incremental re-crawl of every site with a deep crawl
+            from app.api.routes.audits.deep_crawls import scheduled_recrawl
+            await scheduled_recrawl()
+
+        async def readiness_regrade() -> None:  # weekly live re-grade and citation model retraining
+            from app.readiness.service import scheduled_regrade
+            await scheduled_regrade()
+
+        async def ai_files_validation() -> None:  # re-validate deployed robots.txt / llms.txt files
+            from app.ai_files.service import validate_all_due
+            await validate_all_due()
+
+        async def crawler_telemetry() -> None:  # CloudFront logs from S3, alerts, retention
+            from app.crawler_telemetry.maintenance import run_hourly
+            await run_hourly()
+
+        return [(job.__name__, period, job) for period, job in (
+            (hour, ai_visibility), (hour, geo_schedules), (hour, ai_shopping), (hour, agent_pages),
+            (minute, workflows_tick), (minute, geo_studio_tick), (minute, agency_pitch_tick), (minute, integrations_tick),
+            (hour, data_health_tick), (hour, custom_reports_tick), (day, deep_recrawl), (day, readiness_regrade),
+            (hour, ai_files_validation), (hour, crawler_telemetry))]
+
+    def _start_background(self, name: str, period: str, run: Callable[[], Awaitable[Any]]) -> bool:
+        """Start ``run`` unless this period is done or it is still running, here or on another worker."""
+        task = self._background.get(name)
+        if self._background_done.get(name) == period or (task is not None and not task.done()):
+            return False
+        lock = f"running:{name}"
+        if not self._acquire_lock(lock, ttl_seconds=LEASE_SECONDS):
+            return False  # another worker is on it; look again on the next tick in case that worker dies
+
+        async def _guarded() -> None:
+            try:
+                async with self._lease_kept(lock):
+                    await run()
+            except Exception as exc:
+                logger.warning("Scheduled job %s failed: %s", name, exc, exc_info=True)
+            finally:
+                self._release_lock(lock)
+            self._background_done[name] = period
+
+        self._background[name] = asyncio.create_task(_guarded())
+        return True
+
+    @asynccontextmanager
+    async def _lease_kept(self, lock_name: str) -> AsyncIterator[None]:
+        """Keep renewing a held lock, so work that outlasts its lease is not started again by another worker."""
+        async def _renew() -> None:
+            while True:
+                await asyncio.sleep(LEASE_SECONDS / 3)
+                await asyncio.to_thread(self._renew_lock, lock_name)
+
+        renewer = asyncio.create_task(_renew())
+        try:
+            yield
+        finally:
+            renewer.cancel()
 
     async def _run_tick(
         self,
@@ -185,7 +311,7 @@ class DristikScheduler:
 
         # 1. Run due external jobs from external_jobs queue (rate-limit retries, scheduled syncs)
         try:
-            due_outcomes = self.service.run_due_jobs(limit=10)
+            due_outcomes = await asyncio.to_thread(self.service.run_due_jobs, limit=10)
             if due_outcomes:
                 self.total_jobs_executed += len(due_outcomes)
                 executed.append(f"due_external_jobs_{len(due_outcomes)}")
@@ -197,7 +323,11 @@ class DristikScheduler:
             from app.monitoring.outcome_scheduler import outcome_scheduler
             due_attr = outcome_scheduler.list_due_jobs(now=now, limit=10)
             for attr_job in due_attr:
-                await outcome_scheduler.evaluate_job(attr_job["job_id"])
+                try:
+                    await outcome_scheduler.evaluate_job(attr_job["job_id"])
+                except Exception as exc:  # the oldest job is always first: it must not block the ones after it
+                    logger.warning("Outcome job %s failed: %s", attr_job["job_id"], exc, exc_info=True)
+                    outcome_scheduler.record_error(attr_job, exc)
             if due_attr:
                 self.total_jobs_executed += len(due_attr)
                 executed.append(f"outcome_attribution_jobs_{len(due_attr)}")
@@ -248,197 +378,10 @@ class DristikScheduler:
                 self._release_lock(f"daily:link_verify:{today_str}")
                 logger.warning("Link verification run failed: %s", exc)
 
-        # 1b5. AI visibility monitoring: due tracked prompts on each engine (hourly; projects that enabled it)
-        if getattr(self, "_last_ai_visibility_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            # Runs as a background task: consumer-UI collection can take minutes and must not hold up the loop.
-            task = getattr(self, "_ai_visibility_task", None)
-            if task is None or task.done():
-                try:
-                    from app.ai_visibility.runner import run_all_due as run_ai_visibility
-
-                    self._ai_visibility_task = asyncio.create_task(run_ai_visibility())
-                    self._last_ai_visibility_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("ai_visibility_run_started")
-                except Exception as exc:
-                    logger.warning("AI visibility monitoring run failed to start: %s", exc)
-
-        # 1b5b. Scheduled GEO monitoring: run due geo_monitoring_schedules as monitoring-mode GEO audits (background)
-        if getattr(self, "_last_geo_sched_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_geo_sched_task", None)
-            if task is None or task.done():
-                try:
-                    from app.geo.schedule_runner import run_all_due as run_geo_schedules
-
-                    self._geo_sched_task = asyncio.create_task(run_geo_schedules())
-                    self._last_geo_sched_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("geo_schedules_started")
-                except Exception as exc:
-                    logger.warning("GEO schedule dispatch failed to start: %s", exc)
-
-        # 1b6. AI Shopping: automatic catalogue syncs and due shopping-question runs (hourly check, background)
-        if getattr(self, "_last_shopping_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_shopping_task", None)
-            if task is None or task.done():
-                try:
-                    from app.shopping.catalog import sync_all_due as sync_catalogues
-                    from app.shopping.monitor import run_all_due as run_shopping
-
-                    async def _shopping() -> None:
-                        await sync_catalogues()
-                        await run_shopping()
-
-                    self._shopping_task = asyncio.create_task(_shopping())
-                    self._last_shopping_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("ai_shopping_started")
-                except Exception as exc:
-                    logger.warning("AI shopping jobs failed to start: %s", exc)
-
-        # 1b7. Agent Pages: re-check due pages; recompile (and publish when allowed) the ones that changed
-        if getattr(self, "_last_axp_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_axp_task", None)
-            if task is None or task.done():
-                try:
-                    from app.agent_pages.service import check_all_due as check_agent_pages
-
-                    self._axp_task = asyncio.create_task(check_agent_pages())
-                    self._last_axp_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("agent_pages_started")
-                except Exception as exc:
-                    logger.warning("Agent Page checks failed to start: %s", exc)
-
-        # 1b7c. Workflows: every minute, fire due schedules, detect trigger events, expire approvals and
-        # resume queued runs, due retries and runs whose worker died (expired lease). Locked across workers.
-        if getattr(self, "_last_wf_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
-            task = getattr(self, "_wf_task", None)
-            if task is None or task.done():
-                try:
-                    from app.workflows.service import tick as workflow_tick
-
-                    self._wf_task = asyncio.create_task(workflow_tick())
-                    self._last_wf_minute = now.strftime("%Y-%m-%dT%H:%M")
-                    executed.append("workflows_tick_started")
-                except Exception as exc:
-                    logger.warning("Workflow tick failed to start: %s", exc)
-
-        # 1b7d. GEO Content Studio: every minute, run scheduled publications, draft due outreach follow-ups
-        # (they still need approval) and re-verify published outreach placements older than a week.
-        if getattr(self, "_last_gs_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
-            task = getattr(self, "_gs_task", None)
-            if task is None or task.done():
-                try:
-                    from app.geo_studio.tick import tick as studio_tick
-
-                    self._gs_task = asyncio.create_task(studio_tick())
-                    self._last_gs_minute = now.strftime("%Y-%m-%dT%H:%M")
-                    executed.append("geo_studio_tick_started")
-                except Exception as exc:
-                    logger.warning("GEO studio tick failed to start: %s", exc)
-
-        # 1b7e. Agency pitch workspaces: every minute, expire pitches after seven days (revoking share links),
-        # purge pitch data after its retention period, settle finished audit jobs and close stale jobs.
-        if getattr(self, "_last_ap_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
-            task = getattr(self, "_ap_task", None)
-            if task is None or task.done():
-                try:
-                    from app.agency_pitch.service import tick as pitch_tick
-
-                    self._ap_task = asyncio.create_task(pitch_tick())
-                    self._last_ap_minute = now.strftime("%Y-%m-%dT%H:%M")
-                    executed.append("agency_pitch_tick_started")
-                except Exception as exc:
-                    logger.warning("Agency pitch tick failed to start: %s", exc)
-
-        # 1b7f. Enterprise integrations: due syncs and retries, token refresh, stuck sign-ins, alerts, Slack
-        # deliveries, scheduled reports and monday.com workflow sync.
-        if getattr(self, "_last_ig_minute", None) != now.strftime("%Y-%m-%dT%H:%M"):
-            task = getattr(self, "_ig_task", None)
-            if task is None or task.done():
-                try:
-                    from app.enterprise_integrations.scheduler import tick as ig_tick
-
-                    self._ig_task = asyncio.create_task(ig_tick())
-                    self._last_ig_minute = now.strftime("%Y-%m-%dT%H:%M")
-                    executed.append("integrations_tick_started")
-                except Exception as exc:
-                    logger.warning("Integrations tick failed to start: %s", exc)
-
-        # 1b7g. Data platform: daily data-health re-check for organisations that use it (hourly gate; run_due skips <24h)
-        if getattr(self, "_last_dp_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_dp_task", None)
-            if task is None or task.done():
-                try:
-                    from app.data_platform.integrity import run_due as dp_run_due
-
-                    self._dp_task = asyncio.create_task(asyncio.to_thread(dp_run_due))
-                    self._last_dp_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("data_health_tick_started")
-                except Exception as exc:
-                    logger.warning("Data health tick failed to start: %s", exc)
-
-        # 1b7h. Custom scheduled reports: hourly check for daily/weekly/monthly custom reports that are due
-        if getattr(self, "_last_cr_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_cr_task", None)
-            if task is None or task.done():
-                try:
-                    from app.reports.custom_reports import dispatch_due_schedules
-
-                    self._cr_task = asyncio.create_task(asyncio.to_thread(dispatch_due_schedules))
-                    self._last_cr_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("custom_reports_tick_started")
-                except Exception as exc:
-                    logger.warning("Custom reports tick failed to start: %s", exc)
-
-        # 1b7c. Whole-site index: weekly incremental re-crawl of every site with a deep crawl
-        if getattr(self, "_last_dc_day", None) != now.strftime("%Y-%m-%d"):
-            task = getattr(self, "_dc_task", None)
-            if task is None or task.done():
-                try:
-                    from app.api.routes.audits.deep_crawls import scheduled_recrawl
-
-                    self._dc_task = asyncio.create_task(scheduled_recrawl())
-                    self._last_dc_day = now.strftime("%Y-%m-%d")
-                    executed.append("deep_recrawl_started")
-                except Exception as exc:
-                    logger.warning("Deep re-crawl failed to start: %s", exc)
-
-        # 1b7b. AI readiness: weekly live re-grade of graded pages and citation model retraining
-        if getattr(self, "_last_rd_day", None) != now.strftime("%Y-%m-%d"):
-            task = getattr(self, "_rd_task", None)
-            if task is None or task.done():
-                try:
-                    from app.readiness.service import scheduled_regrade
-
-                    self._rd_task = asyncio.create_task(scheduled_regrade())
-                    self._last_rd_day = now.strftime("%Y-%m-%d")
-                    executed.append("readiness_regrade_started")
-                except Exception as exc:
-                    logger.warning("Readiness re-grade failed to start: %s", exc)
-
-        # 1b7a. AI files manager: re-validate deployed robots.txt / llms.txt files that are due
-        if getattr(self, "_last_aif_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_aif_task", None)
-            if task is None or task.done():
-                try:
-                    from app.ai_files.service import validate_all_due as validate_ai_files
-
-                    self._aif_task = asyncio.create_task(validate_ai_files())
-                    self._last_aif_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("ai_files_validation_started")
-                except Exception as exc:
-                    logger.warning("AI files validation failed to start: %s", exc)
-
-        # 1b8. AI crawler telemetry: pull CloudFront logs from S3, evaluate alerts, apply retention
-        if getattr(self, "_last_ct_hour", None) != now.strftime("%Y-%m-%dT%H"):
-            task = getattr(self, "_ct_task", None)
-            if task is None or task.done():
-                try:
-                    from app.crawler_telemetry.maintenance import run_hourly as crawler_telemetry_hourly
-
-                    self._ct_task = asyncio.create_task(crawler_telemetry_hourly())
-                    self._last_ct_hour = now.strftime("%Y-%m-%dT%H")
-                    executed.append("crawler_telemetry_started")
-                except Exception as exc:
-                    logger.warning("Crawler telemetry jobs failed to start: %s", exc)
+        # Longer jobs run beside the tick, one worker at a time per job (see _start_background). Each job selects
+        # its own due work, so running it again after a restart is safe.
+        started = {name: self._start_background(name, period, run) for name, period, run in self._background_jobs(now)}
+        executed.extend(f"{name}_started" for name, ok in started.items() if ok)
 
         # 1c. Project monitoring alerts (hourly; local observations only, no provider calls)
         if getattr(self, "_last_monitor_hour", None) != hour_str and self._acquire_lock(f"hourly:monitor:{hour_str}", ttl_seconds=3600):
@@ -517,27 +460,25 @@ class DristikScheduler:
 
     async def _run_weekly_sync(self) -> None:
         """Enqueues GSC and GA4 first-party analytics sync for all connected projects."""
-        with self.store._connect() as conn:
-            connections = conn.execute(
-                "SELECT project_id, domain, provider FROM external_connections WHERE status='CONNECTED'"
-            ).fetchall()
-
-        for c in connections:
-            prov = c["provider"]
-            if prov == "google_search_console":
-                self.service.enqueue_sync(c["project_id"], c["domain"], ["sync_gsc_data"])
-            elif prov == "google_analytics_4":
-                self.service.enqueue_sync(c["project_id"], c["domain"], ["sync_ga4_data"])
+        await asyncio.to_thread(self._enqueue_connected, {
+            "google_search_console": "sync_gsc_data", "google_analytics_4": "sync_ga4_data"})
 
     async def _run_monthly_sync(self) -> None:
-        """Enqueues backlink sync for active domains."""
-        with self.store._connect() as conn:
-            domains = conn.execute(
-                "SELECT DISTINCT project_id, domain FROM external_connections"
-            ).fetchall()
+        """Enqueues a backlink refresh from each backlink provider the customer connected with their own account."""
+        from app.connectors.authority.registry import JOB_PROVIDERS
 
-        for d in domains:
-            self.service.enqueue_sync(d["project_id"], d["domain"], ["sync_backlinks"])
+        await asyncio.to_thread(self._enqueue_connected, dict.fromkeys(JOB_PROVIDERS["sync_backlinks"], "sync_backlinks"))
+
+    def _enqueue_connected(self, job_by_provider: Dict[str, str]) -> None:
+        with self.store._connect() as conn:
+            connections = conn.execute(
+                "SELECT project_id, domain, provider FROM external_connections "
+                "WHERE status='CONNECTED' AND credential_source='account'"
+            ).fetchall()
+        for c in connections:
+            job = job_by_provider.get(c["provider"])
+            if job and c["domain"]:
+                self.service.enqueue(c["project_id"], c["domain"], [job], automatic=True, provider=c["provider"])
 
 
 scheduler = DristikScheduler()

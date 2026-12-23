@@ -64,7 +64,7 @@ export function FindingDetailPage() {
 
       {envelope?.evidence_view ? <EvidenceDrilldown view={envelope.evidence_view} /> : null}
 
-      {finding ? <FindingWorkPanel key={finding.finding_id ?? finding.id} finding={finding} /> : null}
+      {finding ? <FindingWorkPanel key={finding.finding_id ?? finding.id} finding={finding} auditId={envelope?.audit_id} /> : null}
 
       {finding ? <FindingDetailContent finding={finding} /> : null}
 

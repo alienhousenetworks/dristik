@@ -140,8 +140,12 @@ async def deliver_pending(org: Optional[str] = None, limit: int = 50) -> Dict[st
         a.append(org)
     sent = failed = 0
     for d in store.select(q + " ORDER BY created_at LIMIT ?", (*a, limit)):
-        c = store.one("SELECT * FROM ig_connections WHERE connection_id=? AND org_id=?", (d["connection_id"], d["org_id"]))
         attempts = int(d["attempts"]) + 1
+        # Claim it first (the worker and "deliver now" can run together). An interrupted send is retried after ten minutes.
+        if not store.update("ig_deliveries", "delivery_id", d["delivery_id"], {"attempts": attempts, "next_attempt_at": store.later(minutes=10)},
+                            "status=? AND attempts=?", (d["status"], d["attempts"])):
+            continue
+        c = store.one("SELECT * FROM ig_connections WHERE connection_id=? AND org_id=?", (d["connection_id"], d["org_id"]))
         if not c or c["status"] == Status.DISCONNECTED.value or not c.get("credentials_enc"):
             store.update("ig_deliveries", "delivery_id", d["delivery_id"], {"status": "failed", "attempts": attempts, "error": "Slack is disconnected."})
             failed += 1
@@ -162,12 +166,18 @@ async def deliver_pending(org: Optional[str] = None, limit: int = 50) -> Dict[st
                 store.update("ig_connections", "connection_id", c["connection_id"], {"status": Status.FAILED.value,
                                                                                     "status_reason": f"Slack rejected the token: {exc}", "updated_at": store.now()})
             failed += 1
+        except Exception as exc:  # noqa: BLE001 - one malformed delivery must not block the ones after it
+            logger.warning("delivery %s failed", d["delivery_id"], exc_info=True)
+            store.update("ig_deliveries", "delivery_id", d["delivery_id"],
+                         {"status": "failed" if attempts >= MAX_DELIVERY_ATTEMPTS else "retrying", "error": f"Unexpected error: {type(exc).__name__}"})
+            failed += 1
     return {"sent": sent, "failed": failed}
 
 
 def deliveries(org: str, limit: int = 200) -> List[Dict[str, Any]]:
-    return store.select("SELECT d.*, s.channel_name FROM ig_deliveries d LEFT JOIN ig_slack_subscriptions s ON s.channel_id=d.target "
-                        "AND s.connection_id=d.connection_id WHERE d.org_id=? GROUP BY d.delivery_id ORDER BY d.created_at DESC LIMIT ?", (org, limit))
+    return store.select("SELECT d.*, (SELECT MAX(s.channel_name) FROM ig_slack_subscriptions s WHERE s.channel_id=d.target "
+                        "AND s.connection_id=d.connection_id) channel_name FROM ig_deliveries d WHERE d.org_id=? ORDER BY d.created_at DESC LIMIT ?",
+                        (org, limit))
 
 
 # ------------------------------------------------------------------------------ evaluators (measured data only)
@@ -395,16 +405,19 @@ RUN_STATUS_LABEL = {"succeeded": "Done", "failed": "Stuck", "cancelled": "Stuck"
 
 async def sync_workflow_tasks(org: Optional[str] = None) -> int:
     """Push the outcome of Dristik workflow runs to their linked monday.com items."""
-    q, a = "SELECT * FROM ig_task_links WHERE source_kind='workflow_run'", []
+    if not store.one("SELECT 1 x FROM ig_task_links WHERE source_kind='workflow_run' LIMIT 1"):
+        return 0
+    label_sql = "CASE r.status " + " ".join("WHEN ? THEN ?" for _ in RUN_STATUS_LABEL) + " END"
+    labels = [x for pair in RUN_STATUS_LABEL.items() for x in pair]
+    q = (f"SELECT l.*, {label_sql} new_label FROM ig_task_links l JOIN wf_runs r ON r.run_id=l.source_id AND r.org_id=l.org_id "
+         f"WHERE l.source_kind='workflow_run' AND COALESCE(l.status,'')<>{label_sql}")
+    a = [*labels, *labels]
     if org:
-        q += " AND org_id=?"
+        q += " AND l.org_id=?"
         a.append(org)
     n = 0
     for link in store.select(q, a):
-        run = store.one("SELECT status FROM wf_runs WHERE run_id=? AND org_id=?", (link["source_id"], link["org_id"]))
-        label = RUN_STATUS_LABEL.get(str((run or {}).get("status") or "").lower())
-        if not label or label == link.get("status"):
-            continue
+        label = link["new_label"]
         try:
             c = framework.get(link["org_id"], link["connection_id"])
             if c["status"] not in (Status.OPERATIONAL.value, Status.DEGRADED.value):

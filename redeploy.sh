@@ -181,11 +181,11 @@ cp "${ENV_FILE}" "${ROOT_DIR}/backend/.env" 2>/dev/null || true
 export DOCKER_BUILDKIT=1
 export COMPOSE_DOCKER_CLI_BUILD=1
 
-# Shut down any previous containers cleanly
-$COMPOSE_CMD down --remove-orphans 2>/dev/null || true
+# Build first, while the current containers keep serving: a failed build stops here (set -e) and leaves the site up
+$COMPOSE_CMD build
 
-# Build and start services
-$COMPOSE_CMD up -d --build
+# Replace the containers
+$COMPOSE_CMD up -d --force-recreate --remove-orphans
 
 echo -e "  ${GREEN}✓ Containers built and started.${RESET}"
 echo ""

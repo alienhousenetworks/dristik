@@ -8,7 +8,8 @@ skipped inside the orchestrator, and that shows up as the run's status, never as
 
 Exactly-once per window: a worker claims a schedule with a compare-and-set on ``updated_at`` before
 running it, so two scheduler processes cannot both start it. The run's idempotency key names the
-schedule and window, so a retry inside the same window reuses the existing audit.
+schedule and window. A second run inside the window (started by hand, or after a crash) gets its own
+audit: running an existing audit again would store its answers twice.
 """
 from __future__ import annotations
 
@@ -99,7 +100,10 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
         return _finish(store, sched, status, detail, None)
     if left is not None:
         budget = min(float(budget or left), left)
+    key = f"geo-schedule:{sched.schedule_id}:{_window_key(sched, now)}"
     try:
+        if store.find_audit_by_idempotency(sched.tenant_id, key):
+            key = f"{key}:{now.strftime('%Y%m%dT%H%M%S%f')}"
         orch = GEOAuditOrchestrator(
             tenant_id=sched.tenant_id,
             target_url=f"https://{sched.domain}",
@@ -108,7 +112,7 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
             mode="monitoring",
             budget_usd=budget,
             allow_live_provider_calls=True,
-            idempotency_key=f"geo-schedule:{sched.schedule_id}:{_window_key(sched, now)}",
+            idempotency_key=key,
             provider_overrides=provider_overrides,
             store=store,
         )

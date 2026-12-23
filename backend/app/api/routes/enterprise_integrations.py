@@ -44,7 +44,9 @@ def _app_url() -> str:
 
 
 def _ip(request: Request) -> Optional[str]:
-    return request.client.host if request.client else None
+    from app.core.security.client_ip import client_ip
+
+    return client_ip(request) if request.client else None
 
 
 def _bad(exc: Exception) -> HTTPException:

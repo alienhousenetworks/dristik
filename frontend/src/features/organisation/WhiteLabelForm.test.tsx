@@ -20,7 +20,7 @@ import { WhiteLabelForm } from './WhiteLabelForm';
 test('loads saved config, saves every field, and reports DNS verification result', async () => {
   render(<QueryClientProvider client={new QueryClient()}><WhiteLabelForm /></QueryClientProvider>);
   expect(await screen.findByText('_dristik-verify.reports.acme.io')).toBeInTheDocument();
-  expect(screen.getByDisplayValue('Acme Agency')).toBeInTheDocument();
+  expect(await screen.findByDisplayValue('Acme Agency')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Save branding' }));
   await waitFor(() => expect(put).toHaveBeenCalledWith('/tenancy/white-label', {

@@ -906,7 +906,7 @@ class CanonicalScorecardEngine:
             "search_answer_visibility": "gsc",
             "funnel_analytics": "analytics", "revenue_attribution": "analytics", "ai_referral_analytics": "analytics",
             "session_replay": "analytics", "heatmaps": "analytics", "ab_experiments": "provider",
-            "accessibility_automated": "browser", "interactive_testing": "browser", "funnel_analytics": "analytics",
+            "accessibility_automated": "browser", "interactive_testing": "browser",
         }
         for c in caps:
             c.affected_urls = _aff.get(c.capability_id, 0)

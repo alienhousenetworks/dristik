@@ -5,12 +5,13 @@ import asyncio
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from app.agency_pitch import engines, store
 from app.agency_pitch.store import j, now
 
 logger = logging.getLogger(__name__)
+_BACKGROUND: Set[asyncio.Task] = set()  # the loop keeps only weak references to tasks
 AUDIT_TIMEOUT = timedelta(hours=24)
 TIERS = [("basic", 25), ("starter", 50), ("growth", 100), ("premium", 200), ("enterprise", 1000)]
 
@@ -43,6 +44,12 @@ def _active(pitch_id: str) -> bool:
     return bool(r) and r["status"] in ("ACTIVE",)
 
 
+def _cancelled(job_id: str) -> bool:
+    """Read from the database: the cancel request may have reached another server."""
+    r = store.one("SELECT status FROM ap_jobs WHERE job_id=?", (job_id,))
+    return not r or r["status"] == "cancelled"
+
+
 async def run(job_id: str, user: Any) -> None:
     from app.agency_pitch import service
 
@@ -50,19 +57,22 @@ async def run(job_id: str, user: Any) -> None:
     if not job:
         return
     p = store.one("SELECT * FROM ap_pitches WHERE pitch_id=?", (job["pitch_id"],))
-    store.update("ap_jobs", "job_id", job_id, {"status": "running", "started_at": now()}, "status='queued'")
+    if not store.update("ap_jobs", "job_id", job_id, {"status": "running", "started_at": now()}, "status='queued'"):
+        service.settle(job, pages=0, answers=0)  # cancelled before it started
+        return
+    job["answers_done"] = 0
     try:
         fn = {"ai_visibility": _ai_visibility, "audit": _audit, "ai_readiness": _readiness, "citation_opportunities": _citations}[job["capability"]]
         result, pages, answers, done = await fn(p, job, user)
     except asyncio.CancelledError:
-        service.settle(job, pages=0, answers=0)
+        service.settle(job, pages=0, answers=job["answers_done"])
         raise
     except Exception as exc:  # noqa: BLE001 - a failed analysis is recorded, never raised into the event loop
         detail = getattr(exc, "detail", None) or str(exc)
         if isinstance(detail, dict):
             detail = detail.get("message") or str(detail)
         store.update("ap_jobs", "job_id", job_id, {"status": "failed", "error": str(detail)[:500], "finished_at": now()}, "status='running'")
-        service.settle(job, pages=0, answers=0)
+        service.settle(job, pages=0, answers=job["answers_done"])
         store.event(p["org_id"], p["pitch_id"], "system", "job.failed", {"job_id": job_id, "error": str(detail)[:300]})
         return
     if done:
@@ -82,7 +92,7 @@ async def _ai_visibility(p: Dict[str, Any], job: Dict[str, Any], user: Any):
     answers = mentioned = cited = 0
     per_prompt = []
     for text in p["prompts"]:
-        if not _active(p["pitch_id"]):
+        if not _active(p["pitch_id"]) or _cancelled(job["job_id"]):
             break
         pid = existing.get(text.lower())
         if not pid:
@@ -90,6 +100,7 @@ async def _ai_visibility(p: Dict[str, Any], job: Dict[str, Any], user: Any):
         res = await pr.run_prompt_test(p["org_id"], project, text, prompt_id=pid, engine_ids=plan_["engines"])
         live = [r for r in res.get("results") or [] if r.get("is_live")]
         answers += len(live)
+        job["answers_done"] = answers  # paid for, whatever happens to the rest of the job
         mentioned += sum(1 for r in live if r["brand_mentioned"])
         cited += sum(1 for r in live if r["brand_cited"])
         per_prompt.append({"prompt": text, "answers": len(live), "mentioned": sum(1 for r in live if r["brand_mentioned"]),
@@ -119,7 +130,9 @@ async def _audit(p: Dict[str, Any], job: Dict[str, Any], user: Any):
         c.execute("UPDATE ap_pitches SET analysis_ids_json=? WHERE pitch_id=?", (j(ids), p["pitch_id"]))
     store.update("ap_jobs", "job_id", job["job_id"], {"params_json": j({**job["params"], "analysis_id": aid, "tier": tier})})
     if bt.tasks:
-        asyncio.get_running_loop().create_task(bt())
+        task = asyncio.get_running_loop().create_task(bt())
+        _BACKGROUND.add(task)
+        task.add_done_callback(_BACKGROUND.discard)
     return {"analysis_id": aid, "tier": tier}, pages, 0, False
 
 
@@ -168,8 +181,8 @@ async def _readiness(p: Dict[str, Any], job: Dict[str, Any], user: Any):
         b = rd.get_batch(p["org_id"], p["project_id"], bid)
         if b["status"] not in ("running", "queued"):
             break
-        if not _active(p["pitch_id"]):
-            raise RuntimeError("The pitch workspace is no longer active.")
+        if not _active(p["pitch_id"]) or _cancelled(job["job_id"]):
+            raise RuntimeError("The analysis was cancelled or the pitch workspace is no longer active.")
         await asyncio.sleep(3)
     summary = rs.batch_summary(p["org_id"], p["project_id"], bid)
     return {"batch_id": bid, "summary": {k: summary.get(k) for k in ("pages", "average", "bands", "dimensions")}}, int(summary.get("pages") or 0), 0, True

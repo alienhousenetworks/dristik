@@ -6,12 +6,16 @@ shell is rendered in headless Chromium (bounded per job), and its rendered facts
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import uuid
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timezone
+from typing import Optional
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
+from weakref import WeakKeyDictionary
 
 import httpx
 from bs4 import BeautifulSoup
@@ -19,6 +23,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.config import settings, data_path
+from app.crawl.response_limits import read_response_prefix
 from app.crawl_orchestration import DeepCrawlStore, is_public_http_target, is_same_origin, normalize_url
 from app.identity.deps import get_current_user, require_permission
 from app.identity.authorizer import UserIdentity
@@ -42,7 +47,24 @@ MAX_SITEMAPS = 50
 MAX_RENDERED_PER_JOB = int(os.getenv("DEEP_CRAWL_MAX_RENDERED", "500"))
 RENDER_CONCURRENCY = 2
 _render_budget: dict = {}          # job_id -> renders left
-_render_sem: dict = {}             # event loop id -> semaphore
+_render_sem: WeakKeyDictionary = WeakKeyDictionary()  # event loop -> semaphore
+MAX_PAGE_BYTES = 8 * 1024 * 1024
+MAX_SITEMAP_BYTES = 60 * 1024 * 1024
+logger = logging.getLogger(__name__)
+
+
+async def _get(client: httpx.AsyncClient, url: str, max_bytes: int, headers: Optional[dict] = None) -> httpx.Response:
+    """GET that keeps at most ``max_bytes`` of the body, so a hostile page cannot fill the server's memory."""
+    async with client.stream("GET", url, headers=headers) as resp:
+        body, _cut = await read_response_prefix(resp, max_bytes)
+        kept = [(k, v) for k, v in resp.headers.multi_items()
+                if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+        return httpx.Response(resp.status_code, headers=kept, content=body, request=resp.request)
+
+
+def _gunzip(content: bytes) -> bytes:
+    """Decompress at most MAX_SITEMAP_BYTES (a small file can expand to gigabytes)."""
+    return zlib.decompressobj(wbits=31).decompress(content, MAX_SITEMAP_BYTES)
 
 
 def _needs_render(html: str, signals: dict) -> bool:
@@ -60,7 +82,7 @@ async def _render(url: str) -> tuple:
 
     if not BrowserRenderService.is_available():
         return None, "browser_unavailable"
-    loop = id(asyncio.get_running_loop())
+    loop = asyncio.get_running_loop()
     sem = _render_sem.setdefault(loop, asyncio.Semaphore(RENDER_CONCURRENCY))
     async with sem:
         html, status, _ttfb, _headers, err, _text, _perf = await BrowserRenderService.render_page(url)
@@ -99,20 +121,18 @@ async def _discover_sitemaps(client: httpx.AsyncClient, store: DeepCrawlStore, j
     seen, entries = set(), []
     while queue and len(seen) < MAX_SITEMAPS:
         sm = normalize_url(queue.pop(0))
-        if not sm or sm in seen or not is_same_origin(sm, origin) or not is_public_http_target(sm):
+        if not sm or sm in seen or not is_same_origin(sm, origin) or not await asyncio.to_thread(is_public_http_target, sm):
             continue
         seen.add(sm)
         try:
-            resp = await client.get(sm)
+            resp = await _get(client, sm, MAX_SITEMAP_BYTES)
             if resp.status_code != 200:
                 continue
             content = resp.content
             if sm.endswith(".gz") or content[:2] == b"\x1f\x8b":
-                import gzip
-
-                content = gzip.decompress(content)[: 60 * 1024 * 1024]
-            pages, nested = _sitemap_entries(content)
-        except (httpx.HTTPError, ET.ParseError, ValueError, OSError):
+                content = await asyncio.to_thread(_gunzip, content)
+            pages, nested = await asyncio.to_thread(_sitemap_entries, content)
+        except (httpx.HTTPError, ET.ParseError, ValueError, OSError, zlib.error):
             continue
         queue.extend(nested)
         for loc, lastmod in pages:
@@ -127,12 +147,21 @@ async def _discover_sitemaps(client: httpx.AsyncClient, store: DeepCrawlStore, j
     return len(entries)
 
 
+def _same_origin_links(html: str, url: str, origin: str) -> list:
+    links = []
+    for anchor in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        normalized = normalize_url(anchor.get("href", ""), url)
+        if normalized and is_same_origin(normalized, origin):
+            links.append(normalized)
+    return links
+
+
 async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: str, org_id: str, origin: str,
                      robots: RobotFileParser, item: dict) -> None:
     from app.crawl import site_index
 
     url = item["normalized_url"]
-    if not is_public_http_target(url):
+    if not await asyncio.to_thread(is_public_http_target, url):
         store.finish_url(job_id, org_id, url, "EXCLUDED", error_code="SSRF_TARGET_BLOCKED")
         return
     if not robots.can_fetch("DristikBot", url):
@@ -144,7 +173,7 @@ async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: s
     error_code = "HTTP_ERROR"
     for attempt in range(2):
         try:
-            result = await client.get(url, headers=cond)
+            result = await _get(client, url, MAX_PAGE_BYTES, headers=cond)
             break
         except httpx.TimeoutException:
             error_code = "TIMEOUT"
@@ -175,10 +204,10 @@ async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: s
         return
     content_type = result.headers.get("content-type", "").lower()
     is_html = "text/html" in content_type
-    signals = site_index.extract_signals(result.text) if is_html and result.status_code < 400 else None
+    signals = await asyncio.to_thread(site_index.extract_signals, result.text) if is_html and result.status_code < 400 else None
     page_html = result.text if is_html else ""
     render_mode, raw_words = "static", (signals or {}).get("word_count")
-    if signals is not None and _needs_render(result.text, signals):
+    if signals is not None and await asyncio.to_thread(_needs_render, result.text, signals):
         # An empty JavaScript shell: the raw facts describe nothing a person sees. Render it (bounded per
         # job) and use what the browser shows; keep the raw word count, which is what AI crawlers read.
         left = _render_budget.setdefault(job_id, MAX_RENDERED_PER_JOB)
@@ -186,7 +215,7 @@ async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: s
             _render_budget[job_id] = left - 1
             rendered, _err = await _render(url)
             if rendered:
-                signals = site_index.extract_signals(rendered)
+                signals = await asyncio.to_thread(site_index.extract_signals, rendered)
                 page_html, render_mode = rendered, "rendered"
             else:
                 render_mode = "render_failed"
@@ -201,12 +230,7 @@ async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: s
     if not is_html:
         return
     # Links from the rendered page when it was rendered: a JavaScript app's navigation exists only there.
-    soup = BeautifulSoup(page_html or result.text, "html.parser")
-    links = []
-    for anchor in soup.find_all("a", href=True):
-        normalized = normalize_url(anchor.get("href", ""), url)
-        if normalized and is_same_origin(normalized, origin):
-            links.append(normalized)
+    links = await asyncio.to_thread(_same_origin_links, page_html or result.text, url, origin)
     with store._connect() as db:
         site_index.record_links(db, job_id, url, links)
     state = store.get_job(job_id, org_id)
@@ -215,11 +239,25 @@ async def _crawl_one(client: httpx.AsyncClient, store: DeepCrawlStore, job_id: s
 
 
 async def _worker(job_id: str, org_id: str) -> None:
+    """Run one crawl to a final status, whatever happens on the way."""
+    try:
+        await _run_crawl(job_id, org_id)
+    except Exception:
+        logger.exception("Deep crawl %s stopped early", job_id)
+        with _store()._connect() as db:
+            db.execute(
+                "UPDATE deep_crawl_jobs SET status=CASE WHEN cancel_requested=1 THEN 'CANCELLED' ELSE 'PARTIAL' END, updated_at=? "
+                "WHERE job_id=? AND org_id=?",
+                (datetime.now(timezone.utc).isoformat(), job_id, org_id),
+            )
+
+
+async def _run_crawl(job_id: str, org_id: str) -> None:
     store = _store()
     snapshot = store.get_job(job_id, org_id)
     origin = snapshot["origin_url"]
     robots = RobotFileParser()
-    if not is_public_http_target(origin):
+    if not await asyncio.to_thread(is_public_http_target, origin):
         store.finish_url(job_id, org_id, origin, "FAILED", error_code="SSRF_TARGET_BLOCKED")
         with store._connect() as db:
             db.execute("UPDATE deep_crawl_jobs SET status='PARTIAL',updated_at=? WHERE job_id=? AND org_id=?", (datetime.now(timezone.utc).isoformat(), job_id, org_id))
@@ -227,7 +265,7 @@ async def _worker(job_id: str, org_id: str) -> None:
     robots_text = ""
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=False, headers={"User-Agent": _UA}) as client:
         try:
-            response = await client.get(urljoin(origin, "/robots.txt"))
+            response = await _get(client, urljoin(origin, "/robots.txt"), 2 * 1024 * 1024)
             if response.status_code < 400:
                 robots_text = response.text
                 robots.parse(robots_text.splitlines())

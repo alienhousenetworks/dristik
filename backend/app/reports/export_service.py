@@ -6,12 +6,12 @@ Generates machine-readable CSV exports for:
 """
 from __future__ import annotations
 
-import csv
 import io
 from typing import Any, List, Optional
 from urllib.parse import urlparse
 
 from app.domain.models import ExecutiveReport, Finding, PageReport
+from app.domain.csv_export import SafeCsvWriter
 
 
 def generate_urls_csv(report: ExecutiveReport) -> str:
@@ -21,7 +21,7 @@ def generate_urls_csv(report: ExecutiveReport) -> str:
     word count, depth, and schema types.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "URL",
@@ -136,7 +136,7 @@ def generate_remediation_tracker_csv(report: ExecutiveReport) -> str:
     14 professional fields, ownership, priority, and 'Fixed vs Verified' lifecycle states.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Finding ID",
@@ -204,7 +204,7 @@ def generate_geo_remediation_csv(report: ExecutiveReport) -> str:
     Generative Engine Optimization issue schema.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Finding ID",

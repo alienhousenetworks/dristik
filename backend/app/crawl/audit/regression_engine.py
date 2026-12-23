@@ -21,7 +21,7 @@ class RegressionAlert:
 class AuditComparisonResult:
     audit_n_id: str
     audit_baseline_id: str
-    overall_score_delta: int
+    overall_score_delta: Optional[int]  # None when either audit has no measured score
     category_deltas: Dict[str, int]
     pages_added: List[str]
     pages_removed: List[str]
@@ -40,14 +40,14 @@ class AuditRegressionEngine:
         current_audit: Dict[str, Any],
         baseline_audit: Dict[str, Any]
     ) -> AuditComparisonResult:
-        c_score = current_audit.get("overall_score") or 0
-        b_score = baseline_audit.get("overall_score") or 0
-        overall_delta = c_score - b_score
+        c_score = current_audit.get("overall_score")
+        b_score = baseline_audit.get("overall_score")
+        overall_delta = c_score - b_score if c_score is not None and b_score is not None else None
 
         alerts: List[RegressionAlert] = []
 
         # 1. Overall Score Regression
-        if overall_delta <= -5:
+        if overall_delta is not None and overall_delta <= -5:
             alerts.append(RegressionAlert(
                 alert_type="SCORE_DROP",
                 severity="CRITICAL" if overall_delta <= -10 else "HIGH",
@@ -62,7 +62,9 @@ class AuditRegressionEngine:
         b_cats = baseline_audit.get("category_scores") or {}
         cat_deltas = {}
         for cat, c_val in c_cats.items():
-            b_val = b_cats.get(cat, c_val)
+            b_val = b_cats.get(cat)
+            if c_val is None or b_val is None:
+                continue  # not measured in both audits: there is no change to report
             delta = c_val - b_val
             cat_deltas[cat] = delta
             if delta <= -8:

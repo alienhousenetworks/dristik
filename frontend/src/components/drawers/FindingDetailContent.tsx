@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { useMutation } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Copy, Download, RefreshCw } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ChevronRight, Copy, Download } from 'lucide-react';
 import { api } from '@/api/client';
 import type { EngineSource, EpistemicClass, NarrativeMode, Severity } from '@/api/types';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
@@ -153,15 +153,13 @@ function Section({
 
 export function FindingDetailContent({ finding }: { finding: ForensicFinding }) {
   const fid = finding.finding_id ?? finding.id ?? '';
+  const queryClient = useQueryClient();
   const [copiedJson, setCopiedJson] = useState(false);
   const [assigneeInput, setAssigneeInput] = useState(finding.assignee_id ?? '');
 
   const assignMutation = useMutation({
     mutationFn: () => api.post(`/findings/${fid}/assign`, { owner: assigneeInput.trim() }),
-  });
-
-  const retestMutation = useMutation({
-    mutationFn: () => api.post(`/findings/${fid}/retest`, { passed: true }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['findings', 'detail', fid] }),
   });
 
   const rawJson = JSON.stringify(finding, null, 2);
@@ -452,23 +450,12 @@ export function FindingDetailContent({ finding }: { finding: ForensicFinding }) 
       </Section>
 
       {/* 12. Acceptance & Verification */}
-      <Section index={12} title="Acceptance & Verification" empty={!hasAcceptance && !fid}>
+      <Section index={12} title="Acceptance & Verification" empty={!hasAcceptance}>
         <div className="space-y-2">
           {finding.acceptance_criteria || finding.validation_criteria ? (
             <p>{finding.acceptance_criteria ?? finding.validation_criteria}</p>
           ) : null}
-          {fid ? (
-            <button
-              type="button"
-              disabled={retestMutation.isPending}
-              onClick={() => retestMutation.mutate()}
-              className="inline-flex items-center gap-1.5 rounded-control border border-line-subtle bg-elevated px-3 py-1.5 text-[12px] font-medium text-ink-primary hover:border-accent"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              {retestMutation.isPending ? 'Retesting…' : 'Trigger Retest'}
-            </button>
-          ) : null}
-          {retestMutation.error ? <ErrorState error={retestMutation.error} /> : null}
+          <p className="text-[12px] text-ink-muted">To re-check this problem on the live page, use “Verify the fix” above.</p>
         </div>
       </Section>
 
@@ -495,6 +482,7 @@ export function FindingDetailContent({ finding }: { finding: ForensicFinding }) 
             {assignMutation.isPending ? 'Assigning…' : 'Assign'}
           </button>
         </div>
+        {assignMutation.isSuccess ? <p role="status" className="mt-2 text-[12px] text-status-ok">Assigned.</p> : null}
         {assignMutation.error ? <div className="mt-2"><ErrorState error={assignMutation.error} /></div> : null}
       </Section>
 

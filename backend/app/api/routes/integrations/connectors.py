@@ -113,8 +113,8 @@ async def receive_github_webhook(request: Request):
     if event != "installation" or payload.get("action") not in ("deleted", "suspend") or not installation_id:
         return {"ok": True, "ignored": event or "unknown"}
     revoked = 0
-    for integ in list(connector_store._integrations.values()):
-        if integ.provider == ConnectorType.GITHUB and str((integ.settings or {}).get("installation_id") or "") == installation_id:
+    for integ in connector_store.all_integrations(ConnectorType.GITHUB):
+        if str((integ.settings or {}).get("installation_id") or "") == installation_id:
             integ.settings = {**(integ.settings or {}), "revoked": True, "last_error": "The GitHub App was uninstalled or suspended."}
             connector_store.persist(integ)
             connector_store.record_event(org_id=integ.org_id, action="GITHUB_APP_REMOVED", result="REVOKED",
@@ -145,9 +145,7 @@ async def receive_stripe_webhook(request: Request):
     if not account:
         return {"ok": True, "verified": True, "ignored": "no_connected_account"}
     match = None
-    for integ in list(connector_store._integrations.values()):
-        if integ.provider != ConnectorType.STRIPE:
-            continue
+    for integ in connector_store.all_integrations(ConnectorType.STRIPE):
         creds = connector_store.get_credentials(integ.integration_id)
         recorded = (creds.account_id if creds else None) or (integ.settings or {}).get("account_id")
         if recorded and str(recorded) == account:

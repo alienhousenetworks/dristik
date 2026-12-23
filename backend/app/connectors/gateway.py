@@ -25,6 +25,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from app.connectors.catalog import builtin_cost, get_spec
+from app.db.compat import tables_ready
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,19 @@ class BudgetExceeded(RuntimeError):
 def _connect() -> sqlite3.Connection:
     from app.connectors.store import connector_store
 
+    path = connector_store._db_path()
     conn = connector_store._connect()
+    if not tables_ready(conn, path, _schema_ready, "usage_reservations"):
+        _create_tables(conn)
+        conn.commit()
+        _schema_ready.add(path)
+    return conn
+
+
+_schema_ready: set = set()
+
+
+def _create_tables(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS provider_usage (
@@ -136,8 +149,7 @@ def _connect() -> sqlite3.Connection:
         """
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_res_org ON usage_reservations(org_id, status, expires_at)")
-    conn.commit()
-    return conn
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_res_expiry ON usage_reservations(status, expires_at)")
 
 
 def _now() -> datetime:
@@ -333,9 +345,13 @@ def reserve(org_id: Optional[str], provider: str, endpoint: str, mode: str, unit
 
         ref = f"prov_{uuid.uuid4().hex[:12]}"
         spec = get_spec(provider)
-        ok, balance = get_store().debit_credits(
-            clean_org, credits, reference_id=ref, audit_tier=f"provider:{provider}", pages_count=units,
-            note=f"{spec.label if spec else provider} built-in call ({endpoint})", entry_type="PROVIDER_DEBIT")
+        try:
+            ok, balance = get_store().debit_credits(
+                clean_org, credits, reference_id=ref, audit_tier=f"provider:{provider}", pages_count=units,
+                note=f"{spec.label if spec else provider} built-in call ({endpoint})", entry_type="PROVIDER_DEBIT")
+        except Exception:
+            _finish(rid, "RELEASED")  # nothing was debited: expiry must not "refund" these credits later
+            raise
         if not ok:
             with _lock, _connect() as conn:
                 conn.execute("UPDATE usage_reservations SET status = 'RELEASED', settled_at = ? WHERE reservation_id = ?",

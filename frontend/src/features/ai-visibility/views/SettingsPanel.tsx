@@ -12,6 +12,11 @@ export function SettingsPanel({ pid, onClose }: { pid: string; onClose: () => vo
   const save = useAivMutation<Partial<MonitorSettings>, MonitorSettings>(pid, 'put', () => '/settings');
   const [s, setS] = useState<MonitorSettings | null>(null);
   useEffect(() => { if (q.data && !s) setS(q.data.settings); }, [q.data, s]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/20" onClick={onClose}>
       <aside role="dialog" aria-modal="true" aria-label="Monitoring settings" className="h-full w-full max-w-[560px] overflow-y-auto bg-surface p-5 shadow-drawer" onClick={(e) => e.stopPropagation()}>

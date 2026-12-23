@@ -355,7 +355,7 @@ class CatalogHygieneScanner:
             async with client.stream("GET", current, follow_redirects=False, timeout=self.timeout_seconds) as resp:
                 if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
                     nxt = urljoin(current, resp.headers["location"])
-                    ok, _ = is_safe_url(nxt)
+                    ok, _ = await asyncio.to_thread(is_safe_url, nxt)
                     if not ok:
                         raise ValueError("SSRF blocked redirect")
                     current = nxt

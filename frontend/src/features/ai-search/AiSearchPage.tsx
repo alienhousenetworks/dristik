@@ -114,7 +114,7 @@ export function AiSearchPage() {
                     return (
                       <Fragment key={key}>
                         <tr className={cn('border-t border-line-subtle', r.excerpt && 'cursor-pointer hover:bg-elevated')} onClick={() => r.excerpt && setOpen(open === key ? null : key)}>
-                          <td className="px-3 py-1.5 text-ink-primary">{r.keyword} <span className="text-ink-muted">· {r.country}</span></td>
+                          <td className="px-3 py-1.5 text-ink-primary">{r.excerpt ? <button type="button" aria-expanded={open === key} className="text-left hover:text-accent">{r.keyword}</button> : r.keyword} <span className="text-ink-muted">· {r.country}</span></td>
                           <td className="px-3 py-1.5">{!r.checked ? <span className="text-ink-muted">not checked</span> : r.present ? <span className="inline-flex items-center gap-1"><Check className="h-3 w-3 text-accent" /> shown</span> : <span className="text-ink-muted">none</span>}</td>
                           <td className="px-3 py-1.5">{r.present ? (r.cited ? <span className="font-medium text-status-ok">cited</span> : r.mentioned ? <span className="text-status-degraded">named, not cited</span> : <span className="text-status-failed">not cited</span>) : '—'}</td>
                           <td className="px-3 py-1.5 text-right">{r.checked ? r.organic_position ?? '>100' : '—'}</td>

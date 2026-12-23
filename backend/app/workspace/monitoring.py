@@ -284,29 +284,29 @@ class MonitorStore:
             })
 
         try:
-            from app.core.orchestrator import orchestrator
-            runs = orchestrator.repository.list_runs(org_id=org, limit=50)
+            from app.orchestration.orchestrator import orchestrator
+            from app.workspace.connections import _iso_utc
+
+            runs = orchestrator.repository.list_run_summaries(org, limit=50)
             for run in runs:
-                if str(getattr(run, "status", "")).lower() != "failed":
+                if str(run.get("status") or "").lower() != "failed":
                     continue
-                analysis_id = getattr(run, "analysis_id", None) or getattr(run, "run_id", None)
+                analysis_id = run.get("analysis_id")
                 if not analysis_id:
                     continue
                 aid = f"audit_fail:{analysis_id}"
                 st = states.get(aid)
                 status = st["status"] if st else "open"
-                domain = getattr(run, "domain", None) or getattr(run, "target_url", None) or ""
-                created_at = getattr(run, "created_at", None) or _now().isoformat()
-                if hasattr(created_at, "isoformat"):
-                    created_at = created_at.isoformat()
+                domain = run.get("domain") or run.get("website_url") or ""
+                created_at = _iso_utc(run.get("completed_at") or run.get("created_at")) or _now().isoformat()
                 items.append({
                     "alert_id": aid,
                     "source": "audit_failure",
                     "severity": "critical",
                     "title": f"Execution failed · {domain}" if domain else "Execution failed",
-                    "detail": getattr(run, "error", None) or "Audit execution failed.",
+                    "detail": "The audit did not finish. Open it to see the reason or run it again.",
                     "rule": "audit_execution_failed",
-                    "project_id": None,
+                    "project_id": run.get("project_id"),
                     "domain": domain,
                     "analysis_id": analysis_id,
                     "status": status,
@@ -368,8 +368,9 @@ class MonitorStore:
         if webhook_url and webhook_url.strip():
             from app.core.security.ssrf import is_safe_url
             url = webhook_url.strip()[:500]
-            if not is_safe_url(url):
-                raise ValueError("Webhook URL is not allowed.")
+            safe, reason = is_safe_url(url)
+            if not safe:
+                raise ValueError(f"Webhook URL is not allowed: {reason}")
             clean_webhook = url
         rule_id = f"arule_{uuid.uuid4().hex[:12]}"
         now = _now().isoformat()
@@ -725,9 +726,9 @@ def sign(body: bytes, secret: str, timestamp: str) -> str:
 
 
 def _post(url: str, body: bytes, headers: Dict[str, str]) -> int:
-    import httpx
+    from app.core.security.safe_http import safe_client
 
-    with httpx.Client(timeout=DELIVERY_TIMEOUT_S, follow_redirects=False) as client:
+    with safe_client(timeout=DELIVERY_TIMEOUT_S, follow_redirects=False) as client:
         return client.post(url, content=body, headers=headers).status_code
 
 

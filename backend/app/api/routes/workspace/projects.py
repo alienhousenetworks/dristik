@@ -1255,32 +1255,22 @@ class BrandFactBody(BaseModel):
 
 
 def _collect_project_ai_answers(org_id: str, project: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Collect stored AI answers from Prompt Lab runs + recent project audit GEO evaluations."""
+    """Stored AI answers: Prompt Lab runs plus the live answers of the project's newest audit benchmark."""
     from app.workspace import prompts as prompt_store
 
     answers: List[Dict[str, Any]] = prompt_store.list_runs(org_id, project["project_id"], limit=100)
-    try:
-        from app.db.repository import audit_repository
-        runs = audit_repository.list_runs(org_id=org_id, limit=5)
-        domain = str(project.get("primary_domain") or "").lower().removeprefix("www.")
-        for run in runs:
-            if domain and domain not in str(getattr(run, "website_url", "") or "").lower():
-                continue
-            rep = getattr(run, "report", None) or {}
-            if not isinstance(rep, dict):
-                continue
-            bench = rep.get("geo_benchmark_report") or {}
-            for ev in (bench.get("evaluations") or [])[:50]:
-                if isinstance(ev, dict):
-                    answers.append({
-                        "engine_id": ev.get("engine_id") or ev.get("engine"),
-                        "engine_name": ev.get("engine_name") or ev.get("engine"),
-                        "prompt_text": ev.get("query") or ev.get("prompt"),
-                        "raw_content": ev.get("raw_response") or ev.get("response") or "",
-                        "cited_urls": ev.get("cited_urls") or [],
-                    })
-    except Exception:
-        pass
+    from app.workspace import competitive
+
+    _, bench, _ = competitive.latest_benchmark(org_id, project)
+    for ev in ((bench or {}).get("evaluations") or [])[:50]:
+        if competitive._is_live(ev):
+            answers.append({
+                "engine_id": ev.get("engine_id"),
+                "engine_name": ev.get("engine_name") or ev.get("engine_id"),
+                "prompt_text": ev.get("query_text"),
+                "raw_content": ev.get("raw_response") or "",
+                "cited_urls": ev.get("citations") or [],
+            })
     return answers
 
 
@@ -1311,7 +1301,13 @@ def project_list_prompts(project_id: str, user: UserIdentity = Depends(_read)) -
 def project_add_prompt(project_id: str, body: PromptCreateBody, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     from app.workspace import prompts as prompt_store
 
+    from app.domain.commercial import plan_limits
+
     _call(get_registry().get_project, user.org_id, project_id)
+    try:
+        plan_limits.check_new_prompts(user.org_id)
+    except plan_limits.PlanLimitReached as exc:
+        raise HTTPException(status_code=402, detail={"code": exc.code, "limit": exc.limit, "message": str(exc)}) from exc
     return _call(
         prompt_store.add_prompt,
         user.org_id,

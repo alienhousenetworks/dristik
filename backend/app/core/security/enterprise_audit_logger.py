@@ -11,7 +11,7 @@ from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.db.enterprise_schema import init_enterprise_schema
@@ -23,6 +23,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/audit-logs", tags=["Enterprise Audit Logs"])
 
 _LOCAL_LOGS_CACHE: collections.deque = collections.deque(maxlen=500)
+
+
+def ensure_enterprise_org(conn, org_id: str) -> None:
+    """Make sure the enterprise database has the organization's row.
+
+    Its tables reference ``organizations(id)``. Accounts live in the identity database, so without this row
+    every insert is refused on PostgreSQL (SQLite does not check foreign keys by default).
+    """
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute("INSERT OR IGNORE INTO organizations (id, name, slug, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                 (org_id, org_id, org_id, now, now))
 
 
 class AuditLogRecord(BaseModel):
@@ -77,6 +88,7 @@ class EnterpriseAuditLogger:
             self._ensure_schema()
             conn = db_connect(self.db_path)
             with conn:
+                ensure_enterprise_org(conn, record.org_id)
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO enterprise_audit_logs (
@@ -118,8 +130,9 @@ class EnterpriseAuditLogger:
                 FROM enterprise_audit_logs
                 WHERE org_id = ?
                 ORDER BY created_at DESC
+                LIMIT ?
                 """,
-                (org_id,),
+                (org_id, limit if limit > 0 else 10_000),
             ).fetchall()
             conn.close()
             for r in rows:
@@ -169,7 +182,7 @@ def get_enterprise_audit_logger() -> EnterpriseAuditLogger:
 
 @router.get("")
 def get_audit_logs(
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=500),
     user: UserIdentity = Depends(get_current_user)
 ):
     """

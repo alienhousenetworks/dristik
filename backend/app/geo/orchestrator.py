@@ -130,9 +130,10 @@ _GEO_PROBE_CACHE: Dict[str, Tuple[float, EngineRawResponse]] = {}
 
 
 def _geo_probe_cache_key(
-    tenant_id: str, pid: str, model: str, locale: str, prompt_text: str, enable_search: bool
+    tenant_id: str, pid: str, model: str, locale: str, prompt_text: str, enable_search: bool, repetition: int = 1
 ) -> str:
-    raw = f"{tenant_id}|{pid.lower()}|{model}|{locale}|{'search' if enable_search else 'model'}|{prompt_text.strip().lower()}"
+    # Repetitions exist to measure how much answers vary, so each one needs its own answer.
+    raw = f"{tenant_id}|{pid.lower()}|{model}|{locale}|{'search' if enable_search else 'model'}|{repetition}|{prompt_text.strip().lower()}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -278,6 +279,14 @@ class GEOAuditOrchestrator:
         self.store.save_audit(self.audit)
         self.events.emit("geo.audit.failed", {"reason": "cancelled_by_user"})
 
+    def _raise_if_cancelled(self) -> None:
+        """Stop when cancelled here, or in the stored audit by another API process."""
+        if not self._cancelled:
+            stored = self.store.get_audit(self.tenant_id, self.audit_id)
+            self._cancelled = stored is not None and stored.status == GEOAuditStatus.CANCELLED.value
+        if self._cancelled:
+            raise asyncio.CancelledError("GEO audit cancelled")
+
     async def _run_stage(
         self,
         stage_id: str,
@@ -286,8 +295,7 @@ class GEOAuditOrchestrator:
         retries: int = 1,
         timeout_sec: float = 60.0,
     ) -> Any:
-        if self._cancelled:
-            raise asyncio.CancelledError("GEO audit cancelled")
+        self._raise_if_cancelled()
         self.audit.current_stage = stage_id
         self.store.save_audit(self.audit)
 
@@ -416,6 +424,19 @@ class GEOAuditOrchestrator:
 
     async def run(self) -> Dict[str, Any]:
         """Execute the full GEO DAG and persist all canonical entities, scorecard, remediation, and QA."""
+        try:
+            return await self._run()
+        except asyncio.CancelledError:
+            if not self._cancelled:
+                raise  # the task itself was cancelled, for example at shutdown
+            self.audit.status = GEOAuditStatus.CANCELLED.value
+            self.audit.publication_status = GEOPublicationStatus.DRAFT.value
+            self.store.save_audit(self.audit)
+            self.events.emit("geo.audit.failed", {"reason": "cancelled_by_user"})
+            return {"audit": self.audit.model_dump(), "scorecard": None, "qa_report": None, "findings_count": 0, "tasks_count": 0}
+
+    async def _run(self) -> Dict[str, Any]:
+        self._raise_if_cancelled()
         self.audit.status = GEOAuditStatus.RUNNING.value
         self.audit.publication_status = GEOPublicationStatus.PROCESSING.value
         self.audit.started_at = self.audit.started_at or datetime.now(timezone.utc).isoformat()
@@ -428,12 +449,18 @@ class GEOAuditOrchestrator:
         # Previous audits for trend & monitoring delta comparison
         prior_audits = [
             a for a in self.store.list_audits(self.tenant_id, domain=self.domain, limit=10)
-            if a.audit_id != self.audit_id
+            if a.audit_id != self.audit_id and a.status in (GEOAuditStatus.COMPLETED.value, GEOAuditStatus.PARTIAL.value)
         ]
 
         try:
             # Stage 1: Crawl & Brand Knowledge Profile (preserving previously approved brand facts)
-            existing_approved = self.store.list_entities(self.tenant_id)
+            # Facts are matched by attribute name, so an agency's other clients must not be in this list.
+            domain_audits = {a.audit_id for a in self.store.list_audits(self.tenant_id, domain=self.domain, limit=1000)}
+            existing_approved = [
+                e for e in self.store.list_entities(self.tenant_id)
+                if e.audit_id in domain_audits
+                or (not e.audit_id and e.entity_name.strip().lower() == self.brand_name.lower())
+            ]
             pages, raw_html_map, robots_txt, headers_map, snap_ids = await self._run_stage(
                 "stage_01_crawl_and_scope", self._ingest_pages_and_robots
             )
@@ -445,13 +472,15 @@ class GEOAuditOrchestrator:
                     for item in self.custom_prompts:
                         out.append(
                             GEOTestPrompt(
-                                tenant_id=self.tenant_id,
-                                audit_id=self.audit_id,
-                                target_brand=self.brand_name,
-                                relevant_competitors=list(self.scope.competitors),
-                                applicable_platforms=list(self.scope.platforms_requested),
-                                repetitions=self.scope.repetitions,
-                                **{k: v for k, v in item.items() if k not in ("tenant_id", "audit_id")},
+                                **{
+                                    "target_brand": self.brand_name,
+                                    "relevant_competitors": list(self.scope.competitors),
+                                    "applicable_platforms": list(self.scope.platforms_requested),
+                                    "repetitions": self.scope.repetitions,
+                                    **item,
+                                    "tenant_id": self.tenant_id,
+                                    "audit_id": self.audit_id,
+                                }
                             )
                         )
                     return out
@@ -527,7 +556,7 @@ class GEOAuditOrchestrator:
                     # Tenant-scoped TTL cache (skipped when provider_overrides are injected for replay/tests)
                     use_probe_cache = cache_ttl_sec > 0 and pid not in self.provider_overrides
                     cache_key = _geo_probe_cache_key(
-                        self.tenant_id, pid, ad.model, req.locale, prompt_text, req.enable_search
+                        self.tenant_id, pid, ad.model, req.locale, prompt_text, req.enable_search, rep_num
                     )
                     cached_raw: Optional[EngineRawResponse] = None
                     if use_probe_cache:
@@ -684,7 +713,22 @@ class GEOAuditOrchestrator:
                     if tasks:
                         await asyncio.gather(*tasks)
 
-            await self._run_stage("stage_03_live_platform_testing", _execute_providers)
+            # Never retried: a retry repeats every paid call and stores a second set of runs. The limit allows for the
+            # slowest case (four calls at a time, two 18 s attempts each), and answers received before it are kept.
+            planned = self.audit.prompts_planned * len(configured_pids) * self.scope.repetitions
+            if self.max_live_calls > 0:
+                planned = min(planned, self.max_live_calls)
+            try:
+                await self._run_stage(
+                    "stage_03_live_platform_testing",
+                    _execute_providers,
+                    retries=0,
+                    timeout_sec=min(60.0 + 40.0 * (planned // 4 + 1), 1800.0),
+                )
+            except asyncio.TimeoutError:
+                self.audit.limitations.append(
+                    f"Live platform testing stopped at its time limit; {len(runs)} of {planned} planned calls finished."
+                )
             self.audit.spent_usd = total_spend
             self.audit.prompts_executed = len({r.prompt_id for r in runs})
             self.audit.prompts_succeeded = sum(1 for r in runs if r.status == GEODataQualityState.OBSERVED)
@@ -909,6 +953,7 @@ class GEOAuditOrchestrator:
                 remediation_pack=pack,
             )
             self.store.save_artifact(self.tenant_id, self.audit_id, "qa_report", qa_report.model_dump())
+            self._raise_if_cancelled()
             self.audit.qa_status = qa_report.qa_status
             self.audit.publication_status = qa_report.publication_status
             self.audit.completed_at = datetime.now(timezone.utc).isoformat()

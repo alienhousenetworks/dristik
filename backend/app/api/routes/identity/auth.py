@@ -274,9 +274,9 @@ def delete_account(
 
 def _same_tab_return(path: str) -> str:
     """Stay on this site. A finished Google sign-in should not land back on the signup form."""
-    raw = (path or "/").strip()
-    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
-        return "/"
+    from app.identity.oauth_service import safe_redirect_path
+
+    raw = safe_redirect_path(path)
     lowered = raw.lower()
     if any(part in lowered for part in ("#signup", "#login", "#forgot", "#reset")):
         return "/"
@@ -395,6 +395,10 @@ async def oauth_sso_callback(
     from fastapi.responses import HTMLResponse
     from app.identity import oauth_service
 
+    def _js(value: str) -> str:
+        """A JavaScript string literal that cannot close the <script> element it is written into."""
+        return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     def _page(title: str, message: str, success: bool = True, redirect_url: str = "/") -> HTMLResponse:
         safe_title = html.escape(title)
         safe_msg = html.escape(message)
@@ -405,8 +409,8 @@ async def oauth_sso_callback(
             script = f"""
             <script>
               (function() {{
-                var payload = {{ type: 'AUTH_SUCCESS', provider: {json.dumps(provider)}, timestamp: Date.now() }};
-                var next = {json.dumps(redirect_url)};
+                var payload = {{ type: 'AUTH_SUCCESS', provider: {_js(provider)}, timestamp: Date.now() }};
+                var next = {_js(redirect_url)};
                 function finish() {{
                   window.location.replace(next);
                 }}

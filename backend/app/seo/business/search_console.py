@@ -250,6 +250,8 @@ class SearchConsoleEngine:
         if not host:
             return
         with self._cache_lock:
+            if len(self._report_cache) >= 500:
+                self._report_cache.pop(min(self._report_cache, key=lambda k: self._report_cache[k][0]), None)
             self._report_cache[(clean_org(org_id), host)] = (time.monotonic(), report)
 
     def _oauth_access_token(self, creds: Dict[str, Any]) -> str:

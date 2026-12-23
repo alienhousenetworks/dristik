@@ -8,11 +8,13 @@ Turns audited SEO/GEO/AEO gaps into a durable monthly production workflow:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
@@ -22,6 +24,8 @@ from app.domain.commercial.execution_addons import execution_billing
 from app.domain.enums import Category, PatchApprovalStatus, PatchOperation, PatchRiskLevel
 from app.domain.models import RemediationPatch
 from app.monitoring.outcome_scheduler import outcome_scheduler
+
+logger = logging.getLogger(__name__)
 
 CONTENT_PUBLISH_CREDITS = 15
 
@@ -342,6 +346,9 @@ class ContentStudioPipeline:
         if not item:
             return None
         next_status = status if status in allowed_statuses else item["status"]
+        if next_status in ("APPROVED", "PUBLISHED") and next_status != item["status"]:
+            # approval runs the brand-fact check and publishing charges credits; neither can be set by hand
+            raise ValueError(f"Use {'approve' if next_status == 'APPROVED' else 'publish'} to set this status.")
         with self._connect() as db:
             db.execute(
                 "UPDATE content_studio_items SET scheduled_for = COALESCE(?, scheduled_for), "
@@ -467,6 +474,18 @@ class ContentStudioPipeline:
         http_client: Optional[httpx.AsyncClient] = None,
     ) -> Dict[str, Any]:
         """Charge 15 execution credits, publish draft+JSON-LD via connected CMS/GitHub, ping IndexNow, and schedule attribution."""
+        from app.workspace import run_lease
+
+        lease = run_lease.acquire(f"content_publish:{item_id}")  # a second click must not post and charge twice
+        if lease is None:
+            return {"success": False, "code": "ALREADY_PUBLISHING", "message": "This item is already being published."}
+        try:
+            return await self._publish_item(item_id, connector, org_id, indexnow_key, billing_guard, scheduler, http_client)
+        finally:
+            lease.release()
+
+    async def _publish_item(self, item_id: str, connector: Any, org_id: str, indexnow_key: Optional[str], billing_guard: Any,
+                            scheduler: Any, http_client: Optional[httpx.AsyncClient]) -> Dict[str, Any]:
         item = self.get_item(item_id)
         if not item:
             return {"success": False, "code": "NOT_FOUND", "message": "Content item not found."}
@@ -505,13 +524,17 @@ class ContentStudioPipeline:
             operation=PatchOperation.INSERT_BODY,
             risk_level=PatchRiskLevel.HUMAN_APPROVAL,
             approval_status=PatchApprovalStatus.APPROVED,
-            target_url=item.get("target_url"),
+            target_url=item.get("target_url") or "",
             target_file=f"content/{slug}.md",
             after_snippet=combined_body,
             metadata_payload={"org_id": org_id, "analysis_id": item["analysis_id"], "content_item_id": item_id},
         )
 
-        res = await connector.apply_patch(patch)
+        try:
+            res = await connector.apply_patch(patch)
+        except Exception as exc:
+            logger.warning("Publishing %s failed", item_id, exc_info=True)
+            res = SimpleNamespace(success=False, message=f"Publishing failed ({type(exc).__name__}).")
         if not res.success:
             balance_after = billing.refund(
                 org_id=org_id,

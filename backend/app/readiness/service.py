@@ -40,15 +40,16 @@ class Conflict(Exception):
 # ------------------------------------------------------------------------------ fetching
 async def fetch_page(url: str) -> FetchResult:
     """(status, final_url, body, headers, redirect_chain, error). Never raises."""
+    from app.core.security.safe_http import safe_async_client
     from app.core.security.ssrf import is_safe_url
 
     chain: List[Dict[str, Any]] = []
     current = url
     try:
-        async with httpx.AsyncClient(timeout=25, follow_redirects=False,
+        async with safe_async_client(timeout=25, follow_redirects=False,
                                      headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}) as client:
             for _ in range(8):
-                ok, why = is_safe_url(current)
+                ok, why = await asyncio.to_thread(is_safe_url, current)
                 if not ok:
                     return None, current, "", {}, chain, f"Refused to fetch {current}: {why}"
                 async with client.stream("GET", current) as r:
@@ -258,19 +259,22 @@ def _duplicates(org: str, pid: str, doc: Dict[str, Any], ukey: str) -> List[Dict
     return out[:10]
 
 
+SIMHASH_CACHE = 20_000
 _SIMHASH: Dict[str, Optional[int]] = {}
 
 
 def _simhash_of(org: str, pid: str, gid: str) -> Optional[int]:
-    if gid not in _SIMHASH:
-        try:
-            d = store.get_grade(org, pid, gid)["doc"]
-            _SIMHASH[gid] = int(d["simhash"]) if (d.get("stats") or {}).get("main_words", 0) >= 100 else None
-        except (KeyError, ValueError, TypeError):
-            _SIMHASH[gid] = None
-        if len(_SIMHASH) > 20000:
-            _SIMHASH.clear()
-    return _SIMHASH[gid]
+    if gid in _SIMHASH:
+        return _SIMHASH[gid]
+    try:
+        d = store.get_grade(org, pid, gid)["doc"]
+        value = int(d["simhash"]) if (d.get("stats") or {}).get("main_words", 0) >= 100 else None
+    except (KeyError, ValueError, TypeError):
+        value = None
+    if len(_SIMHASH) >= SIMHASH_CACHE:
+        _SIMHASH.clear()
+    _SIMHASH[gid] = value
+    return value
 
 
 def _page_prompts(org: str, pid: str, ukey: str) -> List[Dict[str, Any]]:
@@ -319,12 +323,12 @@ async def grade_live(org: str, project: Dict[str, Any], url: str, actor: Optiona
         site = await site_context(f"{urlsplit(final or url).scheme}://{urlsplit(final or url).netloc}")
     if "html" not in (headers.get("content-type") or "text/html").lower():
         raise ValueError(f"{final} is not an HTML page ({headers.get('content-type')}).")
-    doc = extract(body, final or url)
+    doc = await asyncio.to_thread(extract, body, final or url)
     ctx = {**_ctx_base("live"), "status_code": status, "final_url": final, "redirect_chain": chain,
            "headers": {k: v for k, v in headers.items() if k in ("content-type", "x-robots-tag", "last-modified", "cache-control", "server")},
            **{k: site.get(k) for k in ("robots_txt", "robots_note", "sitemap_urls", "sitemap_note", "robots_sha256")}}
-    return _store_grade(org, project, url=final or url, doc=doc, ctx=ctx, html=body, source="live", owner=owner,
-                        batch_id=batch_id, actor=actor, status_code=status, citations=citations)
+    return await asyncio.to_thread(_store_grade, org, project, url=final or url, doc=doc, ctx=ctx, html=body, source="live",
+                                   owner=owner, batch_id=batch_id, actor=actor, status_code=status, citations=citations)
 
 
 def grade_crawled(org: str, project: Dict[str, Any], page: Any, actor: Optional[str], *, batch_id: Optional[str],
@@ -437,16 +441,19 @@ async def start_bulk(org: str, project: Dict[str, Any], actor: Optional[str], *,
     if source not in ("crawl", "live", "regrade"):
         raise ValueError("Source must be crawl, live or regrade.")
     pid = project["project_id"]
+    busy = "A bulk grading run is already in progress for this project."
     if store.running_batch(org, pid):
-        raise Conflict("A bulk grading run is already in progress for this project.")
+        raise Conflict(busy)
     limit = max(1, min(int(limit or 200), MAX_BULK))
-    todo = _bulk_urls(org, project, source, urls, limit)
+    todo = await asyncio.to_thread(_bulk_urls, org, project, source, urls, limit)
     if not todo:
         raise ValueError({"crawl": "The latest audit crawl has no HTML pages. Run an audit, or grade live URLs.",
                           "live": "No URLs to grade.", "regrade": "No pages have been graded yet."}[source])
     if wait and len(todo) > MAX_WAIT_BULK:
         wait = False
     batch = store.add_batch(org, pid, source, todo, actor, trigger)
+    if batch is None:
+        raise Conflict(busy)
     coro = _run_bulk(org, project, batch["batch_id"], source, todo, actor)
     if wait:
         await coro
@@ -462,19 +469,18 @@ async def _run_bulk(org: str, project: Dict[str, Any], bid: str, source: str, to
     base = f"https://{project.get('primary_domain')}"
     try:
         site = await site_context(base)
-        cites = _citations(org, pid)
+        cites = await asyncio.to_thread(_citations, org, pid)
         if source == "crawl":
             pages = {}
-            for p in _crawl(org, project)["pages"]:
+            for p in (await asyncio.to_thread(_crawl, org, project))["pages"]:
                 u = (p.get("final_url") or p.get("url")) if isinstance(p, dict) else (getattr(p, "final_url", None) or getattr(p, "url", None))
                 pages[u] = p
             for u in todo:
                 try:
-                    grade_crawled(org, project, pages[u], actor, batch_id=bid, site=site, citations=cites)
+                    await asyncio.to_thread(grade_crawled, org, project, pages[u], actor, batch_id=bid, site=site, citations=cites)
                     store.bump_batch(org, pid, bid, True)
                 except Exception as exc:  # noqa: BLE001 - one bad page does not stop the run
                     store.bump_batch(org, pid, bid, False, {"url": u, "error": str(exc)[:200]})
-                await asyncio.sleep(0)
         else:
             sem = asyncio.Semaphore(4)
 
@@ -785,7 +791,7 @@ def build_dataset(org: str, project: Dict[str, Any], window_days: int = 45) -> L
 
 
 async def train_model(org: str, project: Dict[str, Any], actor: Optional[str]) -> Dict[str, Any]:
-    rows = build_dataset(org, project)
+    rows = await asyncio.to_thread(build_dataset, org, project)
     if len(rows) > 6000:
         rows = sorted(rows, key=lambda r: r["observed_at"])[-6000:]
     record = await asyncio.to_thread(mdl.train, rows)

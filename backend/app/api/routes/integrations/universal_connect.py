@@ -14,7 +14,7 @@ import os
 import socket
 import secrets
 import sqlite3
-from app.db.compat import connect as db_connect
+from app.db.compat import connect as db_connect, ensure_schema
 import time
 import uuid
 from app.core.config import data_path
@@ -39,6 +39,49 @@ MAX_ARTIFACT_BYTES = int(os.getenv("DRISTIK_CONNECT_MAX_ARTIFACT_BYTES", str(25 
 DB_PATH = Path(os.getenv("DRISTIK_CONNECT_DB_PATH", data_path("universal_connect.sqlite3")))
 
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS uc_ai_connections (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT 'Dristik AI connection',
+  connection_email TEXT NOT NULL UNIQUE, key_hash TEXT NOT NULL UNIQUE,
+  grant_profile TEXT NOT NULL, scopes_json TEXT NOT NULL, status TEXT NOT NULL,
+  expires_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+  last_used_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_uc_ai_connections_org ON uc_ai_connections(org_id, created_at);
+CREATE TABLE IF NOT EXISTS uc_connections (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
+  name TEXT NOT NULL, kind TEXT NOT NULL, endpoint TEXT, status TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uc_connections_org ON uc_connections(org_id);
+CREATE TABLE IF NOT EXISTS uc_tasks (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
+  goal TEXT NOT NULL, status TEXT NOT NULL, input_json TEXT NOT NULL,
+  result_json TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uc_tasks_org ON uc_tasks(org_id, created_at);
+CREATE TABLE IF NOT EXISTS uc_messages (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, task_id TEXT NOT NULL,
+  sender TEXT NOT NULL, recipient TEXT, message_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL, created_at REAL NOT NULL,
+  FOREIGN KEY(task_id) REFERENCES uc_tasks(id)
+);
+CREATE INDEX IF NOT EXISTS idx_uc_messages_task ON uc_messages(org_id, task_id, created_at);
+CREATE TABLE IF NOT EXISTS uc_artifacts (
+  id TEXT PRIMARY KEY, org_id TEXT NOT NULL, task_id TEXT, filename TEXT NOT NULL,
+  content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
+  storage_path TEXT NOT NULL, created_by TEXT NOT NULL, created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uc_artifacts_org ON uc_artifacts(org_id);
+CREATE TABLE IF NOT EXISTS uc_ai_connection_events (
+  id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, org_id TEXT NOT NULL,
+  event TEXT NOT NULL, created_at REAL NOT NULL, metadata_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uc_ai_connection_events ON uc_ai_connection_events(connection_id, created_at);
+"""
+
+
 @contextmanager
 def _db():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -46,61 +89,21 @@ def _db():
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
-        conn.executescript("""
-        CREATE TABLE IF NOT EXISTS uc_ai_connections (
-          id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
-          name TEXT NOT NULL DEFAULT 'Dristik AI connection',
-          connection_email TEXT NOT NULL UNIQUE, key_hash TEXT NOT NULL UNIQUE,
-          grant_profile TEXT NOT NULL, scopes_json TEXT NOT NULL, status TEXT NOT NULL,
-          expires_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL,
-          last_used_at REAL
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_ai_connections_org ON uc_ai_connections(org_id, created_at);
-        CREATE TABLE IF NOT EXISTS uc_connections (
-          id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
-          name TEXT NOT NULL, kind TEXT NOT NULL, endpoint TEXT, status TEXT NOT NULL,
-          capabilities_json TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_connections_org ON uc_connections(org_id);
-        CREATE TABLE IF NOT EXISTS uc_tasks (
-          id TEXT PRIMARY KEY, org_id TEXT NOT NULL, created_by TEXT NOT NULL,
-          goal TEXT NOT NULL, status TEXT NOT NULL, input_json TEXT NOT NULL,
-          result_json TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_tasks_org ON uc_tasks(org_id, created_at);
-        CREATE TABLE IF NOT EXISTS uc_messages (
-          id TEXT PRIMARY KEY, org_id TEXT NOT NULL, task_id TEXT NOT NULL,
-          sender TEXT NOT NULL, recipient TEXT, message_type TEXT NOT NULL,
-          payload_json TEXT NOT NULL, created_at REAL NOT NULL,
-          FOREIGN KEY(task_id) REFERENCES uc_tasks(id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_messages_task ON uc_messages(org_id, task_id, created_at);
-        CREATE TABLE IF NOT EXISTS uc_artifacts (
-          id TEXT PRIMARY KEY, org_id TEXT NOT NULL, task_id TEXT, filename TEXT NOT NULL,
-          content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL, sha256 TEXT NOT NULL,
-          storage_path TEXT NOT NULL, created_by TEXT NOT NULL, created_at REAL NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_artifacts_org ON uc_artifacts(org_id);
-        CREATE TABLE IF NOT EXISTS uc_ai_connection_events (
-          id TEXT PRIMARY KEY, connection_id TEXT NOT NULL, org_id TEXT NOT NULL,
-          event TEXT NOT NULL, created_at REAL NOT NULL, metadata_json TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_uc_ai_connection_events ON uc_ai_connection_events(connection_id, created_at);
-        """)
-        # Safe additive migration for databases created by the earlier Connect slice.
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(uc_ai_connections)").fetchall()}
-        if "name" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN name TEXT NOT NULL DEFAULT 'Dristik AI connection'")
-        if "webhook_url" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN webhook_url TEXT")
-        if "outbound_headers_json" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN outbound_headers_json TEXT")
-        if "connection_mode" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN connection_mode TEXT DEFAULT 'mcp_server'")
-        if "handshake_status" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN handshake_status TEXT DEFAULT 'unpaired'")
-        if "last_handshake_at" not in columns:
-            conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN last_handshake_at REAL")
+        if ensure_schema(conn, DB_PATH, _SCHEMA):
+            # Safe additive migration for databases created by the earlier Connect slice.
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(uc_ai_connections)").fetchall()}
+            if "name" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN name TEXT NOT NULL DEFAULT 'Dristik AI connection'")
+            if "webhook_url" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN webhook_url TEXT")
+            if "outbound_headers_json" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN outbound_headers_json TEXT")
+            if "connection_mode" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN connection_mode TEXT DEFAULT 'mcp_server'")
+            if "handshake_status" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN handshake_status TEXT DEFAULT 'unpaired'")
+            if "last_handshake_at" not in columns:
+                conn.execute("ALTER TABLE uc_ai_connections ADD COLUMN last_handshake_at REAL")
         yield conn
         conn.commit()
     finally:
@@ -538,6 +541,12 @@ def _ig_principal(request: Request, user: UserIdentity):
     return ig_mcp.principal_for(user, getattr(getattr(request, "state", None), "ig_principal", None))
 
 
+def _caller_ip(request: Request | None) -> str | None:
+    from app.core.security.client_ip import client_ip
+
+    return client_ip(request) if getattr(request, "client", None) else None
+
+
 async def get_mcp_user(
     request: Request = None,
     authorization: str | None = Header(default=None),
@@ -555,7 +564,7 @@ async def get_mcp_user(
         from app.enterprise_integrations import auth as ig_auth
 
         try:
-            principal = ig_auth.resolve(token, "mcp:read", ip=request.client.host if request is not None and request.client else None)
+            principal = await asyncio.to_thread(ig_auth.resolve, token, "mcp:read", ip=_caller_ip(request))
         except ig_auth.AuthError as exc:
             raise HTTPException(status_code=exc.status, detail=exc.description,
                                 headers={"WWW-Authenticate": _www_authenticate(request, exc.error, exc.description)} if exc.status in (401, 403) else
@@ -569,6 +578,11 @@ async def get_mcp_user(
                                 headers={"WWW-Authenticate": _www_authenticate(request)})
         return session_user
     email_param = connection_email if isinstance(connection_email, str) else (request.query_params.get("connection_email") if request is not None else None)
+    return await asyncio.to_thread(_connection_key_user, token, email_param)
+
+
+def _connection_key_user(token: str, email_param: Any) -> UserIdentity:
+    """The identity behind a connection key. Database work: call it off the event loop."""
     key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     now = time.time()
     with _db() as conn:
@@ -580,6 +594,13 @@ async def get_mcp_user(
             raise HTTPException(status_code=401, detail="Invalid, expired, or revoked Dristik connection credentials.")
         if isinstance(email_param, str) and row["connection_email"].strip().lower() != email_param.strip().lower():
             raise HTTPException(status_code=401, detail="Invalid, expired, or revoked Dristik connection credentials.")
+    from app.identity.store import get_store
+
+    # The key belongs to the organisation, so it stops with it (and works again if the organisation is reactivated).
+    org = get_store().get_organization(row["org_id"])
+    if org is None or not org["is_active"]:
+        raise HTTPException(status_code=401, detail="Invalid, expired, or revoked Dristik connection credentials.")
+    with _db() as conn:
         conn.execute("UPDATE uc_ai_connections SET last_used_at=?,updated_at=? WHERE id=?",
                      (now, now, row["id"]))
         conn.execute("INSERT INTO uc_ai_connection_events VALUES (?,?,?,?,?,?)",
@@ -1031,7 +1052,7 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
     from app.enterprise_integrations import mcp as ig_mcp
 
     scoped_token = getattr(getattr(request, "state", None), "ig_principal", None) is not None
-    client_ip = request.client.host if getattr(request, "client", None) else None
+    client_ip = _caller_ip(request)
     if method in ("tools/call", "resources/read", "resources/list"):
         try:
             principal = _ig_principal(request, user)
@@ -1041,7 +1062,7 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
         params = body.get("params") or {}
         if not scoped_token and not _mcp_authorized(user, "report.read", "audit:read"):
             return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32003, "message": "This connection may not read reports."}}
-        env = ig_mcp.call_tool(principal, params["name"], params.get("arguments") or {}, ip=client_ip)
+        env = await asyncio.to_thread(ig_mcp.call_tool, principal, params["name"], params.get("arguments") or {}, ip=client_ip)
         return {"jsonrpc": "2.0", "id": request_id, "result": ig_mcp.as_mcp_result(env)}
     if method == "tools/call" and scoped_token:
         return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "Unknown tool. This credential exposes read-only tools only."}}
@@ -1054,7 +1075,7 @@ async def mcp_json_rpc(request: Request, background_tasks: BackgroundTasks, user
             return {"jsonrpc": "2.0", "id": request_id, "result": {"resourceTemplates": ig_mcp.resource_templates()}}
         uri = str((body.get("params") or {}).get("uri") or "")
         try:
-            return {"jsonrpc": "2.0", "id": request_id, "result": ig_mcp.read_resource(principal, uri, ip=client_ip)}
+            return {"jsonrpc": "2.0", "id": request_id, "result": await asyncio.to_thread(ig_mcp.read_resource, principal, uri, ip=client_ip)}
         except ig_mcp.ToolError as exc:
             return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32002, "message": exc.message, "data": {"uri": uri}}}
     if method == "tools/list" and scoped_token:

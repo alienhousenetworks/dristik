@@ -392,6 +392,17 @@ def finish_run(run_id: str, counts: Dict[str, int], status: str, detail: str) ->
                       counts.get("EMPTY", 0), detail[:500], run_id))
 
 
+def fail_interrupted_runs(org_id: str, project_id: str) -> None:
+    """Close runs whose process died. Call only while holding the project's run lease."""
+    with connect() as conn:
+        stuck = conn.execute("SELECT run_id FROM ai_visibility_runs WHERE org_id = ? AND project_id = ? AND status = 'RUNNING'",
+                             (org_id, project_id)).fetchall()
+        counts = {r["run_id"]: {c["status"]: c["n"] for c in conn.execute(
+            "SELECT status, COUNT(*) AS n FROM ai_visibility_observations WHERE run_id = ? GROUP BY status", (r["run_id"],))} for r in stuck}
+    for run_id, by_status in counts.items():
+        finish_run(run_id, by_status, "FAILED", "The run was interrupted before it finished.")
+
+
 def list_runs(org_id: str, project_id: str, limit: int = 50) -> List[Dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM ai_visibility_runs WHERE org_id = ? AND project_id = ? ORDER BY started_at DESC "
@@ -478,12 +489,22 @@ def observation_row(r: sqlite3.Row, *, full: bool = False) -> Dict[str, Any]:
     return out
 
 
+# What ``observation_row`` needs without the full answer and provider payloads: dashboards read thousands of rows.
+_LIGHT_OBSERVATION = (
+    "observation_id", "run_id", "prompt_id", "prompt_version", "prompt_text", "category", "engine_key", "method_id", "collection",
+    "model_version", "status", "error", "attempts", "latency_ms", "location_key", "req_country", "req_region", "req_city",
+    "req_language", "geo_status", "verified_geo_json", "geo_verification_json", "answer_present", "citations_json", "extraction_json",
+    "brand_mentioned", "brand_recommended", "brand_cited", "brand_position", "brand_list_rank", "brand_citation_position",
+    "sentiment", "sentiment_score", "retrieval_telemetry", "prompt_variant", "observed_at")
+
+
 def query_observations(org_id: str, project_id: str, *, since: Optional[str] = None, until: Optional[str] = None,
                        prompt_ids: Optional[Sequence[str]] = None, engines: Optional[Sequence[str]] = None,
                        location_keys: Optional[Sequence[str]] = None, statuses: Optional[Sequence[str]] = None,
                        mentioned: Optional[bool] = None, limit: int = 20000, offset: int = 0,
                        full: bool = False) -> List[Dict[str, Any]]:
-    sql = "SELECT * FROM ai_visibility_observations WHERE org_id = ? AND project_id = ?"
+    cols = "*" if full else f"{', '.join(_LIGHT_OBSERVATION)}, substr(raw_content, 1, 280) AS raw_content"
+    sql = f"SELECT {cols} FROM ai_visibility_observations WHERE org_id = ? AND project_id = ?"
     args: List[Any] = [org_id, project_id]
     if since:
         sql += " AND observed_at >= ?"

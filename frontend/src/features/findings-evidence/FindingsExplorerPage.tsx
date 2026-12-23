@@ -247,7 +247,9 @@ export function FindingsExplorerPage({
                     className="h-[var(--row-height)] cursor-pointer hover:bg-elevated/70"
                   >
                     <td className="px-[var(--cell-px)]">
-                      <div className="font-medium text-ink-primary">{f.title}</div>
+                      <button type="button" className="text-left font-medium text-ink-primary hover:text-accent" onClick={(e) => { e.stopPropagation(); setParam('finding', fid); }}>
+                        {f.title}
+                      </button>
                       <div className="flex items-center gap-2 font-mono text-[11px] text-ink-muted">
                         {f.rule_id ? <span>{f.rule_id}</span> : null}
                         {f.held_from_executive ? (

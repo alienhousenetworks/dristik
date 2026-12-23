@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sqlite3
 from app.db.compat import connect as db_connect
 import threading
@@ -50,6 +51,16 @@ _ADDITIVE_COLUMNS = {
 }
 
 
+# Finding, claim and evidence ids are only unique within one audit ("GEO-001", "claim_001",
+# "det_schema_validation_001"), so these tables are keyed by (analysis_id, id). Databases created with the
+# id alone as the key let one audit replace another audit's rows; they are re-keyed on start-up.
+_AUDIT_SCOPED_TABLES = {"audit_evidence": "evidence_id", "audit_claims": "claim_id", "audit_findings": "finding_id"}
+
+
+def _schema_statements() -> List[str]:
+    return [s.strip() for s in SQLITE_SCHEMA.split(";") if s.strip()]
+
+
 class AuditRepository:
     """
     Thread-safe repository for persisting and resuming audits, checkpoints,
@@ -75,10 +86,10 @@ class AuditRepository:
         from sqlalchemy import text
         eng = get_unified_engine(self.database_url)
         with self._lock, eng.begin() as conn:
-            for stmt in SQLITE_SCHEMA.strip().split(";"):
-                s = stmt.strip()
-                if s:
-                    conn.execute(text(s))
+            # Several servers start at once; CREATE ... IF NOT EXISTS alone still races on PostgreSQL.
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('audit_repository_schema'))"))
+            for s in _schema_statements():
+                conn.execute(text(s))
             # Additive column migrations for tables created before a column existed, or created
             # first by another store (identity's `audits`): the same set the SQLite path applies.
             for table, cols in _ADDITIVE_COLUMNS.items():
@@ -86,6 +97,13 @@ class AuditRepository:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_audits_org_workspace ON audits(org_id, workspace_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS idx_audits_org_project ON audits(org_id, project_id)"))
+            for table, id_col in _AUDIT_SCOPED_TABLES.items():
+                pk = conn.execute(text(
+                    "SELECT conname, array_length(conkey, 1) AS n FROM pg_constraint "
+                    "WHERE conrelid = to_regclass(:t) AND contype = 'p'"), {"t": table}).mappings().first()
+                if pk and pk["n"] == 1:
+                    conn.execute(text(f'ALTER TABLE {table} DROP CONSTRAINT "{pk["conname"]}", '
+                                      f"ADD PRIMARY KEY (analysis_id, {id_col})"))
 
     def _init_sqlite(self) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
@@ -99,6 +117,35 @@ class AuditRepository:
                 conn.executescript(SQLITE_SCHEMA)
                 self._migrate_sqlite(conn)
                 conn.commit()
+                self._rekey_audit_scoped_tables(conn)
+
+    @staticmethod
+    def _rekey_audit_scoped_tables(conn: sqlite3.Connection) -> None:
+        """One-time rebuild of the tables that were keyed by a per-audit id alone (SQLite cannot alter a key)."""
+        def primary_key(table: str) -> List[str]:
+            return [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall() if r[5]]
+
+        for table, id_col in _AUDIT_SCOPED_TABLES.items():
+            if primary_key(table) != [id_col]:
+                continue
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if primary_key(table) == [id_col]:  # another process may have done it while we waited
+                    old_cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+                    conn.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
+                    ddl = [s for s in _schema_statements() if re.search(rf"\b(TABLE IF NOT EXISTS|ON) {table}\b", s)]
+                    conn.execute(ddl[0])
+                    new_cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+                    cols = ", ".join(c for c in new_cols if c in old_cols)
+                    conn.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {table}_old WHERE {id_col} IS NOT NULL")
+                    conn.execute(f"DROP TABLE {table}_old")
+                    for index_sql in ddl[1:]:
+                        conn.execute(index_sql)
+                    logger.info("Re-keyed %s by audit.", table)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
 
     def _migrate_sqlite(self, conn: sqlite3.Connection) -> None:
         """Applies backward-compatible column migrations for existing & unified SQLite databases."""
@@ -329,7 +376,7 @@ class AuditRepository:
                                 :c0, :c1, :c2, :c3, :c4, :c5, :c6, :c7,
                                 :c8, :c9, :c10, :c11, :c12, :c13, :c14, :c15
                             )
-                            ON CONFLICT(finding_id) DO UPDATE SET
+                            ON CONFLICT(analysis_id, finding_id) DO UPDATE SET
                                 severity = excluded.severity,
                                 title = excluded.title,
                                 description = excluded.description,
@@ -460,7 +507,7 @@ class AuditRepository:
                            stage = :stage,
                            error_message = CASE
                                WHEN :status = 'completed' THEN NULL
-                               WHEN :error IS NOT NULL THEN :error
+                               WHEN CAST(:error AS TEXT) IS NOT NULL THEN CAST(:error AS TEXT)
                                ELSE error_message
                            END,
                            completed_at = CASE

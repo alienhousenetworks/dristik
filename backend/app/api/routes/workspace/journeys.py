@@ -161,6 +161,11 @@ def run_conversation(project_id: str, cid: str, body: RunBody, background: Backg
     if not slots:
         return {"status": "NOTHING_TO_RUN", "planned": 0}
     turns = len(store.turns(user.org_id, project_id, cid))
+    from app.domain.commercial import plan_limits
+
+    gate = plan_limits.citation_allowance(user.org_id, turns)
+    if gate["allowed"] < turns:
+        raise HTTPException(status_code=402, detail=gate["reason"])
     background.add_task(conv.run, user.org_id, project_id, cid, user.user_id, body.engines)
     return {"status": "QUEUED", "planned": len(slots), "engine_calls": len(slots) * turns}
 

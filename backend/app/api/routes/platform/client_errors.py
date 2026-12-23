@@ -8,6 +8,7 @@ from typing import Any, Deque, Dict, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.core.security.client_ip import client_ip
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user_optional, require_permission
 
@@ -44,8 +45,8 @@ def report(body: ClientErrorIn, request: Request, user: Optional[UserIdentity] =
     """Accepts one error report. Works signed out too (login and signup pages can crash)."""
     from app.data_platform import client_errors
 
-    ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
-    if not _allow(ip):
+    # client_ip ignores X-Forwarded-For entries the caller wrote, which would otherwise dodge the limit.
+    if not _allow(client_ip(request)):
         raise HTTPException(status_code=429, detail="Too many error reports.")
     url = body.url.split("?")[0].split("#")[0]  # never keep query strings: they can carry tokens
     fp = client_errors.record({**body.model_dump(), "url": url}, org_id=getattr(user, "org_id", None),

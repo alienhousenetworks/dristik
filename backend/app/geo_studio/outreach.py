@@ -672,9 +672,15 @@ def send(org: str, project: Dict[str, Any], mid: str, actor: str) -> Dict[str, A
     body = re.sub(r"[ \t]+([.,;:!?])", r"\1", body).strip()
     footer = f"\n\n{auth['sender_name']}\n" + (f"{auth['postal_address']}\n" if auth["postal_address"] else "") + \
              "\nIf you would rather not hear from us again, reply with “unsubscribe” and we will not contact you."
-    res = notify(subject=m["subject"], body=body + footer, to_email=m["to_email"], event="geo_outreach", reply_to=auth["reply_to"], sender_name=auth["sender_name"])
+    if not store.update("gs_messages", "message_id", mid, {"status": "SENDING", "updated_at": now()}, "status='APPROVED'"):
+        raise Invalid("This message is already being sent.")
+    try:
+        res = notify(subject=m["subject"], body=body + footer, to_email=m["to_email"], event="geo_outreach", reply_to=auth["reply_to"], sender_name=auth["sender_name"])
+    except Exception:
+        store.update("gs_messages", "message_id", mid, {"status": "APPROVED", "updated_at": now()}, "status='SENDING'")
+        raise
     ds = res.get("delivery_status")
-    upd: Dict[str, Any] = {"delivery_status": ds, "delivery_detail": str(res.get("detail") or "")[:300], "updated_at": now()}
+    upd: Dict[str, Any] = {"status": "APPROVED", "delivery_status": ds, "delivery_detail": str(res.get("detail") or "")[:300], "updated_at": now()}
     if ds == "sent":
         camp = _campaign(org, pid, m["campaign_id"]) if m["campaign_id"] else None
         upd.update({"status": "SENT", "sent_at": now(), "follow_up_at": now(datetime.now(timezone.utc) + timedelta(days=(camp or {}).get("follow_up_days") or 7))})

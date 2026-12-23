@@ -5,6 +5,7 @@ Finding Lifecycle, and 3-Stage Publication Gate API Routes.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -14,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.domain.enums import FindingStatus
-from app.domain.models import AnalysisRun, ExecutiveReport, Finding
+from app.domain.models import AnalysisRun, ExecutiveReport, Finding, RemediationVerificationReport
 from app.domain.scoring.displayed_score import (
     compute_ttfb_summary,
     displayed_composite,
@@ -22,6 +23,7 @@ from app.domain.scoring.displayed_score import (
 )
 from app.identity.deps import get_current_user, require_permission
 from app.identity.authorizer import Authorizer, UserIdentity
+from app.remediation.verification_loop import finding_page_urls, verification_loop_service
 from app.orchestration.orchestrator import orchestrator
 from app.report_finding_registry import (
     canonicalize_report_findings,
@@ -34,6 +36,9 @@ logger = logging.getLogger("dristik.api.findings")
 
 router = APIRouter(tags=["Enterprise Audit Contract"])
 
+_RETEST_MAX_PAGES = 25
+_RETEST_CONCURRENCY = 6
+
 
 class FindingAssignRequest(BaseModel):
     owner: Optional[str] = Field(default=None, description="Assigned owner or team")
@@ -43,10 +48,8 @@ class FindingAssignRequest(BaseModel):
 
 
 class FindingRetestRequest(BaseModel):
-    passed: bool = Field(..., description="Whether the independent retest verification passed")
-    observed_after: Optional[str] = Field(default=None, description="Observed DOM/header state after fix")
-    verification_command_output: Optional[str] = Field(default=None, description="Output of the verification command or check")
-    verified_by: Optional[str] = Field(default="automated_retest", description="Verifier identifier")
+    """The result always comes from our own re-check; a ``passed`` value sent by the client is ignored."""
+    observed_after: Optional[str] = Field(default=None, max_length=5000, description="Your note on the state after the fix; not used as proof")
 
 
 class DeliverableRequest(BaseModel):
@@ -364,15 +367,48 @@ def _build_five_pillar_scorecard(run: AnalysisRun, url_scope: Dict[str, Any]) ->
     }
 
 
-def _find_finding_across_runs(finding_id: str, user: UserIdentity) -> tuple[AnalysisRun, Finding]:
-    for run in orchestrator.runs.values():
-        if not Authorizer.can_access_org(user, run.org_id):
-            continue
-        if run.report and run.report.findings:
-            for f in run.report.findings:
-                if f.finding_id == finding_id:
-                    return run, f
+def _find_finding_across_runs(
+    finding_id: str, user: UserIdentity, analysis_id: Optional[str] = None
+) -> tuple[AnalysisRun, Finding]:
+    """The finding in the given audit, else in the organisation's newest audit that has it.
+
+    Finding ids such as "GEO-001" repeat between audits, so callers that know the audit should name it.
+    """
+    def pick(run: Optional[AnalysisRun]) -> Optional[Finding]:
+        if run is None or run.report is None or not Authorizer.can_access_org(user, run.org_id):
+            return None
+        return next((f for f in run.report.findings or [] if f.finding_id == finding_id), None)
+
+    if analysis_id:
+        run = _get_org_run(analysis_id, user)
+        finding = pick(run)
+        if finding is not None:
+            return run, finding
+        raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found.")
+
+    repo = orchestrator.repository
+    with repo._lock, contextlib.closing(repo._get_conn()) as conn:
+        rows = conn.execute(
+            """SELECT f.analysis_id FROM audit_findings f JOIN audits a ON a.analysis_id = f.analysis_id
+               WHERE f.finding_id = ? AND a.org_id = ? ORDER BY a.created_at DESC LIMIT 10""",
+            (finding_id, user.org_id),
+        ).fetchall()
+    stored = (orchestrator.get_run(row["analysis_id"]) for row in rows)
+    unsaved = sorted(list(orchestrator.runs.values()), key=lambda r: str(r.created_at), reverse=True)
+    for run in (*stored, *unsaved):
+        finding = pick(run)
+        if finding is not None:
+            return run, finding
     raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found.")
+
+
+def _save_finding_change(run: AnalysisRun) -> None:
+    """Persist a lifecycle change; without this it would only exist in one API process."""
+    try:
+        orchestrator.repository.save_run(run, findings=run.report.findings)
+    except Exception as exc:
+        logger.exception("Could not save audit %s", run.analysis_id)
+        raise HTTPException(status_code=503, detail="The change could not be saved. Try again.") from exc
 
 
 @router.get("/audits/{analysis_id}")
@@ -578,36 +614,13 @@ def get_audit_comparison(
     if baseline_audit_id:
         baseline_run = _get_org_run(baseline_audit_id, user)
     else:
-        candidates = [
-            r for r in orchestrator.runs.values()
-            if r.analysis_id != analysis_id
-            and Authorizer.can_access_org(user, r.org_id)
-            and r.report is not None
-            and (
-                (getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", "")).lower()
-                == target_domain
-            )
+        # The newest earlier audit of the same site, whichever process ran it.
+        earlier = [
+            row["analysis_id"]
+            for row in orchestrator.repository.list_run_summaries(current_run.org_id, domains=[target_domain], limit=50)
+            if row["analysis_id"] != current_run.analysis_id and str(row["created_at"]) < str(current_run.created_at)
         ]
-        if not candidates:
-            repo = getattr(orchestrator, "repository", None)
-            if repo is not None:
-                try:
-                    repo_runs = repo.list_runs(org_id=user.org_id)
-                except Exception:
-                    repo_runs = []
-                candidates = [
-                    r for r in repo_runs
-                    if r.analysis_id != analysis_id
-                    and Authorizer.can_access_org(user, r.org_id)
-                    and r.report is not None
-                    and (
-                        (getattr(r.report, "domain", None) or urlparse(r.website_url).netloc.replace("www.", "")).lower()
-                        == target_domain
-                    )
-                ]
-        if candidates:
-            candidates.sort(key=lambda r: getattr(r, "created_at", datetime.min), reverse=True)
-            baseline_run = candidates[0]
+        baseline_run = next((r for r in map(orchestrator.get_run, earlier) if r is not None and r.report is not None), None)
 
     curr_findings = canonicalize_report_findings(current_run.report.findings if current_run.report else [])
     curr_by_key = {f.deduplication_key or f"{f.category}:{f.title.lower().strip()}": f for f in curr_findings}
@@ -728,10 +741,11 @@ def generate_audit_deliverables_manifest(
 @router.get("/findings/{finding_id}")
 async def get_finding_detail(
     finding_id: str,
+    analysis_id: Optional[str] = None,
     user: UserIdentity = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Returns a single canonical finding and its 11-part developer ticket."""
-    run, finding = _find_finding_across_runs(finding_id, user)
+    run, finding = _find_finding_across_runs(finding_id, user, analysis_id)
     evidence_view = None
     report = getattr(run, "report", None)
     if report is not None:
@@ -753,19 +767,20 @@ async def get_finding_detail(
 def assign_finding_lifecycle(
     finding_id: str,
     req: FindingAssignRequest,
+    analysis_id: Optional[str] = None,
     user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """
     Updates finding ownership and lifecycle state.
     Enforces hard rule: a finding cannot be marked VERIFIED_FIXED without /retest verification.
     """
-    run, finding = _find_finding_across_runs(finding_id, user)
+    run, finding = _find_finding_across_runs(finding_id, user, analysis_id)
     if req.status:
         norm_status = req.status.strip().upper()
-        if norm_status == "VERIFIED_FIXED":
+        if norm_status in ("VERIFIED_FIXED", "VERIFIED"):
             raise HTTPException(
                 status_code=400,
-                detail="Cannot set status to VERIFIED_FIXED directly. Submit a passing retest to /findings/{id}/retest.",
+                detail=f"Cannot set status to {norm_status} directly. Run a retest with /findings/{{id}}/retest.",
             )
         try:
             finding.status = FindingStatus(norm_status)
@@ -792,6 +807,7 @@ def assign_finding_lifecycle(
         "notes": req.notes,
     })
     finding.change_history = history
+    _save_finding_change(run)
     return {
         "audit_id": run.analysis_id,
         "finding_id": finding.finding_id,
@@ -803,43 +819,71 @@ def assign_finding_lifecycle(
 
 
 @router.post("/findings/{finding_id}/retest")
-def retest_finding_verification(
+async def retest_finding_verification(
     finding_id: str,
-    req: FindingRetestRequest,
+    req: Optional[FindingRetestRequest] = None,
+    analysis_id: Optional[str] = None,
     user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """
-    Records independent retest verification for a finding.
-    Transitions status to VERIFIED_FIXED on pass or RETEST_FAILED on fail.
+    Re-checks the finding on the live pages it affects.
+    Transitions status to VERIFIED_FIXED on pass or RETEST_FAILED on fail. Answers 409 and changes
+    nothing when the pages cannot be reached or no automated check exists for this finding.
     """
-    run, finding = _find_finding_across_runs(finding_id, user)
+    run, finding = await asyncio.to_thread(_find_finding_across_runs, finding_id, user, analysis_id)
+    urls = finding_page_urls(finding, run.website_url)
+    limit = asyncio.Semaphore(_RETEST_CONCURRENCY)
+
+    async def check(url: str) -> RemediationVerificationReport:
+        async with limit:
+            # The verifier writes to the finding it is given; the stored one changes only on a real result.
+            return await verification_loop_service.verify_finding(
+                finding=finding.model_copy(), website_url=url, analysis_id=run.analysis_id
+            )
+
+    results = await asyncio.gather(*(check(url) for url in urls[:_RETEST_MAX_PAGES]))
+    failed = next((r for r in results if r.status in ("FAILED_RECHECK", "PARTIALLY_RESOLVED")), None)
+    undecided = next((r for r in results if r.status != "RESOLVED"), None)
+    if failed is None and undecided is not None:
+        raise HTTPException(status_code=409, detail=f"Not verified: {undecided.target_url}: {undecided.after_state}")
+    if failed is None and len(urls) > _RETEST_MAX_PAGES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Not verified: {len(urls)} pages are affected and a retest covers {_RETEST_MAX_PAGES}. Run a new audit.",
+        )
+    passed = failed is None
+    proof = failed or results[0]
+
+    # Read again: someone may have changed the finding while the pages were being checked.
+    run, finding = await asyncio.to_thread(_find_finding_across_runs, finding_id, user, run.analysis_id)
     now_iso = datetime.now(timezone.utc).isoformat()
     finding.last_verified_at = now_iso
-    if req.passed:
-        finding.status = FindingStatus.VERIFIED_FIXED
-        finding.resolution_status = "RESOLVED"
-    else:
-        finding.status = FindingStatus.RETEST_FAILED
-        finding.resolution_status = "OPEN"
-
-    if req.observed_after:
-        finding.verification_notes = f"Observed after retest: {req.observed_after}"
+    finding.status = FindingStatus.VERIFIED_FIXED if passed else FindingStatus.RETEST_FAILED
+    finding.resolution_status = "RESOLVED" if passed else "OPEN"
+    finding.remediation_verification = proof
+    finding.retest_history = [*(finding.retest_history or []), proof]
+    note = req.observed_after if req else None
+    finding.verification_notes = f"Retest: {proof.after_state}" + (f" Reported by the user: {note}" if note else "")
 
     history = list(finding.change_history or [])
     history.append({
         "timestamp": now_iso,
         "action": "RETEST_VERIFICATION",
-        "passed": req.passed,
+        "passed": passed,
         "status": finding.status.value,
-        "observed_after": req.observed_after,
-        "verified_by": req.verified_by,
+        "observed_after": proof.after_state,
+        "reported_by_user": note,
+        "checked_urls": [r.target_url for r in results],
+        "verified_by": "automated_retest",
+        "requested_by": user.user_id,
     })
     finding.change_history = history
+    await asyncio.to_thread(_save_finding_change, run)
 
     return {
         "audit_id": run.analysis_id,
         "finding_id": finding.finding_id,
-        "passed": req.passed,
+        "passed": passed,
         "status": finding.status.value,
         "last_verified_at": finding.last_verified_at,
         "change_history": finding.change_history,

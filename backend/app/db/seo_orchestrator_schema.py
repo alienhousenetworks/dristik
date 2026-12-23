@@ -8,7 +8,7 @@ from __future__ import annotations
 from app.core.config import data_path
 import os
 import sqlite3
-from app.db.compat import connect as db_connect
+from app.db.compat import connect as db_connect, ensure_schema
 from typing import Dict, List, Optional, Tuple
 
 
@@ -725,8 +725,8 @@ def init_seo_orchestrator_schema(db_path: Optional[str] = None) -> None:
     """Idempotently initializes all 26 orchestrator tables, migrations, and indexes."""
     conn = connect_seo_db(db_path)
     try:
-        conn.executescript(SEO_ORCHESTRATOR_SQLITE_SCHEMA)
-        _apply_column_migrations(conn)
+        if ensure_schema(conn, db_path or default_seo_db_path(), SEO_ORCHESTRATOR_SQLITE_SCHEMA):
+            _apply_column_migrations(conn)
         conn.commit()
     finally:
         conn.close()

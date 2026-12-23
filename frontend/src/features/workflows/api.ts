@@ -69,10 +69,10 @@ const KEY = 'workflows';
 export const base = (pid: string) => `/projects/${pid}/workflows`;
 export const ACTIVE: RunStatus[] = ['queued', 'running', 'waiting_approval', 'paused', 'retry_wait'];
 
-function useW<T>(pid: string | undefined, path: string, query?: Record<string, string | undefined>, opts: { enabled?: boolean; refetch?: number | false } = {}) {
+function useW<T>(pid: string | undefined, path: string, query?: Record<string, string | undefined>, opts: { enabled?: boolean; refetch?: number | false | ((data: T | undefined) => number | false) } = {}) {
   const q = query ? Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== '')) as Record<string, string> : undefined;
   return useQuery({ queryKey: [KEY, pid, path, q], queryFn: () => api.get<T>(`${base(pid!)}${path}`, q), enabled: Boolean(pid) && (opts.enabled ?? true),
-    refetchInterval: opts.refetch });
+    refetchInterval: (s) => (typeof opts.refetch === 'function' ? opts.refetch(s.state.data as T | undefined) : opts.refetch ?? false) });
 }
 export function useWMutation<B, R = unknown>(pid: string, method: 'post' | 'put' | 'delete', path: (b: B) => string, body?: (b: B) => unknown) {
   const qc = useQueryClient();
@@ -86,10 +86,11 @@ export const useMeta = (pid?: string) => useW<Meta>(pid, '/meta');
 export const useWorkflows = (pid?: string, archived = false) => useW<{ workflows: Workflow[] }>(pid, '', { include_archived: archived ? 'true' : undefined });
 export const useWorkflow = (pid?: string, wid?: string | null) => useW<Workflow>(pid, `/${wid}`, undefined, { enabled: Boolean(wid) });
 export const useTemplates = (pid?: string) => useW<{ templates: Template[] }>(pid, '/templates');
-const live = (d: unknown) => (d ? 3000 : false);
+/** Poll fast while a run can still change. */
+const isActive = (r: { status: RunStatus }) => ACTIVE.includes(r.status);
 export const useRuns = (pid?: string, q: { workflow_id?: string; status?: string; limit?: string } = {}, poll = false) =>
-  useW<{ runs: Run[] }>(pid, '-runs', q, { refetch: poll ? 3000 : false });
-export const useRun = (pid?: string, rid?: string | null, poll = true) => useW<RunDetail>(pid, `-runs/${rid}`, undefined, { enabled: Boolean(rid), refetch: live(poll && rid) });
+  useW<{ runs: Run[] }>(pid, '-runs', q, { refetch: poll ? (d) => (d && !d.runs.some(isActive) ? 15_000 : 3000) : false });
+export const useRun = (pid?: string, rid?: string | null, poll = true) => useW<RunDetail>(pid, `-runs/${rid}`, undefined, { enabled: Boolean(rid), refetch: poll ? (d) => (d && !isActive(d) ? false : 3000) : false });
 export const useApprovals = (pid?: string, status?: string) => useW<{ approvals: Approval[] }>(pid, '-approvals', { status }, { refetch: 10000 });
 export const useCosts = (pid?: string, days = 30) => useW<Costs>(pid, '-costs', { days: String(days) });
 export const useEvents = (pid?: string) => useW<{ events: EventRow[]; detectors: Record<string, Detector> }>(pid, '-events');

@@ -95,7 +95,10 @@ export function UnitCostsCard({ days, staff }: { days: number; staff: boolean })
   const [allOrgs, setAllOrgs] = useState(false);
   const q = useUnitCosts(days, allOrgs);
   const d = q.data;
-  const unpriced = d ? Object.values(d.unpriced_calls).reduce((a, b) => a + b, 0) : 0;
+  const unpriced = d ? Object.values(d.unpriced_calls ?? {}).reduce((a, b) => a + b, 0) : 0;
+  const check = d?.per_call?.find((r) => r.feature === 'ai_visibility');
+  const audit = d?.per_execution?.find((r) => r.feature === 'site_audit');
+  const month = d?.per_project_month;
   return (
     <Card title="Cost per unit" actions={staff ? (
       <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={allOrgs} onChange={(e) => setAllOrgs(e.target.checked)} /> All organisations</label>
@@ -104,14 +107,13 @@ export function UnitCostsCard({ days, staff }: { days: number; staff: boolean })
       {d && <div className="space-y-3">
         <p className="text-[11px] text-ink-muted">{d.notes}{unpriced ? ` ${num(unpriced)} unpriced call(s) are not included.` : ''}{d.truncated ? ' Only the most recent calls were read.' : ''}</p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          <Tile label="One AI check (p90)" value={usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p90_usd ?? 0, 4)}
-            sub={`p50 ${usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p50_usd ?? 0, 4)} · one prompt on one engine`} />
-          <Tile label="One audit (p90)" value={usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p90_usd ?? 0, 3)}
-            sub={`p50 ${usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p50_usd ?? 0, 3)} · per audit run`} />
-          <Tile label="One project-month (p90)" value={usd(d.per_project_month.p90_usd, 2)} sub={`p50 ${usd(d.per_project_month.p50_usd, 2)} · ${num(d.per_project_month.samples)} project(s)`} />
+          <Tile label="One AI check (p90)" value={usd(check?.p90_usd, 4)} sub={`p50 ${usd(check?.p50_usd, 4)} · one prompt on one engine`} />
+          <Tile label="One audit (p90)" value={usd(audit?.p90_usd, 3)} sub={`p50 ${usd(audit?.p50_usd, 3)} · per audit run`} />
+          <Tile label="One project-month (p90)" value={usd(month?.samples ? month.p90_usd : null, 2)}
+            sub={`p50 ${usd(month?.samples ? month.p50_usd : null, 2)} · ${num(month?.samples)} project(s)`} />
         </div>
-        <UnitRows rows={d.per_check_by_engine.map((r) => ({ ...r, name: `Check · ${r.engine}` }))} />
-        <UnitRows rows={d.per_execution.map((r) => ({ ...r, name: `Run · ${r.label}` }))} />
+        <UnitRows rows={(d.per_check_by_engine ?? []).map((r) => ({ ...r, name: `Check · ${r.engine}` }))} />
+        <UnitRows rows={(d.per_execution ?? []).map((r) => ({ ...r, name: `Run · ${r.label}` }))} />
       </div>}
       <Err e={q.error} />
     </Card>

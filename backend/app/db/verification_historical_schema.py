@@ -8,6 +8,7 @@ from app.core.config import data_path
 import sqlite3
 from typing import Optional
 
+from app.db.compat import ensure_schema
 from app.db.connection import open_sqlite, resolve_default_sqlite_path
 
 VERIFICATION_AND_HISTORICAL_DDL = """
@@ -204,6 +205,6 @@ CREATE TABLE IF NOT EXISTS metric_timeseries (
 def connect_verification_history_db(db_path: Optional[str] = None) -> sqlite3.Connection:
     resolved = db_path or resolve_default_sqlite_path(data_path("dristik.db"))
     conn = open_sqlite(resolved)
-    conn.executescript(VERIFICATION_AND_HISTORICAL_DDL)
+    ensure_schema(conn, resolved, VERIFICATION_AND_HISTORICAL_DDL)
     conn.commit()
     return conn

@@ -194,6 +194,13 @@ def insert_run(org_id: str, project_id: str, cid: str, engine_key: str, location
     return rid
 
 
+def fail_interrupted_runs(org_id: str, project_id: str, cid: str) -> None:
+    """Close runs that never finished. Call only while holding the conversation's run lease."""
+    with connect() as c:
+        c.execute("UPDATE jrn_runs SET status = 'FAILED', finished_at = ? WHERE org_id = ? AND project_id = ? "
+                  "AND conversation_id = ? AND status = 'RUNNING'", (now(), org_id, project_id, cid))
+
+
 def finish_run(run_id: str, status: str, mode: Optional[str], ok: int, failed: int) -> None:
     with connect() as c:
         c.execute("UPDATE jrn_runs SET status = ?, conversation_mode = ?, turns_ok = ?, turns_failed = ?, finished_at = ? "

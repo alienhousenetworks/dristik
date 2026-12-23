@@ -9,7 +9,10 @@ Zero hardcoded placeholder scores, findings, or URLs.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import re
 import sqlite3
 from app.db.compat import connect as db_connect
 import uuid
@@ -18,8 +21,9 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPException, Query, Response, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.connectors.seo_connector_manager import seo_connector_manager
 from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
@@ -27,16 +31,17 @@ from app.identity.access import require_analysis, require_org_context
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.identity.deps import get_current_user, require_permission
 from app.orchestration.orchestrator import orchestrator as main_orchestrator
-from app.routers.seo_orchestrator_router import ACTIVE_ORCHESTRATORS
+from app.routers.seo_orchestrator_router import ACTIVE_ORCHESTRATORS, open_event_stream, register_orchestrator
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
 from app.seo.audit.orchestration.execution_state import AuditConfig, AuditMode
 from app.seo.audit.orchestrator import SEOAuditOrchestrator
 from app.seo.audit.qa.seo_qa_validator import SeoQaValidator
 from app.seo.audit.remediation.post_audit_remediation_engine import PostAuditRemediationEngine
 from app.seo.audit.scoring.mathematical_score_engine import MathematicalScoreEngine
-from app.seo.enterprise.assess import build_enterprise_seo
+from app.seo.enterprise.assessment_cache import get_enterprise_assessment
 from app.seo.reporting.enterprise_pdf_engine import enterprise_pdf_engine
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/seo", tags=["SEO Unified API"])
 
 ALLOWED_FINDING_STATES = {
@@ -46,12 +51,15 @@ ALLOWED_FINDING_STATES = {
 }
 
 
+ALLOWED_TASK_STATES = ALLOWED_FINDING_STATES | {"TODO", "BACKLOG", "DEPLOYED", "DONE", "STILL_OPEN", "FAILED"}
+
+
 class StartAuditRequest(BaseModel):
     domain: str = Field(..., description="Target domain, e.g. example.com")
     mode: AuditMode = Field(default=AuditMode.STANDARD)
     workspace_id: Optional[str] = None
-    max_pages: Optional[int] = None
-    custom_seed_urls: Optional[List[str]] = None
+    max_pages: Optional[int] = Field(default=None, ge=1, le=2500)
+    custom_seed_urls: Optional[List[str]] = Field(default=None, max_length=2500)
     live_crawl: bool = False
 
 
@@ -62,7 +70,7 @@ class FindingUpdateRequest(BaseModel):
 
 
 class CreateTaskRequest(BaseModel):
-    audit_id: Optional[str] = None
+    audit_id: str = Field(..., min_length=1)
     assignee: str = "Engineering Lead"
     department: str = "Engineering"
     priority: str = "P1"
@@ -94,6 +102,29 @@ def _db_conn() -> sqlite3.Connection:
     conn = db_connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _iso(value: Any) -> str:
+    """Comparable timestamp text: PostgreSQL returns datetimes, SQLite returns "YYYY-MM-DD HH:MM:SS" or ISO text."""
+    if value is None:
+        return ""
+    return (value.isoformat() if hasattr(value, "isoformat") else str(value)).replace(" ", "T")
+
+
+def _host(value: str) -> str:
+    raw = value.strip().lower()
+    host = urlparse(raw if "://" in raw else f"https://{raw}").hostname or ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _same_site(url: str, domain: str) -> bool:
+    host, site = _host(url), _host(domain)
+    return bool(site) and (host == site or host.endswith(f".{site}"))
+
+
+def _ascii_filename(value: str) -> str:
+    """Safe for a Content-Disposition header, which must be latin-1 and must not contain quotes."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_") or "seo"
 
 
 def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
@@ -180,10 +211,7 @@ def _resolve_audit_bundle(audit_id: str, user: UserIdentity) -> Dict[str, Any]:
     domain = str(rep_dict.get("domain") or urlparse(getattr(run, "website_url", "")).netloc or "")
     ws_id = getattr(run, "workspace_id", None) or ws_default
 
-    from app.seo.enterprise.ai_runtime import resolve_live_ai_runner
-
-    enterprise_obj = build_enterprise_seo(report, ai_runner=resolve_live_ai_runner())
-    assessment = enterprise_obj.model_dump()
+    assessment = get_enterprise_assessment(report, analysis_id=audit_id, org_id=str(getattr(run, "org_id", None) or org_id))
 
     from app.seo.reporting.canonical_seo_pdf_bridge import (
         collect_unified_seo_pdf_bundle,
@@ -263,7 +291,8 @@ def start_seo_audit(
         raise HTTPException(status_code=403, detail="Permission 'mission:create' required.")
 
     clean_domain = req.domain.replace("https://", "").replace("http://", "").rstrip("/")
-    ws_id = (req.workspace_id or f"ws_{org_id}").strip()
+    # Connector credentials are looked up by workspace, so a client value could select another organization's.
+    ws_id = f"ws_{org_id}"
 
     if idempotency_key:
         with _db_conn() as conn:
@@ -294,7 +323,7 @@ def start_seo_audit(
     )
 
     orch = SEOAuditOrchestrator(audit_id=audit_id, domain=clean_domain, config=config)
-    ACTIVE_ORCHESTRATORS[audit_id] = orch
+    register_orchestrator(orch)
     background_tasks.add_task(orch.run)
 
     return {
@@ -312,14 +341,8 @@ def stream_unified_audit_events(
     user: UserIdentity = Depends(get_current_user),
 ):
     """SSE event stream for live SEO audit progression."""
-    require_org_context(user)
-    orch = ACTIVE_ORCHESTRATORS.get(audit_id)
-    if not orch:
-        raise HTTPException(status_code=404, detail=f"Live SSE stream for audit '{audit_id}' not found.")
-    if not orch.config.org_id or not Authorizer.can_access_org(user, orch.config.org_id):
-        raise HTTPException(status_code=404, detail=f"Audit '{audit_id}' not found.")
     return StreamingResponse(
-        orch.events.stream(),
+        open_event_stream(audit_id, user),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
@@ -442,7 +465,7 @@ def get_audit_findings(
             "SELECT id, status, assigned_owner, status_history_json FROM seo_findings WHERE audit_id = ?",
             (audit_id,),
         ).fetchall()
-    persisted = {r["id"].split(":")[-1]: dict(r) for r in rows}
+    persisted = {str(r["id"]).removeprefix(f"{audit_id}:"): dict(r) for r in rows}
     merged = []
     for f in findings:
         item = dict(f)
@@ -593,7 +616,7 @@ def get_recommendations_and_tasks(
     with _db_conn() as conn:
         rows = conn.execute("SELECT * FROM seo_remediation_tasks WHERE audit_id = ?", (audit_id,)).fetchall()
         for r in rows:
-            tid = r["id"].split(":")[-1]
+            tid = str(r["id"]).removeprefix(f"{audit_id}:")
             verif_rows = conn.execute(
                 "SELECT * FROM seo_verification_runs WHERE remediation_task_id = ? ORDER BY executed_at DESC LIMIT 1",
                 (r["id"],),
@@ -632,37 +655,49 @@ def get_recommendations_and_tasks(
 @router.post("/findings/{finding_id}/tasks", status_code=status.HTTP_201_CREATED)
 def create_remediation_task(
     finding_id: str,
-    req: CreateTaskRequest = Body(default_factory=CreateTaskRequest),
+    req: CreateTaskRequest,
     user: UserIdentity = Depends(require_permission("findings:assign")),
 ) -> Dict[str, Any]:
     """Creates and persists a remediation task linked to a canonical finding."""
-    org_id = require_org_context(user)
-    audit_id = req.audit_id or ""
-    ws_id = f"ws_{org_id}"
-    if audit_id:
-        bundle = _resolve_audit_bundle(audit_id, user)
-        ws_id = bundle["workspace_id"]
+    audit_id = req.audit_id
+    bundle = _resolve_audit_bundle(audit_id, user)
 
     task_id = f"REM_{finding_id}"
-    pk = f"{audit_id}:{task_id}" if audit_id else task_id
+    pk = f"{audit_id}:{task_id}"
     now = datetime.now(timezone.utc).isoformat()
     with _db_conn() as conn:
-        if audit_id:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO seo_remediation_tasks (
-                    id, recommendation_id, finding_id, audit_id, org_id, workspace_id,
-                    title, priority, status, approval_status, assigned_owner,
-                    department, due_date, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'REMEDIATION_PLANNED', 'APPROVED', ?, ?, ?, ?)
-                """,
-                (
-                    pk, task_id, finding_id, audit_id, org_id, ws_id,
-                    f"Remediate finding {finding_id}", req.priority, req.assignee,
-                    req.department, req.due_date, now,
-                ),
-            )
-            conn.commit()
+        exists = conn.execute("SELECT id FROM seo_remediation_tasks WHERE id = ?", (pk,)).fetchone()
+        known = (
+            exists
+            or any(str(f.get("finding_id") or f.get("id")) == finding_id for f in bundle["findings"])
+            or any(str(t.get("task_id")) in (task_id, finding_id) or str(t.get("finding_id")) == finding_id for t in bundle["tasks"])
+        )
+        if not known:
+            raise HTTPException(status_code=404, detail=f"Finding '{finding_id}' not found in audit '{audit_id}'.")
+        # Update in place: replacing the row erased the task's fix instructions and before/after evidence.
+        conn.execute(
+            """
+            INSERT INTO seo_remediation_tasks (
+                id, recommendation_id, finding_id, audit_id, org_id, workspace_id,
+                title, priority, status, approval_status, assigned_owner,
+                department, due_date, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'REMEDIATION_PLANNED', 'APPROVED', ?, ?, ?, ?)
+            ON CONFLICT (id) DO UPDATE SET
+                priority = excluded.priority,
+                status = excluded.status,
+                approval_status = excluded.approval_status,
+                assigned_owner = excluded.assigned_owner,
+                department = excluded.department,
+                due_date = COALESCE(excluded.due_date, seo_remediation_tasks.due_date),
+                updated_at = excluded.updated_at
+            """,
+            (
+                pk, task_id, finding_id, audit_id, bundle["org_id"], bundle["workspace_id"],
+                f"Remediate finding {finding_id}", req.priority, req.assignee,
+                req.department, req.due_date, now,
+            ),
+        )
+        conn.commit()
     return {
         "task_id": task_id,
         "finding_id": finding_id,
@@ -687,6 +722,9 @@ def update_remediation_task(
             status_code=400,
             detail="Fixed is not Verified: run POST /api/v1/seo/tasks/{task_id}/verify to verify fixes.",
         )
+    new_status = req.status.upper() if req.status else None
+    if new_status and new_status not in ALLOWED_TASK_STATES:
+        raise HTTPException(status_code=400, detail=f"Invalid task state '{req.status}'.")
     pk = f"{audit_id}:{task_id}"
     now = datetime.now(timezone.utc).isoformat()
     with _db_conn() as conn:
@@ -703,7 +741,7 @@ def update_remediation_task(
                 updated_at = ?
             WHERE id = ?
             """,
-            (req.status, req.approval_status, req.assigned_owner, req.due_date, now, pk),
+            (new_status, req.approval_status, req.assigned_owner, req.due_date, now, pk),
         )
         conn.commit()
     return {"task_id": task_id, "audit_id": audit_id, "updated_at": now}
@@ -729,8 +767,10 @@ async def run_task_verification(
     ws_id = f"ws_{org_id}"
 
     if audit_id:
-        bundle = _resolve_audit_bundle(audit_id, user)
+        bundle = await asyncio.to_thread(_resolve_audit_bundle, audit_id, user)
         ws_id = bundle["workspace_id"]
+        if target_url and not _same_site(target_url, str(bundle["domain"] or "")):
+            raise HTTPException(status_code=400, detail="target_url must be on the audited website.")
         task_match = next((t for t in bundle["tasks"] if t.get("task_id") == task_id), None)
         if task_match:
             finding_id = str(task_match.get("finding_id") or finding_id)
@@ -811,10 +851,15 @@ def get_audit_history(
     bundle = _resolve_audit_bundle(audit_id, user)
     org_id = bundle["org_id"]
     domain = bundle["domain"]
+    is_repository_run = bundle["source"] == "audit_repository"
     current_score = (bundle["scorecard"] or {}).get("overall_health_score")
+    current_time = ""
 
-    history_rows: List[Dict[str, Any]] = []
+    seo_history: List[Dict[str, Any]] = []
     with _db_conn() as conn:
+        own = conn.execute("SELECT created_at FROM seo_audit_runs WHERE id = ?", (audit_id,)).fetchone()
+        if own:
+            current_time = _iso(own["created_at"])
         seo_rows = conn.execute(
             """
             SELECT id, status, overall_score, completed_at, created_at
@@ -825,30 +870,41 @@ def get_audit_history(
             (org_id, domain, audit_id),
         ).fetchall()
         for r in seo_rows:
-            history_rows.append({
+            seo_history.append({
                 "audit_id": r["id"],
                 "status": r["status"],
                 "overall_score": r["overall_score"],
-                "completed_at": r["completed_at"] or r["created_at"],
+                "completed_at": _iso(r["completed_at"] or r["created_at"]),
+                "created_at": _iso(r["created_at"]),
             })
 
+    repo_history: List[Dict[str, Any]] = []
     try:
-        repo_runs = main_orchestrator.repository.list_runs(org_id=org_id, limit=20)
-        seen = {h["audit_id"] for h in history_rows}
-        for r in repo_runs:
-            if r["analysis_id"] != audit_id and r["analysis_id"] not in seen and str(r.get("domain") or "").lower() == domain.lower():
-                history_rows.append({
+        seen = {h["audit_id"] for h in seo_history}
+        for r in main_orchestrator.repository.list_run_summaries(org_id, domains=[domain], limit=21):
+            if r["analysis_id"] == audit_id:
+                current_time = _iso(r.get("created_at"))
+                current_score = r.get("score_overall")
+            elif r["analysis_id"] not in seen:
+                repo_history.append({
                     "audit_id": r["analysis_id"],
                     "status": r["status"],
                     "overall_score": r.get("score_overall"),
-                    "completed_at": r.get("completed_at") or r.get("created_at"),
+                    "completed_at": _iso(r.get("completed_at") or r.get("created_at")),
+                    "created_at": _iso(r.get("created_at")),
                 })
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Audit history for %s is missing repository runs: %s", audit_id, exc)
 
-    baseline = history_rows[0] if history_rows else None
+    history_rows = sorted(seo_history + repo_history, key=lambda h: h["created_at"], reverse=True)
+
+    # Compare with the previous audit of the same kind only: a standalone SEO run stores an SEO health score, a full
+    # audit stores the overall score, and the difference between the two is not a change.
+    comparable = repo_history if is_repository_run else seo_history
+    earlier = [h for h in comparable if h["overall_score"] is not None and current_time and h["created_at"] < current_time]
+    baseline = max(earlier, key=lambda h: h["created_at"], default=None)
     score_delta = None
-    if baseline and isinstance(current_score, (int, float)) and isinstance(baseline.get("overall_score"), (int, float)):
+    if baseline and current_score is not None:
         score_delta = round(float(current_score) - float(baseline["overall_score"]), 2)
 
     return {
@@ -978,7 +1034,7 @@ async def get_report_content(
                 domain = run_row["domain"]
 
     if rendered_html is None:
-        bundle = _resolve_audit_bundle(report_id, user)
+        bundle = await asyncio.to_thread(_resolve_audit_bundle, report_id, user)
         domain = bundle["domain"]
         report_data = {
             **(bundle.get("raw_report") or {}),
@@ -995,7 +1051,8 @@ async def get_report_content(
             "methodology_version": (bundle["scorecard"] or {}).get("methodology_version", "dristik_seo_v3.0"),
             "executive_summary_finding_count": len(bundle["findings"]),
         }
-        rendered_html, qa, sha_hash = enterprise_pdf_engine.publish_with_qa_gate(
+        rendered_html, qa, sha_hash = await asyncio.to_thread(
+            enterprise_pdf_engine.publish_with_qa_gate,
             assessment=bundle["assessment"],
             report_data=report_data,
             profile=profile,
@@ -1013,7 +1070,7 @@ async def get_report_content(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'{disp}; filename="{domain}_{profile}_seo_audit.pdf"',
+                "Content-Disposition": f'{disp}; filename="{_ascii_filename(domain)}_{_ascii_filename(profile)}_seo_audit.pdf"',
                 "X-Dristik-Integrity-SHA256": sha_hash,
                 "X-Dristik-QA-Status": qa_status,
             },
@@ -1077,7 +1134,10 @@ def generate_content_brief_endpoint(
     require_org_context(user)
     from app.seo.content_brief_engine import ContentBriefEngine, SerpCompetitorPageData
 
-    pages = [SerpCompetitorPageData(**p) for p in req.competitor_pages]
+    try:
+        pages = [SerpCompetitorPageData(**p) for p in req.competitor_pages]
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=jsonable_encoder(exc.errors(include_url=False, include_context=False)))
     brief = ContentBriefEngine().generate_brief(
         target_keyword=req.target_keyword,
         competitor_pages=pages,
@@ -1100,7 +1160,10 @@ def generate_monthly_seo_report(
     )
 
     bundle = _resolve_audit_bundle(audit_id, user)
-    parsed_req = MonthlyReportRequest(**(req or {}))
+    try:
+        parsed_req = MonthlyReportRequest(**(req or {}))
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=jsonable_encoder(exc.errors(include_url=False, include_context=False)))
     report_data = MonthlyReportAggregator.build(bundle, parsed_req)
     html_content = MonthlyPdfRenderer.render_html(report_data)
     sha256_hash = hashlib.sha256(html_content.encode("utf-8")).hexdigest()
@@ -1160,7 +1223,7 @@ async def get_monthly_seo_report(
     data = MonthlySeoReportData.model_validate_json(pub["qa_report_json"])
     fmt = format.lower().strip()
     disp = "attachment" if download else "inline"
-    safe_domain = data.domain.replace("/", "_")
+    safe_domain = _ascii_filename(data.domain)
 
     if fmt == "json":
         return Response(content=data.model_dump_json(indent=2), media_type="application/json")
@@ -1173,7 +1236,7 @@ async def get_monthly_seo_report(
         )
     if fmt == "xlsx":
         try:
-            xlsx_bytes = MonthlySpreadsheetExporter.export_xlsx(data)
+            xlsx_bytes = await asyncio.to_thread(MonthlySpreadsheetExporter.export_xlsx, data)
         except RuntimeError as exc:
             raise HTTPException(status_code=501, detail=str(exc))
         return Response(
@@ -1183,6 +1246,8 @@ async def get_monthly_seo_report(
         )
     if fmt == "pdf":
         pdf_bytes = await enterprise_pdf_engine.render_pdf_bytes(pub["html_content"])
+        if not pdf_bytes:
+            raise HTTPException(status_code=503, detail="Headless PDF renderer is currently unavailable.")
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",

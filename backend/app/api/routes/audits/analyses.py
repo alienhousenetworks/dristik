@@ -4,6 +4,7 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 """
 import asyncio
 import json
+import logging
 import re
 import math
 import shutil
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, status
 from fastapi.responses import JSONResponse
 from app.core.config import settings, data_path
+from app.data_platform.executions import QuotaExceeded
 from app.domain.models import (
     AnalysisRequest,
     AnalysisRun,
@@ -38,6 +40,7 @@ from app.remediation.patch_pack import (
 )
 
 router = APIRouter(prefix="/analyses", tags=["Analyses"])
+logger = logging.getLogger(__name__)
 
 
 def _listed_score(report: Any, fallback: Any) -> Any:
@@ -250,6 +253,7 @@ def list_analyses(
     from app.workers.audit_status import ACTIVE_AUDIT_STATUSES, reconcile_finished_audits
     reconcile_finished_audits()
     org_id = user.org_id
+    limit = max(1, min(limit, 500))
     repo = orchestrator.repository
     filtered = bool(project_id or domain or status)
     # Filters apply after the fetch, so read a wider window to still return `limit` matches.
@@ -257,7 +261,7 @@ def list_analyses(
     seen_ids = set()
     summaries = []
 
-    for r in orchestrator.runs.values():
+    for r in list(orchestrator.runs.values()):
         if Authorizer.can_access_org(user, r.org_id):
             seen_ids.add(r.analysis_id)
             run_status = r.status.value if hasattr(r.status, "value") else str(r.status)
@@ -537,7 +541,7 @@ async def start_analysis(
             note=f"{tier_spec.name} {audit_depth.title()} audit ({allowed_pages} pages) — {url}",
         )
         if not ok:
-            orchestrator.runs.pop(run.analysis_id, None)
+            _discard_unstarted_run(run)
             available = get_store().get_credit_balance(user.org_id)
             shortfall = max(1, credits_charged - available)
             raise HTTPException(
@@ -590,15 +594,50 @@ async def start_analysis(
         "competitors": [c.strip() for c in (request.competitors or []) if c and c.strip()][:10],
         "audit_depth": audit_depth,
     }
-    task_queue.enqueue_job(
-        "audit.execute",
-        job_payload,
-        org_id=user.org_id,
-        analysis_id=run.analysis_id,
-    )
-    if not task_queue.is_running:
-        background_tasks.add_task(task_queue.process_one)
+    try:
+        task_queue.enqueue_job(
+            "audit.execute",
+            job_payload,
+            org_id=user.org_id,
+            analysis_id=run.analysis_id,
+        )
+    except Exception as exc:
+        if credits_charged > 0:
+            get_store().add_credits(
+                user.org_id,
+                credits_charged,
+                entry_type="AUDIT_REFUND",
+                reference_id=run.analysis_id,
+                note=f"Refund: audit could not be queued ({type(exc).__name__})",
+            )
+        _discard_unstarted_run(run)
+        if isinstance(exc, QuotaExceeded):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+        raise
+    _process_without_worker_loop(background_tasks)
     return run
+
+
+def _discard_unstarted_run(run: AnalysisRun) -> None:
+    """Remove an audit that was recorded but will never run, so it does not stay listed as queued."""
+    orchestrator.runs.pop(run.analysis_id, None)
+    try:
+        orchestrator.repository.delete_run(run.analysis_id, org_id=run.org_id)
+    except Exception:
+        logger.warning("Could not remove unstarted audit %s", run.analysis_id, exc_info=True)
+
+
+def _process_without_worker_loop(background_tasks: BackgroundTasks) -> None:
+    """Run the queued job from this request when this process should run jobs but its loop is not up.
+
+    With RUN_BACKGROUND_WORKERS=false a separate worker owns the queue: an API process must not
+    start a crawl of its own.
+    """
+    from app.main import background_workers_enabled
+    from app.workers.queue import task_queue
+
+    if background_workers_enabled() and not task_queue.is_running:
+        background_tasks.add_task(task_queue.process_one)
 
 
 def _attach_live_search_console(run: Any) -> None:
@@ -633,7 +672,7 @@ def get_agent_calibration(limit: int = 200, user: UserIdentity = Depends(get_cur
 
     reports: List[Any] = []
     seen = set()
-    for r in orchestrator.runs.values():
+    for r in list(orchestrator.runs.values()):
         if Authorizer.can_access_org(user, r.org_id) and r.report is not None:
             seen.add(r.analysis_id)
             reports.append(r.report)
@@ -745,7 +784,7 @@ def get_analysis_digital_twin(analysis_id: str, user: UserIdentity = Depends(get
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
     domain = run.report.domain
-    twin = orchestrator.digital_twins.get(domain)
+    twin = orchestrator.digital_twins.get(orchestrator.domain_key(run.org_id, domain))
     if not twin:
         raise HTTPException(status_code=404, detail="Digital Twin not available for this domain.")
     return twin.model_dump()
@@ -799,7 +838,7 @@ def get_analysis_timeline(analysis_id: str, user: UserIdentity = Depends(get_cur
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
     domain = run.report.domain
-    timeline = orchestrator.timelines.get(domain)
+    timeline = orchestrator.timelines.get(orchestrator.domain_key(run.org_id, domain))
     if not timeline:
         raise HTTPException(status_code=404, detail="Timeline not found for this domain.")
     return {
@@ -1318,6 +1357,8 @@ async def run_patch_requery(
             updated_evals.append(updated_eval)
 
         run.report.commercial_evaluations = updated_evals
+        # The API runs as several processes: a result kept only in memory is gone on the next request.
+        await asyncio.to_thread(orchestrator.repository.save_run, run)
         
         avg_before = round(sum(e.before_score for e in updated_evals) / max(1, len(updated_evals)), 1)
         avg_after = round(sum(e.after_score for e in updated_evals) / max(1, len(updated_evals)), 1)
@@ -1381,7 +1422,7 @@ async def run_competitor_bakeoff(
     comp_host = _norm_host(req.competitor_url)
     comp_run = None
     if comp_host:
-        for cand in orchestrator.runs.values():
+        for cand in list(orchestrator.runs.values()):
             if (
                 cand.org_id == user.org_id
                 and cand.analysis_id != run.analysis_id
@@ -1397,7 +1438,7 @@ async def run_competitor_bakeoff(
                     if not rid or rid == run.analysis_id:
                         continue
                     if _norm_host(row.get("website_url")) == comp_host or _norm_host(row.get("domain")) == comp_host:
-                        loaded = orchestrator.repository.get_run(rid)
+                        loaded = orchestrator.get_run(rid)
                         if loaded and loaded.org_id == user.org_id and loaded.report is not None:
                             comp_run = loaded
                             break
@@ -1646,8 +1687,9 @@ def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_permis
     Cooperatively pauses a running analysis run.
     """
     _get_org_run(analysis_id, user)
-    success = orchestrator.pause_analysis_pipeline(analysis_id)
-    return {"status": "paused" if success else "failed", "analysis_id": analysis_id}
+    if not orchestrator.pause_analysis_pipeline(analysis_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This audit has already finished.")
+    return {"status": "paused", "analysis_id": analysis_id}
 
 
 @router.post("/{analysis_id}/stop")
@@ -1656,19 +1698,24 @@ def stop_analysis(analysis_id: str, user: UserIdentity = Depends(require_permiss
     Cooperatively stops a running or paused analysis run.
     """
     _get_org_run(analysis_id, user)
-    success = orchestrator.stop_analysis_pipeline(analysis_id)
-    return {"status": "stopped" if success else "failed", "analysis_id": analysis_id}
+    if not orchestrator.stop_analysis_pipeline(analysis_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This audit has already finished.")
+    return {"status": "stopped", "analysis_id": analysis_id}
 
 
 @router.post("/{analysis_id}/resume")
-async def resume_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+async def resume_analysis(analysis_id: str, background_tasks: BackgroundTasks, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Resumes an interrupted or failed analysis run from its latest stage checkpoint.
     """
     run = _get_org_run(analysis_id, user)
-    success = await orchestrator.resume_analysis_pipeline(analysis_id)
+    try:
+        success = await orchestrator.resume_analysis_pipeline(analysis_id)
+    except QuotaExceeded as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     if not success:
         raise HTTPException(status_code=400, detail=f"Analysis '{analysis_id}' could not be resumed.")
+    _process_without_worker_loop(background_tasks)
     return {"status": "resumed", "analysis_id": analysis_id}
 
 
@@ -1774,15 +1821,15 @@ def run_full_pipeline_again(
                 reference_id=credit_reference_id,
                 note=f"Refund: audit re-run could not be queued ({type(exc).__name__})",
             )
+        if isinstance(exc, QuotaExceeded):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
         if isinstance(exc, RuntimeError):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
         if isinstance(exc, (LookupError, ValueError)):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         raise
 
-    from app.workers.queue import task_queue
-    if not task_queue.is_running:
-        background_tasks.add_task(task_queue.process_one)
+    _process_without_worker_loop(background_tasks)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={

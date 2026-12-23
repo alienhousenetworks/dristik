@@ -120,13 +120,13 @@ class PaymentStore:
             row = conn.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
         return OrderRecord(**{k: row[k] for k in _ORDER_FIELDS}) if row else None
 
-    def list_orders(self, org_id: Optional[str], limit: int = 50) -> List[OrderRecord]:
+    def list_orders(self, org_id: Optional[str], limit: int = 50, status: Optional[str] = None) -> List[OrderRecord]:
         if not org_id:
             return []
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM payment_orders WHERE org_id = ? ORDER BY created_at DESC LIMIT ?",
-                (org_id, limit),
+                f"SELECT * FROM payment_orders WHERE org_id = ?{' AND status = ?' if status else ''} ORDER BY created_at DESC LIMIT ?",
+                (org_id, status, limit) if status else (org_id, limit),
             ).fetchall()
         return [OrderRecord(**{k: r[k] for k in _ORDER_FIELDS}) for r in rows]
 
@@ -197,6 +197,12 @@ class PaymentStore:
         return True, "Valid entitlement", voucher.max_pages
 
     # -- webhooks ---------------------------------------------------------------
+    def webhook_event_seen(self, provider: str, event_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM payment_webhook_events WHERE provider = ? AND event_id = ?",
+                               (provider, event_id)).fetchone()
+        return row is not None
+
     def record_webhook_event(self, provider: str, event_id: str, event_type: str) -> bool:
         """Record a provider webhook event once. False means it was already processed."""
         with self._lock, self._connect() as conn:

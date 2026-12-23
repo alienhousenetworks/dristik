@@ -90,8 +90,9 @@ def active_plan(org_id: str) -> Dict[str, Any]:
         from app.domain.commercial.payments.store import get_payment_store
 
         cutoff = time.time() - SUBSCRIPTION_DAYS * 86400
-        for o in get_payment_store().list_orders(org_id, limit=50):
-            if o.status == "paid" and o.plan_id in MONITORING_LIMITS and float(o.created_at or 0) >= cutoff:
+        # Paid orders only: abandoned checkouts must not push the active subscription off the list.
+        for o in get_payment_store().list_orders(org_id, limit=50, status="paid"):
+            if o.plan_id in MONITORING_LIMITS and float(o.created_at or 0) >= cutoff:
                 return {"plan_id": o.plan_id, "name": PLAN_NAMES.get(o.plan_id, o.plan_name), "source": "monitoring_order",
                         "renews_by": float(o.created_at) + SUBSCRIPTION_DAYS * 86400, "limits": dict(MONITORING_LIMITS[o.plan_id])}
     except Exception:  # noqa: BLE001 - a payment-store error falls back to the account plan, never to unlimited

@@ -14,6 +14,7 @@ import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from app.workspace.db_schema import ensure_schema
 from app.workspace.store import get_registry
 
 MAX_STORED_HTML = 1_500_000
@@ -70,9 +71,10 @@ def now() -> str:
 
 
 def _db() -> sqlite3.Connection:
-    conn = db_connect(get_registry().db_path, timeout=15)
+    path = get_registry().db_path
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.executescript(_SCHEMA)
+    ensure_schema(conn, path, "readiness", _SCHEMA)
     return conn
 
 
@@ -106,9 +108,17 @@ def add_grade(org: str, pid: str, *, url: str, url_key: str, owner: str, source:
     return get_grade(org, pid, gid)
 
 
+_LIGHT = ("grade_id", "url", "url_key", "owner", "source", "batch_id", "scoring_version", "content_sha256",
+          "html_sha256", "status_code", "overall", "band", "page_type", "title", "created_at", "created_by")
+
+
+def _cols(full: bool) -> str:
+    """Lists do not read the stored page HTML (``inputs_blob``), nor the result and document unless asked."""
+    return ", ".join((*_LIGHT, "dims_json", *(("result_blob", "doc_blob") if full else ())))
+
+
 def _grade_row(r: sqlite3.Row, full: bool) -> Dict[str, Any]:
-    out = {k: r[k] for k in ("grade_id", "url", "url_key", "owner", "source", "batch_id", "scoring_version", "content_sha256",
-                             "html_sha256", "status_code", "overall", "band", "page_type", "title", "created_at", "created_by")}
+    out = {k: r[k] for k in _LIGHT}
     out["dimensions"] = json.loads(r["dims_json"])
     if full:
         out["result"] = unpack(r["result_blob"])
@@ -129,7 +139,7 @@ def get_grade(org: str, pid: str, gid: str, *, with_inputs: bool = False) -> Dic
 
 def grades(org: str, pid: str, *, url_key: Optional[str] = None, batch_id: Optional[str] = None, owner: Optional[str] = "own",
            source: Optional[str] = None, limit: int = 200, full: bool = False) -> List[Dict[str, Any]]:
-    q, a = "SELECT * FROM rd_grades WHERE org_id=? AND project_id=?", [org, pid]
+    q, a = f"SELECT {_cols(full)} FROM rd_grades WHERE org_id=? AND project_id=?", [org, pid]
     for col, val in (("url_key", url_key), ("batch_id", batch_id), ("owner", owner), ("source", source)):
         if val is not None:
             q += f" AND {col}=?"
@@ -144,16 +154,22 @@ def latest_per_url(org: str, pid: str, *, owner: str = "own", exclude_drafts: bo
                    limit: int = 2000) -> List[Dict[str, Any]]:
     """The newest grade of each URL (insertion order decides ties within a second), lowest score first."""
     d = "AND source != 'draft'" if exclude_drafts else ""
-    q = (f"SELECT * FROM rd_grades WHERE rowid IN (SELECT MAX(rowid) FROM rd_grades WHERE org_id=? AND project_id=? "
+    q = (f"SELECT {_cols(full)} FROM rd_grades WHERE rowid IN (SELECT MAX(rowid) FROM rd_grades WHERE org_id=? AND project_id=? "
          f"AND owner=? {d} GROUP BY url_key) ORDER BY overall IS NULL, overall ASC, url LIMIT ?")
     with _db() as c:
         return [_grade_row(r, full) for r in c.execute(q, (org, pid, owner, limit)).fetchall()]
 
 
 # ------------------------------------------------------------------------------ batches
-def add_batch(org: str, pid: str, source: str, urls: Sequence[str], actor: Optional[str], trigger: str = "manual") -> Dict[str, Any]:
+def add_batch(org: str, pid: str, source: str, urls: Sequence[str], actor: Optional[str],
+              trigger: str = "manual") -> Optional[Dict[str, Any]]:
+    """Start a run, or None when one is already in progress (checked and inserted as one step)."""
     bid = _id("bat")
     with _db() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if c.execute("SELECT 1 FROM rd_batches WHERE org_id=? AND project_id=? AND status='running'", (org, pid)).fetchone():
+            c.rollback()
+            return None
         c.execute("INSERT INTO rd_batches (batch_id, org_id, project_id, source, status, total, urls_json, created_at, created_by, trigger) "
                   "VALUES (?,?,?,?,?,?,?,?,?,?)", (bid, org, pid, source, "running", len(urls), json.dumps(list(urls)), now(), actor, trigger))
     return get_batch(org, pid, bid)

@@ -6,6 +6,10 @@ import { useUiStore } from '@/stores/uiStore';
 /**
  * Single source of truth for the active audit across all workspace views.
  * Priority: explicitId (route param) -> ?audit= query param -> persisted uiStore.context.auditId -> latest completed -> first audit.
+ *
+ * A requested audit (route or query) that is not in the list resolves to no summary, never to a
+ * different audit. The persisted id counts only while it is in this project's list: it may be the
+ * last project's, or another account's.
  */
 export function useActiveAudit(explicitId?: string | null, limit = 50, options?: { refetchInterval?: AnalysesRefetchInterval }) {
   const [params, setParams] = useSearchParams();
@@ -18,14 +22,8 @@ export function useActiveAudit(explicitId?: string | null, limit = 50, options?:
 
   const resolvedAudit: AnalysisSummary | null = useMemo(() => {
     if (analyses.length === 0) return null;
-    if (explicitId) {
-      const hit = analyses.find((a) => a.analysis_id === explicitId);
-      if (hit) return hit;
-    }
-    if (queryAuditId) {
-      const hit = analyses.find((a) => a.analysis_id === queryAuditId);
-      if (hit) return hit;
-    }
+    const requestedId = explicitId || queryAuditId;
+    if (requestedId) return analyses.find((a) => a.analysis_id === requestedId) ?? null;
     if (storedAuditId) {
       const hit = analyses.find((a) => a.analysis_id === storedAuditId);
       if (hit) return hit;
@@ -37,7 +35,7 @@ export function useActiveAudit(explicitId?: string | null, limit = 50, options?:
     );
   }, [analyses, explicitId, queryAuditId, storedAuditId]);
 
-  const auditId = explicitId || resolvedAudit?.analysis_id || queryAuditId || storedAuditId || null;
+  const auditId = explicitId || queryAuditId || resolvedAudit?.analysis_id || null;
 
   useEffect(() => {
     if (!resolvedAudit) return;

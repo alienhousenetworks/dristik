@@ -18,9 +18,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
 import hashlib
+import json
 import logging
 import random
 import re
+import threading
 import time
 from typing import Callable, Dict, Any, Optional, List, Tuple
 import uuid
@@ -33,7 +35,7 @@ logger = logging.getLogger("dristik.llm_client")
 _ACTIVE_TENANT_ID: ContextVar[str] = ContextVar("dristik_llm_tenant_id", default="__global__")
 _CORRELATION_ID: ContextVar[Optional[str]] = ContextVar("dristik_correlation_id", default=None)
 _LIVE_LLM_SINK: ContextVar[Optional[Callable[[Dict[str, Any]], None]]] = ContextVar("dristik_live_llm_sink", default=None)
-_LIVE_LLM_CTX: ContextVar[Dict[str, Any]] = ContextVar("dristik_live_llm_ctx", default={})
+_LIVE_LLM_CTX: ContextVar[Optional[Dict[str, Any]]] = ContextVar("dristik_live_llm_ctx", default=None)
 
 _MAX_PROMPT_TELEMETRY_CHARS = 24000
 _MAX_OUTPUT_TELEMETRY_CHARS = 32000
@@ -431,7 +433,7 @@ class TokenBucketRateLimiter:
         self._success_streak = 0
         self.request_timestamps: List[float] = []
         self.token_history: List[Tuple[float, int]] = []
-        self._lock = asyncio.Lock()
+        self._lock = threading.Lock()  # shared by every event loop; never held across an await
 
     def penalize(self, retry_after: float = 0.0) -> None:
         """Called on a provider rate-limit response: shrink the budget and pause all callers."""
@@ -464,7 +466,7 @@ class TokenBucketRateLimiter:
         Wait if necessary until enough RPM and TPM capacity is available in sliding 60s window.
         """
         while True:
-            async with self._lock:
+            with self._lock:
                 now = time.time()
                 window = 60.0
                 cooldown_wait = max(0.0, self.cooldown_until - now)
@@ -522,7 +524,9 @@ _GLOBAL_RATE_LIMITERS: Dict[str, TokenBucketRateLimiter] = {
 }
 
 # Per-event-loop in-flight concurrency semaphores to avoid cross-loop binding issues
-_PROVIDER_SEMAPHORES: Dict[Tuple[int, str], asyncio.Semaphore] = {}
+# (keyed by the loop itself, weakly, for the same reason as the HTTP clients below)
+_PROVIDER_SEMAPHORES: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Semaphore]]" = weakref.WeakKeyDictionary()
+_NO_LOOP_SEMAPHORES: Dict[str, asyncio.Semaphore] = {}
 # Per-event-loop pooled HTTP clients (persistent keep-alive connections)
 # Keyed by the event loop itself (weakly), not id(loop): ids are reused once a loop is collected,
 # which would hand a new loop a client bound to a dead one.
@@ -534,11 +538,10 @@ def get_provider_semaphore(provider: str) -> asyncio.Semaphore:
     """Returns or lazily creates a per-loop asyncio.Semaphore for the specified provider."""
     prov = (provider or "unknown").lower()
     try:
-        lid = id(asyncio.get_running_loop())
+        semaphores = _PROVIDER_SEMAPHORES.setdefault(asyncio.get_running_loop(), {})
     except RuntimeError:
-        lid = 0
-    key = (lid, prov)
-    if key not in _PROVIDER_SEMAPHORES:
+        semaphores = _NO_LOOP_SEMAPHORES
+    if prov not in semaphores:
         concurrency = getattr(settings, "LLM_MAX_CONCURRENCY", 2)
         if prov == "groq":
             # Groq free/on-demand tier has a strict 8,000 TPM limit. Serializing requests prevents 429 storms.
@@ -547,8 +550,8 @@ def get_provider_semaphore(provider: str) -> asyncio.Semaphore:
             concurrency = max(1, getattr(settings, "LLM_MAX_CONCURRENCY", 2))
         else:
             concurrency = max(concurrency, 4)
-        _PROVIDER_SEMAPHORES[key] = asyncio.Semaphore(concurrency)
-    return _PROVIDER_SEMAPHORES[key]
+        semaphores[prov] = asyncio.Semaphore(concurrency)
+    return semaphores[prov]
 
 
 def _get_pooled_http_client() -> httpx.AsyncClient:
@@ -613,6 +616,8 @@ def _get_cached_response(key: str) -> Optional[Dict[str, Any]]:
 
 
 def _put_cached_response(key: str, data: Dict[str, Any]) -> None:
+    if not str(data.get("content") or "").strip() or data.get("stop_reason") in ("length", "max_tokens"):
+        return  # an empty or cut-off answer must be asked again, not replayed for an hour
     now = time.time()
     if len(_RESPONSE_CACHE) >= _RESPONSE_CACHE_MAX_ENTRIES:
         # Prune oldest 20%
@@ -1049,7 +1054,12 @@ class LLMClient:
                     provider, model, returned_model,
                 )
 
-        choice = data.get("choices", [{}])[0]
+        if not data.get("choices"):
+            # Gateways such as OpenRouter report an upstream failure as HTTP 200 with an error body.
+            error = data.get("error")
+            detail = error.get("message") if isinstance(error, dict) else error
+            raise RuntimeError(f"LLM Provider '{provider}' returned no answer: {detail or 'no choices in the response'}")
+        choice = data["choices"][0]
         msg = choice.get("message", {}) or {}
         content = assemble_completion_text(
             msg.get("content"),
@@ -1139,7 +1149,9 @@ class LLMClient:
         try:
             resp = await self._generate_chat_completion_impl(*args, **kwargs)
         except Exception as exc:
-            provider_circuit_breaker.record_failure(str(provider or ""))
+            # A rejected request (bad schema, prompt too long) says nothing about the provider's health.
+            if not (isinstance(exc, NonRetryableLLMError) and exc.status_code in (400, 413)):
+                provider_circuit_breaker.record_failure(str(provider or ""))
             ai_ledger.record_router_response({}, error=exc, model=model, provider=provider)
             _emit_live_llm_event({
                 "event_type": "llm_call.failed",
@@ -1155,10 +1167,11 @@ class LLMClient:
                 "error": str(exc)[:1000],
             })
             raise
-        provider_circuit_breaker.record_success(str((resp.get("provider") if isinstance(resp, dict) else None) or provider or ""))
+        if not (isinstance(resp, dict) and resp.get("cache_hit")):
+            provider_circuit_breaker.record_success(str((resp.get("provider") if isinstance(resp, dict) else None) or provider or ""))
         if isinstance(resp, dict):
             ai_ledger.record_router_response(resp, model=model, provider=provider)
-            usage = resp.get("usage") if isinstance(resp.get("usage"), dict) else {}
+            tokens_in, tokens_out = int(resp.get("input_tokens") or 0), int(resp.get("output_tokens") or 0)
             _emit_live_llm_event({
                 "event_type": "llm_call.completed",
                 "call_id": call_id,
@@ -1171,9 +1184,9 @@ class LLMClient:
                 "model": str(resp.get("model") or model or ""),
                 "thinking": str(resp.get("reasoning") or "")[:_MAX_OUTPUT_TELEMETRY_CHARS],
                 "content": str(resp.get("content") or "")[:_MAX_OUTPUT_TELEMETRY_CHARS],
-                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
-                "completion_tokens": int(usage.get("completion_tokens") or 0),
-                "total_tokens": int(usage.get("total_tokens") or 0),
+                "prompt_tokens": tokens_in,
+                "completion_tokens": tokens_out,
+                "total_tokens": tokens_in + tokens_out,
                 "duration_ms": int((time.time() - started_wall) * 1000),
             })
         return resp
@@ -1207,6 +1220,7 @@ class LLMClient:
         if temperature <= 0.2 and getattr(settings, "ENABLE_LLM_RESPONSE_CACHE", True):
             cache_payload = (
                 f"{tenant_scope}:{primary_prov}:{model}:{system_prompt}:{user_prompt}:{temperature}:{str(response_format)}"
+                f":{max_tokens}:{thinking_effort}:{json.dumps(json_schema, sort_keys=True, default=str)}"
             )
             cache_key = hashlib.sha256(cache_payload.encode("utf-8")).hexdigest()
             cached_resp = _get_cached_response(cache_key)

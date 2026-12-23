@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from app.data_platform.ai_ledger import ai_context
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_org_context, require_permission
 
@@ -110,13 +111,13 @@ async def run_geo_pipeline_snapshot(
     """
     org_id = require_org_context(user)
     try:
-        snapshot = await geo_pipeline_runner.execute_live_pipeline(
-            domain=req.domain,
-            brand_name=req.brand_name,
-            industry=req.industry,
-            org_id=org_id,
-        )
-        return snapshot
+        with ai_context(org_id, feature="ai_visibility"):
+            return await geo_pipeline_runner.execute_live_pipeline(
+                domain=req.domain,
+                brand_name=req.brand_name,
+                industry=req.industry,
+                org_id=org_id,
+            )
     except EnginesNotConfigured as exc:
         raise HTTPException(status_code=424, detail={
             "code": "AI_ENGINES_NOT_CONFIGURED",
@@ -663,39 +664,43 @@ class BulkSRORequest(BaseModel):
 
 
 @router.post("/sro/analyze")
-async def analyze_sro_endpoint(req: SROAnalyzeRequest):
+async def analyze_sro_endpoint(req: SROAnalyzeRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     """Run provider-independent Selection Rate Optimization across configured AI providers."""
     from app.geo.sro import sro_engine
 
-    res = await sro_engine.analyze(
-        target_url=req.target_url,
-        keyword=req.keyword,
-        country=req.country.upper(),
-        brand_name=req.brand_name,
-        competitor_urls=req.competitor_urls,
-        engines=req.engines,
-        use_llm_synthesis=req.use_llm_synthesis,
-        synthesis_model=req.synthesis_model,
-    )
+    with ai_context(require_org_context(user), feature="ai_visibility"):
+        res = await sro_engine.analyze(
+            target_url=req.target_url,
+            keyword=req.keyword,
+            country=req.country.upper(),
+            brand_name=req.brand_name,
+            competitor_urls=req.competitor_urls,
+            engines=req.engines,
+            use_llm_synthesis=req.use_llm_synthesis,
+            synthesis_model=req.synthesis_model,
+        )
     return res.model_dump(mode="json")
 
 
 @router.post("/sro/bulk")
-async def bulk_sro_endpoint(req: BulkSRORequest):
+async def bulk_sro_endpoint(req: BulkSRORequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     """SSE-streamed bulk SRO analysis across up to 5 (url, keyword) pairs."""
     import json
     from fastapi.responses import StreamingResponse
     from app.geo.sro import sro_engine
 
+    org_id = require_org_context(user)
+
     async def _gen():
         yield f"event: start\ndata: {json.dumps({'total': len(req.items)})}\n\n"
         for idx, item in enumerate(req.items):
             yield f"event: progress\ndata: {json.dumps({'index': idx, 'url': item.url, 'keyword': item.keyword, 'stage': 'analyzing'})}\n\n"
-            res = await sro_engine.analyze(
-                target_url=item.url,
-                keyword=item.keyword,
-                country=req.country.upper(),
-            )
+            with ai_context(org_id, feature="ai_visibility"):
+                res = await sro_engine.analyze(
+                    target_url=item.url,
+                    keyword=item.keyword,
+                    country=req.country.upper(),
+                )
             yield f"event: result\ndata: {json.dumps({'index': idx, 'result': res.model_dump(mode='json')})}\n\n"
         yield f"event: complete\ndata: {json.dumps({'total': len(req.items)})}\n\n"
 
@@ -752,13 +757,14 @@ def rank_signal_catalog_endpoint():
 
 
 @router.post("/rank-signal/run")
-async def rank_signal_run_endpoint(req: RankSignalRunRequest):
+async def rank_signal_run_endpoint(req: RankSignalRunRequest, user: UserIdentity = Depends(require_permission("audit:create"))):
     """SSE-streamed controlled A/B Rank Signal trial runner with credit accounting."""
     import json
     from fastapi.responses import StreamingResponse
     from app.geo.rank_signal import extract_passages, rank_signal_runner
     from app.geo.sro import fetch_page_snapshot
 
+    org_id = require_org_context(user)
     raw_texts = [
         (p.get("origin") or "target", p.get("url") or req.target_url, p.get("text") or "")
         for p in req.passages
@@ -772,18 +778,19 @@ async def rank_signal_run_endpoint(req: RankSignalRunRequest):
     passages = extract_passages(raw_texts, keyword=req.keyword)
 
     async def _gen():
-        async for ev_type, payload in rank_signal_runner.run_stream(
-            signal_id=req.signal_id,
-            keyword=req.keyword,
-            target_url=req.target_url,
-            passages=passages,
-            judge_model=req.judge_model,
-            rewrite_model=req.rewrite_model,
-            max_trials=req.max_trials,
-            is_byok=req.is_byok,
-            byok_max_usd=req.byok_max_usd,
-        ):
-            yield f"event: {ev_type}\ndata: {json.dumps(payload)}\n\n"
+        with ai_context(org_id, feature="ai_visibility"):
+            async for ev_type, payload in rank_signal_runner.run_stream(
+                signal_id=req.signal_id,
+                keyword=req.keyword,
+                target_url=req.target_url,
+                passages=passages,
+                judge_model=req.judge_model,
+                rewrite_model=req.rewrite_model,
+                max_trials=req.max_trials,
+                is_byok=req.is_byok,
+                byok_max_usd=req.byok_max_usd,
+            ):
+                yield f"event: {ev_type}\ndata: {json.dumps(payload)}\n\n"
 
     return StreamingResponse(_gen(), media_type="text/event-stream")
 

@@ -42,6 +42,7 @@ from app.cro.models import (
     CROVariant,
     CROVerification,
 )
+from app.db.compat import ensure_schema
 from app.db.storage_cas import get_cas_storage
 
 T = TypeVar("T", bound=BaseModel)
@@ -533,7 +534,7 @@ def init_cro_schema(db_path: Optional[str] = None) -> None:
     conn = open_sqlite(resolved)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.executescript(CRO_SQLITE_SCHEMA)
+        ensure_schema(conn, resolved, CRO_SQLITE_SCHEMA)
         conn.commit()
     finally:
         conn.close()

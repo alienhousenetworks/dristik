@@ -365,9 +365,10 @@ def _summary(run: Dict[str, Any], nodes: Dict[str, Dict[str, Any]]) -> Dict[str,
 def runs(org: str, pid: str, **kw: Any) -> List[Dict[str, Any]]:
     out = []
     names = {w["workflow_id"]: w["name"] for w in store.list_workflows(org, pid, True)}
-    for r in store.list_runs(org, pid, **kw):
-        nodes = store.nodes(r["run_id"])
-        r["progress"] = _summary(r, nodes)
+    rows = store.list_runs(org, pid, **kw)
+    progress = store.node_progress([r["run_id"] for r in rows])
+    for r in rows:
+        r["progress"] = _summary(r, progress[r["run_id"]])
         r["workflow_name"] = names.get(r["workflow_id"])
         r.pop("graph")
         r.pop("granted")

@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { PlansCatalog, type PlansResponse } from './PlansCatalog';
 import { InvoiceForm } from './InvoiceForm';
 import { PlanUsage } from './PlanUsage';
+import { useCheckout } from './checkout';
 
 type BillingTab = 'overview' | 'plans' | 'addons' | 'invoices';
 
@@ -31,12 +32,13 @@ interface BillingOrder {
 }
 
 interface CreditTransaction {
-  id?: string;
+  entry_id?: string;
   entry_type?: string;
-  delta?: number;
+  delta_credits?: number;
   balance_after?: number;
   note?: string;
-  created_at?: string | number;
+  /** Epoch seconds. */
+  created_at?: number;
   reference_id?: string;
 }
 
@@ -49,6 +51,8 @@ interface BillingHistoryResponse {
 
 export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?: BillingTab }) {
   const [tab, setTab] = useState<BillingTab>(initialTab);
+  // /billing, /billing/plans and /billing/invoices share this component instance.
+  useEffect(() => setTab(initialTab), [initialTab]);
 
   const balanceQuery = useQuery({
     queryKey: ['billing', 'balance'],
@@ -77,19 +81,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
     retry: false,
   });
 
-  const [orderNotice, setOrderNotice] = useState<string | null>(null);
-  const checkoutMutation = useMutation({
-    mutationFn: (sku: ExecutionAddon) =>
-      api.post<{ order_id: string; total_amount_inr: number; plan_name: string }>('/payments/create-order', {
-        plan_id: sku.id,
-        target_url: window.location.origin,
-      }),
-    onSuccess: (res) => {
-      setOrderNotice(
-        `Razorpay order created (${res.order_id}) for ${res.plan_name} — ₹${res.total_amount_inr.toLocaleString()} (incl. applicable GST).`,
-      );
-    },
-  });
+  const checkout = useCheckout();
 
   return (
     <div className="space-y-5">
@@ -124,6 +116,13 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
         ))}
       </div>
 
+      {checkout.data ? (
+        <div role="status" className="rounded-card border border-line-subtle bg-surface px-4 py-2.5 text-[12px] text-ink-primary">
+          {checkout.data.message}
+        </div>
+      ) : null}
+      {checkout.error ? <ErrorState error={checkout.error} /> : null}
+
       {tab === 'overview' ? (
         balanceQuery.isLoading ? (
           <LoadingSkeleton rows={3} />
@@ -139,9 +138,7 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
               <div className="mt-2 tabular-nums font-mono text-[32px] font-semibold text-ink-primary">
                 {balanceQuery.data?.credit_balance ?? balanceQuery.data?.credits ?? balanceQuery.data?.balance ?? 'Not provided'}
               </div>
-              <p className="mt-2 text-[12px] text-ink-muted">
-                Note: Payment-method and subscription management endpoints are not exposed by this deployment.
-              </p>
+              <p className="mt-2 text-[12px] text-ink-muted">Buy more credits under Plans &amp; Tiers. Purchases never renew automatically.</p>
             </div>
 
             <div className="rounded-card border border-line-subtle bg-surface p-5">
@@ -206,15 +203,15 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
                           </thead>
                           <tbody className="divide-y divide-line-subtle text-ink-primary">
                             {(historyQuery.data?.credit_transactions ?? []).map((tx, idx) => (
-                              <tr key={tx.id ?? tx.reference_id ?? idx}>
+                              <tr key={tx.entry_id ?? idx}>
                                 <td className="py-2 pr-3 font-mono text-[11px]">{tx.entry_type ?? '—'}</td>
                                 <td className="py-2 pr-3 font-mono">
-                                  {typeof tx.delta === 'number' ? (tx.delta > 0 ? `+${tx.delta}` : String(tx.delta)) : '—'}
+                                  {typeof tx.delta_credits === 'number' ? (tx.delta_credits > 0 ? `+${tx.delta_credits}` : String(tx.delta_credits)) : '—'}
                                 </td>
                                 <td className="py-2 pr-3 font-mono">{tx.balance_after ?? '—'}</td>
                                 <td className="py-2 pr-3 text-ink-secondary">{tx.note ?? '—'}</td>
                                 <td className="py-2 text-ink-muted">
-                                  {tx.created_at ? new Date(tx.created_at).toLocaleDateString() : '—'}
+                                  {tx.created_at ? new Date(tx.created_at * 1000).toLocaleDateString() : '—'}
                                 </td>
                               </tr>
                             ))}
@@ -234,7 +231,11 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
         ) : plansQuery.error ? (
           <ErrorState error={plansQuery.error} onRetry={() => void plansQuery.refetch()} />
         ) : (
-          <PlansCatalog data={plansQuery.data ?? {}} />
+          <PlansCatalog
+            data={plansQuery.data ?? {}}
+            onBuy={(planId) => checkout.mutate(planId)}
+            buying={checkout.isPending ? checkout.variables : undefined}
+          />
         )
       ) : tab === 'addons' ? (
         addonsQuery.isLoading ? (
@@ -243,12 +244,6 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
           <ErrorState error={addonsQuery.error} onRetry={() => void addonsQuery.refetch()} />
         ) : (
           <div className="space-y-4">
-            {orderNotice ? (
-              <div className="rounded-card border border-[var(--status-ok)]/40 bg-[var(--status-ok)]/10 px-4 py-2.5 text-[12px] text-ink-primary">
-                {orderNotice}
-              </div>
-            ) : null}
-            {checkoutMutation.error ? <ErrorState error={checkoutMutation.error} /> : null}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {(addonsQuery.data?.addons ?? []).map((sku) => (
                 <div
@@ -279,14 +274,14 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
                   </div>
                   <button
                     type="button"
-                    disabled={checkoutMutation.isPending}
-                    onClick={() => checkoutMutation.mutate(sku)}
+                    disabled={checkout.isPending}
+                    onClick={() => checkout.mutate(sku.id)}
                     className="mt-4 w-full rounded-control bg-accent px-3 py-2 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
                   >
-                    {checkoutMutation.isPending
-                      ? 'Creating Order…'
+                    {checkout.isPending && checkout.variables === sku.id
+                      ? 'Processing…'
                       : sku.billing_cycle === 'monthly'
-                        ? 'Activate Monthly Add-On'
+                        ? 'Buy one month (no auto-renewal)'
                         : 'Purchase Execution Pack'}
                   </button>
                 </div>

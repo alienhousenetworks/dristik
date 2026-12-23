@@ -9,6 +9,7 @@ across the 6 primary workspaces:
 5. CRO (Conversion Rate Optimization & UX Friction)
 6. Competitors (Competitor Analysis & Benchmark)
 """
+import html
 from typing import Dict, Any, List, Optional
 from app.domain.models import ExecutiveReport
 from app.evidence_integrity import validate_score
@@ -662,7 +663,7 @@ class SectionReportGenerator:
             extra_html = self._render_extra_section_tables(report, section_key, pages)
             badge = "AUDIT EVIDENCE SUMMARY"
             assurance_label = "ASSURANCE TIER"
-            assurance_value = getattr(report, "certification_status", None) or "NOT_ASSESSED"
+            assurance_value = html.escape(str(getattr(report, "certification_status", None) or "NOT_ASSESSED"))
             standard_label = "EVIDENCE STANDARD"
             standard_value = "Evidence status disclosed"
             score_label = "SECTION HEALTH SCORE"
@@ -1743,7 +1744,7 @@ class SectionReportGenerator:
                     wc = wc if wc is not None else "—"
                     status_text = str(st) if isinstance(st, int) and not isinstance(st, bool) else "NOT_MEASURED"
                     url_text = u if u else "—"
-                    rows.append(f"<tr><td><code style='font-size:10px;'>{url_text}</code></td><td><b>{status_text}</b></td><td>{ttfb}</td><td>{wc}</td><td>{t[:35]}</td><td>{str(h1)[:30]}</td></tr>")
+                    rows.append(f"<tr><td><code style='font-size:10px;'>{html.escape(str(url_text))}</code></td><td><b>{status_text}</b></td><td>{ttfb}</td><td>{wc}</td><td>{html.escape(str(t)[:35])}</td><td>{html.escape(str(h1)[:30])}</td></tr>")
                 parts.append(f"""
                 <h2>02 // Crawled Pages & HTTP Performance Ledger</h2>
                 <table>
@@ -1813,7 +1814,7 @@ class SectionReportGenerator:
                     </thead>
                     <tbody>
                         <tr>
-                            <td><b>{b.competitor_domain or 'Declared Competitor'}</b></td>
+                            <td><b>{html.escape(b.competitor_domain or 'Declared Competitor')}</b></td>
                             <td style="color:#16a34a;font-weight:700;">{b.target_wins}</td>
                             <td style="color:#dc2626;font-weight:700;">{b.competitor_wins}</td>
                             <td>{b.ties}</td>
@@ -1832,7 +1833,7 @@ class SectionReportGenerator:
                     c_domain = getattr(c, "domain", "Peer")
                     c_title = getattr(c, "title", "—")
                     c_words = getattr(c, "word_count", "—")
-                    p_rows.append(f"<tr><td><b>{c_domain}</b></td><td>{c_words}</td><td>{str(c_title)[:50]}</td></tr>")
+                    p_rows.append(f"<tr><td><b>{html.escape(str(c_domain))}</b></td><td>{c_words}</td><td>{html.escape(str(c_title)[:50])}</td></tr>")
                 parts.append(f"""
                 <h2>02 // Competitor SEO & Content Architecture Parity</h2>
                 <table>

@@ -143,6 +143,14 @@ class CROAuditOrchestrator:
         self.store.save_audit(self.audit)
         self.events.emit("cro.audit.failed", {"reason": "cancelled_by_user"})
 
+    def _raise_if_cancelled(self) -> None:
+        """Stop when cancelled here, or in the stored audit by another API process."""
+        if not self._cancelled:
+            stored = self.store.get_audit(self.tenant_id, self.audit_id)
+            self._cancelled = stored is not None and stored.status == CROAuditStatus.CANCELLED.value
+        if self._cancelled:
+            raise asyncio.CancelledError("CRO audit cancelled")
+
     async def _run_stage(
         self,
         stage_id: str,
@@ -151,8 +159,7 @@ class CROAuditOrchestrator:
         retries: int = 1,
         timeout_sec: float = 45.0,
     ) -> Any:
-        if self._cancelled:
-            raise asyncio.CancelledError("CRO audit cancelled")
+        self._raise_if_cancelled()
         if stage_id in self._completed_stages:
             return None
 
@@ -304,7 +311,20 @@ class CROAuditOrchestrator:
 
     async def run(self) -> Dict[str, Any]:
         """Execute the full 11-stage CRO DAG and persist canonical results."""
+        try:
+            return await self._run()
+        except asyncio.CancelledError:
+            if not self._cancelled:
+                raise  # the task itself was cancelled, for example at shutdown
+            self.audit.status = CROAuditStatus.CANCELLED.value
+            self.store.save_audit(self.audit)
+            self.events.emit("cro.audit.failed", {"reason": "cancelled_by_user"})
+            return {"audit": self.audit.model_dump(), "scorecard": None, "qa_report": None, "findings_count": 0}
+
+    async def _run(self) -> Dict[str, Any]:
+        self._raise_if_cancelled()
         started = time.monotonic()
+        run_limitations: List[str] = []
         self.audit.status = CROAuditStatus.RUNNING.value
         self.audit.started_at = self.audit.started_at or datetime.now(timezone.utc).isoformat()
         self.store.save_audit(self.audit)
@@ -392,13 +412,16 @@ class CROAuditOrchestrator:
             await self._run_stage("page_journey_discovery", stage_discovery)
 
             # Stage 4: Browser & Device Testing
+            max_browser_pages = 5 if self.mode == "quick" else 25
             async def stage_browser_testing():
                 self.events.emit("cro.browser_test.started", {"pages_count": len(ctx.pages), "safe_mode": self.safe_mode})
                 all_tests: List[CROInteractionTest] = []
                 all_elements: List[CROPageElement] = []
                 all_snaps: List[CROSnapshot] = []
-                max_pages = 5 if self.mode == "quick" else 25
-                for pg in ctx.pages[:max_pages]:
+                # Shared lists, so the pages already tested survive the stage time limit.
+                ctx.interaction_tests = all_tests
+                ctx.elements = all_elements
+                for pg in ctx.pages[:max_browser_pages]:
                     tests, els, snaps = await self.browser_engine.audit_page(
                         tenant_id=self.tenant_id,
                         audit_id=self.audit_id,
@@ -417,8 +440,6 @@ class CROAuditOrchestrator:
                     all_tests.extend(tests)
                     all_elements.extend(els)
                     all_snaps.extend(snaps)
-                ctx.interaction_tests = all_tests
-                ctx.elements = all_elements
                 playwright_tests = [t for t in all_tests if t.execution_mode == "playwright_live"]
                 static_tests = [t for t in all_tests if t.execution_mode != "playwright_live"]
                 if playwright_tests:
@@ -442,7 +463,14 @@ class CROAuditOrchestrator:
                 )
                 self.events.emit("cro.evidence.persisted", {"snapshots": len(all_snaps), "interaction_tests": len(all_tests)})
 
-            await self._run_stage("browser_device_testing", stage_browser_testing, timeout_sec=60.0)
+            browser_pages = min(len(ctx.pages), max_browser_pages)
+            try:
+                await self._run_stage(
+                    "browser_device_testing", stage_browser_testing, retries=0, timeout_sec=60.0 + 15.0 * browser_pages,
+                )
+            except asyncio.TimeoutError:
+                tested = len({t.url for t in ctx.interaction_tests})
+                run_limitations.append(f"Browser testing stopped at its time limit; {tested} of {browser_pages} planned pages were tested.")
 
             # Stage 5 & 6: Parallel Specialist Departments (Depts A–I)
             async def _run_dept(agent_id: str, dept: str, fn: Callable[[CROAuditContext], Any]):
@@ -646,6 +674,7 @@ class CROAuditOrchestrator:
             assert qa_report is not None
 
             # Stage 11: Finalize & Monitoring Regression Evaluation
+            self._raise_if_cancelled()
             is_partial = (not self.audit.analytics_connected) or (qa_report.qa_status == "passed_with_warnings")
             self.audit.status = CROAuditStatus.PARTIAL.value if (not self.audit.analytics_connected and self.mode == "deep") else CROAuditStatus.COMPLETED.value
             self.audit.current_stage = "completed"
@@ -658,13 +687,18 @@ class CROAuditOrchestrator:
             self.audit.test_coverage_pct = scorecard.test_coverage_pct
             self.audit.evidence_coverage_pct = scorecard.evidence_coverage_pct
             self.audit.qa_status = qa_report.qa_status
-            self.audit.limitations = qa_report.warnings + scorecard.disclosures
+            self.audit.limitations = run_limitations + qa_report.warnings + scorecard.disclosures
             self.audit.completed_at = datetime.now(timezone.utc).isoformat()
             self.audit.metadata["elapsed_sec"] = round(time.monotonic() - started, 2)
             self.store.save_audit(self.audit)
 
             # Evaluate monitoring alerts against prior domain audit if present
-            prior_audits = [a for a in self.store.list_audits(self.tenant_id, domain=self.domain, limit=5) if a.audit_id != self.audit_id]
+            # A failed or cancelled audit has no score, so comparing with it would hide a real regression.
+            prior_audits = [
+                a for a in self.store.list_audits(self.tenant_id, domain=self.domain, limit=20)
+                if a.audit_id != self.audit_id and a.experience_score is not None
+                and a.status in (CROAuditStatus.COMPLETED.value, CROAuditStatus.PARTIAL.value)
+            ]
             monitor = CROMonitoringEngine(self.store)
             monitor.evaluate_audit_regression(
                 tenant_id=self.tenant_id,
@@ -684,7 +718,7 @@ class CROAuditOrchestrator:
                 "scorecard": scorecard.model_dump(),
                 "qa_report": qa_report.model_dump(),
                 "findings_count": len(validated_findings),
-                "remediation_pack_id": remediation_pack.pack_id,
+                "remediation_pack_id": remediation_pack.pack_id if remediation_pack else None,
                 "experiments_count": len(experiments),
                 "partial_limitations": is_partial,
             }

@@ -411,15 +411,18 @@ def _cached_ai_referrals(org_id: str) -> Optional[Dict[str, Any]]:
     import time
 
     hit = _AI_REF_CACHE.get(org_id)
-    if hit and time.monotonic() - hit[0] < 1800:
+    if hit and time.monotonic() < hit[0]:
         return hit[1]
+    ttl = 1800
     try:
         from app.connectors.google.ai_referrals import load_ai_referrals_for_org
 
         value = asyncio.run(load_ai_referrals_for_org(org_id))
     except Exception:
-        value = None
-    _AI_REF_CACHE[org_id] = (time.monotonic(), value)
+        value, ttl = None, 60  # a passing error must not hide the data for half an hour
+    if len(_AI_REF_CACHE) >= 1000:
+        _AI_REF_CACHE.clear()
+    _AI_REF_CACHE[org_id] = (time.monotonic() + ttl, value)
     return value
 
 

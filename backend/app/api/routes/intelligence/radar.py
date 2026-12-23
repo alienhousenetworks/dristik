@@ -3,6 +3,7 @@ Dristik AI Radar & Monthly Citation Pulse API Routes
 Enables subscribing domains to continuous radar, tracking 20-40 commercial buyer prompts,
 detecting crawl change-logs, and streaming monthly regression alerts.
 """
+import json
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
@@ -67,57 +68,41 @@ def _norm_domain(value: Optional[str]) -> str:
 
 
 def _hydrate_from_latest_audit(org_id: str, domain: str) -> tuple[Optional[Dict[str, Any]], Optional[Dict[str, float]]]:
-    """Hydrate current_snapshot and new_scores from the org's latest completed audit for domain."""
-    from app.core.orchestrator import orchestrator
+    """Snapshot and scores measured by the org's latest completed audit of this domain; only values the audit has."""
+    from app.orchestration.orchestrator import orchestrator
 
     target = _norm_domain(domain)
-    runs = orchestrator.repository.list_runs(org_id=org_id, limit=50)
-    matched = None
-    for run in runs:
-        status = str(getattr(run, "status", "")).lower()
-        if status not in ("completed", "complete", "done", "succeeded"):
-            continue
-        run_domain = _norm_domain(getattr(run, "domain", None) or getattr(run, "target_url", None))
-        if run_domain == target:
-            matched = run
-            break
+    repo = orchestrator.repository
+    matched = next((row for row in repo.list_run_summaries(org_id=org_id, limit=50)
+                    if str(row.get("status") or "").lower() in ("completed", "complete", "done", "succeeded")
+                    and _norm_domain(row.get("domain") or row.get("website_url")) == target), None)
     if not matched:
         return None, None
 
-    analysis_id = getattr(matched, "analysis_id", None) or getattr(matched, "run_id", None)
-    full = orchestrator.repository.get_run(analysis_id) if analysis_id and hasattr(orchestrator.repository, "get_run") else matched
-    report = getattr(full, "report", None) or getattr(full, "result", None) or {}
-    if hasattr(report, "model_dump"):
-        report = report.model_dump()
+    analysis_id = matched["analysis_id"]
+    row = repo.get_run(analysis_id, org_id=org_id) or {}
+    try:
+        report = json.loads(row.get("raw_report_json") or "{}")
+    except (TypeError, ValueError):
+        report = {}
     if not isinstance(report, dict):
         report = {}
 
-    hs = report.get("honest_scores") or {}
+    honest = report.get("honest_scores") or {}
     scores: Dict[str, float] = {}
-    for dest, src in [
-        ("ai_citation", hs.get("live_ai_citation_score") or hs.get("ai_readiness_score")),
-        ("human", hs.get("human_score")),
-        ("google", hs.get("google_score")),
-    ]:
-        if isinstance(src, (int, float)):
-            scores[dest] = float(src)
-    if not scores:
-        overall = getattr(matched, "overall_score", None) or report.get("overall_score")
-        if isinstance(overall, (int, float)):
-            scores["human"] = float(overall)
+    # "ai_citation" is shown as "AI Citation Readiness"; live citations are a different measure and must not be mixed in.
+    for dest, src in (("ai_citation", "ai_readiness_score"), ("human", "human_score"), ("google", "google_score")):
+        if isinstance(honest.get(src), (int, float)):
+            scores[dest] = float(honest[src])
 
-    crawl = report.get("crawl_summary") or report.get("site_snapshot") or {}
-    if not isinstance(crawl, dict):
-        crawl = {}
-    snapshot: Dict[str, Any] = {
-        "analysis_id": analysis_id,
-        "title": crawl.get("title") or report.get("title"),
-        "h1": crawl.get("h1") or report.get("h1"),
-        "meta_description": crawl.get("meta_description"),
-        "canonical": crawl.get("canonical"),
-        "has_schema": bool(crawl.get("has_schema") or crawl.get("schema")),
-        "status_code": crawl.get("status_code", 200),
-    }
+    snapshot: Dict[str, Any] = {"analysis_id": analysis_id}
+    home = next((p for p in report.get("page_reports") or [] if isinstance(p, dict) and p.get("is_homepage")), None)
+    if home:
+        seo = home.get("seo") or {}
+        found = {"title": home.get("title"), "h1": (home.get("h1_tags") or [None])[0],
+                 "status_code": home.get("status_code"),
+                 "has_schema": {"present": True, "absent": False}.get(seo.get("schema_status"))}
+        snapshot.update({k: v for k, v in found.items() if v is not None})
     return snapshot, (scores or None)
 
 
@@ -139,6 +124,9 @@ def run_pulse_check(
     new_scores = payload.new_scores
     if current_snapshot is None and new_scores is None:
         current_snapshot, new_scores = _hydrate_from_latest_audit(user.org_id, sub.domain)
+        if current_snapshot is not None:
+            # What this audit did not measure stays as last seen, so it is not reported as removed or changed.
+            current_snapshot = {**(sub.last_snapshot or {}), **current_snapshot}
 
     try:
         diff = radar_service.run_pulse_check(

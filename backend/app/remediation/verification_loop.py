@@ -8,6 +8,7 @@ No hardcoded `passed=True`, no `or True` guards, no synthetic HTML fallbacks.
 If data is unavailable, the status is FAILED_RECRAWL or INCONCLUSIVE — never fabricated.
 """
 from app.core.security.safe_http import safe_async_client
+from app.crawl.response_limits import read_response_prefix
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -67,6 +68,23 @@ from app.domain.models import Finding, RemediationVerificationReport, Verificati
 from app.domain.enums import Category
 
 
+_MAX_PAGE_BYTES = 8 * 1024 * 1024
+
+
+def _host(url: str) -> str:
+    return (urlparse(url or "").hostname or "").lower().removeprefix("www.")
+
+
+def finding_page_urls(finding: Finding, website_url: str) -> List[str]:
+    """The audited site's pages a finding is about: evidence first, then affected URLs, else the site itself.
+
+    Evidence can also cite other sites (a competitor, an AI answer); re-checking those proves nothing here.
+    """
+    named = [ev.url for ev in (finding.evidence or [])] + list(finding.affected_urls or [])
+    own = [u for u in named if u and u.startswith(("http://", "https://")) and _host(u) == _host(website_url)]
+    return list(dict.fromkeys(own)) or [website_url]
+
+
 class RemediationVerificationService:
     """
     Executes the 5-stage verification loop:
@@ -114,12 +132,13 @@ class RemediationVerificationService:
             try:
                 async with safe_async_client(timeout=8.0, follow_redirects=True) as client:
                     t0 = time.monotonic()
-                    resp = await client.get(website_url, headers={"User-Agent": "Dristik-Assurance-Bot/4.0"})
-                    recrawl_ttfb_ms = round((time.monotonic() - t0) * 1000, 1)
-                    http_code = resp.status_code
-                    recrawl_content_type = resp.headers.get("content-type", "")
-                    if http_code == 200:
-                        crawled_html = resp.text
+                    async with client.stream("GET", website_url, headers={"User-Agent": "Dristik-Assurance-Bot/4.0"}) as resp:
+                        recrawl_ttfb_ms = round((time.monotonic() - t0) * 1000, 1)
+                        http_code = resp.status_code
+                        recrawl_content_type = resp.headers.get("content-type", "")
+                        if http_code == 200:
+                            body, _cut = await read_response_prefix(resp, _MAX_PAGE_BYTES)
+                            crawled_html = body.decode(resp.encoding or "utf-8", errors="replace")
             except Exception:
                 # Cannot reach server — FAILED_RECRAWL, never fabricate DOM
                 return self._build_report(
@@ -135,6 +154,23 @@ class RemediationVerificationService:
                     recrawl_status_code=None,
                     recrawl_ttfb_ms=None,
                     recrawl_content_type=None,
+                )
+
+            if http_code != 200:
+                # A blocked or failing page says nothing about whether the defect is still there.
+                return self._build_report(
+                    finding=finding,
+                    website_url=website_url,
+                    now=now,
+                    stage="RECRAWL",
+                    status="FAILED_RECRAWL",
+                    before_state=before_state,
+                    after_state=f"The page answered HTTP {http_code}, so it could not be checked. Recrawl failed.",
+                    checks=[],
+                    analysis_id=analysis_id,
+                    recrawl_status_code=http_code,
+                    recrawl_ttfb_ms=recrawl_ttfb_ms,
+                    recrawl_content_type=recrawl_content_type,
                 )
 
         if http_code is None:
@@ -166,6 +202,7 @@ class RemediationVerificationService:
 
         # ── Stage 3: RECHECK (Deterministic Assertions) ──────────────
         checks: List[VerificationCheckItem] = []
+        specific = True  # the checks test this defect, not only that the page answers
         before_state = finding.finding or finding.description or finding.title
 
         if "sitemap" in finding_text or "robots" in finding_text:
@@ -190,6 +227,7 @@ class RemediationVerificationService:
 
         else:
             checks = self._check_general_assertions(crawled_html=crawled_html, http_code=http_code)
+            specific = False
 
         # ── Stage 4: COMPARE ──────────────────────────────────────────
         passed_count = sum(1 for c in checks if c.passed)
@@ -198,6 +236,9 @@ class RemediationVerificationService:
         if total_count == 0:
             status = "INCONCLUSIVE"
             after_state = "No automated assertions available for this finding type. Manual verification required."
+        elif passed_count == total_count and not specific:
+            status = "INCONCLUSIVE"
+            after_state = "The page answers, but no automated check exists for this finding type. Manual verification required."
         elif passed_count == total_count:
             status = "RESOLVED"
             passed_names = [c.name for c in checks if c.passed]

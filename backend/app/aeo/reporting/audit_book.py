@@ -2339,7 +2339,7 @@ def _render_aeo_table(facts: _Facts, number: str) -> str:
             ("Live Answer Engines", facts.live_sentence(), "Live results reflect specific queries tested at run timestamp"),
             ("Business Analytics", f"GSC: {facts.gsc_state} | GA4: {facts.ga4_state}", "Missing connectors remain unmeasured without faking zeros"),
         ]
-        body = "".join(f"<tr><td><strong>{_esc(d)}</strong></td><td>{e}</td><td>{_esc(l)}</td></tr>" for d, e, l in rows)
+        body = "".join(f"<tr><td><strong>{_esc(d)}</strong></td><td>{_esc(e)}</td><td>{_esc(l)}</td></tr>" for d, e, l in rows)
         return f"<div class=\"data-table-wrap\"><table><thead>{header}</thead><tbody>{body}</tbody></table></div>"
 
     if number == "O":

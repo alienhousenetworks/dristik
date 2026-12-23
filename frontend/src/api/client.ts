@@ -50,6 +50,13 @@ function buildUrl(path: string, query?: RequestOptions['query']): string {
   return qs ? `${full}?${qs}` : full;
 }
 
+/** The readable part of an error `detail`: text, or the `message` of a structured one. */
+function detailText(detail: unknown): string {
+  if (typeof detail === 'string') return detail;
+  const message = (detail as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && message ? message : JSON.stringify(detail);
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { body, query, headers, ...rest } = options;
   const url = buildUrl(path, query);
@@ -75,19 +82,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!response.ok) {
     let rawBody: unknown = null;
     let detail = `HTTP ${response.status} ${response.statusText}`;
+    // Read once as text: a body cannot be read again after JSON parsing fails.
+    const text = await response.text().catch(() => '');
     try {
-      rawBody = await response.json();
+      rawBody = JSON.parse(text);
       if (rawBody && typeof rawBody === 'object' && 'detail' in rawBody) {
-        const d = (rawBody as { detail: unknown }).detail;
-        detail = typeof d === 'string' ? d : JSON.stringify(d);
+        detail = detailText((rawBody as { detail: unknown }).detail);
       }
     } catch {
-      try {
-        const text = await response.text();
-        if (text) detail = text;
-      } catch {
-        // Keep HTTP status fallback
-      }
+      // Plain text explains the failure; a proxy's HTML error page does not.
+      if (text && !text.trimStart().startsWith('<')) detail = text;
     }
     throw new ApiError({
       status: response.status,

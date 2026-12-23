@@ -135,7 +135,8 @@ def parse_profile(html: str, final_url: str, status: Optional[int]) -> Dict[str,
     }
 
 
-def default_fetch() -> Tuple[FetchFn, Callable[[], Awaitable[None]]]:
+def default_fetch(**options: Any) -> Tuple[FetchFn, Callable[[], Awaitable[None]]]:
+    """``options`` go to ``link_verifier._Fetcher.get`` (HTML pages only by default)."""
     import httpx
 
     from app.crawl.rate_limit import AdaptiveRateLimiter
@@ -147,7 +148,7 @@ def default_fetch() -> Tuple[FetchFn, Callable[[], Awaitable[None]]]:
     async def fetch(url: str) -> Tuple[Optional[int], str, str]:
         if not await fetcher.allowed(url):
             raise PermissionError("robots_blocked")
-        return await fetcher.get(url)
+        return await fetcher.get(url, **options)
 
     return fetch, client.aclose
 

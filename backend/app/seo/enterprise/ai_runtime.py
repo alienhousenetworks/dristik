@@ -51,13 +51,14 @@ def build_model_router_runner(
 ) -> Runner:
     """Build a live Runner backed by ModelRouter.generate_structured (fails closed with ModelNotRun when unavailable)."""
     import asyncio
+    import contextvars
     from concurrent.futures import ThreadPoolExecutor
 
     def _run_coro(coro):
         try:
             asyncio.get_running_loop()
             with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(asyncio.run, coro).result()
+                return pool.submit(contextvars.copy_context().run, asyncio.run, coro).result()
         except RuntimeError:
             return asyncio.run(coro)
 

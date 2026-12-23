@@ -15,13 +15,13 @@ router = APIRouter(prefix="/contact", tags=["Contact"])
 
 
 class ContactBody(BaseModel):
-    name: str
-    email: str
-    phone: str = ""
-    company: str = ""
-    website: str = ""
-    job_title: str = ""
-    message: str = Field(min_length=8)
+    name: str = Field(max_length=200)
+    email: str = Field(max_length=320)
+    phone: str = Field("", max_length=60)
+    company: str = Field("", max_length=200)
+    website: str = Field("", max_length=500)
+    job_title: str = Field("", max_length=200)
+    message: str = Field(min_length=8, max_length=10000)
 
 
 @router.post("")

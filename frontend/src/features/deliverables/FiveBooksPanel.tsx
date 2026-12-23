@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -59,6 +59,12 @@ export function FiveBooksPanel({
   showExtras?: boolean;
 }) {
   const [previewBook, setPreviewBook] = useState<{ title: string; url: string; downloadUrl: string } | null>(null);
+  useEffect(() => {
+    if (!previewBook) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPreviewBook(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewBook]);
 
   const booksQuery = useQuery({
     queryKey: ['reports', 'five-books', auditId],

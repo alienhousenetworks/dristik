@@ -13,7 +13,8 @@ Enforces:
 from __future__ import annotations
 from app.db.compat import connect as db_connect
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -21,7 +22,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.security.enterprise_audit_logger import EnterpriseAuditLogger
+from app.core.security.enterprise_audit_logger import get_enterprise_audit_logger
 from app.core.security.ssrf import is_safe_url
 from app.cro.browser_testing import CROBrowserTestingEngine
 from app.cro.business_models import BusinessUnderstandingEngine
@@ -31,6 +32,7 @@ from app.cro.experimentation_engine import (
     format_hypothesis_statement,
 )
 from app.cro.models import (
+    CROAudit,
     CROAuditStatus,
     CROBusinessModelType,
     CROBusinessProfile,
@@ -53,7 +55,7 @@ from app.cro.specialists.analytics_attribution import (
 from app.cro.verification_engine import CROIndependentVerificationEngine
 from app.db.cro_schema import get_cro_store
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import get_current_user, require_org_context, require_permission
 
 logger = logging.getLogger("dristik.cro.router")
 
@@ -64,12 +66,13 @@ ACTIVE_CRO_ORCHESTRATORS: Dict[str, CROAuditOrchestrator] = {}
 
 
 def _tenant(user: UserIdentity) -> str:
-    return user.org_id or "default"
+    # Never a shared fallback tenant: accounts without an organisation would read each other's audits.
+    return require_org_context(user)
 
 
 def _audit_log(user: UserIdentity, action: str, resource_type: str, resource_id: str, payload: Dict[str, Any]) -> None:
     try:
-        EnterpriseAuditLogger.log_action(
+        get_enterprise_audit_logger().log_event(
             org_id=_tenant(user),
             user_id=user.user_id,
             action=action,
@@ -235,7 +238,7 @@ async def create_cro_audit(
     user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     if not req.seed_pages:
-        safe, reason = is_safe_url(req.target_url)
+        safe, reason = await asyncio.to_thread(is_safe_url, req.target_url)
         if not safe:
             raise HTTPException(status_code=400, detail=f"URL blocked by SSRF security guard: {reason}")
 
@@ -339,32 +342,49 @@ def cancel_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permiss
         audit = store.get_audit(tenant, audit_id)
         if not audit:
             raise HTTPException(status_code=404, detail="CRO audit not found.")
+        if audit.status in (CROAuditStatus.COMPLETED.value, CROAuditStatus.PARTIAL.value, CROAuditStatus.FAILED.value):
+            raise HTTPException(status_code=409, detail=f"CRO audit already finished with status '{audit.status}'.")
         audit.status = CROAuditStatus.CANCELLED.value
         store.save_audit(audit)
     _audit_log(user, "cro.audit.cancel", "cro_audit", audit_id, {})
     return {"audit_id": audit_id, "status": "cancelled"}
 
 
+def _recently_active(audit: CROAudit) -> bool:
+    """A queued or running audit saves its row at every stage; no save for 15 minutes means its process stopped."""
+    if audit.status not in (CROAuditStatus.QUEUED.value, CROAuditStatus.RUNNING.value):
+        return False
+    updated = datetime.fromisoformat(str(audit.updated_at).replace("Z", "+00:00"))
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - updated < timedelta(minutes=15)
+
+
 @router.post("/audits/{audit_id}/resume")
 async def resume_cro_audit(audit_id: str, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     tenant = _tenant(user)
     orch_key = f"{tenant}:{audit_id}"
-    orch = ACTIVE_CRO_ORCHESTRATORS.get(orch_key)
-    if not orch:
-        store = get_cro_store()
-        audit = store.get_audit(tenant, audit_id)
-        if not audit:
-            raise HTTPException(status_code=404, detail="CRO audit not found.")
-        orch = CROAuditOrchestrator(
-            tenant_id=tenant,
-            target_url=audit.target_url,
-            mode=audit.mode,
-            safe_mode=audit.safe_mode,
-            use_live_browser=audit.browser_testing_enabled,
-            audit_id=audit.audit_id,
-            store=store,
-        )
-        ACTIVE_CRO_ORCHESTRATORS[orch_key] = orch
+    store = get_cro_store()
+    audit = store.get_audit(tenant, audit_id)
+    if not audit:
+        raise HTTPException(status_code=404, detail="CRO audit not found.")
+    if audit.status in (CROAuditStatus.COMPLETED.value, CROAuditStatus.PARTIAL.value, CROAuditStatus.CANCELLED.value):
+        raise HTTPException(status_code=409, detail=f"A CRO audit with status '{audit.status}' cannot be resumed. Start a new audit.")
+    if orch_key in ACTIVE_CRO_ORCHESTRATORS or _recently_active(audit):
+        raise HTTPException(status_code=409, detail="This CRO audit is already running.")
+    created_at = audit.created_at
+    orch = CROAuditOrchestrator(
+        tenant_id=tenant,
+        target_url=audit.target_url,
+        mode=audit.mode,
+        safe_mode=audit.safe_mode,
+        use_live_browser=audit.browser_testing_enabled,
+        idempotency_key=audit.idempotency_key,
+        audit_id=audit.audit_id,
+        store=store,
+    )
+    orch.audit.created_at = created_at
+    ACTIVE_CRO_ORCHESTRATORS[orch_key] = orch
     _audit_log(user, "cro.audit.resume", "cro_audit", audit_id, {})
     try:
         return await orch.resume()
@@ -635,7 +655,7 @@ def validate_goal(goal_id: str, req: ValidateGoalRequest, user: UserIdentity = D
 @router.post("/browser-tests/create", status_code=status.HTTP_201_CREATED)
 async def create_browser_test(req: CreateBrowserTestRequest, user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
     if req.use_live_browser:
-        safe, reason = is_safe_url(req.url)
+        safe, reason = await asyncio.to_thread(is_safe_url, req.url)
         if not safe:
             raise HTTPException(status_code=400, detail=f"SSRF guard blocked browser test URL: {reason}")
     store = get_cro_store()

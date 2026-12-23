@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
 import { useNavigate } from '@/lib/projectRouting';
 import { api, ApiError } from '@/api/client';
@@ -31,6 +31,7 @@ const MAX_PAGES_INPUT = 1000;
 
 export function NewAuditWizardPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const preset = (location.state as { preset?: WizardPresetState } | null)?.preset;
 
@@ -117,6 +118,8 @@ export function NewAuditWizardPage() {
   const submitMutation = useMutation({
     mutationFn: () => api.post<{ analysis_id: string }>('/analyses', payload),
     onSuccess: (res) => {
+      // The new audit is in every list and may have used credits.
+      for (const key of ['analyses', 'payments', 'billing']) void queryClient.invalidateQueries({ queryKey: [key] });
       navigate(`/execution/${res.analysis_id}`);
     },
   });

@@ -188,7 +188,7 @@ export function EvidenceView({ pid, filters, openEvidence }: ViewProps) {
                 {(q.data?.observations ?? []).map((o) => (
                   <tr key={o.observation_id} className="cursor-pointer border-b border-line-subtle align-top hover:bg-elevated" onClick={() => openEvidence(o.observation_id)}>
                     <td className="whitespace-nowrap py-2 pr-3">{relativeTime(o.observed_at)}</td>
-                    <td className="max-w-[260px] py-2 pr-3">{o.prompt_text}</td>
+                    <td className="max-w-[260px] py-2 pr-3"><button type="button" className="text-left hover:text-accent">{o.prompt_text}</button></td>
                     <td className="py-2 pr-3">{o.engine_key}<div className="text-[11px] text-ink-muted">{o.model_version}</div></td>
                     <td className="py-2 pr-3">{locationLabel(o.location_key)}</td>
                     <td className="py-2 pr-3"><ObsStatus status={o.status} /></td>

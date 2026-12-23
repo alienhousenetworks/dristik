@@ -241,6 +241,7 @@ class CrawlerService:
             f"{base_origin}/wp-sitemap.xml",
         ]))
         discovered_urls: List[str] = []
+        known_urls: Set[str] = set()  # inventories reach 100k URLs; searching the list is quadratic
         found_sitemap_url: Optional[str] = None
         visited_xml_sitemaps: Set[str] = set()
         truncated = False
@@ -260,12 +261,13 @@ class CrawlerService:
             if at_cap():
                 return
             norm = self._normalize_url(raw, base_domain, base_origin)
-            if norm and norm not in discovered_urls:
+            if norm and norm not in known_urls:
+                known_urls.add(norm)
                 discovered_urls.append(norm)
 
         async def read_sitemap(sitemap_url: str, timeout: float) -> Optional[str]:
             if settings.SSRF_PROTECTION_ENABLED:
-                safe, reason = is_safe_url(sitemap_url)
+                safe, reason = await asyncio.to_thread(is_safe_url, sitemap_url)
                 if not safe:
                     logger.warning("Blocked unsafe sitemap URL %s: %s", sitemap_url, reason)
                     return None

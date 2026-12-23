@@ -5,7 +5,7 @@ import json
 import sqlite3
 from app.db.compat import connect as db_connect
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -14,6 +14,16 @@ from app.domain.models import RemediationPatch
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+# A deployment that never reported back (its process stopped) stops blocking a new attempt after this long.
+_DEPLOY_CLAIM_TTL = timedelta(minutes=15)
+
+
+def scoped_patch_id(analysis_id: str, patch_id: str) -> str:
+    """Patch generators number patches per audit ("PATCH-001"); stored ids must be unique across audits."""
+    prefix = f"{analysis_id}-"
+    return patch_id if patch_id.startswith(prefix) else prefix + patch_id
 
 
 class RemediationStore:
@@ -116,14 +126,16 @@ class RemediationStore:
         patch.metadata_payload["org_id"] = org_id
         payload = patch.model_dump(mode="json")
         with self._connect() as db:
-            db.execute(
+            cur = db.execute(
                 """INSERT INTO remediation_patches
                    (patch_id, analysis_id, org_id, finding_id, approval_status, patch_json, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(patch_id) DO UPDATE SET
                      approval_status = excluded.approval_status,
                      patch_json = excluded.patch_json,
-                     updated_at = excluded.updated_at""",
+                     updated_at = excluded.updated_at
+                   WHERE remediation_patches.analysis_id = excluded.analysis_id
+                     AND remediation_patches.org_id = excluded.org_id""",
                 (
                     patch.patch_id,
                     analysis_id,
@@ -134,7 +146,36 @@ class RemediationStore:
                     _now(),
                 ),
             )
+            if cur.rowcount == 0:
+                raise ValueError(f"Patch id '{patch.patch_id}' already belongs to another audit.")
         return patch
+
+    def claim_patch_deployment(self, patch_id: str) -> bool:
+        """Reserve an approved patch for one deployment. False when it is being deployed or is not approved.
+
+        Saving the patch afterwards (upsert_patch) ends the reservation.
+        """
+        now = datetime.now(timezone.utc)
+        with self._connect() as db:
+            cur = db.execute(
+                """UPDATE remediation_patches SET approval_status = 'DEPLOYING', updated_at = ?
+                   WHERE patch_id = ? AND (approval_status = 'APPROVED'
+                                           OR (approval_status = 'DEPLOYING' AND updated_at < ?))""",
+                (now.isoformat(), patch_id, (now - _DEPLOY_CLAIM_TTL).isoformat()),
+            )
+            return cur.rowcount == 1
+
+    def claim_sprint_deployment(self, sprint_id: str) -> bool:
+        """Reserve a sprint for one deployment. False when it is being deployed or already was."""
+        now = datetime.now(timezone.utc)
+        with self._connect() as db:
+            cur = db.execute(
+                """UPDATE remediation_sprints SET status = 'DEPLOYING', updated_at = ?
+                   WHERE sprint_id = ? AND (status NOT IN ('DEPLOYING', 'DEPLOYED')
+                                            OR (status = 'DEPLOYING' AND updated_at < ?))""",
+                (now.isoformat(), sprint_id, (now - _DEPLOY_CLAIM_TTL).isoformat()),
+            )
+            return cur.rowcount == 1
 
     def get_patch(self, patch_id: str) -> Optional[RemediationPatch]:
         with self._connect() as db:
@@ -152,7 +193,12 @@ class RemediationStore:
                 "SELECT patch_json FROM remediation_patches WHERE analysis_id = ? AND org_id = ? ORDER BY rowid ASC",
                 (analysis_id, org_id),
             ).fetchall()
-        return [RemediationPatch.model_validate(json.loads(r["patch_json"])) for r in rows]
+        patches = [RemediationPatch.model_validate(json.loads(r["patch_json"])) for r in rows]
+        # Rows written before ids were scoped may hold another audit's patch under the same "PATCH-001" id.
+        return [
+            p for p in patches
+            if p.metadata_payload.get("analysis_id") == analysis_id and p.metadata_payload.get("org_id") == org_id
+        ]
 
     # ------------------------------------------------------------------ Snapshots
     def save_snapshot(

@@ -29,3 +29,8 @@ describe('FindingDetailContent 15-section forensic anatomy', () => {
     expect(screen.getAllByText('Not provided').length).toBeGreaterThan(0);
   });
 });
+
+it('offers no control that marks a finding verified without checking the page', () => {
+  renderWithQuery(<FindingDetailContent finding={{ finding_id: 'f-1', title: 'T', acceptance_criteria: 'Canonical present' }} />);
+  expect(screen.queryByRole('button', { name: /retest/i })).not.toBeInTheDocument();
+});

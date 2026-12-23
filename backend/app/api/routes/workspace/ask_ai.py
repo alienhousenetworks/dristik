@@ -221,22 +221,26 @@ def create_approval(project_id: str, body: ApprovalCreateRequest, user: UserIden
     )
 
 
-@router.post("/approvals/{approval_id}/approve")
-def approve_action(project_id: str, approval_id: str, note: str = "", user: UserIdentity = Depends(_write)):
-    _verify_project(user, project_id)
-    rec = store.decide_approval(user.org_id, project_id, approval_id, "approved", _uid(user), note)
+def _decide(user: UserIdentity, project_id: str, approval_id: str, status: str, note: str):
+    try:
+        rec = store.decide_approval(user.org_id, project_id, approval_id, status, _uid(user), note)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not rec:
         raise HTTPException(status_code=404, detail="Approval not found.")
     return rec
+
+
+@router.post("/approvals/{approval_id}/approve")
+def approve_action(project_id: str, approval_id: str, note: str = "", user: UserIdentity = Depends(_write)):
+    _verify_project(user, project_id)
+    return _decide(user, project_id, approval_id, "approved", note)
 
 
 @router.post("/approvals/{approval_id}/reject")
 def reject_action(project_id: str, approval_id: str, note: str = "", user: UserIdentity = Depends(_write)):
     _verify_project(user, project_id)
-    rec = store.decide_approval(user.org_id, project_id, approval_id, "rejected", _uid(user), note)
-    if not rec:
-        raise HTTPException(status_code=404, detail="Approval not found.")
-    return rec
+    return _decide(user, project_id, approval_id, "rejected", note)
 
 
 # ---- Phase 7: Continuous Monitoring & Proactive Insights ----

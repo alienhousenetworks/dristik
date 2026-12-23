@@ -208,14 +208,16 @@ def update_item_schedule(
     user: UserIdentity = Depends(require_permission("patches:approve")),
 ):
     _owned_item(item_id, user)
-    return {
-        "item": content_studio.update_schedule(
+    try:
+        item = content_studio.update_schedule(
             item_id,
             scheduled_for=req.scheduled_for,
             assignee=req.assignee,
             status=req.status,
         )
-    }
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"item": item}
 
 
 @router.post("/items/{item_id}/repurpose")

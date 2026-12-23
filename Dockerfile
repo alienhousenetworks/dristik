@@ -10,12 +10,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr-hin \
     && rm -rf /var/lib/apt/lists/*
 
-COPY backend/requirements.txt /tmp/requirements.txt
-# Pre-install lightweight CPU-only PyTorch wheel.
+COPY backend/requirements.txt backend/constraints.txt /tmp/
+# CPU-only PyTorch wheel: "2.x+cpu" on the extra index sorts above the plain PyPI build of the same version.
 # Prevents downloading 2.8GB+ of unused CUDA/Triton/Nvidia GPU binaries on servers,
 # cutting container build time from 12+ minutes down to ~30 seconds.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
-    && pip install --no-cache-dir -r /tmp/requirements.txt
+RUN pip install --no-cache-dir -c /tmp/constraints.txt -r /tmp/requirements.txt \
+    --extra-index-url https://download.pytorch.org/whl/cpu
 
 # Install Playwright Chromium browser & OS dependencies for PDF export & JS crawling
 # PLAYWRIGHT_SKIP_FFMPEG_INSTALL=1 prevents downloading unused FFmpeg (which frequently times out on Microsoft CDN)

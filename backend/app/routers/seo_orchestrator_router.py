@@ -8,7 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, AsyncGenerator, Dict, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -30,13 +31,61 @@ router = APIRouter(prefix="/api/v1/seo/orchestrator", tags=["SEO Orchestrator"])
 # Process-local cache of live running orchestrators (durable state persisted in SQLite)
 ACTIVE_ORCHESTRATORS: Dict[str, SEOAuditOrchestrator] = {}
 
+# Finished runs stay resident briefly so a client can still replay their events. Each one holds every crawled page, so
+# only the most recent few are kept; older runs are served from the database.
+MAX_FINISHED_ORCHESTRATORS = 20
+FINISHED_STATUSES = {"COMPLETED", "PARTIAL", "FAILED", "CANCELLED"}
+
+
+def register_orchestrator(orch: SEOAuditOrchestrator) -> None:
+    """Track a run in this process and drop the oldest finished ones."""
+    finished = [k for k, o in list(ACTIVE_ORCHESTRATORS.items()) if o.state.status.value in FINISHED_STATUSES]
+    for audit_id in finished[:max(0, len(finished) - MAX_FINISHED_ORCHESTRATORS + 1)]:
+        ACTIVE_ORCHESTRATORS.pop(audit_id, None)
+    ACTIVE_ORCHESTRATORS[orch.audit_id] = orch
+
+
+async def stream_persisted_run(audit_id: str, org_id: str, *, poll_seconds: float = 2.0, max_seconds: float = 1800.0) -> AsyncGenerator[str, None]:
+    """Progress events for a run that another API process owns, read from its database row."""
+    last: Optional[tuple] = None
+    waited = 0.0
+    while True:
+        row = await asyncio.to_thread(_load_run_row, audit_id, org_id)
+        if not row:
+            return
+        run_status = str(row["status"])
+        finished = run_status in FINISHED_STATUSES
+        snapshot = (run_status, row["current_stage"], row["completed_tasks"], row["failed_tasks"])
+        if snapshot != last:
+            last = snapshot
+            event = f"audit.{run_status.lower()}" if finished else "agent.progress"
+            payload = {
+                "audit_id": audit_id,
+                "type": event,
+                "event": event,
+                "data": {
+                    "status": run_status,
+                    "current_stage": row["current_stage"],
+                    "completed_tasks": int(row["completed_tasks"] or 0),
+                    "failed_tasks": int(row["failed_tasks"] or 0),
+                    "total_tasks": int(row["total_tasks"] or 0),
+                },
+            }
+            yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+        else:
+            yield ": keep-alive\n\n"
+        if finished or waited >= max_seconds:
+            return
+        await asyncio.sleep(poll_seconds)
+        waited += poll_seconds
+
 
 class StartAuditRequest(BaseModel):
     domain: str = Field(..., json_schema_extra={"example": "example.com"})
     mode: AuditMode = Field(default=AuditMode.STANDARD, json_schema_extra={"example": "STANDARD"})
     workspace_id: Optional[str] = None
     target_url: Optional[str] = None
-    max_pages: Optional[int] = None
+    max_pages: Optional[int] = Field(default=None, ge=1, le=2500)
     render_javascript: bool = True
     respect_robots_txt: str = "OBEY"
     live_crawl: bool = False
@@ -89,6 +138,18 @@ def _verify_orchestrator_access(orch: SEOAuditOrchestrator, user: UserIdentity) 
         raise HTTPException(status_code=404, detail=f"Audit execution '{orch.audit_id}' not found.")
 
 
+def open_event_stream(audit_id: str, user: UserIdentity) -> AsyncGenerator[str, None]:
+    """Live events when the run is in this process, database-backed progress otherwise. 404 across tenants."""
+    org_id = require_org_context(user)
+    orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)
+    if orchestrator:
+        _verify_orchestrator_access(orchestrator, user)
+        return orchestrator.events.stream()
+    if not _load_run_row(audit_id, org_id):
+        raise HTTPException(status_code=404, detail=f"Audit execution '{audit_id}' not found.")
+    return stream_persisted_run(audit_id, org_id)
+
+
 @router.post("/audits", status_code=status.HTTP_202_ACCEPTED)
 async def start_seo_audit(
     req: StartAuditRequest,
@@ -134,8 +195,8 @@ async def start_seo_audit(
         idempotency_key=idempotency_key,
     )
 
-    orchestrator = SEOAuditOrchestrator(audit_id=audit_id, domain=clean_domain, config=config)
-    ACTIVE_ORCHESTRATORS[audit_id] = orchestrator
+    orchestrator = await asyncio.to_thread(SEOAuditOrchestrator, audit_id=audit_id, domain=clean_domain, config=config)
+    register_orchestrator(orchestrator)
 
     async def _run_in_background():
         try:
@@ -161,14 +222,8 @@ def stream_audit_events(
     user: UserIdentity = Depends(get_current_user),
 ):
     """Real-time Server-Sent Events (SSE) stream broadcasting workflow task progression."""
-    require_org_context(user)
-    orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)
-    if not orchestrator:
-        raise HTTPException(status_code=404, detail=f"Audit execution '{audit_id}' not found.")
-    _verify_orchestrator_access(orchestrator, user)
-
     return StreamingResponse(
-        orchestrator.events.stream(),
+        open_event_stream(audit_id, user),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -220,12 +275,31 @@ def cancel_audit(
     audit_id: str,
     user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
-    require_org_context(user)
+    org_id = require_org_context(user)
     orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)
-    if not orchestrator:
+    if orchestrator:
+        _verify_orchestrator_access(orchestrator, user)
+        orchestrator.cancel()
+        return {"audit_id": audit_id, "status": "CANCELLED"}
+
+    # The run belongs to another API process: mark the row, which that process checks between stages.
+    row = _load_run_row(audit_id, org_id)
+    if not row:
         raise HTTPException(status_code=404, detail=f"Audit execution '{audit_id}' not found.")
-    _verify_orchestrator_access(orchestrator, user)
-    orchestrator.cancel()
+    if row["status"] not in FINISHED_STATUSES:
+        conn = connect_seo_db(default_seo_db_path())
+        try:
+            conn.execute(
+                "UPDATE seo_audit_runs SET status = 'CANCELLED', updated_at = ? "
+                "WHERE id = ? AND org_id = ? AND status NOT IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED')",
+                (datetime.now(timezone.utc).isoformat(), audit_id, org_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        row = _load_run_row(audit_id, org_id) or row
+    if row["status"] != "CANCELLED":
+        raise HTTPException(status_code=409, detail=f"Audit already finished with status {row['status']}.")
     return {"audit_id": audit_id, "status": "CANCELLED"}
 
 
@@ -239,18 +313,18 @@ def resume_audit(
     orchestrator = ACTIVE_ORCHESTRATORS.get(audit_id)
     if orchestrator:
         _verify_orchestrator_access(orchestrator, user)
+        run_status = orchestrator.state.status.value
     else:
         row = _load_run_row(audit_id, org_id)
         if not row:
             raise HTTPException(status_code=404, detail=f"Audit execution '{audit_id}' not found.")
-        cfg = AuditConfiguration(
-            target_url=f"https://{row['domain']}/",
-            mode=AuditMode(row["mode"]),
-            org_id=row["org_id"] or org_id,
-            workspace_id=row["workspace_id"],
-        )
-        orchestrator = SEOAuditOrchestrator(audit_id=audit_id, domain=row["domain"], config=cfg)
-        ACTIVE_ORCHESTRATORS[audit_id] = orchestrator
+        run_status = str(row["status"])
+        # Crawled pages and evidence live only in the process that ran the audit. Rebuilding the orchestrator here reset
+        # the stored run and then published an empty assessment over the real one.
+        if run_status not in FINISHED_STATUSES:
+            raise HTTPException(status_code=409, detail="This audit is not held by this server. If it has stopped, start a new audit.")
+    if run_status not in ("PAUSED", "FAILED") or not orchestrator:
+        raise HTTPException(status_code=409, detail=f"An audit with status {run_status} cannot be resumed. Start a new audit.")
 
     async def _resume_in_background():
         try:

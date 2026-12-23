@@ -333,7 +333,28 @@ function EnterprisePacksTable({ packs }: { packs: EnterprisePagePack[] }) {
   );
 }
 
-function CreditPacks({ packs }: { packs: CreditPack[] }) {
+interface BuyProps {
+  onBuy?: (planId: string) => void;
+  /** Plan id of the purchase in progress. */
+  buying?: string;
+}
+
+function BuyButton({ id, name, label, onBuy, buying }: BuyProps & { id: string; name: string; label: string }) {
+  if (!onBuy) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`${label}: ${name}`}
+      disabled={buying !== undefined}
+      onClick={() => onBuy(id)}
+      className="mt-3 w-full rounded-control bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+    >
+      {buying === id ? 'Processing…' : label}
+    </button>
+  );
+}
+
+function CreditPacks({ packs, ...buy }: { packs: CreditPack[] } & BuyProps) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {packs.map((p) => (
@@ -350,13 +371,14 @@ function CreditPacks({ packs }: { packs: CreditPack[] }) {
             {typeof p.effective_inr_per_credit === 'number' ? `${inr(p.effective_inr_per_credit, 2)} per credit` : null}
             {p.discount_pct ? <span className="ml-1 font-medium text-status-ok">· {p.discount_pct}% off</span> : null}
           </div>
+          <BuyButton id={p.id} name={p.name} label="Buy" {...buy} />
         </div>
       ))}
     </div>
   );
 }
 
-function PlanList({ plans }: { plans: CatalogPlan[] }) {
+function PlanList({ plans, ...buy }: { plans: CatalogPlan[] } & BuyProps) {
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
       {plans.map((p) => (
@@ -385,6 +407,7 @@ function PlanList({ plans }: { plans: CatalogPlan[] }) {
               </ul>
             </details>
           ) : null}
+          <BuyButton id={p.id} name={p.name} label="Buy one month" {...buy} />
         </article>
       ))}
     </div>
@@ -395,7 +418,7 @@ function PlanList({ plans }: { plans: CatalogPlan[] }) {
 /* Page body                                                           */
 /* ------------------------------------------------------------------ */
 
-export function PlansCatalog({ data }: { data: PlansResponse }) {
+export function PlansCatalog({ data, ...buy }: { data: PlansResponse } & BuyProps) {
   const tiers = [...(data.audit_tiers ?? [])].sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0));
   const enterprise = tiers.find((t) => t.pricing_model === 'enterprise_page_pack');
   const gst = typeof data.gst_rate === 'number' && data.gst_rate > 0 ? `Prices exclude ${Math.round(data.gst_rate * 100)}% GST.` : null;
@@ -458,7 +481,7 @@ export function PlansCatalog({ data }: { data: PlansResponse }) {
       {data.credit_packs?.length ? (
         <section>
           <SectionTitle title="Credit packs" hint="Prepaid credits used to run audits at any tier." />
-          <CreditPacks packs={data.credit_packs} />
+          <CreditPacks packs={data.credit_packs} {...buy} />
         </section>
       ) : null}
 
@@ -472,7 +495,7 @@ export function PlansCatalog({ data }: { data: PlansResponse }) {
       {data.continuous_monitoring?.length ? (
         <section>
           <SectionTitle title="Continuous monitoring" hint="Recurring audits with regression alerts." />
-          <PlanList plans={data.continuous_monitoring} />
+          <PlanList plans={data.continuous_monitoring} {...buy} />
         </section>
       ) : null}
     </div>

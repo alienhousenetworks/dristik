@@ -15,6 +15,12 @@ from app.domain.enums import UserRole
 def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(uc, "DB_PATH", tmp_path / "connect.sqlite3")
     monkeypatch.setenv("DRISTIK_CONNECT_IDENTITY_DOMAIN", "connect.example.test")
+    from app.identity.store import get_store
+
+    if get_store().get_organization("org-a") is None:  # a connection key works only while its organisation is active
+        with get_store()._transaction() as conn:
+            conn.execute("INSERT INTO organizations (org_id, name, slug, plan, is_system, is_active, created_at, credit_balance) "
+                         "VALUES ('org-a', 'Org A', 'org-a-connect', 'professional', 0, 1, 1767225600.0, 0)")
     yield tmp_path
 
 

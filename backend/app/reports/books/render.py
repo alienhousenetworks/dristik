@@ -3343,7 +3343,7 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
     from app.crawl.browser import BrowserRenderService
 
     book = book.upper()
-    d = build_book_data(report)
+    d = await asyncio.to_thread(build_book_data, report)
     if workspace is not None:
         d.raw["workspace"] = workspace
     header, footer = _footer_templates(d, book)
@@ -3359,7 +3359,7 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
         return await BrowserRenderService.render_pdf(markup, timeout_ms=60000, header_template="<span></span>", footer_template="<span></span>")
 
     # Body is numbered from 1 (the contents page); the cover is unnumbered.
-    pass1 = await _render(build_html(d, book, for_pdf=True, part="body"))
+    pass1 = await _render(await asyncio.to_thread(build_html, d, book, for_pdf=True, part="body"))
     if not pass1:
         return None
     page_map: Dict[str, int] = {}
@@ -3369,10 +3369,10 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
         logger.warning("Book page resolution failed: %s", exc)
     body_pdf = pass1
     if page_map:
-        body_pdf = await _render(build_html(d, book, for_pdf=True, page_map=page_map, part="body")) or pass1
+        body_pdf = await _render(await asyncio.to_thread(build_html, d, book, for_pdf=True, page_map=page_map, part="body")) or pass1
     cover_pdf = await _render_cover(build_html(d, book, for_pdf=True, part="cover"))
     try:
-        return _assemble(cover_pdf, body_pdf, d, book, page_map)
+        return await asyncio.to_thread(_assemble, cover_pdf, body_pdf, d, book, page_map)
     except Exception as exc:
         logger.warning("Book assembly failed, returning body only: %s", exc)
         return body_pdf

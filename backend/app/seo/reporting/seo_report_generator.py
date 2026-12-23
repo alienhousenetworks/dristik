@@ -8,6 +8,7 @@ Produces:
 from __future__ import annotations
 
 import html
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -289,7 +290,7 @@ class CompleteSeoReportGenerator:
             stat = html.escape(f.status.value if hasattr(f.status, "value") else str(f.status))
             raw_scope = str(f.scope_classification or (f.scope.value if hasattr(f.scope, "value") else str(f.scope or "PAGE_VERIFIED"))).upper()
             scope_esc = html.escape(raw_scope)
-            scope_class = raw_scope.lower()
+            scope_class = re.sub(r"[^a-z0-9_-]", "", raw_scope.lower())
             owner = html.escape(f.owner or "Engineering")
             title_esc = html.escape(f.finding_title or f.title)
             desc_esc = html.escape(f.detailed_diagnosis or f.concise_summary or f.description)

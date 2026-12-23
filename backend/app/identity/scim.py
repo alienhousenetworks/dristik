@@ -215,10 +215,12 @@ def _bool(v: Any) -> bool:
 
 
 def _set_active(u: UserIdentity, active: bool) -> None:
+    if active == u.is_active:
+        return  # identity providers resend the current state on every sync, for owners too
     _guard(u)
-    if active and not u.is_active:
+    if active:
         _store().restore_user(u.user_id)
-    elif not active and u.is_active:
+    else:
         _store().deactivate_user(u.user_id)
 
 
@@ -413,12 +415,25 @@ async def patch_group(request: Request, org_id: str, group_id: str):
     for op, path, value in _operations(await _json(request)):
         if path and not path.lower().startswith("members"):
             continue  # displayName of a role group is fixed
+        if not path:
+            if not isinstance(value, dict) or "members" not in value:
+                continue
+            value = value["members"]
         ids: List[str] = []
+        if isinstance(value, dict):
+            value = [value]
         if isinstance(value, list):
             ids = [str(m.get("value")) for m in value if isinstance(m, dict) and m.get("value")]
         m = re.search(r'members\[value eq "([^"]+)"\]', path or "", re.I)
         if m:
             ids.append(m.group(1))
+        whole_list = isinstance(value, list) if op == "replace" else op == "remove" and value is None
+        if whole_list and (path or "members").strip().lower() == "members":
+            # "replace members" sends the complete new list and "remove members" empties it, so anybody
+            # in the role who is not in the list loses it.
+            for member in _members(org_id):
+                if member.role == role and member.user_id not in ids:
+                    store.update_role(member.user_id, UserRole.VIEWER)
         for uid in ids:
             u = _member(org_id, uid)
             _guard(u)

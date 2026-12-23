@@ -5,6 +5,7 @@ import json
 import sqlite3
 from app.db.compat import connect as db_connect
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -15,6 +16,9 @@ from app.connectors.authority.models import ExternalRecord, isoformat, stable_id
 from app.connectors.authority.redact import strip_secrets
 
 _SCHEMA = Path(__file__).resolve().parent / "migrations" / "001_external_authority.sql"
+
+
+STALE_JOB_AFTER = timedelta(hours=2)
 
 
 def default_db_path() -> str:
@@ -454,7 +458,10 @@ class ExternalStore:
             row = conn.execute("SELECT * FROM oauth_states WHERE state=?", (state,)).fetchone()
             if not row:
                 return None
-            conn.execute("DELETE FROM oauth_states WHERE state=?", (state,))
+            # Only the callback that deletes the row may use it: a replayed callback on another server gets nothing.
+            if conn.execute("DELETE FROM oauth_states WHERE state=?", (state,)).rowcount != 1:
+                return None
+            conn.execute("DELETE FROM oauth_states WHERE expires_at<?", (isoformat(utcnow()),))  # abandoned sign-ins
         if row["expires_at"] < (now_iso or isoformat(utcnow())):
             return None
         payload = json.loads(row["payload_json"])
@@ -493,7 +500,18 @@ class ExternalStore:
 
     def claim_due_jobs(self, now_iso: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
         now = now_iso or isoformat(utcnow())
+        stale = isoformat(datetime_from_iso(now) - STALE_JOB_AFTER)
         with self._lock, self._connect() as conn:
+            # A worker that died mid-sync leaves its job "running", which also blocks the same sync from being queued.
+            conn.execute(
+                """
+                UPDATE external_jobs
+                SET status=CASE WHEN attempt<max_attempts THEN 'queued' ELSE 'failed' END,
+                    last_error='worker stopped before the job finished', updated_at=?
+                WHERE status='running' AND updated_at<?
+                """,
+                (now, stale),
+            )
             rows = conn.execute(
                 """
                 SELECT * FROM external_jobs
@@ -601,8 +619,11 @@ class ExternalStore:
             )
         return keyword_id
 
-    def list_measured_keywords_for_domain(self, domain: str, limit: int = 50) -> List[Dict[str, Any]]:
-        """Keywords whose rank was stored for this domain. Unranked rows stay out."""
+    def list_measured_keywords_for_domain(self, domain: str, limit: int = 50, *, org_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Keywords whose rank was stored for this domain. Unranked rows stay out.
+
+        Pass ``org_id``: two organisations may track the same domain, and one must not see the other's keywords.
+        """
         host = (domain or "").strip().lower().replace("www.", "")
         if not host:
             return []
@@ -611,12 +632,13 @@ class ExternalStore:
                 """
                 SELECT * FROM project_keywords
                 WHERE lower(replace(domain, 'www.', ''))=?
+                  AND (? IS NULL OR project_id=?)
                   AND is_active=1
                   AND current_position IS NOT NULL
                 ORDER BY search_volume DESC
                 LIMIT ?
                 """,
-                (host, limit),
+                (host, org_id, org_id, limit),
             ).fetchall()
         return [_keyword_dict(row) for row in rows]
 

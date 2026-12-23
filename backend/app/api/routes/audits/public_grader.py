@@ -9,6 +9,7 @@ import asyncio
 import time
 from collections import defaultdict
 from typing import Any
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -21,9 +22,11 @@ _WINDOW_SECONDS = 60.0
 _MAX_REQUESTS = 8
 _CACHE_TTL_SECONDS = 600.0
 _CACHE_LIMIT = 200
+_HITS_LIMIT = 10_000
 _hits: dict[str, list[float]] = defaultdict(list)
 _cache: dict[str, tuple[float, PublicGradeResult]] = {}
-_domain_locks: dict[str, asyncio.Lock] = {}
+# A lock nobody holds or waits for disappears.
+_domain_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 class PublicGradeRequest(BaseModel):
@@ -39,6 +42,9 @@ def _client_key(request: Request) -> str:
 
 def enforce_grade_quota(client_key: str, now: float | None = None) -> None:
     moment = time.monotonic() if now is None else now
+    if len(_hits) > _HITS_LIMIT:
+        for key in [k for k, stamps in _hits.items() if not stamps or moment - stamps[-1] >= _WINDOW_SECONDS]:
+            del _hits[key]
     recent = [stamp for stamp in _hits[client_key] if moment - stamp < _WINDOW_SECONDS]
     if len(recent) >= _MAX_REQUESTS:
         _hits[client_key] = recent
@@ -64,7 +70,9 @@ async def _grade(domain: str) -> PublicGradeResult:
     cached = _cache.get(clean)
     if cached and time.monotonic() - cached[0] < _CACHE_TTL_SECONDS:
         return cached[1]
-    lock = _domain_locks.setdefault(clean, asyncio.Lock())
+    lock = _domain_locks.get(clean)
+    if lock is None:
+        lock = _domain_locks[clean] = asyncio.Lock()
     async with lock:
         cached = _cache.get(clean)
         if cached and time.monotonic() - cached[0] < _CACHE_TTL_SECONDS:
@@ -155,18 +163,13 @@ class PublicLlmsRequest(BaseModel):
 
 
 async def _fetch_public_text(client: Any, url: str, max_bytes: int = 400_000) -> tuple[int, str, str]:
-    from app.core.security.ssrf import is_safe_url
+    """``client`` must come from safe_async_client, which checks the address of every redirect hop."""
+    from app.crawl.response_limits import read_response_prefix
 
-    ok, _ = is_safe_url(url)
-    if not ok:
-        return 0, "", url
     try:
-        resp = await client.get(url, follow_redirects=True)
-        final_url = str(resp.url)
-        ok_final, _ = is_safe_url(final_url)
-        if not ok_final:
-            return 0, "", final_url
-        return resp.status_code, resp.text[:max_bytes], final_url
+        async with client.stream("GET", url, follow_redirects=True) as resp:
+            body, _cut = await read_response_prefix(resp, max_bytes)
+            return resp.status_code, body.decode(resp.encoding or "utf-8", errors="replace"), str(resp.url)
     except Exception:
         return 0, "", url
 
@@ -224,7 +227,7 @@ async def generate_public_llms_txt(req: PublicLlmsRequest, request: Request):
     """Free rate-limited llms.txt generator over live homepage, robots.txt, sitemap.xml, and top internal pages."""
     import re
     from urllib.parse import urlsplit
-    import httpx
+    from app.core.security.safe_http import safe_async_client
     from app.ai_files import llms as llms_mod
     from app.agent_pages.service import url_key
 
@@ -237,7 +240,7 @@ async def generate_public_llms_txt(req: PublicLlmsRequest, request: Request):
     origin = f"https://{clean}"
     own_hosts = {clean.removeprefix("www.")}
     headers = {"User-Agent": "Mozilla/5.0 (compatible; DristikLlmsGenerator/1.0; +https://dristik.ai/llms-txt)"}
-    async with httpx.AsyncClient(timeout=4.5, headers=headers) as client:
+    async with safe_async_client(timeout=4.5, headers=headers) as client:
         home_status, home_html, home_final = await _fetch_public_text(client, origin + "/")
         if home_status == 0:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach {origin}.")

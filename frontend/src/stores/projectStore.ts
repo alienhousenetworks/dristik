@@ -28,10 +28,10 @@ export function useActiveProject(): {
 
   useEffect(() => {
     // Remember the project in use; an unknown URL id never overwrites the stored one.
-    if (isLoading) return;
+    if (isLoading || error) return;
     const next = resolved?.project_id ?? (urlId ? activeId : null);
     if (next !== activeId) setActive(next);
-  }, [isLoading, resolved?.project_id, urlId, activeId, setActive]);
+  }, [isLoading, error, resolved?.project_id, urlId, activeId, setActive]);
 
   const defaultCountry = resolved?.markets.find((m) => m.is_default)?.country ?? null;
   return { project: resolved, projects, isLoading, error, marketCountry: marketCountry ?? defaultCountry };

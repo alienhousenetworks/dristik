@@ -6,6 +6,7 @@ import { api, ApiError } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { AUTH_QUERY_KEY } from '@/features/auth-public/useAuth';
+import { TwoFactorCard } from '@/features/organisation/SecurityPanel';
 import { DeleteAccountPanel } from './DeleteAccountPanel';
 
 interface SignInMethods {
@@ -14,6 +15,16 @@ interface SignInMethods {
 }
 
 export function AccountSecurityPage() {
+  return (
+    <div className="max-w-2xl space-y-5">
+      <PageHeader title="Sign-in methods" description="Choose how you sign in to Dristik. Linking Google or GitHub here is the only way to attach them to a password account." />
+      <TwoFactorCard />
+      <SignInMethodsPanel />
+    </div>
+  );
+}
+
+function SignInMethodsPanel() {
   const queryClient = useQueryClient();
   const location = useLocation();
   const methodsQuery = useQuery({
@@ -37,9 +48,7 @@ export function AccountSecurityPage() {
   const returnPath = location.pathname;
 
   return (
-    <div className="max-w-2xl space-y-5">
-      <PageHeader title="Sign-in methods" description="Choose how you sign in to Dristik. Linking Google or GitHub here is the only way to attach them to a password account." />
-
+    <div className="space-y-5">
       <section className="rounded-card border border-line-subtle bg-surface">
         <div className="flex items-center justify-between gap-3 border-b border-line-subtle px-5 py-4">
           <div>

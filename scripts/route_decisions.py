@@ -53,6 +53,10 @@ RULES: List[Tuple[str, str, str, str]] = [
     ("POST", r"^/api/v1/tools/llms-txt-generator$", "api_only",
      "Stateless generator for API users; in the app, AI files (features/ai-files) generates and releases llms.txt per project."),
 
+    # --- Findings
+    ("POST", r"^/api/v1/findings/\{finding_id\}/retest$", "api_only",
+     "Live re-check of a finding for API users; in the app, 'Verify the fix' on the finding does this."),
+
     # --- Lists a screen already gets another way
     ("GET", r"^/api/v1/geo-pipeline/tracked-domains$", "api_only",
      "Domain list for GEO pipeline API users; in the app every project is a tracked domain."),

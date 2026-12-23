@@ -11,6 +11,7 @@ import uuid
 import httpx
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -591,9 +592,9 @@ def get_plans():
         "value_proposition": "Investigates your website like a dedicated cross-functional team of technical, SEO, GEO, AI-search, and business analysts—with verified evidence for every conclusion."
     }
 
-def _all_purchasable_plans():
+def _addon_plans() -> List[Dict[str, Any]]:
     from app.domain.commercial.execution_addons import list_execution_addons
-    addon_plans = [
+    return [
         {
             "id": a["id"],
             "name": a["name"],
@@ -603,7 +604,15 @@ def _all_purchasable_plans():
         }
         for a in list_execution_addons()
     ]
-    return AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS + addon_plans
+
+
+def _all_purchasable_plans():
+    return AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS + _addon_plans()
+
+
+def _credit_purchase(plan_id: str) -> Optional[Dict[str, Any]]:
+    """The credit pack or execution add-on behind a plan id; both put credits in the wallet when paid."""
+    return get_credit_pack(plan_id) or next((a for a in _addon_plans() if a["id"] == plan_id), None)
 
 
 @router.post("/create-order", response_model=OrderResponse)
@@ -795,7 +804,7 @@ def verify_payment(req: VerifyPaymentRequest):
             req.razorpay_payment_id,
         )
 
-        if not hmac.compare_digest(generated_signature, req.razorpay_signature):
+        if not hmac.compare_digest(generated_signature.encode(), req.razorpay_signature.encode("utf-8", "replace")):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="PAYMENT_VERIFICATION_FAILED: Razorpay HMAC payment signature verification failed."
@@ -944,16 +953,16 @@ def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url:
     )
     credits_added = 0
     new_balance: Optional[int] = None
-    pack = get_credit_pack(order.plan_id)
+    purchase = _credit_purchase(order.plan_id)
     credit_org = org_id or order.org_id
-    if pack and credit_org:
-        credits_added = int(pack["credits"])
+    if purchase and credit_org:
+        credits_added = int(purchase["credits"])
         new_balance = get_store().add_credits(
             credit_org,
             credits_added,
             entry_type="PURCHASE",
             reference_id=payment_id,
-            note=f"Razorpay purchase: {pack['name']} ({credits_added} credits)",
+            note=f"Razorpay purchase: {purchase['name']} ({credits_added} credits)",
         )
     return voucher, credits_added, new_balance
 
@@ -971,7 +980,7 @@ async def razorpay_webhook(request: Request):
     body = await request.body()
     supplied = request.headers.get("x-razorpay-signature", "")
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    if not supplied or not hmac.compare_digest(expected, supplied):
+    if not supplied or not hmac.compare_digest(expected.encode(), supplied.encode("utf-8", "replace")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature.")
     try:
         event = json.loads(body.decode("utf-8"))
@@ -981,9 +990,17 @@ async def razorpay_webhook(request: Request):
     event_type = str(event.get("event") or "")
     event_id = request.headers.get("x-razorpay-event-id") or hashlib.sha256(body).hexdigest()
     store = get_payment_store()
-    if not store.record_webhook_event("razorpay", event_id, event_type):
+    if store.webhook_event_seen("razorpay", event_id):
         return {"ok": True, "duplicate": True}
+    result = await run_in_threadpool(_process_razorpay_event, event, event_type)
+    # Recorded only once it worked: if granting the credits fails, Razorpay's retry of the same event must
+    # not be dropped as a duplicate. Granting is idempotent, so a parallel delivery is harmless.
+    store.record_webhook_event("razorpay", event_id, event_type)
+    return result
 
+
+def _process_razorpay_event(event: Dict[str, Any], event_type: str) -> Dict[str, Any]:
+    store = get_payment_store()
     if event_type not in ("payment.captured", "order.paid"):
         return {"ok": True, "ignored": event_type}
     payload = event.get("payload") or {}

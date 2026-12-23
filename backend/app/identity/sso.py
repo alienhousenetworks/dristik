@@ -89,9 +89,15 @@ def verify_scim_bearer_token(bearer_token: str) -> Optional[str]:
     conn = _get_sso_conn()
     try:
         row = conn.execute("SELECT org_id FROM org_scim_tokens WHERE token_hash = ? AND revoked_at IS NULL", (h,)).fetchone()
-        return str(row["org_id"]) if row else None
     finally:
         conn.close()
+    if not row:
+        return None
+    # A switched-off organization must not provision (or switch its members back on) with an old token.
+    from app.identity.store import get_store
+
+    org = get_store().get_organization(str(row["org_id"]))
+    return None if org is not None and not org["is_active"] else str(row["org_id"])
 
 
 def consume_saml_assertion_id(org_id: str, assertion_id: str) -> bool:
@@ -112,8 +118,8 @@ def consume_saml_assertion_id(org_id: str, assertion_id: str) -> bool:
 
 
 def _persist_saml_config(org_id: str, config_payload: Dict[str, Any]) -> None:
+    conn = _get_sso_conn()
     try:
-        conn = _get_sso_conn()
         with conn:
             conn.execute(
                 """
@@ -134,12 +140,15 @@ def _persist_saml_config(org_id: str, config_payload: Dict[str, Any]) -> None:
                     config_payload["updated_at"],
                 ),
             )
+    finally:
         conn.close()
-    except Exception:
-        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
+
+
 def get_saml_config(org_id: str) -> Optional[Dict[str, Any]]:
+    """The organization's saved identity provider. Always read from the database: a certificate replaced
+    through another API server must stop being trusted here too."""
+    conn = _get_sso_conn()
     try:
-        conn = _get_sso_conn()
         row = conn.execute(
             """
             SELECT org_id, idp_entity_id, sso_url, certificate,
@@ -149,25 +158,11 @@ def get_saml_config(org_id: str) -> Optional[Dict[str, Any]]:
             """,
             (org_id,),
         ).fetchone()
+    finally:
         conn.close()
-        if row:
-            mapping = json.loads(row["attribute_mapping"]) if row["attribute_mapping"] else {}
-            cfg = {
-                "org_id": row["org_id"],
-                "status": row["status"],
-                "idp_entity_id": row["idp_entity_id"],
-                "sso_url": row["sso_url"],
-                "certificate": row["certificate"],
-                "attribute_mapping": mapping,
-                "acs_url": row["acs_url"],
-                "entity_id": row["entity_id"],
-                "updated_at": row["updated_at"],
-            }
-            _SAML_CONFIGS[org_id] = cfg
-            return cfg
-    except Exception:
-        logger.warning("SSO/SCIM persistence step failed", exc_info=True)
-    return _SAML_CONFIGS.get(org_id)
+    if not row:
+        return None
+    return {**dict(row), "attribute_mapping": json.loads(row["attribute_mapping"]) if row["attribute_mapping"] else {}}
 
 
 def _persist_scim_user(org_id: str, scim_obj: Dict[str, Any]) -> None:

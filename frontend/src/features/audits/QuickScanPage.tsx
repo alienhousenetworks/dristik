@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import { useNavigate } from '@/lib/projectRouting';
 import { api } from '@/api/client';
@@ -11,6 +11,7 @@ export function QuickScanPage() {
   const { project } = useActiveProject();
   const [url, setUrl] = useState(project ? `https://${project.primary_domain}` : '');
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const launchMutation = useMutation({
     mutationFn: () =>
@@ -22,7 +23,11 @@ export function QuickScanPage() {
         audit_tier: 'basic',
         ...(project ? { project_id: project.project_id } : {}),
       }),
-    onSuccess: (res) => navigate(`/execution/${res.analysis_id}`),
+    onSuccess: (res) => {
+      // The new audit is in every list and may have used credits.
+      for (const key of ['analyses', 'payments', 'billing']) void queryClient.invalidateQueries({ queryKey: [key] });
+      navigate(`/execution/${res.analysis_id}`);
+    },
   });
 
   const handleSubmit = (e: FormEvent) => {
