@@ -4,13 +4,20 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { useLogicalLocation, useNavigate } from '@/lib/projectRouting';
 import { PageHeader } from '@/components/shell/PageHeader';
+import { SectionPager } from '@/components/shell/SectionPager';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { EngineChip } from '@/components/trust/IntegrityStrip';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { useActiveAudit } from '@/lib/useActiveAudit';
 import { CategoryRegisterPanel } from '@/features/findings-evidence/issueRegister';
 import { API_BASE, api } from '@/api/client';
-import { GEO_SECTIONS, GEO_SECTION_BY_ID, resolveGeoSectionFromPath, type GeoSectionId } from './geoSections';
+import {
+  GEO_SECTIONS,
+  GEO_SECTION_BY_ID,
+  resolveGeoSectionFromPath,
+  type GeoMeasurementSystem,
+  type GeoSectionId,
+} from './geoSections';
 import { useGeoAuditList, useGeoWorkspaceData } from './useGeoWorkspaceData';
 import { Pill, fmtDate } from './GeoSectionLayout';
 import {
@@ -66,6 +73,19 @@ const SECTION_COMPONENTS: Record<Exclude<GeoSectionId, 'history'>, (p: GeoSectio
   changes: ChangesSection,
   experiments: GeoExperimentsSection,
 };
+
+/** Same grouping and order as the sidebar's GEO sub-sections. */
+const GEO_NAV_LABEL: Record<GeoMeasurementSystem, string> = {
+  readiness: 'Site Readiness',
+  observed: 'Observed in AI',
+  shared: 'Actions & History',
+};
+const GEO_NAV_ORDER = [
+  ...GEO_SECTIONS.filter((s) => s.id === 'overview'),
+  ...GEO_SECTIONS.filter((s) => s.system === 'readiness'),
+  ...GEO_SECTIONS.filter((s) => s.system === 'observed'),
+  ...GEO_SECTIONS.filter((s) => s.system === 'shared' && s.id !== 'overview'),
+];
 
 const normalizeDomain = (d?: string | null) =>
   String(d ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
@@ -176,26 +196,13 @@ export function GeoWorkspacePage({ initialTab = 'overview' }: { initialTab?: Geo
         }
       />
 
-      <nav aria-label="GEO Engine sections" className="flex flex-wrap gap-1 border-b border-line-subtle pb-3" role="tablist">
-        {GEO_SECTIONS.map((s) => {
-          const active = s.id === activeSectionId;
-          return (
-            <button
-              key={s.id}
-              role="tab"
-              type="button"
-              aria-selected={active}
-              onClick={() => navigatePreservingAudit(s.path)}
-              className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
-                active ? 'bg-accent-soft text-accent' : 'text-ink-secondary hover:bg-elevated hover:text-ink-primary'
-              }`}
-            >
-              <span className="font-mono text-[10px] opacity-70">{s.number}</span>
-              <span>{s.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <SectionPager
+        ariaLabel="GEO Engine sections"
+        trail={activeSectionId === 'overview' ? ['GEO'] : ['GEO', GEO_NAV_LABEL[activeSection.system]]}
+        sections={GEO_NAV_ORDER}
+        activeId={activeSectionId}
+        onNavigate={navigatePreservingAudit}
+      />
 
       {!selectedAudit ? (
         <div className="space-y-3">

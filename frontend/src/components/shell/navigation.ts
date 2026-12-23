@@ -17,13 +17,20 @@ import type { AppMode } from './modes';
 import { AEO_SECTIONS } from '@/features/aeo/aeoSections';
 import { COPY_SECTIONS } from '@/features/copywriting/copySections';
 import { CRO_SECTIONS } from '@/features/cro/croSections';
-import { GEO_SECTIONS } from '@/features/geo/geoSections';
+import { GEO_SECTIONS, type GeoMeasurementSystem } from '@/features/geo/geoSections';
 import { SEO_SECTIONS } from '@/features/seo/seoSections';
 
 export interface NavItem {
   label: string;
   to: string;
   badge?: string;
+}
+
+/** A collapsible sub-section inside a sidebar group. */
+export interface NavSubgroup {
+  id: string;
+  label: string;
+  items: NavItem[];
 }
 
 export interface NavGroup {
@@ -37,10 +44,21 @@ export interface NavGroup {
   mode?: AppMode;
   staffOnly?: boolean;
   items: NavItem[];
+  /** Collapsible sub-sections shown under the group's direct items. */
+  subgroups?: NavSubgroup[];
 }
+
+/** Every link of a group, its sub-sections included. */
+export const allGroupItems = (group: NavGroup): NavItem[] => [
+  ...group.items,
+  ...(group.subgroups ?? []).flatMap((s) => s.items),
+];
 
 const sectionItems = (sections: { label: string; path: string }[]): NavItem[] =>
   sections.map((s) => ({ label: s.label, to: s.path }));
+
+const geoItems = (system: GeoMeasurementSystem, exclude: string[] = []): NavItem[] =>
+  sectionItems(GEO_SECTIONS.filter((s) => s.system === system && !exclude.includes(s.id)));
 
 export const NAV_GROUPS: NavGroup[] = [
   {
@@ -113,21 +131,61 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Globe,
     entry: '/geo',
     items: [
-      { label: 'AI Visibility Monitoring', to: '/geo/ai-visibility' },
-      { label: 'AI Overviews & AI Mode', to: '/geo/ai-overviews' },
-      { label: 'Brand Knowledge Vault', to: '/geo/brand-vault' },
-      { label: 'Conversations & Query Fanout', to: '/geo/conversations' },
-      { label: 'Prompt Lab & Shopping', to: '/geo/prompt-lab' },
-      { label: 'AI Shopping', to: '/geo/shopping' },
-      { label: 'Agent Pages', to: '/geo/agent-pages' },
-      { label: 'AI Crawler Telemetry', to: '/geo/ai-crawlers' },
-      { label: 'Pages & Crawlers', to: '/geo/pages' },
-      { label: 'AI Traffic & Revenue', to: '/geo/ai-traffic' },
-      { label: 'AI PR Prospects', to: '/geo/pr-prospects' },
-      { label: 'Citation & PR Outreach', to: '/geo/outreach' },
-      { label: 'Media Monitoring', to: '/geo/media-monitoring' },
-      ...sectionItems(GEO_SECTIONS),
-      ...sectionItems(AEO_SECTIONS),
+      { label: 'GEO Overview', to: '/geo' },
+      { label: 'AEO Overview', to: '/aeo' },
+    ],
+    subgroups: [
+      {
+        id: 'geo-readiness',
+        label: 'GEO · Site Readiness',
+        items: geoItems('readiness'),
+      },
+      {
+        id: 'geo-observed',
+        label: 'GEO · Observed in AI',
+        items: geoItems('observed'),
+      },
+      {
+        id: 'geo-actions',
+        label: 'GEO · Actions & History',
+        items: geoItems('shared', ['overview']),
+      },
+      {
+        id: 'aeo',
+        label: 'AEO · Answer Engines',
+        items: sectionItems(AEO_SECTIONS.filter((s) => s.path !== '/aeo')),
+      },
+      {
+        id: 'ai-monitoring',
+        label: 'Monitoring & Prompts',
+        items: [
+          { label: 'AI Visibility Monitoring', to: '/geo/ai-visibility' },
+          { label: 'AI Overviews & AI Mode', to: '/geo/ai-overviews' },
+          { label: 'Conversations & Query Fanout', to: '/geo/conversations' },
+          { label: 'Prompt Lab & Shopping', to: '/geo/prompt-lab' },
+          { label: 'AI Shopping', to: '/geo/shopping' },
+          { label: 'Media Monitoring', to: '/geo/media-monitoring' },
+        ],
+      },
+      {
+        id: 'ai-brand-pages',
+        label: 'Brand, Pages & Crawlers',
+        items: [
+          { label: 'Brand Knowledge Vault', to: '/geo/brand-vault' },
+          { label: 'Agent Pages', to: '/geo/agent-pages' },
+          { label: 'AI Crawler Telemetry', to: '/geo/ai-crawlers' },
+          { label: 'Pages & Crawlers', to: '/geo/pages' },
+        ],
+      },
+      {
+        id: 'ai-traffic-pr',
+        label: 'Traffic & PR',
+        items: [
+          { label: 'AI Traffic & Revenue', to: '/geo/ai-traffic' },
+          { label: 'AI PR Prospects', to: '/geo/pr-prospects' },
+          { label: 'Citation & PR Outreach', to: '/geo/outreach' },
+        ],
+      },
     ],
   },
   {
