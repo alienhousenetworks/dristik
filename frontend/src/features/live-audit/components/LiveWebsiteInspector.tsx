@@ -10,6 +10,16 @@ const READY_GRACE_MS = 1500;
 
 type FrameState = 'loading' | 'ready' | 'failed';
 
+function isNonHtmlUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false;
+  try {
+    const pathname = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`).pathname.toLowerCase();
+    return /\.(xml|json|txt|csv|pdf|rss|atom|yaml|yml|map|js|css|svg|png|jpe?g|webp|gif|ico|woff2?|mp4|zip)$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 function pageLabel(page: VisualCaptureManifest): string {
   try {
     return new URL(page.url).pathname || '/';
@@ -41,7 +51,9 @@ export function LiveWebsiteInspector({ analysisId, websiteUrl }: { analysisId: s
   const activePage = (selectedPageHash ? capturedPages[selectedPageHash] : null) ?? pages[0] ?? null;
   const activeSection = activePage?.sections.find((s) => s.section_id === activeVisualFocus?.sectionId);
 
-  const pageUrl = activeHighlight?.pageUrl || activePage?.url || websiteUrl || '';
+  const candidateHighlightUrl = activeHighlight?.pageUrl && !isNonHtmlUrl(activeHighlight.pageUrl) ? activeHighlight.pageUrl : '';
+  const candidateActiveUrl = activePage?.url && !isNonHtmlUrl(activePage.url) ? activePage.url : '';
+  const pageUrl = candidateHighlightUrl || candidateActiveUrl || websiteUrl || '';
   const openUrl = pageUrl && !/^https?:\/\//i.test(pageUrl) ? `https://${pageUrl}` : pageUrl;
   const src = pageUrl
     ? `${API_BASE}/analyses/${analysisId}/pages/render?url=${encodeURIComponent(pageUrl)}`

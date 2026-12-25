@@ -7,6 +7,7 @@ import os
 import re
 import math
 import asyncio
+import itertools
 import httpx
 from urllib.parse import urlparse
 from datetime import datetime, timezone
@@ -216,6 +217,31 @@ GATEWAY_MODEL_DEFAULTS = {
 }
 
 
+_OPENROUTER_RR_COUNTER = itertools.count()
+
+
+def _openrouter_key_pool() -> List[str]:
+    keys: List[str] = []
+    if hasattr(settings, "get_openrouter_api_keys"):
+        keys.extend(settings.get_openrouter_api_keys())
+    for env_name in ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY2", "OPENROUTER_API_KEY3", "OPENROUTER_API_KEYS"):
+        raw = os.environ.get(env_name)
+        if not raw:
+            continue
+        for part in str(raw).split(","):
+            k = part.strip()
+            if k and k not in keys:
+                keys.append(k)
+    return keys
+
+
+def _next_openrouter_key() -> str:
+    keys = _openrouter_key_pool()
+    if not keys:
+        return ""
+    return keys[next(_OPENROUTER_RR_COUNTER) % len(keys)]
+
+
 def main_citation_gateway() -> Optional[Tuple[str, str]]:
     """
     The admin's main multi-model provider, when it can host all six citation models.
@@ -248,7 +274,7 @@ def main_citation_gateway() -> Optional[Tuple[str, str]]:
         else:
             return None
     if chosen == "openrouter":
-        key = settings.OPENROUTER_API_KEY or os.environ.get("OPENROUTER_API_KEY") or ""
+        key = _next_openrouter_key()
     else:
         key = settings.TOGETHER_API_KEY or os.environ.get("TOGETHER_API_KEY") or ""
     key = str(key or "").strip()
@@ -284,7 +310,7 @@ def _route_six_through_main_gateway(engines: List[Dict[str, Any]]) -> None:
         else:
             model = GATEWAY_MODEL_DEFAULTS[eid]
         eng["provider"] = provider
-        eng["api_key"] = api_key
+        eng["api_key"] = _next_openrouter_key() if provider == "openrouter" else api_key
         eng["model"] = model
         eng["active"] = _engine_active(f"AI_CITATION_{str(eid).upper()}_ACTIVE", True)
 
@@ -332,7 +358,7 @@ def get_configured_ai_engines() -> List[Dict[str, Any]]:
     Builds the AI answer engines list dynamically from environment variables
     and settings, enabling independent keys, models, providers, and active toggles.
     """
-    or_key = settings.OPENROUTER_API_KEY or os.environ.get("OPENROUTER_API_KEY") or ""
+    or_key = _next_openrouter_key()
 
     def _or_key_if(provider: str) -> str:
         return or_key if provider == "openrouter" else ""
@@ -1047,18 +1073,36 @@ class AiCitationTracker:
             "X-Title": "Dristik AI Live Citation Tracker",
         }
 
+        async def _try_or_keys(extra_body: Optional[Dict[str, Any]], *, require_grounding: bool = True) -> Dict[str, Any]:
+            keys = _openrouter_key_pool()
+            candidates: List[str] = []
+            if api_key:
+                candidates.append(api_key)
+            for k in keys:
+                if k not in candidates:
+                    candidates.append(k)
+            if not candidates:
+                candidates = [""]
+            last_res: Dict[str, Any] = {}
+            for k in candidates:
+                res = await self._query_openai_compatible_engine(
+                    query=query,
+                    model=model,
+                    api_key=k,
+                    base_url="https://openrouter.ai/api/v1",
+                    extra_headers=headers,
+                    extra_body=extra_body,
+                    client=client,
+                    require_grounding=require_grounding,
+                    timeout=SEARCH_ENGINE_TIMEOUT_SECONDS,
+                )
+                if not res.get("error"):
+                    return res
+                last_res = res
+            return last_res
+
         if native_search:
-            res = await self._query_openai_compatible_engine(
-                query=query,
-                model=model,
-                api_key=api_key,
-                base_url="https://openrouter.ai/api/v1",
-                extra_headers=headers,
-                extra_body=None,
-                client=client,
-                require_grounding=True,
-                timeout=SEARCH_ENGINE_TIMEOUT_SECONDS,
-            )
+            res = await _try_or_keys(None, require_grounding=True)
             res["search_mode_used"] = "native"
             return res
 
@@ -1075,31 +1119,11 @@ class AiCitationTracker:
         web_body: Dict[str, Any] = {"plugins": [{"id": "web", "max_results": 5}], **answer_room}
 
         if search_mode == "web":
-            res = await self._query_openai_compatible_engine(
-                query=query,
-                model=model,
-                api_key=api_key,
-                base_url="https://openrouter.ai/api/v1",
-                extra_headers=headers,
-                extra_body=web_body,
-                client=client,
-                require_grounding=True,
-                timeout=SEARCH_ENGINE_TIMEOUT_SECONDS,
-            )
+            res = await _try_or_keys(web_body, require_grounding=True)
             res["search_mode_used"] = "web_plugin"
             return res
 
-        exa_res = await self._query_openai_compatible_engine(
-            query=query,
-            model=model,
-            api_key=api_key,
-            base_url="https://openrouter.ai/api/v1",
-            extra_headers=headers,
-            extra_body=exa_body,
-            client=client,
-            require_grounding=True,
-            timeout=SEARCH_ENGINE_TIMEOUT_SECONDS,
-        )
+        exa_res = await _try_or_keys(exa_body, require_grounding=True)
         if not exa_res.get("error") and exa_res.get("search_grounded"):
             exa_res["search_mode_used"] = "exa"
             return exa_res
@@ -1109,17 +1133,7 @@ class AiCitationTracker:
             return exa_res
 
         # Auto fallback to standard web plugin when Exa fails or returns ungrounded.
-        web_res = await self._query_openai_compatible_engine(
-            query=query,
-            model=model,
-            api_key=api_key,
-            base_url="https://openrouter.ai/api/v1",
-            extra_headers=headers,
-            extra_body=web_body,
-            client=client,
-            require_grounding=True,
-            timeout=SEARCH_ENGINE_TIMEOUT_SECONDS,
-        )
+        web_res = await _try_or_keys(web_body, require_grounding=True)
         web_res["search_mode_used"] = "web_plugin_fallback"
         return web_res
 
@@ -1197,7 +1211,7 @@ class AiCitationTracker:
         """Optionally refine regex evaluation with a lightweight LLM judge (e.g., GPT-6 Luna)."""
         if not content or not _parse_bool(os.environ.get("AI_CITATION_JUDGE_ENABLED"), default=False):
             return res_obj
-        or_key = settings.OPENROUTER_API_KEY or os.environ.get("OPENROUTER_API_KEY") or ""
+        or_key = _next_openrouter_key()
         if not or_key:
             return res_obj
         judge_model = os.environ.get("AI_CITATION_JUDGE_MODEL") or "openai/gpt-6-luna"
