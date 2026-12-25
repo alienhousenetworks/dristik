@@ -424,7 +424,7 @@ class Settings(BaseSettings):
     SYSTEM_ADMIN_NAME: str = "Dristik Admin"
     
     # Budget & Cost Limits (Phase 2 dynamic ₹20–₹30/page Frontier AI budget scaling)
-    ENFORCE_HARD_BUDGET_CAP: bool = Field(default=True, description="Toggle hard USD/call-count enforcement in ModelRouter")
+    ENFORCE_HARD_BUDGET_CAP: bool = Field(default=False, description="Toggle hard USD enforcement in ModelRouter (disabled in favor of unit-based limits)")
     ENFORCE_CREDITS: bool = Field(default=True, description="Require sufficient org credit balance before launching audits")
     DEFAULT_NEW_ORG_CREDITS: int = Field(default=20, ge=0, description="Starter credits granted to newly created organizations")
     AI_DEPTH_MODE: str = Field(default="tiered_frontier", description="tiered_frontier (default) | frontier_all")

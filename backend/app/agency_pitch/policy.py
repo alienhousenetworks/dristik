@@ -135,8 +135,7 @@ def check(pitch: Dict[str, Any], *, prompts: int = 0, answers: int = 0, pages: i
     if job and u["max_concurrent_jobs"] >= q["max_concurrent_jobs"]:
         raise QuotaError(f"{q['max_concurrent_jobs']} job(s) are already running; wait for one to finish.")
     cost = round(answers * cost_per_answer() + pages * cost_per_page(), 4)
-    if cost and u["max_cost_usd"] + cost > q["max_cost_usd"]:
-        raise QuotaError(f"This would bring the estimated API cost to ${u['max_cost_usd'] + cost:.2f}, above the ${q['max_cost_usd']:.2f} limit.")
+    # Unit-based caps (prompts, pages, crawl_budget, reports, concurrent jobs) enforce limits; cost is tracked only.
     return cost
 
 
