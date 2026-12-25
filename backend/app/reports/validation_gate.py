@@ -1083,11 +1083,20 @@ class ValidationGate:
         }
 
         # Gate 10: Rendering Gate
-        rendering_ok = len(report.page_reports) > 0 and report.scores is not None
+        has_page_data = (
+            len(report.page_reports or []) > 0
+            or len(getattr(report, "page_level_assessments", None) or []) > 0
+            or len(getattr(getattr(report, "site_metrics", None), "page_breakdown", None) or []) > 0
+        )
+        rendering_ok = has_page_data and report.scores is not None
         gates["rendering_gate"] = {
             "passed": rendering_ok,
             "status": "PASS" if rendering_ok else "FAIL",
-            "details": "Document pagination, tables, and 20-chapter architecture verified for print/HTML delivery."
+            "details": (
+                "Document pagination, tables, and 20-chapter architecture verified for print/HTML delivery."
+                if rendering_ok
+                else "Missing page data or scores required for print/HTML delivery."
+            ),
         }
 
         # -------------------------------------------------------------
@@ -1288,9 +1297,11 @@ class ValidationGate:
         top_10 = getattr(report, "top_10_actions", None)
         actions_list = getattr(top_10, "actions", None) or getattr(top_10, "top_actions", None) or []
         total_f = len(report.findings or [])
+        available_action_sources = total_f + len(getattr(report, "code_patches", None) or [])
         cross_ok = True
-        if actions_list:
-            if len(actions_list) > total_f and total_f > 0:
+        if actions_list and total_f > 0:
+            # Top actions can include browser/UX/code-patch actions alongside findings.
+            if len(actions_list) > available_action_sources:
                 cross_ok = False
         gates["gate_11_cross_section_consistency"] = {
             "gate_id": "GATE_11_CROSS_SECTION",
