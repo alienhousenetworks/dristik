@@ -182,7 +182,7 @@ class PaymentStore:
         return VoucherRecord(**{k: row[k] for k in _VOUCHER_FIELDS}) if row else None
 
     def redeem_voucher(
-        self, voucher_code: Optional[str], target_url: str, requested_pages: int, analysis_id: str
+        self, voucher_code: Optional[str], target_url: str, requested_pages: int, analysis_id: str, audit_tier: str
     ) -> tuple[bool, str, int]:
         """Spend a voucher on one audit. It works once. Returns (accepted, reason, allowed_pages)."""
         if not voucher_code:
@@ -194,6 +194,13 @@ class PaymentStore:
         t_domain = target_url.replace("https://", "").replace("http://", "").split("/")[0].lower()
         if v_domain and t_domain and v_domain != t_domain:
             return False, f"Voucher is issued for '{voucher.target_url}', not '{target_url}'.", 1
+        from app.domain.commercial.tiers import get_tier_spec, tier_within, voucher_tier
+
+        highest = voucher_tier(voucher.plan_id)
+        if not tier_within(audit_tier, highest):
+            return False, (
+                f"It covers audits up to the {get_tier_spec(highest).name} tier, not {get_tier_spec(audit_tier).name}."
+            ), 0
         if requested_pages > voucher.max_pages:
             return False, f"Voucher allows up to {voucher.max_pages} pages, but {requested_pages} were requested.", voucher.max_pages
         with self._lock, self._connect() as conn:

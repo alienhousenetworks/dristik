@@ -524,7 +524,9 @@ async def start_analysis(
         project_id=linked_project_id,
     )
     if voucher_code:
-        accepted, reason, v_pages = get_payment_store().redeem_voucher(voucher_code, url, requested_pages, run.analysis_id)
+        accepted, reason, v_pages = get_payment_store().redeem_voucher(
+            voucher_code, url, requested_pages, run.analysis_id, tier_id
+        )
         if not accepted:
             _discard_unstarted_run(run)
             raise HTTPException(

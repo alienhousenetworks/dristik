@@ -459,6 +459,29 @@ def get_tier_spec(tier_id: Optional[str], default: str = "basic") -> AuditTierSp
     return AUDIT_TIERS[normalize_tier_id(tier_id, default=default)]
 
 
+# Highest audit tier a voucher bought with each one-time plan may run. Spelled out because plan and tier names
+# collide: the "growth" plan (100 pages) costs more than "business" and is not the mid-level "growth" tier.
+_VOUCHER_TIERS: Dict[str, str] = {
+    "free_scan": "basic",
+    "starter": "starter",
+    "professional": "growth",
+    "diagnostic": "premium",
+    "business": "premium",
+    "growth": "premium",
+    "diagnostic_bakeoff": "enterprise",
+    "enterprise": "enterprise",
+}
+
+
+def voucher_tier(plan_id: Optional[str]) -> str:
+    """The highest tier a voucher for this plan covers; plans that are not audits cover only the basic scan."""
+    return _VOUCHER_TIERS.get((plan_id or "").strip().lower(), "basic")
+
+
+def tier_within(tier_id: str, highest: str) -> bool:
+    return get_tier_spec(tier_id, default="enterprise").rank <= get_tier_spec(highest).rank
+
+
 def get_credit_pack(pack_id: str) -> Optional[Dict[str, Any]]:
     pid = (pack_id or "").strip().lower()
     return next((p for p in CREDIT_PACKS if p["id"] == pid), None)

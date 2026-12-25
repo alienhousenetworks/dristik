@@ -448,7 +448,7 @@ class AdminCreditGrantRequest(BaseModel):
 
 class VoucherResponse(BaseModel):
     success: bool
-    voucher_code: str
+    voucher_code: Optional[str] = None  # none when the purchase was credits
     plan_id: str
     plan_name: str
     target_url: str
@@ -832,12 +832,12 @@ def verify_payment(req: VerifyPaymentRequest):
 
     return VoucherResponse(
         success=True,
-        voucher_code=voucher.voucher_code,
+        voucher_code=voucher.voucher_code if voucher else None,
         plan_id=req.plan_id,
         plan_name=plan["name"],
         target_url=req.target_url,
         payment_id=req.razorpay_payment_id,
-        timestamp=voucher.created_at,
+        timestamp=voucher.created_at if voucher else time.time(),
         message=(
             f"Payment verified! {credits_added} credits added to your workspace."
             if credits_added > 0
@@ -933,7 +933,9 @@ def _upi_intent(total_inr: int, order_ref: str) -> Optional[str]:
 
 
 def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url: Optional[str], org_id: Optional[str]):
-    """Mark an order paid, issue its voucher and grant credits exactly once.
+    """Mark an order paid, then grant its credits or issue its voucher, exactly once.
+
+    A purchase of credits gives credits only; any other plan gives a voucher.
 
     Shared by the browser verification callback and the Razorpay webhook. Credits use
     the payment id as the ledger reference, so a replay never grants them twice.
@@ -944,16 +946,16 @@ def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PAYMENT_VERIFICATION_FAILED: Unknown order.")
     all_plans = _all_purchasable_plans()
     plan = next((p for p in all_plans if p["id"] == order.plan_id), None) or {}
-    voucher = store.issue_voucher(
+    credits_added = 0
+    new_balance: Optional[int] = None
+    purchase = _credit_purchase(order.plan_id)
+    voucher = None if purchase else store.issue_voucher(
         order_id=order_id,
         plan_id=order.plan_id,
         target_url=target_url or order.target_url,
         payment_id=payment_id,
         max_pages=(plan.get("limits") or {}).get("max_pages", 1),
     )
-    credits_added = 0
-    new_balance: Optional[int] = None
-    purchase = _credit_purchase(order.plan_id)
     credit_org = org_id or order.org_id
     if purchase and credit_org:
         credits_added = int(purchase["credits"])
