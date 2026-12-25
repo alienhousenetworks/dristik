@@ -115,8 +115,15 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY: Optional[str] = Field(default=None, description="Alternative alias for Gemini API Key")
     GROQ_API_KEY: Optional[str] = Field(default=None, description="Groq API Key (Free tier available)")
     OPENROUTER_API_KEY: Optional[str] = Field(default=None, description="OpenRouter API Key (Multi-model aggregator)")
+    OPENROUTER_API_KEY2: Optional[str] = Field(default=None, description="Additional OpenRouter API Key for round-robin")
+    OPENROUTER_API_KEY3: Optional[str] = Field(default=None, description="Additional OpenRouter API Key for round-robin")
+    OPENROUTER_API_KEYS: Optional[str] = Field(default=None, description="Optional comma-separated OpenRouter API keys")
     TOGETHER_API_KEY: Optional[str] = Field(default=None, description="Together AI API Key")
     NVIDIA_API_KEY: Optional[str] = Field(default=None, description="NVIDIA API Key (integrate.api.nvidia.com)")
+    NVIDIA_API_KEY2: Optional[str] = Field(default=None, description="Additional NVIDIA API Key(s), comma-separated allowed")
+    NVIDIA_API_KEY3: Optional[str] = Field(default=None, description="Additional NVIDIA API Key(s), comma-separated allowed")
+    NVIDIA_API_KEYS: Optional[str] = Field(default=None, description="Optional comma-separated NVIDIA API keys")
+    BRAIN_ROUND_ROBIN: bool = Field(default=False, description="Round-robin brain LLM calls across OpenRouter and NVIDIA key slots with no external backup")
     OPENAI_API_KEY: Optional[str] = Field(default=None, description="OpenAI API Key")
     DEEPSEEK_API_KEY: Optional[str] = Field(default=None, description="DeepSeek API Key")
     PERPLEXITY_API_KEY: Optional[str] = Field(default=None, description="Perplexity API Key")
@@ -166,6 +173,7 @@ class Settings(BaseSettings):
     NVIDIA_MODEL: Optional[str] = None
     NVIDIA_MODEL_FAST: Optional[str] = None
     NVIDIA_MODEL_REASONING: Optional[str] = None
+    NVIDIA_MODEL_FALLBACK: Optional[str] = Field(default=None, description="Fallback model on NVIDIA NIM before failing over to another slot")
     NVIDIA_ENABLE_THINKING: bool = Field(default=False, description="Opt-in thinking mode for NVIDIA Nemotron analytical/deep tiers")
     NVIDIA_STREAMING: bool = Field(default=False, description="Opt-in SSE streaming for NVIDIA NIM analytical/deep calls")
     NVIDIA_RPM: int = Field(default=30, description="Client-side request ceiling per minute for NVIDIA NIM; the limiter lowers it on 429s and earns it back on successes")
@@ -840,6 +848,38 @@ class Settings(BaseSettings):
             return fallback
         return _ANTHROPIC_RETIRED_MODELS.get(lowered, n)
 
+    @staticmethod
+    def _collect_keys(*values: Optional[str]) -> List[str]:
+        keys: List[str] = []
+        seen = set()
+        for raw in values:
+            if not raw:
+                continue
+            for part in str(raw).split(","):
+                k = part.strip()
+                if k and k not in seen:
+                    seen.add(k)
+                    keys.append(k)
+        return keys
+
+    def get_openrouter_api_keys(self) -> List[str]:
+        """Return deduplicated OpenRouter API keys across numbered and list env vars."""
+        return self._collect_keys(
+            self.OPENROUTER_API_KEY,
+            self.OPENROUTER_API_KEY2,
+            self.OPENROUTER_API_KEY3,
+            self.OPENROUTER_API_KEYS,
+        )
+
+    def get_nvidia_api_keys(self) -> List[str]:
+        """Return deduplicated NVIDIA API keys across numbered and list env vars."""
+        return self._collect_keys(
+            self.NVIDIA_API_KEY,
+            self.NVIDIA_API_KEY2,
+            self.NVIDIA_API_KEY3,
+            self.NVIDIA_API_KEYS,
+        )
+
     def get_configured_providers(self) -> List[str]:
         """Returns list of providers with available API keys."""
         configured = []
@@ -851,11 +891,11 @@ class Settings(BaseSettings):
             configured.append("gemini")
         if self.GROQ_API_KEY:
             configured.append("groq")
-        if self.OPENROUTER_API_KEY:
+        if self.get_openrouter_api_keys():
             configured.append("openrouter")
         if self.TOGETHER_API_KEY:
             configured.append("together")
-        if self.NVIDIA_API_KEY:
+        if self.get_nvidia_api_keys():
             configured.append("nvidia")
         if self.LLM_API_KEY:
             configured.append("custom")

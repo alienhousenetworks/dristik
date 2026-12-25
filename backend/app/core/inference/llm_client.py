@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
 import hashlib
+import itertools
 import logging
 import random
 import re
@@ -31,6 +32,7 @@ from app.core.inference.pricing import extract_provider_cost, provider_billed_us
 logger = logging.getLogger("dristik.llm_client")
 
 _ACTIVE_TENANT_ID: ContextVar[str] = ContextVar("dristik_llm_tenant_id", default="__global__")
+_BRAIN_RR_COUNTER = itertools.count()
 _CORRELATION_ID: ContextVar[Optional[str]] = ContextVar("dristik_correlation_id", default=None)
 _LIVE_LLM_SINK: ContextVar[Optional[Callable[[Dict[str, Any]], None]]] = ContextVar("dristik_live_llm_sink", default=None)
 _LIVE_LLM_CTX: ContextVar[Dict[str, Any]] = ContextVar("dristik_live_llm_ctx", default={})
@@ -1215,6 +1217,96 @@ class LLMClient:
                 return cached_resp
 
         cascade_chain: List[str] = [primary_prov]
+
+        # Brain round-robin pool: rotate across all configured OpenRouter and NVIDIA key slots
+        # with NO external backup providers. NVIDIA slots try NVIDIA_MODEL_FALLBACK once on the
+        # same key before failing over to the next slot in the pool.
+        if (
+            getattr(settings, "BRAIN_ROUND_ROBIN", False)
+            and not provider_override
+            and primary_prov in ("openrouter", "nvidia", "nvidiaapi", "nim", "auto")
+        ):
+            or_keys = settings.get_openrouter_api_keys()
+            nv_keys = settings.get_nvidia_api_keys()
+            or_model = settings.OPENROUTER_MODEL or "meta/muse-ember-1.1:free"
+            nv_model = settings.NVIDIA_MODEL or "moonshotai/kimi-k3.1-pro"
+            nv_fallback = settings.NVIDIA_MODEL_FALLBACK or "thinkingmachines/inkling-2-small"
+            or_headers = {
+                "HTTP-Referer": settings.OPENROUTER_SITE_URL or "https://dristik.ai",
+                "X-Title": settings.OPENROUTER_SITE_NAME or "Dristik AI",
+            }
+            nv_base = settings.NVIDIA_BASE_URL or "https://integrate.api.nvidia.com/v1"
+            pool: List[Dict[str, Any]] = []
+            # Interleave OpenRouter and NVIDIA slots so consecutive requests spread across both.
+            for i in range(max(len(or_keys), len(nv_keys))):
+                if i < len(or_keys):
+                    pool.append({
+                        "provider": "openrouter",
+                        "api_key": or_keys[i],
+                        "base_url": "https://openrouter.ai/api/v1",
+                        "headers": or_headers,
+                        "models": [or_model],
+                    })
+                if i < len(nv_keys):
+                    nv_models = [nv_model]
+                    if nv_fallback and nv_fallback != nv_model:
+                        nv_models.append(nv_fallback)
+                    pool.append({
+                        "provider": "nvidia",
+                        "api_key": nv_keys[i],
+                        "base_url": nv_base,
+                        "headers": {},
+                        "models": nv_models,
+                    })
+            if pool:
+                start_idx = next(_BRAIN_RR_COUNTER) % len(pool)
+                rotated = pool[start_idx:] + pool[:start_idx]
+                call_timeout = timeout or self.timeout
+                rr_last_error: Optional[Exception] = None
+                for slot_idx, slot in enumerate(rotated):
+                    s_prov = slot["provider"]
+                    s_key = slot["api_key"]
+                    s_tail = s_key[-6:] if len(s_key) >= 6 else s_key
+                    sem = get_provider_semaphore(s_prov)
+                    for m_idx, s_model in enumerate(slot["models"]):
+                        try:
+                            async with sem:
+                                res = await self._single_chat_completion(
+                                    provider=s_prov,
+                                    base_url=slot["base_url"],
+                                    api_key=s_key,
+                                    extra_headers=slot["headers"],
+                                    model=s_model,
+                                    system_prompt=system_prompt,
+                                    user_prompt=user_prompt,
+                                    temperature=temperature,
+                                    max_tokens=max_tokens,
+                                    response_format=response_format,
+                                    timeout=call_timeout,
+                                    user_shared_prefix=user_shared_prefix,
+                                    json_schema=json_schema,
+                                    thinking_effort=thinking_effort,
+                                    user_cache_points=user_cache_points,
+                                )
+                            if cache_key and res:
+                                _put_cached_response(cache_key, res)
+                            return res
+                        except Exception as exc:
+                            rr_last_error = exc
+                            logger.warning(
+                                "[LLMClient][RR] Slot %d/%d (%s ...%s) model=%s failed: %s (%s). %s",
+                                slot_idx + 1,
+                                len(rotated),
+                                s_prov,
+                                s_tail,
+                                s_model,
+                                exc,
+                                type(exc).__name__,
+                                "Trying NVIDIA fallback model." if m_idx + 1 < len(slot["models"]) else "Transferring to next slot.",
+                            )
+                if isinstance(rr_last_error, (RateLimitException, NonRetryableLLMError)):
+                    raise rr_last_error
+                raise RuntimeError(f"All round-robin LLM slots failed. Last error: {rr_last_error}")
 
         allow_cascade = bool(getattr(settings, "ENABLE_CROSS_PROVIDER_CASCADE", False)) and primary_prov not in (
             "local", "ollama", "lmstudio", "llamacpp"
