@@ -3,7 +3,7 @@ import { api, ApiError } from '@/api/client';
 
 export type PitchStatus = 'ACTIVE' | 'EXPIRED' | 'PURGED' | 'CONVERTED';
 export type EvidenceClass = 'MEASURED' | 'DERIVED' | 'ESTIMATED' | 'NOT_MEASURED';
-export type QuotaKey = 'max_prompts' | 'max_engines' | 'max_pages' | 'crawl_budget' | 'max_reports' | 'max_concurrent_jobs' | 'max_cost_usd' | 'retention_days';
+export type QuotaKey = 'max_prompts' | 'max_engines' | 'max_pages' | 'crawl_budget' | 'max_reports' | 'max_concurrent_jobs' | 'max_ai_answers' | 'retention_days';
 export type Quotas = Record<QuotaKey, number>;
 export type JobKind = 'ai_visibility' | 'audit' | 'ai_readiness' | 'citation_opportunities';
 
@@ -24,7 +24,7 @@ export interface PitchSummary {
   converted_at: string | null; days_left?: number;
   usage_summary?: { cost_usd: number; pages: number; reports: number; running_jobs: number };
 }
-export interface QuotaRow { key: QuotaKey; label: string; limit: number; used: number | null; kind: 'setting' | 'consumable'; pct?: number | null; estimate?: boolean }
+export interface QuotaRow { key: QuotaKey; label: string; limit: number; used: number | null; kind: 'setting' | 'consumable'; pct?: number | null }
 export interface Usage { quotas: QuotaRow[]; used: Record<string, number>; by_kind: Record<string, { units: number; cost_usd: number }>; cost_note: string }
 export interface Job {
   job_id: string; capability: JobKind; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'; params: Record<string, unknown>;

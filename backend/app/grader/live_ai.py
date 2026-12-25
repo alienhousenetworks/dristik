@@ -43,22 +43,15 @@ def _evaluator() -> Callable[..., Any]:
     return get_live_ai_citation_engine().evaluate_query
 
 
-def run_probes(domain: str, prompts: List[str], engines: List[str], *, budget_usd: float,
+def run_probes(domain: str, prompts: List[str], engines: List[str], *,
                evaluate: Optional[Callable[..., Any]] = None) -> Dict[str, Any]:
-    """Evaluate every prompt on every engine until the per-grade budget is spent."""
+    """Evaluate every prompt on every engine."""
     evaluate = evaluate or _evaluator()
     probes: List[Dict[str, Any]] = []
     spent = 0.0
     dispatched = 0
-    budget_stopped = False
     for prompt in prompts:
         for engine in engines:
-            if spent >= budget_usd > 0:
-                budget_stopped = True
-                probes.append({"engine": engine, "prompt": prompt, "status": "BUDGET_EXCEEDED", "cited": None,
-                               "mentioned": None, "rank": None, "cited_url": None, "cited_domains": [],
-                               "snippet": None, "cost_usd": 0.0, "reason": "Per-check budget reached."})
-                continue
             try:
                 r = evaluate(domain, prompt, engine, [], tenant_id=TENANT, use_cache=True)
             except Exception:
@@ -86,7 +79,7 @@ def run_probes(domain: str, prompts: List[str], engines: List[str], *, budget_us
                 "cache_hit": bool(getattr(r, "cache_hit", False)),
                 "reason": None if live else (getattr(r, "notice", None) or "No live answer."),
             })
-    return {"probes": probes, "spent_usd": round(spent, 6), "dispatched": dispatched, "budget_stopped": budget_stopped}
+    return {"probes": probes, "spent_usd": round(spent, 6), "dispatched": dispatched}
 
 
 def summarise(domain: str, run: Dict[str, Any], engines: List[str]) -> Dict[str, Any]:
@@ -125,7 +118,6 @@ def summarise(domain: str, run: Dict[str, Any], engines: List[str]) -> Dict[str,
         "cited_instead": [{"domain": d, "answers": n} for d, n in others.most_common(8)],
         "probes": probes,
         "spent_usd": run["spent_usd"],
-        "budget_stopped": run["budget_stopped"],
         "method": "Share of live answers whose cited sources include this domain. A brand named in the text "
                   "without a link counts as a mention, not a citation.",
     }

@@ -14,7 +14,7 @@ export interface Agg {
   cached_tokens: number | null; cost_usd: number | null; actual_usd: number | null; unpriced: number | null; errors: number | null; cache_hits: number | null;
 }
 export interface Budget {
-  budget_id: string; scope: 'ai' | 'jobs'; feature: string; period: 'day' | 'month'; limit_usd: number | null; limit_calls: number | null; limit_jobs: number | null;
+  budget_id: string; scope: 'ai' | 'jobs'; feature: string; period: 'day' | 'month'; limit_calls: number | null; limit_jobs: number | null;
   max_concurrent: number | null; enforcement: 'block' | 'warn'; warn_at_pct: number; updated_by: string | null; updated_at: string;
   spent_usd?: number; spent_calls?: number; used_pct?: number; state?: 'ok' | 'warning' | 'exceeded';
 }

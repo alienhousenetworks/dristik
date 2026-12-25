@@ -45,13 +45,11 @@ def test_phase10_1_monitoring_configuration():
         monitoring_type=MonitoringType.GEO_BENCHMARKING,
         frequency=MonitoringFrequency.MONTHLY,
         rate_limit_rps=5.0,
-        cost_budget_usd=75.0,
         provider_call_limit=2500,
         tags=["enterprise", "ai-visibility"],
     )
     assert updated.frequency == MonitoringFrequency.MONTHLY
     assert updated.rate_limit_rps == 5.0
-    assert updated.cost_budget_usd == 75.0
     assert updated.provider_call_limit == 2500
     assert "enterprise" in updated.tags
 
@@ -59,8 +57,8 @@ def test_phase10_1_monitoring_configuration():
     with pytest.raises(ValueError, match="Rate limit rps must be strictly positive"):
         mgr.configure_schedule(MonitoringType.SEO_CONTENT, MonitoringFrequency.WEEKLY, rate_limit_rps=0)
 
-    with pytest.raises(ValueError, match="Cost budget cannot be negative"):
-        mgr.configure_schedule(MonitoringType.SEO_CONTENT, MonitoringFrequency.WEEKLY, cost_budget_usd=-10)
+    with pytest.raises(ValueError, match="Provider call limit must be strictly positive"):
+        mgr.configure_schedule(MonitoringType.SEO_CONTENT, MonitoringFrequency.WEEKLY, provider_call_limit=-10)
 
     with pytest.raises(ValueError, match="Provider call limit must be strictly positive"):
         mgr.configure_schedule(MonitoringType.SEO_CONTENT, MonitoringFrequency.WEEKLY, provider_call_limit=-5)

@@ -51,7 +51,6 @@ class ModelRouter:
     def __init__(
         self,
         telemetry_tracker: Optional[TelemetryTracker] = None,
-        max_budget_usd: Optional[float] = None,
         max_model_calls: Optional[int] = None,
     ):
         self.client = LLMClient()
@@ -59,21 +58,13 @@ class ModelRouter:
         self.prompt_compiler = PromptCompiler()
         self.telemetry = telemetry_tracker or TelemetryTracker()
         self.fallback_engine = DeterministicFallbackEngine()
-        self._explicit_budget_override = (max_budget_usd is not None) or (max_model_calls is not None)
+        self._explicit_call_limit = max_model_calls is not None
         # Per-audit depth mode resolved from the purchased tier (set by apply_page_budget).
         self._audit_depth_mode: Optional[str] = None
-        # Only page-derived caps apply: the audit-wide USD budget scaled from page count
-        # (set by apply_page_budget) and the per-page token/copy caps. No flat default
-        # cost cap and no model-call-count cap.
-        self._page_budget_applied = False
+        # Calls this router may make: None outside an audit (features have their own limits), otherwise the
+        # page-scaled limit set by apply_page_budget. Cost never stops a call.
+        self.max_model_calls: Optional[int] = None if max_model_calls is None else int(max_model_calls)
         self._ai_disabled_by_tier = False
-        resolved_budget = 0.0 if max_budget_usd is None else float(max_budget_usd)
-        self.budget_manager = BudgetManager(max_budget_usd=resolved_budget)
-        self.max_model_calls = (
-            int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150))
-            if max_model_calls is None
-            else int(max_model_calls)
-        )
         self._event_emitter: Optional[Any] = None
 
     def set_event_emitter(self, emitter: Any) -> None:
@@ -83,23 +74,11 @@ class ModelRouter:
     def _budget_snapshot(self) -> Dict[str, Any]:
         td = getattr(self.telemetry, "telemetry", None)
         calls_used = int(getattr(td, "model_calls_count", 0) or 0) if td is not None else 0
-        if td is not None and self.budget_manager.max_budget_usd > 0:
-            st = self.budget_manager.check_budget(td)
-            return {
-                "spent_usd": round(st.current_spent_usd, 4),
-                "remaining_usd": round(st.remaining_usd, 4),
-                "max_budget_usd": round(st.max_budget_usd, 4),
-                "calls_used": calls_used,
-                "max_calls": self.max_model_calls,
-                "is_exhausted": bool(st.is_exceeded),
-            }
         return {
-            "spent_usd": 0.0,
-            "remaining_usd": round(self.budget_manager.max_budget_usd, 4),
-            "max_budget_usd": round(self.budget_manager.max_budget_usd, 4),
+            "spent_usd": round(float(getattr(td, "estimated_cost_usd", 0.0) or 0.0), 4),
             "calls_used": calls_used,
             "max_calls": self.max_model_calls,
-            "is_exhausted": bool(self._ai_disabled_by_tier),
+            "is_exhausted": self._is_budget_exhausted() is not None,
         }
 
     async def _emit(self, event_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> None:
@@ -122,22 +101,15 @@ class ModelRouter:
     })
 
     def _is_budget_exhausted(self, capability: str = "") -> Optional[str]:
-        """
-        Enforce only page-derived caps: the audit-wide USD budget computed from the crawled
-        page count (apply_page_budget). There is no model-call-count cap and no reserved
-        share for "critical" stages. Per-page token/copy caps are enforced where pages are processed.
-        """
+        """Why no further AI call may be made, or None: the tier has no AI, or the page-scaled call limit is used up."""
         if self._ai_disabled_by_tier:
             return "tier_has_no_ai_budget (basic tier is deterministic-only)"
-        if not self._explicit_budget_override and not getattr(settings, "ENFORCE_HARD_BUDGET_CAP", True):
-            return None
         td = getattr(self.telemetry, "telemetry", None)
         if td is None:
             return None
-        if self.budget_manager.max_budget_usd > 0 and (self._page_budget_applied or self._explicit_budget_override):
-            status = self.budget_manager.check_budget(td)
-            if status.is_exceeded:
-                return f"max_cost_usd_reached (${status.current_spent_usd:.4f}/${status.max_budget_usd:.4f})"
+        used = int(td.model_calls_count or 0)
+        if self.max_model_calls is not None and used >= self.max_model_calls:
+            return f"max_model_calls_reached ({used}/{self.max_model_calls})"
         return None
 
     async def _generate_chat_completion(self, **kwargs: Any) -> Dict[str, Any]:
@@ -297,15 +269,13 @@ class ModelRouter:
         depth_mode: Optional[str] = None,
         tier_id: Optional[str] = None,
     ):
-        """Scale audit budget and call limits dynamically from crawled page count and selected tier."""
+        """Set this audit's call, copy and token limits from its crawled page count and tier."""
         plan = BudgetManager.compute_audit_budget(pages_count, depth_mode=depth_mode, tier_id=tier_id)
         # Routing must follow the tier the customer bought, not only the global default.
         self._audit_depth_mode = (plan.depth_mode or "").strip().lower() or None
-        if not self._explicit_budget_override:
-            self.budget_manager.max_budget_usd = plan.max_budget_usd
-            self.max_model_calls = plan.max_model_calls  # informational only; not enforced
-            self._page_budget_applied = True
-            self._ai_disabled_by_tier = plan.max_budget_usd <= 0 and plan.max_model_calls == 0
+        if not self._explicit_call_limit:
+            self.max_model_calls = plan.call_limit
+            self._ai_disabled_by_tier = plan.call_limit == 0
         return plan
 
     def effective_depth_mode(self) -> str:

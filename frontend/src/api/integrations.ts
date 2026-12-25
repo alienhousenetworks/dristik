@@ -93,7 +93,7 @@ export interface Verification {
 }
 
 export interface BudgetMetric {
-  metric: 'calls' | 'credits' | 'usd';
+  metric: 'calls' | 'credits';
   spent: number;
   limit: number;
   used_pct: number | null;
@@ -106,7 +106,6 @@ export interface UsageBudget {
   period: 'day' | 'month';
   limit_calls: number | null;
   limit_credits: number | null;
-  limit_usd: number | null;
   enforcement: 'block' | 'warn';
   warn_at_pct: number;
   period_start: string;
@@ -119,7 +118,6 @@ export interface BudgetInput {
   period: 'day' | 'month';
   limit_calls?: number | null;
   limit_credits?: number | null;
-  limit_usd?: number | null;
   enforcement: 'block' | 'warn';
   warn_at_pct?: number;
 }

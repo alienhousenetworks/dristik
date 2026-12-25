@@ -156,7 +156,7 @@ def list_pitches(org: str, status: Optional[str] = None) -> List[Dict[str, Any]]
     rows = store.select(q + " ORDER BY created_at DESC", a)
     for r in rows:
         u = policy.usage(r)
-        r["usage_summary"] = {"cost_usd": u["used"]["max_cost_usd"], "pages": u["used"]["crawl_budget"], "reports": u["used"]["max_reports"],
+        r["usage_summary"] = {"cost_usd": u["used"]["cost_usd"], "pages": u["used"]["crawl_budget"], "reports": u["used"]["max_reports"],
                               "running_jobs": u["used"]["max_concurrent_jobs"]}
         r["days_left"] = max(0, (datetime.fromisoformat(r["expires_at"]) - datetime.now(timezone.utc)).days) if r["status"] == "ACTIVE" else 0
     return rows

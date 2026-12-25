@@ -21,33 +21,23 @@ def test_rbac_authorization():
     # Cross-tenant check fails
     assert Authorizer.can_approve_patch(owner, "org_2") is False
 
-def test_policy_engine_tier_and_budget_gating():
+def test_policy_engine_tier_gating():
     # Starter plan attempting critic worker
     decision = policy_engine.evaluate_capability_execution(
         capability_id=34,
         execution_tier=ExecutionTier.TIER_C_REASONING,
-        org_plan="starter",
-        current_mission_cost_usd=0.01
+        org_plan="starter"
     )
     assert decision == PolicyDecisionType.DENY
 
-    # Enterprise plan within budget
+    # Enterprise plan
     decision = policy_engine.evaluate_capability_execution(
         capability_id=34,
         execution_tier=ExecutionTier.TIER_C_REASONING,
-        org_plan="enterprise",
-        current_mission_cost_usd=0.04
+        org_plan="enterprise"
     )
     assert decision == PolicyDecisionType.ALLOW
 
-    # Budget exceeded -> hard stop
-    decision = policy_engine.evaluate_capability_execution(
-        capability_id=34,
-        execution_tier=ExecutionTier.TIER_C_REASONING,
-        org_plan="enterprise",
-        current_mission_cost_usd=0.60
-    )
-    assert decision == PolicyDecisionType.DENY
 
 def test_audit_ledger_hash_chain_integrity():
     # Record sequence of actions

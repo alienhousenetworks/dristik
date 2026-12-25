@@ -1,6 +1,7 @@
 """What each plan may use per month, how much of it an organisation has used, and the pre-flight checks.
 
-One "check" is one tracked prompt asked on one AI engine in one location: the unit that costs money.
+One "check" is one prompt asked on one AI engine in one location, by prompt tracking or by a scheduled GEO run.
+Limits are counted in units; spend is reported but never stops work.
 Usage is read from the AI spend ledger (``dp_ai_calls``), so limits and the cost report count the same rows.
 
 An organisation's plan is its latest paid monitoring order from the last 35 days; without one it falls back to
@@ -10,7 +11,6 @@ turns the checks into reporting only.
 from __future__ import annotations
 
 import logging
-import math
 import os
 import time
 from typing import Any, Dict, List, Optional
@@ -20,11 +20,11 @@ logger = logging.getLogger(__name__)
 DEFAULT_COST_PER_CHECK_USD = float(os.getenv("PLAN_COST_PER_CHECK_USD", "0.02"))
 MIN_SAMPLES_FOR_MEASURED_COST = 20
 SUBSCRIPTION_DAYS = 35  # a monthly order stays active this long (a few days' grace for renewal)
-# Spend that counts against the monthly AI budget. Audits are paid with credits, so they are not in it.
+# Spend reported as monitoring cost. Audits are paid with credits, so they are not in it.
 MONITORING_FEATURES = ("ai_visibility", "source_intelligence", "geo_monitoring")
 
 
-def _limits(projects, prompts, engines, checks, cadence, audits, pages, budget) -> Dict[str, Any]:
+def _limits(projects, prompts, engines, checks, cadence, audits, pages) -> Dict[str, Any]:
     return {
         "max_projects": projects,
         "max_tracked_prompts": prompts,
@@ -33,25 +33,24 @@ def _limits(projects, prompts, engines, checks, cadence, audits, pages, budget) 
         "fastest_cadence": cadence,
         "included_audits_per_month": audits,
         "max_pages_per_audit": pages,
-        "hard_llm_budget_usd_per_month": budget,
     }
 
 
 # Sized so that checks x ~$0.02 plus audits stays near 30% of the price. Re-check against the unit-cost report.
 MONITORING_LIMITS: Dict[str, Dict[str, Any]] = {
-    "monitoring-starter": _limits(1, 10, 2, 250, "weekly", 2, 25, 6.0),          # $19
-    "monthly_pulse": _limits(1, 40, 2, 640, "weekly", 1, 50, 15.0),             # $49
-    "monitoring-growth": _limits(3, 100, 4, 1600, "daily", 4, 200, 30.0),       # $99
-    "monitoring-agency": _limits(10, 250, 4, 3000, "daily", 10, 200, 57.0),     # $189
-    "monitoring-enterprise": _limits(25, 500, 6, 6000, "daily", 20, 500, 100.0),  # $329
+    "monitoring-starter": _limits(1, 10, 2, 250, "weekly", 2, 25),          # $19
+    "monthly_pulse": _limits(1, 40, 2, 640, "weekly", 1, 50),             # $49
+    "monitoring-growth": _limits(3, 100, 4, 1600, "daily", 4, 200),       # $99
+    "monitoring-agency": _limits(10, 250, 4, 3000, "daily", 10, 200),     # $189
+    "monitoring-enterprise": _limits(25, 500, 6, 6000, "daily", 20, 500),  # $329
 }
 
 # Organisations without a paid monitoring plan. Projects stay as they are today (registry limit).
 ACCOUNT_LIMITS: Dict[str, Dict[str, Any]] = {
-    "starter": _limits(None, 10, 2, 200, "weekly", 0, 25, 5.0),
-    "professional": _limits(None, 25, 3, 600, "weekly", 0, 100, 15.0),
-    "business": _limits(None, 100, 4, 2000, "daily", 0, 200, 40.0),
-    "enterprise": _limits(None, 500, 6, 6000, "daily", 0, 500, 120.0),
+    "starter": _limits(None, 10, 2, 200, "weekly", 0, 25),
+    "professional": _limits(None, 25, 3, 600, "weekly", 0, 100),
+    "business": _limits(None, 100, 4, 2000, "daily", 0, 200),
+    "enterprise": _limits(None, 500, 6, 6000, "daily", 0, 500),
 }
 
 PLAN_NAMES = {
@@ -109,7 +108,8 @@ def _ledger_month(org_id: str) -> Dict[str, float]:
     start = ai_ledger._period_start("month")
     marks = ",".join("?" for _ in MONITORING_FEATURES)
     row = store.one(
-        "SELECT COALESCE(SUM(CASE WHEN feature='ai_visibility' THEN requests ELSE 0 END),0) checks, "
+        "SELECT COALESCE(SUM(CASE WHEN feature='ai_visibility' OR (feature='geo_monitoring' AND source='ai_engine') "
+        "THEN requests ELSE 0 END),0) checks, "
         f"COALESCE(SUM(CASE WHEN feature IN ({marks}) THEN cost_usd ELSE 0 END),0) monitoring_usd, "
         "COALESCE(SUM(cost_usd),0) total_usd FROM dp_ai_calls WHERE org_id=? AND created_at>=?",
         [*MONITORING_FEATURES, org_id, start]) or {}
@@ -164,7 +164,6 @@ def usage(org_id: str) -> Dict[str, Any]:
             ("projects", "Projects", used["projects"], lim["max_projects"]),
             ("tracked_prompts", "Tracked prompts", used["tracked_prompts"], lim["max_tracked_prompts"]),
             ("checks", "AI checks this month", used["checks_this_month"], lim["max_checks_per_month"]),
-            ("llm_budget", "AI budget this month (USD)", used["monitoring_llm_usd_this_month"], lim["hard_llm_budget_usd_per_month"]),
         ):
             if cap is None:
                 continue
@@ -182,34 +181,19 @@ def max_engines(org_id: str) -> Optional[int]:
 
 
 def citation_allowance(org_id: str, wanted: int) -> Dict[str, Any]:
-    """How many of ``wanted`` checks may run now: the monthly check allowance and the hard AI budget, both pre-flight."""
+    """How many of ``wanted`` checks may run now: the plan's monthly check allowance, applied before any call."""
     plan = active_plan(org_id)
     lim = plan["limits"]
     if not lim or not enforced() or wanted <= 0:
         return {"allowed": max(0, wanted), "reason": None}
     led = _ledger_month(org_id)
     checks_left = max(0, int(lim["max_checks_per_month"] - led["checks"]))
-    usd_left = max(0.0, float(lim["hard_llm_budget_usd_per_month"]) - led["monitoring_usd"])
-    per = cost_per_check()["usd"] or DEFAULT_COST_PER_CHECK_USD
-    by_budget = int(math.floor(usd_left / per)) if per > 0 else wanted
-    allowed = max(0, min(wanted, checks_left, by_budget))
+    allowed = max(0, min(wanted, checks_left))
     reason = None
     if allowed < wanted:
-        if checks_left <= by_budget:
-            reason = (f"{plan['name']} includes {lim['max_checks_per_month']} AI checks a month; {checks_left} left. "
-                      f"{wanted - allowed} check(s) were not run.")
-        else:
-            reason = (f"The monthly AI budget of ${lim['hard_llm_budget_usd_per_month']:.2f} for {plan['name']} has "
-                      f"${usd_left:.2f} left. {wanted - allowed} check(s) were not run.")
+        reason = (f"{plan['name']} includes {lim['max_checks_per_month']} AI checks a month; {checks_left} left. "
+                  f"{wanted - allowed} check(s) were not run.")
     return {"allowed": allowed, "reason": reason}
-
-
-def monitoring_budget_left(org_id: str) -> Optional[float]:
-    """USD left in this month's monitoring budget, or None when not limited."""
-    lim = active_plan(org_id)["limits"]
-    if not lim or not enforced():
-        return None
-    return max(0.0, float(lim["hard_llm_budget_usd_per_month"]) - _ledger_month(org_id)["monitoring_usd"])
 
 
 def check_new_prompts(org_id: str, adding: int = 1) -> None:

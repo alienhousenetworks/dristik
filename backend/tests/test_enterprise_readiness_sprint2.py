@@ -479,16 +479,16 @@ def test_llm_response_cache_is_tenant_isolated_and_zero_billed():
     assert r_a2.get("cache_hit") is True and r_a2.get("provider_cost_usd") == 0.0
     assert r_a1["content"] != r_b1["content"]
 
-    # Verify ModelRouter records $0.00 for cache hits and enforces BudgetManager
-    router = ModelRouter(max_budget_usd=0.01, max_model_calls=2)
+    # Verify ModelRouter records $0.00 for cache hits and enforces the call limit
+    router = ModelRouter(max_model_calls=2)
     router._record_llm_call(
         response=r_a2, capability="test", model="llama-3.3-70b-versatile", system_prompt="s", user_prompt="u", agent_id="a1"
     )
     assert router.telemetry.telemetry.estimated_cost_usd == 0.0
     assert router.telemetry.telemetry.input_tokens == 0
 
-    # Push spend past max_budget_usd -> generate_structured must return budget_exceeded without calling LLM
-    router.telemetry.telemetry.estimated_cost_usd = 0.02
+    # At the call limit generate_structured must return budget_exceeded without calling LLM
+    router.telemetry.telemetry.model_calls_count = 2
     blocked = asyncio.run(
         router.generate_structured(capability="test", agent_role="tester", task_contract="do work")
     )

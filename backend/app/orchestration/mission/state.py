@@ -39,11 +39,9 @@ class MissionObjective(BaseModel):
         "technical", "structured_data", "business", "content", "geo", "ai_search", "experience", "verification"
     ])
     max_pages: int = 25
-    budget_usd: float = 0.50
     deadline_seconds: int = 300
 
 class BudgetState(BaseModel):
-    max_budget_usd: float = 0.50
     spent_usd: float = 0.0
     tokens_consumed: int = 0
     inference_calls: int = 0

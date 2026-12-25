@@ -51,18 +51,17 @@ class RetryPolicy:
 class WorkflowBudget:
     max_pages: int = 250
     max_execution_sec: float = 300.0
-    max_cost_usd: float = 5.0
     max_concurrency: int = 5
     requests_per_second: float = 5.0
 
     @classmethod
     def from_mode(cls, mode: AuditMode) -> "WorkflowBudget":
         if mode == AuditMode.QUICK:
-            return cls(max_pages=25, max_execution_sec=60.0, max_cost_usd=1.0, max_concurrency=3, requests_per_second=3.0)
+            return cls(max_pages=25, max_execution_sec=60.0, max_concurrency=3, requests_per_second=3.0)
         elif mode == AuditMode.DEEP:
-            return cls(max_pages=2500, max_execution_sec=1200.0, max_cost_usd=25.0, max_concurrency=8, requests_per_second=8.0)
+            return cls(max_pages=2500, max_execution_sec=1200.0, max_concurrency=8, requests_per_second=8.0)
         elif mode == AuditMode.CONTINUOUS:
-            return cls(max_pages=100, max_execution_sec=180.0, max_cost_usd=3.0, max_concurrency=4, requests_per_second=4.0)
+            return cls(max_pages=100, max_execution_sec=180.0, max_concurrency=4, requests_per_second=4.0)
         return cls()
 
 

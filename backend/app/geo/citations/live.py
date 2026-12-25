@@ -465,7 +465,6 @@ class LiveAICitationEngine:
         competitors: Optional[List[str]] = None,
         *,
         tenant_id: str = "default",
-        budget_usd: Optional[float] = None,
         max_live_calls: Optional[int] = None,
         use_cache: bool = True,
     ) -> Dict[str, Any]:
@@ -474,11 +473,6 @@ class LiveAICitationEngine:
         total_citations = 0
         live_dispatched = 0
         total_cost_usd = 0.0
-        budget_cap = float(
-            getattr(settings, "GEO_AUDIT_DEFAULT_BUDGET_USD", 1.0)
-            if budget_usd is None
-            else budget_usd
-        )
         calls_cap = int(
             getattr(settings, "GEO_AUDIT_MAX_LIVE_CALLS", 40)
             if max_live_calls is None
@@ -488,7 +482,7 @@ class LiveAICitationEngine:
 
         for q in queries:
             for eng in engines:
-                if (calls_cap > 0 and live_dispatched >= calls_cap) or (budget_cap > 0 and total_cost_usd >= budget_cap):
+                if calls_cap > 0 and live_dispatched >= calls_cap:
                     budget_paused = True
                     results.append({
                         "engine": eng,
@@ -505,7 +499,7 @@ class LiveAICitationEngine:
                         "execution_mode": None,
                         "estimated_cost_usd": 0.0,
                         "cache_hit": False,
-                        "notice": f"Paused by citation cost/call guardrail (calls={live_dispatched}/{calls_cap}, spend=${total_cost_usd:.3f}/${budget_cap:.2f}).",
+                        "notice": f"Paused by citation call limit (calls={live_dispatched}/{calls_cap}).",
                         "queried_at": datetime.now(timezone.utc).isoformat(),
                     })
                     total_evaluations += 1

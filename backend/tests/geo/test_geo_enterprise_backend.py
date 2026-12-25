@@ -262,7 +262,7 @@ def test_brand_knowledge_profile_approval_lock_and_misinformation_detection(tmp_
     assert any(f.severity.value == "critical" for f in findings)
 
 
-def test_budget_cap_auto_pauses_execution(tmp_path):
+def test_call_limit_auto_pauses_execution_and_cost_does_not(tmp_path):
     store = _tmp_store(tmp_path)
     provider = DeterministicGeoProvider(
         engine_id="perplexity",
@@ -277,14 +277,14 @@ def test_budget_cap_auto_pauses_execution(tmp_path):
         brand_name="AcmeFlow",
         platforms_requested=["perplexity"],
         max_prompts=12,
-        budget_usd=1.00,  # caps after 2 calls
+        max_live_calls=6,  # at $0.50 a call, the old $1 budget stopped after 2
         seed_pages=[{"url": "https://acmeflow.io/", "raw_html": STRONG_PAGE_HTML}],
         provider_overrides={"perplexity": provider},
         store=store,
     )
     res = asyncio.run(orch.run())
     assert res["audit"]["budget_paused"] is True
-    assert len(provider.calls) <= 4  # bounded concurrency may dispatch up to semaphore before pause
+    assert len(provider.calls) == 6
 
 
 def test_independent_verification_distinguishes_impl_verified_from_outcome_improved(tmp_path):

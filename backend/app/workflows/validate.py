@@ -14,7 +14,7 @@ from app.workflows import catalog, expr, tools
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-DEFAULT_SETTINGS = {"max_parallel": 4, "max_run_cost_usd": 5.0, "run_timeout_minutes": 120}
+DEFAULT_SETTINGS = {"max_parallel": 4, "max_run_tokens": 200_000, "run_timeout_minutes": 120}
 MAX_NODES = 60
 
 
@@ -125,7 +125,7 @@ def validate(graph: Dict[str, Any], *, check_network: bool = False, granted: Opt
 
     trig = starts[0] if starts else None
     trigger_inputs = set((trig or {}).get("config", {}).get("inputs") or [])
-    est_cost = 0.0
+    est_tokens = 0
     needed_perms: Set[str] = set()
     for nid, n in by_id.items():
         t = n["type"]
@@ -197,7 +197,7 @@ def validate(graph: Dict[str, Any], *, check_network: bool = False, granted: Opt
             if not cfg.get("output_schema"):
                 _msg(warns, "No output schema: later steps receive free text, which conditions cannot test reliably.", nid, "output_schema")
         if t in catalog.AI_NODES and (t != "report" or cfg.get("executive_summary")):
-            est_cost += float(cfg.get("max_cost_usd") or 0) * (1 + int(cfg.get("retry_max") or 0))
+            est_tokens += int(cfg.get("max_tokens") or 0) * (1 + int(cfg.get("retry_max") or 0))
             if org:
                 from app.workflows import llm
 
@@ -240,20 +240,20 @@ def validate(graph: Dict[str, Any], *, check_network: bool = False, granted: Opt
     except (TypeError, ValueError):
         _msg(errs, "Parallel steps must be a number.", None, "max_parallel")
     try:
-        cap = float(settings.get("max_run_cost_usd"))
-        if cap <= 0 or cap > 500:
-            _msg(errs, "The cost limit per run must be between $0.01 and $500.", None, "max_run_cost_usd")
-        elif est_cost > cap:
-            _msg(warns, f"AI steps may cost up to ${est_cost:.2f} with retries, above the ${cap:.2f} limit per run: the run stops when it reaches the limit.")
+        cap = int(settings.get("max_run_tokens"))
+        if not 1_000 <= cap <= 5_000_000:
+            _msg(errs, "The token limit per run must be between 1,000 and 5,000,000.", None, "max_run_tokens")
+        elif est_tokens > cap:
+            _msg(warns, f"AI steps may use up to {est_tokens:,} tokens with retries, above the {cap:,} limit per run: the run stops when it reaches the limit.")
     except (TypeError, ValueError):
-        _msg(errs, "The cost limit per run must be a number.", None, "max_run_cost_usd")
+        _msg(errs, "The token limit per run must be a number.", None, "max_run_tokens")
     if granted is not None:
         missing = sorted(p for p in needed_perms if p not in granted and "all" not in granted)
         if missing:
             _msg(errs, f"You need the {', '.join(missing)} permission to publish a workflow that uses these tools.")
     groups = _parallel_groups(order or [], good_edges)
     return {"valid": not errs, "errors": errs, "warnings": warns, "order": order or [], "parallel_groups": groups,
-            "estimated_max_cost_usd": round(est_cost, 2), "permissions_needed": sorted(needed_perms), "settings": settings}
+            "estimated_max_tokens": est_tokens, "permissions_needed": sorted(needed_perms), "settings": settings}
 
 
 def _parallel_groups(order: List[str], edges: List[Dict[str, Any]]) -> List[List[str]]:

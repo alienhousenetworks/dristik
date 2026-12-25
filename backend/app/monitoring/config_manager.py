@@ -49,7 +49,6 @@ class MonitoringConfigManager:
                 monitoring_type=m_type,
                 frequency=freq,
                 rate_limit_rps=2.0 if m_type != MonitoringType.CRITICAL_INFRASTRUCTURE else 10.0,
-                cost_budget_usd=100.0 if m_type == MonitoringType.FULL_ENTERPRISE_AUDIT else 25.0,
                 provider_call_limit=5000 if m_type == MonitoringType.FULL_ENTERPRISE_AUDIT else 1000,
                 enabled=True,
                 last_run_at=None,
@@ -62,7 +61,6 @@ class MonitoringConfigManager:
         monitoring_type: MonitoringType,
         frequency: MonitoringFrequency,
         rate_limit_rps: Optional[float] = None,
-        cost_budget_usd: Optional[float] = None,
         provider_call_limit: Optional[int] = None,
         enabled: Optional[bool] = None,
         tags: Optional[list[str]] = None,
@@ -70,8 +68,6 @@ class MonitoringConfigManager:
         """Update or create a monitoring configuration with bounds validation."""
         if rate_limit_rps is not None and rate_limit_rps <= 0:
             raise ValueError("Rate limit rps must be strictly positive.")
-        if cost_budget_usd is not None and cost_budget_usd < 0:
-            raise ValueError("Cost budget cannot be negative.")
         if provider_call_limit is not None and provider_call_limit <= 0:
             raise ValueError("Provider call limit must be strictly positive.")
 
@@ -86,8 +82,6 @@ class MonitoringConfigManager:
         config.frequency = frequency
         if rate_limit_rps is not None:
             config.rate_limit_rps = rate_limit_rps
-        if cost_budget_usd is not None:
-            config.cost_budget_usd = cost_budget_usd
         if provider_call_limit is not None:
             config.provider_call_limit = provider_call_limit
         if enabled is not None:

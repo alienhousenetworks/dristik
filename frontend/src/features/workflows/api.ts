@@ -15,10 +15,10 @@ export interface Meta {
 }
 export interface GNode { id: string; type: string; name: string; position: { x: number; y: number }; config: Record<string, unknown> }
 export interface GEdge { id: string; source: string; target: string; port: string }
-export interface Graph { nodes: GNode[]; edges: GEdge[]; settings?: { max_parallel?: number; max_run_cost_usd?: number; run_timeout_minutes?: number } }
+export interface Graph { nodes: GNode[]; edges: GEdge[]; settings?: { max_parallel?: number; max_run_tokens?: number; run_timeout_minutes?: number } }
 export interface Problem { node_id: string | null; field: string | null; message: string }
 export interface Validation {
-  valid: boolean; errors: Problem[]; warnings: Problem[]; order: string[]; parallel_groups: string[][]; estimated_max_cost_usd: number;
+  valid: boolean; errors: Problem[]; warnings: Problem[]; order: string[]; parallel_groups: string[][]; estimated_max_tokens: number;
   permissions_needed: string[];
 }
 export type WfStatus = 'draft' | 'active' | 'paused' | 'archived';
@@ -36,7 +36,7 @@ export interface Run {
   run_id: string; workflow_id: string; workflow_name?: string; version: number; status: RunStatus; trigger_type: string;
   trigger: Record<string, unknown>; created_by: string; created_at: string; started_at: string | null; finished_at: string | null; error: string | null;
   input_tokens: number; output_tokens: number; cost_usd: number; unpriced_calls: number; model_calls: number; api_calls: number;
-  external_api_calls: number; resume_count: number; estimated_max_cost_usd: number | null; is_test: number; progress: Progress;
+  external_api_calls: number; resume_count: number; is_test: number; progress: Progress;
   cancel_requested: number; pause_requested: number;
 }
 export interface LogLine { at: string; kind: string; [k: string]: unknown }
@@ -57,8 +57,8 @@ export interface RunDetail extends Run { graph: Graph; nodes: Record<string, Nod
 export interface Template { key: string; template_id?: string; name: string; description: string; category: string; builtin: boolean; node_count: number; graph: Graph; created_at?: string; created_by?: string }
 export interface Costs {
   days: number; note: string;
-  totals: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number; model_calls: number; api_calls: number; external_api_calls: number; unpriced_calls: number; estimated_max_cost_usd: number };
-  by_workflow: { workflow_id: string; name: string | null; runs: number; cost_usd: number; tokens: number; model_calls: number; api_calls: number; estimated_max_cost_usd: number | null; unpriced_calls: number }[];
+  totals: { runs: number; cost_usd: number; input_tokens: number; output_tokens: number; model_calls: number; api_calls: number; external_api_calls: number; unpriced_calls: number };
+  by_workflow: { workflow_id: string; name: string | null; runs: number; cost_usd: number; tokens: number; model_calls: number; api_calls: number; unpriced_calls: number }[];
   by_day: { day: string; runs: number; cost_usd: number; tokens: number }[];
   by_model: { model: string; calls: number; input_tokens: number; output_tokens: number; cost_usd: number; unpriced_calls: number }[];
 }

@@ -120,23 +120,18 @@ class Step:
             return {"status": "unavailable", "reason": str(exc)}
 
     async def model(self, system: str, user: str, *, max_out: int = 1500) -> Dict[str, Any]:
-        """One model call within the step's token and cost limits and the run's cost limit."""
+        """One model call within the step's and the run's token limits."""
         choice = self.cfg.get("model") or "platform"
         max_tokens = int(self.cfg.get("max_tokens") or 8000)
-        max_cost = float(self.cfg.get("max_cost_usd") or 0.5)
         prompt_tokens = (len(system) + len(user)) // 4 + 1
         remaining = max_tokens - self.tokens - prompt_tokens
         if remaining < 150:
             raise StepFailed(f"Token limit reached ({self.tokens + prompt_tokens} of {max_tokens} tokens).", retryable=False)
         out = min(max_out, remaining)
-        est = llm.estimate_cost(choice, self.org, prompt_tokens, out)
-        if est is not None and self.cost + est > max_cost:
-            raise StepFailed(f"Cost limit: this call could cost ${est:.4f}; the step has ${max_cost - self.cost:.4f} of ${max_cost:.2f} left.",
-                             retryable=False)
-        run_cap = float(self.settings.get("max_run_cost_usd") or 5)
-        spent = store.get_run(None, None, self.rid)["cost_usd"]
-        if est is not None and spent + est > run_cap:
-            raise StepFailed(f"The run's cost limit of ${run_cap:.2f} would be exceeded (spent ${spent:.4f}).", retryable=False)
+        run = store.get_run(None, None, self.rid)
+        used, cap = run["input_tokens"] + run["output_tokens"], int(self.settings.get("max_run_tokens") or 200_000)
+        if used + prompt_tokens + out > cap:
+            raise StepFailed(f"The run's limit of {cap:,} tokens would be exceeded ({used:,} used).", retryable=False)
         try:
             from app.data_platform.ai_ledger import ai_context
 
@@ -744,7 +739,7 @@ async def advance(rid: str, owner: str) -> str:
     try:
         run = store.get_run(None, None, rid)
         graph = run["graph"]
-        settings = {**{"max_parallel": 4, "max_run_cost_usd": 5.0, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
+        settings = {**{"max_parallel": 4, "max_run_tokens": 200_000, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
         try:
             project = _project(run["org_id"], run["project_id"])
         except LookupError:

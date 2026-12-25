@@ -157,7 +157,6 @@ def test_enterprise_budget_uses_tiered_routing_and_copy_quota():
     assert plan.depth_mode == "tiered_frontier"
     assert plan.frontier_copy_page_cap == 50 + 500  # full rewrites + section fixes
     assert plan.template_copy_slots == 30
-    assert plan.max_budget_inr <= 55000 * 0.40 + 1
     assert plan.max_model_calls >= 1600
 
 

@@ -20,7 +20,6 @@ from app.geo.rank_signal.features import (
     is_eligible,
 )
 from app.geo.rank_signal.runner import (
-    BYOK_DEFAULT_MAX_USD,
     CREDIT_COST_CODE_SIGNAL,
     CREDIT_COST_FULL_SUITE,
     CREDIT_COST_LLM_SIGNAL,
@@ -46,7 +45,6 @@ __all__ = [
     "extract_passages",
     "get_signal",
     "is_eligible",
-    "BYOK_DEFAULT_MAX_USD",
     "CREDIT_COST_CODE_SIGNAL",
     "CREDIT_COST_LLM_SIGNAL",
     "CREDIT_COST_FULL_SUITE",

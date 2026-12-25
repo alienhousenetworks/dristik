@@ -61,7 +61,6 @@ class BudgetBody(BaseModel):
     period: str = "month"
     enforcement: str = "block"
     warn_at_pct: int = 80
-    limit_usd: Optional[float] = None
     limit_calls: Optional[int] = None
     limit_jobs: Optional[int] = None
     max_concurrent: Optional[int] = None

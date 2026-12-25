@@ -35,7 +35,7 @@ class GEOMonitoringEngine:
         brand_name: str = "",
         cadence: str = "weekly",
         platforms: Optional[List[str]] = None,
-        max_budget_per_run_usd: float = 2.0,
+        max_live_calls_per_run: int = 40,
         checks_enabled: Optional[List[str]] = None,
     ) -> GEOMonitoringSchedule:
         sched = GEOMonitoringSchedule(
@@ -44,7 +44,7 @@ class GEOMonitoringEngine:
             brand_name=brand_name or domain.split(".")[0].capitalize(),
             cadence=cadence,
             platforms=platforms or ["chatgpt", "gemini", "claude", "perplexity"],
-            max_budget_per_run_usd=max(0.0, max_budget_per_run_usd),
+            max_live_calls_per_run=max(1, max_live_calls_per_run),
             data_quality_state=GEODataQualityState.OBSERVED,
         )
         if checks_enabled:

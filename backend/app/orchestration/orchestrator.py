@@ -1754,12 +1754,11 @@ class AnalysisOrchestrator:
             blackboard.blackboard_state["audit_tier"] = tier_id
             blackboard.blackboard_state["tier_features"] = _asdict(tier_features)
             logger.info(
-                "Applied %s-tier audit budget for %d page(s): $%.2f (~₹%.0f, %d calls, mode=%s)",
+                "Applied %s-tier AI limits for %d page(s): %d planned calls, stops at %d, mode=%s",
                 tier_id,
                 budget_plan.pages_count,
-                budget_plan.max_budget_usd,
-                budget_plan.max_budget_inr,
                 budget_plan.max_model_calls,
+                budget_plan.call_limit,
                 budget_plan.depth_mode,
             )
 
@@ -4301,7 +4300,6 @@ class AnalysisOrchestrator:
                         report=report,
                         model_router=model_router,
                         active_pillars=effective_pillars,
-                        audit_budget_usd=getattr(budget_plan, "max_budget_usd", None) if "budget_plan" in locals() else None,
                     )
                     report.document_narratives = doc_narrs
                     report.narrative_mode = overall_narr_mode

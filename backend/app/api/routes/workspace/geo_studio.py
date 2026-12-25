@@ -77,7 +77,6 @@ class ResearchBody(BaseModel):
 class GenerateBody(BaseModel):
     model: str = Field("platform", max_length=200)
     instructions: str = Field("", max_length=2000)
-    max_cost_usd: float = Field(1.0, ge=0.01, le=20)
 
 
 class EditBody(BaseModel):
@@ -134,8 +133,7 @@ async def research_content(project_id: str, content_id: str, body: ResearchBody,
 @router.post(C + "/content/{content_id}/generate")
 async def generate_content(project_id: str, content_id: str, body: GenerateBody, user: UserIdentity = Depends(_write)) -> Dict[str, Any]:
     p = _project(user, project_id)
-    return await _acall(content.generate, user.org_id, p, content_id, _actor(user), model=body.model, instructions=body.instructions,
-                        max_cost_usd=body.max_cost_usd)
+    return await _acall(content.generate, user.org_id, p, content_id, _actor(user), model=body.model, instructions=body.instructions)
 
 
 @router.put(C + "/content/{content_id}")

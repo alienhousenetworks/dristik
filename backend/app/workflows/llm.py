@@ -7,7 +7,7 @@ never guessed from another model's price).
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 
 class ModelUnavailable(Exception):
@@ -34,20 +34,6 @@ def models(org: str) -> List[Dict[str, Any]]:
     except Exception:  # noqa: BLE001 - connections are optional
         pass
     return out
-
-
-def estimate_cost(model_choice: str, org: str, input_tokens: int, output_tokens: int) -> Optional[float]:
-    from app.core.inference.pricing import price_call_from_settings
-
-    m = next((x for x in models(org) if x["id"] == model_choice), None)
-    if not m:
-        return None
-    from app.core.config import settings
-
-    creds = settings.get_llm_credentials() if model_choice == "platform" else {}
-    q = price_call_from_settings(provider=m.get("provider") or creds.get("provider"), model=m.get("model") or creds.get("model"),
-                                 input_tokens=input_tokens, output_tokens=output_tokens)
-    return q.cost_usd
 
 
 async def complete(org: str, model_choice: str, system: str, user: str, *, max_tokens: int, timeout_s: float,

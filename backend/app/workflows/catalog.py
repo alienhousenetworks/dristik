@@ -40,7 +40,6 @@ _AGENT = [
     {"key": "allowed_tools", "label": "Allowed tools", "type": "tools", "default": []},
     {"key": "brand_vault", "label": "Read the approved Brand Knowledge Vault", "type": "boolean", "default": True},
     {"key": "max_tokens", "label": "Maximum tokens (input + output, all calls)", "type": "number", "default": 12000, "min": 500, "max": 200000},
-    {"key": "max_cost_usd", "label": "Maximum cost (USD)", "type": "number", "default": 0.5, "min": 0.01, "max": 50},
     {"key": "max_steps", "label": "Maximum tool-use rounds", "type": "number", "default": 3, "min": 0, "max": 6},
     {"key": "require_approval", "label": "A person must approve the output", "type": "boolean", "default": False},
     *_RETRY,
@@ -89,7 +88,6 @@ NODE_TYPES: Dict[str, Dict[str, Any]] = {
                                {"key": "input_sources", "label": "Based on", "type": "inputs", "default": []},
                                {"key": "length_words", "label": "Length (words)", "type": "number", "default": 500, "min": 50, "max": 3000},
                                {"key": "model", "label": "Model", "type": "model", "default": "platform"},
-                               {"key": "max_cost_usd", "label": "Maximum cost (USD)", "type": "number", "default": 0.5, "min": 0.01, "max": 50},
                                {"key": "max_tokens", "label": "Maximum tokens", "type": "number", "default": 8000, "min": 500, "max": 100000},
                                {"key": "require_approval", "label": "A person must approve the draft", "type": "boolean", "default": True},
                                *_RETRY]},
@@ -140,7 +138,6 @@ NODE_TYPES: Dict[str, Dict[str, Any]] = {
                    {"key": "sections", "label": "Sections (from earlier steps)", "type": "inputs", "default": []},
                    {"key": "executive_summary", "label": "Write an AI executive summary", "type": "boolean", "default": False},
                    {"key": "model", "label": "Model", "type": "model", "default": "platform"},
-                   {"key": "max_cost_usd", "label": "Maximum cost (USD)", "type": "number", "default": 0.3, "min": 0.01, "max": 20},
                    {"key": "max_tokens", "label": "Maximum tokens", "type": "number", "default": 6000, "min": 500, "max": 50000}, *_RETRY]},
 }
 AI_NODES = {"ai_agent", "content_generation", "report"}

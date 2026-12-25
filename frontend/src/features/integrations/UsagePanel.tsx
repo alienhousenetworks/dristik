@@ -6,11 +6,11 @@ import { API_BASE } from '@/api/client';
 import { EmptyState, ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { cn } from '@/lib/cn';
 
-const METRIC_LABEL = { calls: 'calls', credits: 'credits', usd: 'USD' } as const;
+const METRIC_LABEL = { calls: 'calls', credits: 'credits' } as const;
 const STATE_TONE = { OK: 'bg-accent', WARNING: 'bg-status-degraded', EXCEEDED: 'bg-status-failed' } as const;
 
-function fmt(metric: 'calls' | 'credits' | 'usd', v: number) {
-  return metric === 'usd' ? `$${v.toFixed(2)}` : Math.round(v).toLocaleString();
+function fmt(v: number) {
+  return Math.round(v).toLocaleString();
 }
 
 function BudgetRow({ budget, onDelete }: { budget: UsageBudget; onDelete: () => void }) {
@@ -35,7 +35,7 @@ function BudgetRow({ budget, onDelete }: { budget: UsageBudget; onDelete: () => 
             <div className={cn('h-full rounded-full', STATE_TONE[m.state])} style={{ width: `${Math.min(100, m.used_pct ?? 0)}%` }} />
           </div>
           <span className="w-36 text-right">
-            {fmt(m.metric, m.spent)} / {fmt(m.metric, m.limit)}
+            {fmt(m.spent)} / {fmt(m.limit)}
           </span>
         </div>
       ))}
@@ -46,7 +46,7 @@ function BudgetRow({ budget, onDelete }: { budget: UsageBudget; onDelete: () => 
 function BudgetForm({ providers, onSave, pending }: { providers: string[]; onSave: (b: BudgetInput) => void; pending: boolean }) {
   const [provider, setProvider] = useState('*');
   const [period, setPeriod] = useState<'day' | 'month'>('month');
-  const [metric, setMetric] = useState<'calls' | 'credits' | 'usd'>('credits');
+  const [metric, setMetric] = useState<'calls' | 'credits'>('credits');
   const [limit, setLimit] = useState('');
   const [enforcement, setEnforcement] = useState<'block' | 'warn'>('block');
   const value = Number(limit);
@@ -79,11 +79,10 @@ function BudgetForm({ providers, onSave, pending }: { providers: string[]; onSav
       <label className="flex flex-col gap-0.5">
         Limit
         <span className="flex gap-1">
-          <input type="number" min={0} step="any" value={limit} onChange={(e) => setLimit(e.target.value)} aria-label="Limit" className="w-24 rounded-control border border-line-subtle bg-surface px-2 py-1" />
-          <select value={metric} onChange={(e) => setMetric(e.target.value as 'calls' | 'credits' | 'usd')} aria-label="Limit unit" className="rounded-control border border-line-subtle bg-surface px-2 py-1">
+          <input type="number" min={0} step={1} value={limit} onChange={(e) => setLimit(e.target.value)} aria-label="Limit" className="w-24 rounded-control border border-line-subtle bg-surface px-2 py-1" />
+          <select value={metric} onChange={(e) => setMetric(e.target.value as 'calls' | 'credits')} aria-label="Limit unit" className="rounded-control border border-line-subtle bg-surface px-2 py-1">
             <option value="credits">credits</option>
             <option value="calls">calls</option>
-            <option value="usd">USD (provider-reported)</option>
           </select>
         </span>
       </label>

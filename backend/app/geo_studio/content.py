@@ -240,8 +240,7 @@ def _schema(c: Dict[str, Any], markdown: str, profile: Optional[Dict[str, Any]])
     return json.dumps({"@context": "https://schema.org", "@graph": graph}, indent=2) if graph else ""
 
 
-async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, model: str = "platform", instructions: str = "",
-                   max_cost_usd: float = 1.0) -> Dict[str, Any]:
+async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, model: str = "platform", instructions: str = "") -> Dict[str, Any]:
     from app.brand_vault.knowledge import prompt_block
     from app.workflows import llm
 
@@ -262,9 +261,6 @@ async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, m
         f"TITLE: {c['title']}", research.digest(res),
         f"EXISTING PAGE TO REFRESH (keep what is accurate, cite it as the customer page source):\n{existing[:8000]}" if existing else "",
         f"EXTRA INSTRUCTIONS: {instructions[:2000]}" if instructions.strip() else "", "Write the piece now."] if x)
-    est = llm.estimate_cost(model, org, (len(system) + len(user)) // 4, min(8000, spec["words"] * 3))
-    if est is not None and est > max_cost_usd:
-        raise Invalid(f"This generation could cost ${est:.3f}, above the ${max_cost_usd:.2f} limit.")
     try:
         from app.data_platform.ai_ledger import ai_context
 

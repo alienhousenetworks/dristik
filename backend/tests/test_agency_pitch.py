@@ -94,7 +94,7 @@ def _org(name="Agency"):
 PITCH = {"prospect_name": "Northwind CRM", "website": "northwind-crm.io", "contact_email": "cmo@northwind-crm.io",
          "capabilities": ["ai_visibility", "competitor_visibility", "content_opportunities", "seo_audit", "website_intelligence"],
          "engines": ["chatgpt", "gemini"], "prompts": ["best crm for small teams", "crm with email sync"], "competitors": ["rival.com"],
-         "quotas": {"max_prompts": 5, "max_engines": 2, "max_pages": 20, "crawl_budget": 40, "max_reports": 2, "max_cost_usd": 2}}
+         "quotas": {"max_prompts": 5, "max_engines": 2, "max_pages": 20, "crawl_budget": 40, "max_reports": 2, "max_ai_answers": 100}}
 
 
 def _agency(c):
@@ -169,7 +169,7 @@ def test_analyses_quotas_usage_and_report_sharing(env):
     d = c.get(f"{API}/agency/pitches/{pid}").json()
     job = d["jobs"][0]
     assert job["status"] == "succeeded" and job["result"]["answers"] == 4 and job["result"]["mentioned"] == 1
-    assert d["usage"]["used"]["ai_answers"] == 4 and d["usage"]["used"]["max_cost_usd"] == pytest.approx(0.2)
+    assert d["usage"]["used"]["ai_answers"] == 4 and d["usage"]["used"]["cost_usd"] == pytest.approx(0.2)
 
     # audit: page budget and crawl budget enforced, usage settled from the real page count
     assert "per-analysis limit" in c.post(f"{API}/agency/pitches/{pid}/jobs", json={"kind": "audit", "pages": 25}).json()["detail"]["message"]
@@ -232,16 +232,16 @@ def test_analyses_quotas_usage_and_report_sharing(env):
     assert anon.get(f"{API}/public/pitch-reports/{token}").status_code == 404  # old token no longer exists
 
 
-def test_cost_quota_blocks_work(env):
+def test_ai_answer_quota_blocks_reruns(env):
     c, _ = _org()
     _agency(c)
-    p = c.post(f"{API}/agency/pitches", json={**PITCH, "quotas": {**PITCH["quotas"], "max_cost_usd": 0.5}}).json()
+    p = c.post(f"{API}/agency/pitches", json={**PITCH, "quotas": {**PITCH["quotas"], "max_ai_answers": 10}}).json()
     c.put(f"{API}/agency/pitches/{p['pitch_id']}/prompts", json={"prompts": [f"best crm option {i}" for i in range(5)]})
-    r = c.post(f"{API}/agency/pitches/{p['pitch_id']}/jobs", json={"kind": "ai_visibility"})  # 5 x 2 x 0.05 = 0.50 OK
+    r = c.post(f"{API}/agency/pitches/{p['pitch_id']}/jobs", json={"kind": "ai_visibility"})  # 5 x 2 = 10 answers OK
     assert r.status_code == 200
     _drain(env)
     r = c.post(f"{API}/agency/pitches/{p['pitch_id']}/jobs", json={"kind": "ai_visibility"})
-    assert r.status_code == 422 and "API cost" in r.json()["detail"]["message"]
+    assert r.status_code == 422 and "0 of 10 AI answers left" in r.json()["detail"]["message"]
     ev = c.get(f"{API}/agency/pitches/{p['pitch_id']}").json()["events"]
     assert any(e["action"] == "quota.blocked" for e in ev)
 
@@ -316,3 +316,17 @@ def test_tenant_isolation(env):
     assert b.get(f"{API}/projects/{p['project_id']}").status_code in (403, 404)
     # same prospect pitched by two agencies stays separate
     assert b.post(f"{API}/agency/pitches", json=PITCH).status_code == 200
+
+
+def test_pitches_and_caps_saved_with_the_old_dollar_limit_still_work(env):
+    from app.agency_pitch import policy
+
+    old = {**policy.DEFAULT_CAPS, "max_cost_usd": 0.01}
+    old.pop("max_ai_answers")
+    c, org = _org()
+    _agency(c)
+    p = c.post(f"{API}/agency/pitches", json=PITCH).json()
+    store.update("ap_agencies", "org_id", org, {"caps_json": json.dumps(old)})
+    store.update("ap_pitches", "pitch_id", p["pitch_id"], {"quotas_json": json.dumps({k: v for k, v in old.items() if k in (*policy.QUOTA_KEYS, "max_cost_usd")})})
+    assert "max_cost_usd" not in policy.agency(org)["caps"] and policy.validate_caps(policy.agency(org)["caps"])["max_ai_answers"] == 750
+    assert c.post(f"{API}/agency/pitches/{p['pitch_id']}/jobs", json={"kind": "ai_visibility"}).status_code == 200

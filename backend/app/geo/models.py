@@ -182,8 +182,6 @@ class GEOAuditScope(GEOCanonicalRecord):
     )
     repetitions: int = Field(default=1, ge=1, le=5)
     max_prompts: int = Field(default=24, ge=4, le=200)
-    budget_usd: float = Field(default=5.0, ge=0.0)
-    per_provider_budget_usd: Dict[str, float] = Field(default_factory=dict)
     allow_provider_fallback: bool = False
     pii_redaction_enabled: bool = True
     allow_live_provider_calls: bool = True
@@ -204,7 +202,6 @@ class GEOAudit(GEOCanonicalRecord):
     readiness_score: Optional[float] = None
     methodology_composite_score: Optional[float] = None
     qa_status: str = "pending"
-    budget_usd: float = 5.0
     spent_usd: float = 0.0
     budget_paused: bool = False
     idempotency_key: Optional[str] = None
@@ -746,11 +743,11 @@ class GEOMonitoringSchedule(GEOCanonicalRecord):
     cadence: str = "weekly"  # daily | weekly | monthly
     platforms: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"])
     prompt_suite_version: int = 1
-    max_budget_per_run_usd: float = 2.0
+    max_live_calls_per_run: int = 40
     enabled: bool = True
     last_run_at: Optional[str] = None
     last_audit_id: Optional[str] = None
-    last_run_status: Optional[str] = None  # RUNNING | COMPLETED | PARTIAL | FAILED | CANCELLED | SKIPPED (plan budget)
+    last_run_status: Optional[str] = None  # RUNNING | COMPLETED | PARTIAL | FAILED | CANCELLED | SKIPPED (plan checks used up)
     last_run_detail: Optional[str] = None
     run_count: int = 0
     checks_enabled: List[str] = Field(

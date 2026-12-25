@@ -196,7 +196,7 @@ def list_budgets(org_id: str) -> List[Dict[str, Any]]:
 
 
 def set_budget(org_id: str, *, provider: str, period: str, limit_calls: Optional[int] = None,
-               limit_credits: Optional[int] = None, limit_usd: Optional[float] = None,
+               limit_credits: Optional[int] = None,
                enforcement: str = "block", warn_at_pct: int = 80, actor: Optional[str] = None) -> Dict[str, Any]:
     if not org_id or org_id in ("org_default", "default"):
         raise ValueError("A valid organization is required.")
@@ -207,22 +207,22 @@ def set_budget(org_id: str, *, provider: str, period: str, limit_calls: Optional
         raise ValueError(f"period must be one of {PERIODS}.")
     if enforcement not in ENFORCEMENT:
         raise ValueError(f"enforcement must be one of {ENFORCEMENT}.")
-    if limit_calls is None and limit_credits is None and limit_usd is None:
-        raise ValueError("Set at least one limit (calls, credits or USD).")
-    for name, value in (("limit_calls", limit_calls), ("limit_credits", limit_credits), ("limit_usd", limit_usd)):
+    if limit_calls is None and limit_credits is None:
+        raise ValueError("Set at least one limit (calls or credits).")
+    for name, value in (("limit_calls", limit_calls), ("limit_credits", limit_credits)):
         if value is not None and value < 0:
             raise ValueError(f"{name} cannot be negative.")
     if not (1 <= int(warn_at_pct) <= 100):
         raise ValueError("warn_at_pct must be between 1 and 100.")
     with _lock, _connect() as conn:
         conn.execute(
-            """INSERT INTO usage_budgets (budget_id, org_id, provider, period, limit_calls, limit_credits, limit_usd,
-               enforcement, warn_at_pct, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """INSERT INTO usage_budgets (budget_id, org_id, provider, period, limit_calls, limit_credits,
+               enforcement, warn_at_pct, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(org_id, provider, period) DO UPDATE SET limit_calls = excluded.limit_calls,
-               limit_credits = excluded.limit_credits, limit_usd = excluded.limit_usd,
+               limit_credits = excluded.limit_credits, limit_usd = NULL,
                enforcement = excluded.enforcement, warn_at_pct = excluded.warn_at_pct,
                updated_by = excluded.updated_by, updated_at = excluded.updated_at""",
-            (f"bud_{uuid.uuid4().hex[:12]}", org_id, provider, period, limit_calls, limit_credits, limit_usd,
+            (f"bud_{uuid.uuid4().hex[:12]}", org_id, provider, period, limit_calls, limit_credits,
              enforcement, int(warn_at_pct), actor, _now().isoformat()))
         conn.commit()
     return next(b for b in list_budgets(org_id) if b["provider"] == provider and b["period"] == period)
@@ -258,7 +258,7 @@ def _evaluate_budgets(conn: sqlite3.Connection, org_id: str, provider: str, add:
     for b in budgets:
         b = dict(b)
         spent = _spent(conn, org_id, b["provider"], _period_start(b["period"]))
-        for metric, limit_key in (("calls", "limit_calls"), ("credits", "limit_credits"), ("usd", "limit_usd")):
+        for metric, limit_key in (("calls", "limit_calls"), ("credits", "limit_credits")):
             limit = b[limit_key]
             if limit is None:
                 continue
@@ -278,7 +278,7 @@ def budget_status(org_id: str) -> List[Dict[str, Any]]:
         for b in budgets:
             spent = _spent(conn, org_id, b["provider"], _period_start(b["period"]))
             metrics = []
-            for metric, key in (("calls", "limit_calls"), ("credits", "limit_credits"), ("usd", "limit_usd")):
+            for metric, key in (("calls", "limit_calls"), ("credits", "limit_credits")):
                 if b[key] is None:
                     continue
                 limit = float(b[key])
@@ -286,6 +286,9 @@ def budget_status(org_id: str) -> List[Dict[str, Any]]:
                                 "used_pct": round(spent[metric] / limit * 100, 1) if limit else None,
                                 "state": ("EXCEEDED" if spent[metric] >= limit and limit > 0 else
                                           "WARNING" if limit and spent[metric] >= limit * b["warn_at_pct"] / 100 else "OK")})
+            b.pop("limit_usd", None)
+            if not metrics:  # an old dollar-only budget: no longer applied
+                continue
             result.append({**b, "period_start": _period_start(b["period"]), "metrics": metrics,
                            "in_flight_calls": int(spent["held_calls"])})
     return result

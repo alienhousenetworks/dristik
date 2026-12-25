@@ -423,8 +423,9 @@ class Settings(BaseSettings):
     SYSTEM_ADMIN_PASSWORD: str = "DristikAdmin1!"
     SYSTEM_ADMIN_NAME: str = "Dristik Admin"
     
-    # Budget & Cost Limits (Phase 2 dynamic ₹20–₹30/page Frontier AI budget scaling)
-    ENFORCE_HARD_BUDGET_CAP: bool = Field(default=True, description="Toggle hard USD/call-count enforcement in ModelRouter")
+    # Usage limits count units (pages, AI calls, tokens), never money. Cost is measured and reported only.
+    AUDIT_CALL_LIMIT_HEADROOM: float = Field(default=3.0, ge=1.0, le=20.0, description="An audit stops at (planned AI calls for its page count and tier) x this; it catches runaway audits, not normal ones")
+    AUDIT_MIN_CALL_LIMIT: int = Field(default=300, ge=50, le=10000, description="Lowest AI call limit for any audit that uses AI, whatever its size")
     ENFORCE_CREDITS: bool = Field(default=True, description="Require sufficient org credit balance before launching audits")
     DEFAULT_NEW_ORG_CREDITS: int = Field(default=20, ge=0, description="Starter credits granted to newly created organizations")
     AI_DEPTH_MODE: str = Field(default="tiered_frontier", description="tiered_frontier (default) | frontier_all")
@@ -449,18 +450,10 @@ class Settings(BaseSettings):
     # Stage 7b: AI Report & Deck Narrative Synthesis (5 PDFs + 5 PPTXs)
     ENABLE_AI_REPORT_NARRATIVES: bool = Field(default=True, description="Enable Stage 7b AI narrative synthesis for 5 PDFs + 5 PPTXs")
     REPORT_SIZING_MODE: str = Field(default="auto", description="Report depth sizing: 'auto', 'standard', or 'deep'")
-    REPORT_BUDGET_SHARE_PCT: float = Field(default=0.15, ge=0.0, le=1.0, description="Max share of total audit budget allocated to Stage 7b reporting")
-    REPORT_MIN_BUDGET_USD: float = Field(default=0.35, ge=0.0, description="Minimum USD reporting budget floor so small-site Executive PDF/PPT are never squeezed")
     REPORT_DEEP_MIN_PAGES: int = Field(default=50, ge=1, description="Auto-promote reporting tier to 'deep' when crawled pages exceed this threshold")
     REPORT_DEEP_MIN_FINDINGS: int = Field(default=60, ge=1, description="Auto-promote reporting tier to 'deep' when verified findings exceed this threshold")
     REPORT_CRITIC_SAMPLE_LOW_RISK: bool = Field(default=True, description="Always critic 100% of Executive/GEO/CRO; prioritize high-risk chapters on SEO/AEO")
-    AUDIT_BASE_BUDGET_USD: float = Field(default=0.45, ge=0.0, description="Fixed site-level AI budget for Business Understanding, AEO 100-Q, Critic, Remediation")
-    AUDIT_PER_PAGE_USD_TIER1: float = Field(default=0.30, ge=0.0, description="Per-page AI budget for pages 1-20 (~₹25.5/page)")
-    AUDIT_PER_PAGE_USD_TIER2: float = Field(default=0.24, ge=0.0, description="Per-page AI budget for pages 21-50 (~₹20.4/page)")
-    AUDIT_PER_PAGE_USD_TIER3: float = Field(default=0.18, ge=0.0, description="Per-page AI budget for pages 51+ (~₹15.3/page volume taper)")
     USD_TO_INR_RATE: float = Field(default=85.0, gt=0.0, description="USD to INR display conversion rate")
-    AUDIT_ENTERPRISE_MIN_BUDGET_USD: float = Field(default=12.0, ge=0.0, description="Enterprise AI budget floor (fixed part) so small full-depth audits are not cut off")
-    AUDIT_ENTERPRISE_MIN_PER_PAGE_USD: float = Field(default=0.20, ge=0.0, description="Enterprise AI budget floor (per-page part)")
     ENTERPRISE_AI_DEPTH_MODE: str = Field(default="tiered_frontier", description="Routing for Enterprise page packs: tiered_frontier (Sonnet strategy + copy quota, Luna page fan-out) or frontier_all (Sonnet everywhere, much higher cost)")
     CRAWL_SCALE_RULES_ENABLED: bool = Field(default=True, description="All tiers: per-page caps and e-commerce deep/light routing (pagination 2+, variants, search, account pages never use a deep page)")
     PAGE_CREDIT_WEIGHTING: bool = Field(default=True, description="All tiers: pages longer than 8,000 words use extra page credits (max 3 per URL)")
@@ -472,7 +465,6 @@ class Settings(BaseSettings):
     PDF_OCR_MAX_PAGES: int = Field(default=20, ge=1, le=200, description="Max pages OCR'd per scanned PDF")
     PDF_OCR_LANGUAGES: str = Field(default="eng+hin", description="Tesseract language packs (installed in the Docker image)")
     PDF_AUDIT_ENABLED: bool = Field(default=True, description="Inventory linked PDFs and deep-audit the top ones within the pack allowance")
-    ANALYSIS_MAX_COST_USD: float = 5
     ANALYSIS_MAX_MODEL_CALLS: int = 300
     ANALYSIS_MAX_REASONING_CALLS: int = 40
     ANALYSIS_TIMEOUT_SECONDS: int = 300
@@ -483,18 +475,15 @@ class Settings(BaseSettings):
     ANTHROPIC_WEB_SEARCH_MAX_USES: int = Field(default=1, ge=1, le=5)
     OPENAI_SEARCH_MODEL: Optional[str] = None
     # Public grader (unauthenticated). The live AI check spends platform money, so it has a
-    # global daily budget and per-visitor limits; the visitor key is an HMAC of the address.
+    # global daily call limit and per-visitor limits; the visitor key is an HMAC of the address.
     PUBLIC_GRADER_DB_PATH: Optional[str] = None
     PUBLIC_GRADER_AI_ENABLED: bool = True
-    PUBLIC_GRADER_AI_DAILY_BUDGET_USD: float = Field(default=2.00, ge=0.0)
     PUBLIC_GRADER_AI_DAILY_PROBES: int = Field(default=120, ge=0, le=10000)
     PUBLIC_GRADER_AI_PROMPTS: int = Field(default=3, ge=1, le=5)
     PUBLIC_GRADER_AI_MAX_ENGINES: int = Field(default=2, ge=1, le=4)
-    PUBLIC_GRADER_AI_PER_GRADE_BUDGET_USD: float = Field(default=0.25, ge=0.0)
     PUBLIC_GRADER_AI_PER_CLIENT_DAILY: int = Field(default=3, ge=0, le=100)
     PUBLIC_GRADER_PER_CLIENT_DAILY: int = Field(default=30, ge=1, le=1000)
     PUBLIC_GRADER_RESULT_TTL_DAYS: int = Field(default=30, ge=1, le=365)
-    GEO_AUDIT_DEFAULT_BUDGET_USD: float = Field(default=1.00, ge=0.0)
     GEO_AUDIT_MAX_LIVE_CALLS: int = Field(default=40, ge=1, le=1000)
     GEO_MAX_PROMPTS_QUICK: int = Field(default=5, ge=1, le=100)
     GEO_MAX_PROMPTS_STANDARD: int = Field(default=10, ge=1, le=200)

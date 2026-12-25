@@ -120,8 +120,6 @@ class CreateGEOAuditRequest(BaseModel):
     mode: str = Field(default="standard", pattern="^(quick|standard|deep|monitoring)$")
     repetitions: int = Field(default=1, ge=1, le=5)
     max_prompts: int = Field(default=18, ge=4, le=200)
-    budget_usd: float = Field(default=5.0, ge=0.0, le=250.0)
-    per_provider_budget_usd: Dict[str, float] = Field(default_factory=dict)
     allow_provider_fallback: bool = False
     pii_redaction_enabled: bool = True
     allow_live_provider_calls: bool = True
@@ -245,7 +243,7 @@ class CreateScheduleRequest(BaseModel):
     brand_name: str = ""
     cadence: str = Field(default="weekly", pattern="^(daily|weekly|monthly)$")
     platforms: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"])
-    max_budget_per_run_usd: float = Field(default=2.0, ge=0.0, le=100.0)
+    max_live_calls_per_run: int = Field(default=40, ge=1, le=1000)
     checks_enabled: Optional[List[str]] = None
 
 
@@ -295,8 +293,6 @@ async def create_geo_audit(
         mode=req.mode,
         repetitions=req.repetitions,
         max_prompts=req.max_prompts,
-        budget_usd=req.budget_usd,
-        per_provider_budget_usd=req.per_provider_budget_usd,
         allow_provider_fallback=req.allow_provider_fallback,
         pii_redaction_enabled=req.pii_redaction_enabled,
         allow_live_provider_calls=req.allow_live_provider_calls,
@@ -1152,7 +1148,7 @@ class UpdateScheduleRequest(BaseModel):
     enabled: Optional[bool] = None
     cadence: Optional[str] = Field(default=None, pattern="^(daily|weekly|monthly)$")
     platforms: Optional[List[str]] = None
-    max_budget_per_run_usd: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    max_live_calls_per_run: Optional[int] = Field(default=None, ge=1, le=1000)
 
 
 def _schedule_or_404(user: UserIdentity, schedule_id: str):
@@ -1186,7 +1182,7 @@ def delete_monitoring_schedule(schedule_id: str, user: UserIdentity = Depends(re
 @router.post("/monitoring/schedules/{schedule_id}/run", status_code=status.HTTP_202_ACCEPTED)
 def run_monitoring_schedule_now(schedule_id: str, background_tasks: BackgroundTasks,
                                 user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
-    """Run a schedule now (live provider calls, capped by its per-run budget)."""
+    """Run a schedule now (live provider calls, capped by its per-run call limit)."""
     from app.geo import schedule_runner
 
     store = get_geo_store()
@@ -1212,7 +1208,7 @@ def create_monitoring_schedule(
         brand_name=req.brand_name,
         cadence=req.cadence,
         platforms=req.platforms,
-        max_budget_per_run_usd=req.max_budget_per_run_usd,
+        max_live_calls_per_run=req.max_live_calls_per_run,
         checks_enabled=req.checks_enabled,
     )
     return {"schedule": sched.model_dump()}

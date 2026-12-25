@@ -449,7 +449,7 @@ def test_geo_second_run_in_a_window_is_a_new_audit(monkeypatch):
     from app.geo.models import GEOMonitoringSchedule
     from app.geo.schedule_runner import run_schedule
 
-    monkeypatch.setattr(plan_limits, "monitoring_budget_left", lambda org: None)
+    monkeypatch.setattr(plan_limits, "citation_allowance", lambda org, wanted: {"allowed": wanted, "reason": None})
     from app.geo import orchestrator as mod
 
     async def no_crawl(self):

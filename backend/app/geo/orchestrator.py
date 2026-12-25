@@ -166,9 +166,7 @@ class GEOAuditOrchestrator:
         mode: str = "standard",
         repetitions: int = 1,
         max_prompts: Optional[int] = None,
-        budget_usd: Optional[float] = None,
         max_live_calls: Optional[int] = None,
-        per_provider_budget_usd: Optional[Dict[str, float]] = None,
         allow_provider_fallback: bool = False,
         pii_redaction_enabled: bool = True,
         allow_live_provider_calls: bool = True,
@@ -187,18 +185,12 @@ class GEOAuditOrchestrator:
             if max_prompts is None
             else int(max_prompts)
         )
-        resolved_budget_usd = (
-            float(getattr(settings, "GEO_AUDIT_DEFAULT_BUDGET_USD", 1.00))
-            if budget_usd is None
-            else float(budget_usd)
-        )
         self.max_live_calls = (
             int(getattr(settings, "GEO_AUDIT_MAX_LIVE_CALLS", 40))
             if max_live_calls is None
             else int(max_live_calls)
         )
         max_prompts = resolved_max_prompts
-        budget_usd = resolved_budget_usd
         self.tenant_id = tenant_id
         self.target_url = target_url if "://" in target_url else f"https://{target_url}"
         parsed = urlparse(self.target_url)
@@ -238,8 +230,6 @@ class GEOAuditOrchestrator:
                 platforms_requested=list(platforms_requested or ["chatgpt", "gemini", "claude", "perplexity"]),
                 repetitions=max(1, min(repetitions, 5)),
                 max_prompts=max(4, min(max_prompts, 200)),
-                budget_usd=max(0.0, budget_usd),
-                per_provider_budget_usd=dict(per_provider_budget_usd or {}),
                 allow_provider_fallback=allow_provider_fallback,
                 pii_redaction_enabled=pii_redaction_enabled,
                 allow_live_provider_calls=allow_live_provider_calls,
@@ -253,7 +243,6 @@ class GEOAuditOrchestrator:
                 mode=mode,
                 status=GEOAuditStatus.QUEUED.value,
                 publication_status=GEOPublicationStatus.DRAFT.value,
-                budget_usd=self.scope.budget_usd,
                 idempotency_key=idempotency_key,
             )
             if audit_id:
@@ -564,18 +553,11 @@ class GEOAuditOrchestrator:
                             cached_raw = entry[1].model_copy(update={"estimated_cost_usd": 0.0})
 
                     if cached_raw is None:
-                        # Strict pre-dispatch budget & max_live_calls guard under lock so concurrent tasks can't overshoot
+                        # Strict pre-dispatch max_live_calls guard under lock so concurrent tasks can't overshoot
                         async with budget_lock:
-                            prov_cap = self.scope.per_provider_budget_usd.get(pid)
-                            if self.scope.budget_usd > 0 and total_spend >= self.scope.budget_usd:
-                                budget_paused = True
-                                self.audit.budget_paused = True
-                                return
                             if self.max_live_calls > 0 and live_calls_dispatched >= self.max_live_calls:
                                 budget_paused = True
                                 self.audit.budget_paused = True
-                                return
-                            if prov_cap is not None and provider_spend.get(pid, 0.0) >= prov_cap:
                                 return
                             live_calls_dispatched += 1
 

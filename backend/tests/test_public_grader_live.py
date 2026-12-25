@@ -42,7 +42,6 @@ def grader(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PUBLIC_GRADER_AI_PROMPTS", 3)
     monkeypatch.setattr(settings, "PUBLIC_GRADER_AI_MAX_ENGINES", 2)
     monkeypatch.setattr(settings, "PUBLIC_GRADER_AI_DAILY_PROBES", 120)
-    monkeypatch.setattr(settings, "PUBLIC_GRADER_AI_DAILY_BUDGET_USD", 2.0)
     monkeypatch.setattr(settings, "PUBLIC_GRADER_AI_PER_CLIENT_DAILY", 3)
     monkeypatch.setattr(settings, "PUBLIC_GRADER_PER_CLIENT_DAILY", 30)
     from app.api.routes.audits.public_grader import reset_public_grader_limits

@@ -373,7 +373,6 @@ Declared vs detected site type can emit a `ContradictionReport`.
 | `CRAWL_CONCURRENCY` | 3 | |
 | `PLAYWRIGHT_ENABLED` | true | JS render |
 | `SSRF_PROTECTION_ENABLED` | true | Blocks private IPs / bad schemes |
-| `ANALYSIS_MAX_COST_USD` | 0.05 | Budget cap |
 | `ANALYSIS_MAX_MODEL_CALLS` | 25 | |
 | `ANALYSIS_MAX_REASONING_CALLS` | 6 | |
 | `ANALYSIS_TIMEOUT_SECONDS` | 180 | |

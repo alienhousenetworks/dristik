@@ -147,7 +147,7 @@ test('studio has nine screens and shows the research the writer used', async () 
   expect(screen.getByText('C:clm1')).toBeInTheDocument();
   expect(screen.getByText('crm data migration checklist')).toBeInTheDocument();
   fireEvent.click(screen.getByText('Generate and run gates'));
-  await waitFor(() => expect(post).toHaveBeenCalledWith(`${P}/studio/content/cnt_1/generate`, { model: 'platform', instructions: '', max_cost_usd: 1 }));
+  await waitFor(() => expect(post).toHaveBeenCalledWith(`${P}/studio/content/cnt_1/generate`, { model: 'platform', instructions: '' }));
 });
 
 test('creating a piece posts the brief and opens its research', async () => {

@@ -246,7 +246,7 @@ def versions(wid: str) -> List[Dict[str, Any]]:
 
 # ------------------------------------------------------------------------------ runs
 def create_run(org: str, pid: str, wid: str, version: int, trigger_type: str, trigger: Dict[str, Any], idem: str, actor: str,
-               graph: Dict[str, Any], granted: Sequence[str], estimated: Optional[float], is_test: bool = False) -> tuple:
+               graph: Dict[str, Any], granted: Sequence[str], is_test: bool = False) -> tuple:
     """(run, created). An existing run with the same idempotency key is returned instead of a new one."""
     rid = new_id("run")
     ts = now()
@@ -257,8 +257,8 @@ def create_run(org: str, pid: str, wid: str, version: int, trigger_type: str, tr
             c.execute("ROLLBACK")
             return get_run(org, pid, ex["run_id"]), False
         c.execute("INSERT INTO wf_runs (run_id, org_id, project_id, workflow_id, version, status, trigger_type, trigger_json, idempotency_key, "
-                  "created_by, created_at, estimated_max_cost_usd, graph_json, granted_json, is_test) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (rid, org, pid, wid, version, "queued", trigger_type, _j(trigger), idem, actor, ts, estimated, _j(graph), _j(list(granted)),
+                  "created_by, created_at, graph_json, granted_json, is_test) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (rid, org, pid, wid, version, "queued", trigger_type, _j(trigger), idem, actor, ts, _j(graph), _j(list(granted)),
                    1 if is_test else 0))
         for n in graph.get("nodes") or []:
             c.execute("INSERT INTO wf_node_runs (run_id, node_id, node_type, status, updated_at) VALUES (?,?,?,?,?)", (rid, n["id"], n["type"], "pending", ts))

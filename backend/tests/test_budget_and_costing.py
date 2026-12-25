@@ -93,8 +93,8 @@ def test_telemetry_actual_provider_billed():
     assert telemetry.telemetry.has_actual_costs is True
 
 
-def test_budget_manager_check_and_breakdown():
-    bm = BudgetManager(max_budget_usd=1.00)
+def test_ledger_breakdown():
+    bm = BudgetManager()
     t = TelemetryData(
         estimated_cost_usd=0.25,
         actual_cost_usd=0.10,
@@ -106,11 +106,6 @@ def test_budget_manager_check_and_breakdown():
         total_latency_ms=8500.0,
         cost_basis="mixed",
     )
-    status = bm.check_budget(t)
-    assert status.is_exceeded is False
-    assert status.utilization_pct == 25.0
-    assert status.remaining_usd == 0.75
-
     breakdown = bm.generate_full_ledger_breakdown(t)
     assert breakdown["summary"]["total_cost_usd"] == 0.25
     assert breakdown["summary"]["actual_cost_usd"] == 0.10

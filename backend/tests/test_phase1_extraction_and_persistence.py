@@ -76,26 +76,30 @@ SAMPLE_HTML = """
 """
 
 
-def test_phase0_5_budget_defaults_and_enforcement_flag(monkeypatch):
-    cfg = Settings(_env_file=None)
-    # Defaults raised in cb08f8c ("increase analysis max cost ... and max model calls to 300").
-    assert cfg.ANALYSIS_MAX_COST_USD == 5.0
-    assert cfg.ANALYSIS_MAX_MODEL_CALLS == 300
-    assert cfg.ENFORCE_HARD_BUDGET_CAP is True
-
-    # Flag disabled -> implicit budget check does not block
+def test_audits_stop_on_their_call_limit_and_never_on_cost():
     tracker = TelemetryTracker()
-    tracker.telemetry.model_calls_count = 999
+    tracker.telemetry.estimated_cost_usd = 10_000.0
     router = ModelRouter(telemetry_tracker=tracker)
-    monkeypatch.setattr(settings, "ENFORCE_HARD_BUDGET_CAP", False)
+    assert router._is_budget_exhausted() is None  # no audit limit set
+    plan = router.apply_page_budget(10, tier_id="starter")
     assert router._is_budget_exhausted() is None
+    tracker.telemetry.model_calls_count = plan.call_limit
+    assert "max_model_calls_reached" in router._is_budget_exhausted()
 
-    # Call-count caps are no longer enforced; only page-derived USD budgets are.
-    strict_router = ModelRouter(telemetry_tracker=tracker, max_model_calls=10)
-    assert strict_router._is_budget_exhausted() is None
-    tracker.telemetry.estimated_cost_usd = 5.0
-    usd_router = ModelRouter(telemetry_tracker=tracker, max_budget_usd=1.0)
-    assert usd_router._is_budget_exhausted() is not None
+    basic = ModelRouter(telemetry_tracker=TelemetryTracker())
+    basic.apply_page_budget(10, tier_id="basic")
+    assert "tier_has_no_ai_budget" in basic._is_budget_exhausted()
+
+
+def test_call_limit_grows_with_pages_and_leaves_room_for_normal_audits(monkeypatch):
+    from app.core.inference.budget_manager import BudgetManager
+
+    monkeypatch.setattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 25)  # an old .env value must not shrink audits
+    for tier in ("starter", "growth", "premium", "enterprise"):
+        limits = [BudgetManager.compute_audit_budget(n, tier_id=tier).call_limit for n in (1, 100, 500)]
+        assert limits[0] >= 300 and limits == sorted(limits), tier
+    # measured: about 1,330 calls for a 500-page enterprise audit
+    assert BudgetManager.compute_audit_budget(500, tier_id="enterprise").call_limit > 2 * 1330
 
 
 def test_phase1_structured_section_form_nav_footer_extraction():

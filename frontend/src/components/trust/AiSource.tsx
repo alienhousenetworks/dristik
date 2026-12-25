@@ -69,8 +69,8 @@ export function humanizeAiReason(reason: string): string {
   const r = reason.trim();
   const hints: Array<[RegExp, string]> = [
     [/no_llm_key|no api key/i, 'No API key for the main LLM provider'],
-    [/budget_cap|budget_exceeded|max_cost_usd_reached/i, 'Page-based AI budget for this audit was used up'],
-    [/tier_has_no_ai_budget/i, 'This audit tier has no AI budget'],
+    [/budget_cap|budget_exceeded|max_model_calls_reached|max_cost_usd_reached/i, 'The page-based AI call limit for this audit was used up'],
+    [/tier_has_no_ai_budget/i, 'This audit tier does not include AI'],
     [/rate.?limit|429/i, 'Provider rate limit'],
     [/401|unauthori[sz]ed|invalid.?api.?key|authentication/i, 'Provider rejected the API key'],
     [/402|insufficient.?(quota|credit|balance)|billing/i, 'Provider account has no credit/quota'],

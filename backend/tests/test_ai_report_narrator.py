@@ -5,7 +5,7 @@ Verifies all exit-gate & engineering-review invariants:
 2. Unknown or `held_from_executive` finding IDs are dropped; 100% of cited IDs resolve.
 3. `UNKNOWN (Requires GA4)`, `NOT_MEASURED`, and `AI_INTERPRETATION` labels survive verbatim.
 4. Narrative Critic runs on a DIFFERENT provider than writer when `CRITIC_PROVIDER_OVERRIDE` is set and drops unsupported items.
-5. `REPORT_MIN_BUDGET_USD` protects small sites; Executive PDF -> PPT run FIRST; per-document `narrative_mode` tracks reduced docs individually.
+5. Executive PDF -> PPT run FIRST; per-document `narrative_mode` tracks reduced docs individually.
 6. Offline / budget-exhausted runs set `narrative_mode="deterministic_fallback"` (never `"ai_full"`).
 7. All 5 PDFs + 5 PPTXs + JSON share ONE canonical score; PPTX respects slide/bullet/word limits + speaker notes; `mode='legacy_full'` preserved.
 8. `sync_seo_chapter_narratives_map` preserves 100% of `CORE_CHAPTERS` IDs & numeric keys (zero chapter loss).
@@ -34,7 +34,6 @@ from app.domain.scoring.displayed_score import displayed_composite
 from app.orchestration.orchestrator import AnalysisOrchestrator
 from app.reports.adaptive_audit_book import render_adaptive_audit_book_html
 from app.reports.ai_report_narrator import (
-    compute_reporting_budget_cap_usd,
     narrate_all_documents,
     narrate_document,
     sync_seo_chapter_narratives_map,
@@ -357,12 +356,7 @@ async def test_critic_uses_different_provider_than_writer_and_drops_unsupported(
 
 
 @pytest.mark.asyncio
-async def test_budget_floor_priority_order_and_per_document_narrative_mode():
-    # Small 20-page site: 15% of $1.00 = $0.15, so REPORT_MIN_BUDGET_USD ($0.35) floor applies
-    assert compute_reporting_budget_cap_usd(1.00) == pytest.approx(0.35, abs=1e-4)
-    # Large site: 15% of $10.00 = $1.50 > floor
-    assert compute_reporting_budget_cap_usd(10.00) == pytest.approx(1.50, abs=1e-4)
-
+async def test_executive_documents_first_and_spend_never_reduces_a_report():
     report = _sample_report()
     tracker = TelemetryTracker()
     call_order = []
@@ -372,8 +366,7 @@ async def test_budget_floor_priority_order_and_per_document_narrative_mode():
         if cap == "report_narrative":
             role = kwargs["agent_role"]
             call_order.append(role)
-            # Simulate Executive PDF ($0.20) + Executive PPT ($0.20) consuming the $0.35 floor
-            tracker.telemetry.estimated_cost_usd += 0.20
+            tracker.telemetry.estimated_cost_usd += 50.0
             if "PPT" in role:
                 return {
                     "executive_summary": "Executive summary {{score.overall}}.",
@@ -403,28 +396,22 @@ async def test_budget_floor_priority_order_and_per_document_narrative_mode():
     mock_router = MagicMock()
     mock_router.client = MagicMock(provider="anthropic")
     mock_router.telemetry = tracker
-    mock_router.budget_manager = MagicMock(max_budget_usd=1.50)
     mock_router.set_active_stage = MagicMock()
     mock_router.generate_structured = AsyncMock(side_effect=_fake_router)
 
     doc_narrs, overall_mode, tier = await narrate_all_documents(
         report=report,
         model_router=mock_router,
-        audit_budget_usd=1.50,  # cap = $0.35 floor
     )
 
     assert tier == "standard"
     # Executive PDF and Executive PPT MUST run first!
     assert "EXECUTIVE PDF" in call_order[0]
     assert "EXECUTIVE PPT" in call_order[1]
-    # Per-document modes: Executive PDF/PPT succeeded (ai_full), later pillars capped -> reduced!
     assert doc_narrs["executive_pdf"]["narrative_mode"] == "ai_full"
     assert doc_narrs["executive_ppt"]["narrative_mode"] == "ai_full"
-    assert doc_narrs["seo_pdf"]["narrative_mode"] == "reduced"
-    assert doc_narrs["cro_ppt"]["narrative_mode"] == "reduced"
-    assert overall_mode == "reduced"
+    assert len(call_order) == 10  # every document was written, whatever the earlier ones cost
     assert doc_narrs["_summary"]["per_document_modes"]["executive_pdf"] == "ai_full"
-    assert doc_narrs["_summary"]["per_document_modes"]["seo_pdf"] == "reduced"
 
 
 @pytest.mark.asyncio
@@ -433,7 +420,6 @@ async def test_offline_or_budget_exhausted_returns_deterministic_fallback():
     mock_router = MagicMock()
     mock_router.client = MagicMock(provider="anthropic")
     mock_router.telemetry = TelemetryTracker()
-    mock_router.budget_manager = MagicMock(max_budget_usd=2.0)
     mock_router.set_active_stage = MagicMock()
     mock_router.generate_structured = AsyncMock(return_value={"status": "budget_exceeded", "claims": []})
 
@@ -488,7 +474,6 @@ async def test_all_10_documents_score_parity_ppt_limits_speaker_notes_and_legacy
     mock_router = MagicMock()
     mock_router.client = MagicMock(provider="anthropic")
     mock_router.telemetry = TelemetryTracker()
-    mock_router.budget_manager = MagicMock(max_budget_usd=10.0)
     mock_router.set_active_stage = MagicMock()
     mock_router.generate_structured = AsyncMock(side_effect=_fake_router)
 

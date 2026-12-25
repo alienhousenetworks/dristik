@@ -148,12 +148,6 @@ class CompiledStateGraph:
                 "timestamp": datetime.now().isoformat()
             })
 
-            # Check for early termination condition (e.g. Budget exhausted)
-            if state.budget.spent_usd > state.budget.max_budget_usd:
-                state.events.append({"event": "budget_limit_reached", "spent": state.budget.spent_usd})
-                current_node_name = END
-                break
-
             # Route to next node
             if current_node_name in self.conditional_edges:
                 route_fn, path_map = self.conditional_edges[current_node_name]

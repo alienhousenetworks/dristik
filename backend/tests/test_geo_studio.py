@@ -34,7 +34,6 @@ def env(tmp_path, monkeypatch):
                 "cost_usd": 0.002, "cost_basis": "list_price"}
 
     monkeypatch.setattr(llm, "complete", fake_complete)
-    monkeypatch.setattr(llm, "estimate_cost", lambda *a, **k: 0.01)
     monkeypatch.setattr(llm, "models", lambda org: [{"id": "platform", "label": "Test", "available": True}])
 
     async def fake_fetch(url):

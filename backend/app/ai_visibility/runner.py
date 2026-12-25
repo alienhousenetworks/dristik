@@ -189,7 +189,7 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
         slots = plan(org_id, project, force=force, prompt_ids=prompt_ids, engine_keys=engine_keys)
         if not slots:
             return {"status": "NOTHING_DUE", "planned": 0, "detail": "No prompt is due on any engine."}
-        # Pre-flight: reserve prompts x engines against the plan's monthly checks and AI budget before any call.
+        # Pre-flight: reserve prompts x engines against the plan's monthly checks before any call.
         gate = plan_limits.citation_allowance(org_id, len(slots))
         if gate["allowed"] <= 0:
             return {"status": "LIMIT_REACHED", "planned": 0, "detail": gate["reason"]}

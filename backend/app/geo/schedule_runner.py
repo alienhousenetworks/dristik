@@ -93,13 +93,10 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
     store = store or get_geo_store()
     now = _now()
     status, detail, audit_id = "FAILED", None, None
-    budget = sched.max_budget_per_run_usd
-    left = plan_limits.monitoring_budget_left(sched.tenant_id)
-    if left is not None and left < 0.01:
-        status, detail = "SKIPPED", "This month's AI budget for the plan is used up; the schedule runs again next month or after an upgrade."
+    gate = plan_limits.citation_allowance(sched.tenant_id, sched.max_live_calls_per_run)
+    if gate["allowed"] <= 0:
+        status, detail = "SKIPPED", f"{gate['reason']} The schedule runs again next month or after an upgrade."
         return _finish(store, sched, status, detail, None)
-    if left is not None:
-        budget = min(float(budget or left), left)
     key = f"geo-schedule:{sched.schedule_id}:{_window_key(sched, now)}"
     try:
         if store.find_audit_by_idempotency(sched.tenant_id, key):
@@ -110,7 +107,7 @@ async def run_schedule(sched: GEOMonitoringSchedule, store: Optional[GEOStore] =
             brand_name=sched.brand_name or None,
             platforms_requested=list(sched.platforms),
             mode="monitoring",
-            budget_usd=budget,
+            max_live_calls=gate["allowed"],
             allow_live_provider_calls=True,
             idempotency_key=key,
             provider_overrides=provider_overrides,

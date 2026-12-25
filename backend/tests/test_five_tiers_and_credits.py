@@ -108,7 +108,7 @@ def test_specialist_and_feature_gating_rules():
 def test_budget_manager_scales_by_tier_and_fixes_80_call_cap():
     """BudgetManager gives Basic 0 calls, Starter/Growth bounded calls, and Premium/Enterprise >= 140/180 calls."""
     b_basic = BudgetManager.compute_audit_budget(10, tier_id="basic")
-    assert b_basic.max_budget_usd == 0.0
+    assert b_basic.call_limit == 0
     assert b_basic.max_model_calls == 0
 
     b_starter = BudgetManager.compute_audit_budget(10, tier_id="starter")
@@ -122,7 +122,7 @@ def test_budget_manager_scales_by_tier_and_fixes_80_call_cap():
 
     b_ent = BudgetManager.compute_audit_budget(15, tier_id="enterprise")
     assert b_ent.max_model_calls >= 180
-    assert b_ent.max_budget_usd > b_prem.max_budget_usd
+    assert b_ent.call_limit > b_prem.call_limit
 
 
 def test_identity_store_atomic_credit_wallet_debit_refund_and_idempotency():

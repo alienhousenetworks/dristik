@@ -1,6 +1,6 @@
 """
 Dristik AI Enterprise Policy Engine (Plane 0)
-Evaluates capability access, regional model constraints, hard budget stops, and HITL gating rules.
+Evaluates capability access, regional model constraints, and HITL gating rules.
 """
 from typing import Optional, List
 from app.domain.enums import PolicyDecisionType, DataResidency, Severity
@@ -15,7 +15,6 @@ class PolicyPack:
         allowed_resorts: Optional[List[DataResidency]] = None,
         require_hitl_for_severity: Severity = Severity.HIGH,
         require_hitl_for_patches: bool = True,
-        max_cost_per_mission_usd: float = 0.50
     ):
         self.name = name
         self.allowed_tiers = allowed_tiers or [
@@ -32,7 +31,6 @@ class PolicyPack:
         ]
         self.require_hitl_for_severity = require_hitl_for_severity
         self.require_hitl_for_patches = require_hitl_for_patches
-        self.max_cost_per_mission_usd = max_cost_per_mission_usd
 
 class PolicyEngine:
     """Enforces declarative policy rules for zero-trust governance before execution."""
@@ -45,23 +43,18 @@ class PolicyEngine:
         capability_id: int,
         execution_tier: ExecutionTier,
         org_plan: str,
-        current_mission_cost_usd: float,
         policy_pack: Optional[PolicyPack] = None
     ) -> PolicyDecisionType:
         pack = policy_pack or self.default_pack
 
-        # 1. Hard budget enforcement before model invocation
-        if current_mission_cost_usd >= pack.max_cost_per_mission_usd and execution_tier != ExecutionTier.TIER_A_DETERMINISTIC:
-            return PolicyDecisionType.DENY
-
-        # 2. Tier gating by plan
+        # 1. Tier gating by plan
         if org_plan == "starter":
             if execution_tier in (ExecutionTier.TIER_C_REASONING, ExecutionTier.TIER_D_HIGH_REASONING):
                 return PolicyDecisionType.DENY
             if capability_id > 20:  # Gating advanced capabilities on starter
                 return PolicyDecisionType.DENY
 
-        # 3. Check allowed tiers in policy pack
+        # 2. Check allowed tiers in policy pack
         if execution_tier not in pack.allowed_tiers:
             return PolicyDecisionType.DENY
 

@@ -719,14 +719,12 @@ class RankSignalRunRequest(BaseModel):
     rewrite_model: str = Field(default="gemini-2.0-flash")
     max_trials: int = Field(default=40, ge=20, le=40)
     is_byok: bool = Field(default=False)
-    byok_max_usd: Optional[float] = Field(default=None, ge=0.05, le=5.0)
 
 
 @router.get("/rank-signal/catalog")
 def rank_signal_catalog_endpoint():
     """Return frozen 15-signal Rank Signal catalog (S00-S14) with credit pricing."""
     from app.geo.rank_signal import (
-        BYOK_DEFAULT_MAX_USD,
         CATALOG_VERSION,
         CREDIT_COST_FULL_SUITE,
         FEATURE_CATALOG,
@@ -738,7 +736,6 @@ def rank_signal_catalog_endpoint():
         "catalog_version": CATALOG_VERSION,
         "run_order": RUN_ORDER,
         "full_suite_credits": CREDIT_COST_FULL_SUITE,
-        "byok_default_max_usd": BYOK_DEFAULT_MAX_USD,
         "signals": [
             {
                 "id": s.id,
@@ -786,7 +783,6 @@ async def rank_signal_run_endpoint(req: RankSignalRunRequest, user: UserIdentity
                 rewrite_model=req.rewrite_model,
                 max_trials=req.max_trials,
                 is_byok=req.is_byok,
-                byok_max_usd=req.byok_max_usd,
             ):
                 yield f"event: {ev_type}\ndata: {json.dumps(payload)}\n\n"
 
