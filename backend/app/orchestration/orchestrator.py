@@ -4931,6 +4931,15 @@ class AnalysisOrchestrator:
             run.status = AnalysisStage.FAILED
             run.error = str(e)
 
+            if not crawl_completed and not credit_reference_id:  # a re-run is paid separately; its voucher was already used
+                try:
+                    from app.domain.commercial.payments.store import get_payment_store
+
+                    if get_payment_store().release_voucher(analysis_id):
+                        logger.info("Gave back the voucher used for failed run %s", analysis_id)
+                except Exception as voucher_err:
+                    logger.warning("Could not give back the voucher for %s: %s", analysis_id, voucher_err)
+
             # Automatic credit refund if fatal failure occurred before crawl/Stage 1 completed
             if credits_charged > 0 and not crawl_completed:
                 try:

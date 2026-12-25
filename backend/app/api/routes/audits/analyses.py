@@ -485,16 +485,8 @@ async def start_analysis(
 
     # Commercial Entitlement & Credit Check:
     # 1. Legacy voucher path (still supported for direct one-off vouchers)
-    if request.voucher_code and request.voucher_code.strip():
-        store = get_payment_store()
-        is_valid, reason, v_pages = store.validate_entitlement(request.voucher_code.strip(), url, requested_pages)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"ENTITLEMENT_VIOLATION: Voucher '{request.voucher_code}' is invalid for this target domain: {reason}"
-            )
-        allowed_pages = min(requested_pages, v_pages)
-    elif settings.ENFORCE_CREDITS and not is_admin:
+    voucher_code = (request.voucher_code or "").strip()  # spent below, once the audit exists to spend it on
+    if not voucher_code and settings.ENFORCE_CREDITS and not is_admin:
         # 2. Credit Wallet Pre-Flight Check & Atomic Debit
         id_store = get_store()
         available = id_store.get_credit_balance(user.org_id)
@@ -531,6 +523,15 @@ async def start_analysis(
         credits_charged=credits_charged,
         project_id=linked_project_id,
     )
+    if voucher_code:
+        accepted, reason, v_pages = get_payment_store().redeem_voucher(voucher_code, url, requested_pages, run.analysis_id)
+        if not accepted:
+            _discard_unstarted_run(run)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"ENTITLEMENT_VIOLATION: Voucher '{voucher_code}' was not accepted: {reason}",
+            )
+        allowed_pages = min(requested_pages, v_pages)
     if credits_charged > 0:
         ok, _bal = get_store().debit_credits(
             user.org_id,
@@ -602,6 +603,8 @@ async def start_analysis(
             analysis_id=run.analysis_id,
         )
     except Exception as exc:
+        if voucher_code:
+            get_payment_store().release_voucher(run.analysis_id)
         if credits_charged > 0:
             get_store().add_credits(
                 user.org_id,

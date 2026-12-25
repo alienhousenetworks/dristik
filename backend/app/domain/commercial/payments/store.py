@@ -98,6 +98,10 @@ class PaymentStore:
             )
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_vouchers_order ON payment_vouchers(order_id)")
             conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_voucher_uses (
+                    analysis_id TEXT PRIMARY KEY, voucher_code TEXT NOT NULL, used_at REAL NOT NULL)"""
+            )
+            conn.execute(
                 """CREATE TABLE IF NOT EXISTS payment_webhook_events (
                     provider TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL,
                     received_at REAL NOT NULL, PRIMARY KEY (provider, event_id))"""
@@ -177,8 +181,10 @@ class PaymentStore:
                                (voucher_code.strip().upper(),)).fetchone()
         return VoucherRecord(**{k: row[k] for k in _VOUCHER_FIELDS}) if row else None
 
-    def validate_entitlement(self, voucher_code: Optional[str], target_url: str, requested_pages: int) -> tuple[bool, str, int]:
-        """Validate a voucher for a target and crawl depth. Returns (is_valid, reason, allowed_pages)."""
+    def redeem_voucher(
+        self, voucher_code: Optional[str], target_url: str, requested_pages: int, analysis_id: str
+    ) -> tuple[bool, str, int]:
+        """Spend a voucher on one audit. It works once. Returns (accepted, reason, allowed_pages)."""
         if not voucher_code:
             return False, "No voucher code provided.", 1
         voucher = self.get_voucher(voucher_code)
@@ -191,10 +197,29 @@ class PaymentStore:
         if requested_pages > voucher.max_pages:
             return False, f"Voucher allows up to {voucher.max_pages} pages, but {requested_pages} were requested.", voucher.max_pages
         with self._lock, self._connect() as conn:
-            conn.execute("UPDATE payment_vouchers SET redeemed_count = redeemed_count + 1 WHERE voucher_code = ?",
-                         (voucher.voucher_code,))
+            claimed = conn.execute(
+                "UPDATE payment_vouchers SET redeemed_count = 1 WHERE voucher_code = ? AND redeemed_count = 0",
+                (voucher.voucher_code,),
+            )
+            if claimed.rowcount == 1:
+                conn.execute("INSERT INTO payment_voucher_uses (analysis_id, voucher_code, used_at) VALUES (?, ?, ?)",
+                             (analysis_id, voucher.voucher_code, time.time()))
             conn.commit()
+        if claimed.rowcount != 1:
+            return False, "This voucher has already been used. Each voucher covers one audit.", 0
         return True, "Valid entitlement", voucher.max_pages
+
+    def release_voucher(self, analysis_id: str) -> bool:
+        """Give back the voucher spent on an audit that never got to run. Safe to call for any audit, any number of times."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT voucher_code FROM payment_voucher_uses WHERE analysis_id = ?", (analysis_id,)).fetchone()
+            if not row:
+                return False
+            removed = conn.execute("DELETE FROM payment_voucher_uses WHERE analysis_id = ?", (analysis_id,)).rowcount == 1
+            if removed:
+                conn.execute("UPDATE payment_vouchers SET redeemed_count = 0 WHERE voucher_code = ?", (row["voucher_code"],))
+            conn.commit()
+        return removed
 
     # -- webhooks ---------------------------------------------------------------
     def webhook_event_seen(self, provider: str, event_id: str) -> bool:
