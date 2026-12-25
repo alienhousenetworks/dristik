@@ -18,7 +18,7 @@ export interface GEdge { id: string; source: string; target: string; port: strin
 export interface Graph { nodes: GNode[]; edges: GEdge[]; settings?: { max_parallel?: number; max_run_tokens?: number; run_timeout_minutes?: number } }
 export interface Problem { node_id: string | null; field: string | null; message: string }
 export interface Validation {
-  valid: boolean; errors: Problem[]; warnings: Problem[]; order: string[]; parallel_groups: string[][]; estimated_max_tokens: number;
+  valid: boolean; errors: Problem[]; warnings: Problem[]; order: string[]; parallel_groups: string[][]; estimated_max_tokens: number; plan_run_tokens: number;
   permissions_needed: string[];
 }
 export type WfStatus = 'draft' | 'active' | 'paused' | 'archived';

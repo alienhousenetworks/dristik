@@ -30,7 +30,8 @@ def test_every_monitoring_plan_has_structured_limits():
     from app.api.routes.platform.payments import MONITORING_PLANS
 
     keys = {"max_projects", "max_tracked_prompts", "max_engines_per_prompt", "max_checks_per_month", "fastest_cadence",
-            "included_audits_per_month", "max_pages_per_audit"}
+            "included_audits_per_month", "max_pages_per_audit",
+            "max_workflow_tokens_per_run", "max_workflow_tokens_per_month"}
     for p in MONITORING_PLANS:
         assert set(p["limits"]) == keys, p["id"]
         # the checks a plan includes cost less than 40% of its price at the default cost per check
@@ -141,3 +142,28 @@ def test_unit_cost_report_percentiles():
     rep = unit_costs.report(org, days=30)
     row = next(r for r in rep["per_call"] if r["feature"] == "ai_visibility")
     assert row["samples"] == 5 and row["p50_usd"] == 0.03 and row["max_usd"] == 0.1
+
+
+def test_workflow_tokens_are_limited_per_run_and_per_month_by_plan(monkeypatch):
+    from app.data_platform import ai_ledger
+    from app.workflows.validate import validate
+
+    small, big = _org("starter"), _org("enterprise")
+    assert plan_limits.workflow_run_tokens(small) == 300_000 and plan_limits.workflow_run_tokens(big) == 5_000_000
+    for group in (plan_limits.ACCOUNT_LIMITS, plan_limits.MONITORING_LIMITS):
+        for key in ("max_workflow_tokens_per_run", "max_workflow_tokens_per_month"):
+            assert [p[key] for p in group.values()] == sorted(p[key] for p in group.values())
+
+    graph = {"nodes": [{"id": "s", "type": "trigger", "name": "Start", "config": {}}], "edges": [], "settings": {"max_run_tokens": 400_000}}
+    assert any("300,000 tokens per run" in w["message"] for w in validate(graph, org=small)["warnings"])
+    assert not any("tokens per run" in w["message"] for w in validate(graph, org=big)["warnings"])
+
+    for org in (small, big):
+        with ai_ledger.ai_context(org, feature="workflows"):
+            ai_ledger.record(source="test", provider="openai", model="gpt-test", input_tokens=900_000, output_tokens=99_000)
+        with ai_ledger.ai_context(org, feature="ask_ai"):  # other features do not use workflow tokens
+            ai_ledger.record(source="test", provider="openai", model="gpt-test", input_tokens=900_000)
+    plan_limits.check_workflow_tokens(small, 1_000)
+    with pytest.raises(plan_limits.PlanLimitReached, match="1,000,000 workflow AI tokens a month and 999,000 are used"):
+        plan_limits.check_workflow_tokens(small, 1_001)
+    plan_limits.check_workflow_tokens(big, 1_000_000)

@@ -120,7 +120,7 @@ class Step:
             return {"status": "unavailable", "reason": str(exc)}
 
     async def model(self, system: str, user: str, *, max_out: int = 1500) -> Dict[str, Any]:
-        """One model call within the step's and the run's token limits."""
+        """One model call within the step's, the run's and the plan's monthly token limits."""
         choice = self.cfg.get("model") or "platform"
         max_tokens = int(self.cfg.get("max_tokens") or 8000)
         prompt_tokens = (len(system) + len(user)) // 4 + 1
@@ -128,10 +128,17 @@ class Step:
         if remaining < 150:
             raise StepFailed(f"Token limit reached ({self.tokens + prompt_tokens} of {max_tokens} tokens).", retryable=False)
         out = min(max_out, remaining)
+        from app.domain.commercial import plan_limits
+
         run = store.get_run(None, None, self.rid)
-        used, cap = run["input_tokens"] + run["output_tokens"], int(self.settings.get("max_run_tokens") or 200_000)
+        plan_cap = plan_limits.workflow_run_tokens(self.org)
+        used, cap = run["input_tokens"] + run["output_tokens"], min(int(self.settings.get("max_run_tokens") or plan_cap), plan_cap)
         if used + prompt_tokens + out > cap:
             raise StepFailed(f"The run's limit of {cap:,} tokens would be exceeded ({used:,} used).", retryable=False)
+        try:
+            plan_limits.check_workflow_tokens(self.org, prompt_tokens + out)
+        except plan_limits.PlanLimitReached as exc:
+            raise StepFailed(str(exc), retryable=False)
         try:
             from app.data_platform.ai_ledger import ai_context
 
@@ -739,7 +746,7 @@ async def advance(rid: str, owner: str) -> str:
     try:
         run = store.get_run(None, None, rid)
         graph = run["graph"]
-        settings = {**{"max_parallel": 4, "max_run_tokens": 200_000, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
+        settings = {**{"max_parallel": 4, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
         try:
             project = _project(run["org_id"], run["project_id"])
         except LookupError:

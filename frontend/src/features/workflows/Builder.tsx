@@ -229,8 +229,9 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
                   <input type="number" className={input} min={1} max={8} value={settings.max_parallel ?? 4}
                     onChange={(e) => { setSettings({ ...settings, max_parallel: Number(e.target.value) }); touch(); }} /></label>
                 <label className="block"><span className="font-medium">Token limit per run (input + output)</span>
-                  <input type="number" className={input} min={1000} step="1000" value={settings.max_run_tokens ?? 200000}
-                    onChange={(e) => { setSettings({ ...settings, max_run_tokens: Number(e.target.value) }); touch(); }} /></label>
+                  <input type="number" className={input} min={1000} step="1000" value={settings.max_run_tokens ?? ''}
+                    placeholder={check ? `${num(check.plan_run_tokens)} (your plan's limit)` : "Your plan's limit"}
+                    onChange={(e) => { setSettings({ ...settings, max_run_tokens: e.target.value === '' ? undefined : Number(e.target.value) }); touch(); }} /></label>
                 <label className="block"><span className="font-medium">Time limit per run (minutes)</span>
                   <input type="number" className={input} min={1} value={settings.run_timeout_minutes ?? 120}
                     onChange={(e) => { setSettings({ ...settings, run_timeout_minutes: Number(e.target.value) }); touch(); }} /></label>

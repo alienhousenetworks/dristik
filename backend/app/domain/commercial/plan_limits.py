@@ -24,7 +24,7 @@ SUBSCRIPTION_DAYS = 35  # a monthly order stays active this long (a few days' gr
 MONITORING_FEATURES = ("ai_visibility", "source_intelligence", "geo_monitoring")
 
 
-def _limits(projects, prompts, engines, checks, cadence, audits, pages) -> Dict[str, Any]:
+def _limits(projects, prompts, engines, checks, cadence, audits, pages, run_tokens, month_tokens) -> Dict[str, Any]:
     return {
         "max_projects": projects,
         "max_tracked_prompts": prompts,
@@ -33,24 +33,29 @@ def _limits(projects, prompts, engines, checks, cadence, audits, pages) -> Dict[
         "fastest_cadence": cadence,
         "included_audits_per_month": audits,
         "max_pages_per_audit": pages,
+        "max_workflow_tokens_per_run": run_tokens,
+        "max_workflow_tokens_per_month": month_tokens,
     }
 
 
+# Workflow tokens count input + output of every AI step. A run without a plan (platform organisations) stops at MAX_RUN_TOKENS.
+MAX_RUN_TOKENS = 5_000_000
+
 # Sized so that checks x ~$0.02 plus audits stays near 30% of the price. Re-check against the unit-cost report.
 MONITORING_LIMITS: Dict[str, Dict[str, Any]] = {
-    "monitoring-starter": _limits(1, 10, 2, 250, "weekly", 2, 25),          # $19
-    "monthly_pulse": _limits(1, 40, 2, 640, "weekly", 1, 50),             # $49
-    "monitoring-growth": _limits(3, 100, 4, 1600, "daily", 4, 200),       # $99
-    "monitoring-agency": _limits(10, 250, 4, 3000, "daily", 10, 200),     # $189
-    "monitoring-enterprise": _limits(25, 500, 6, 6000, "daily", 20, 500),  # $329
+    "monitoring-starter": _limits(1, 10, 2, 250, "weekly", 2, 25, 300_000, 1_000_000),          # $19
+    "monthly_pulse": _limits(1, 40, 2, 640, "weekly", 1, 50, 500_000, 2_000_000),             # $49
+    "monitoring-growth": _limits(3, 100, 4, 1600, "daily", 4, 200, 1_000_000, 5_000_000),       # $99
+    "monitoring-agency": _limits(10, 250, 4, 3000, "daily", 10, 200, 2_000_000, 10_000_000),     # $189
+    "monitoring-enterprise": _limits(25, 500, 6, 6000, "daily", 20, 500, 5_000_000, 20_000_000),  # $329
 }
 
 # Organisations without a paid monitoring plan. Projects stay as they are today (registry limit).
 ACCOUNT_LIMITS: Dict[str, Dict[str, Any]] = {
-    "starter": _limits(None, 10, 2, 200, "weekly", 0, 25),
-    "professional": _limits(None, 25, 3, 600, "weekly", 0, 100),
-    "business": _limits(None, 100, 4, 2000, "daily", 0, 200),
-    "enterprise": _limits(None, 500, 6, 6000, "daily", 0, 500),
+    "starter": _limits(None, 10, 2, 200, "weekly", 0, 25, 300_000, 1_000_000),
+    "professional": _limits(None, 25, 3, 600, "weekly", 0, 100, 500_000, 2_000_000),
+    "business": _limits(None, 100, 4, 2000, "daily", 0, 200, 1_000_000, 8_000_000),
+    "enterprise": _limits(None, 500, 6, 6000, "daily", 0, 500, 5_000_000, 20_000_000),
 }
 
 PLAN_NAMES = {
@@ -111,10 +116,11 @@ def _ledger_month(org_id: str) -> Dict[str, float]:
         "SELECT COALESCE(SUM(CASE WHEN feature='ai_visibility' OR (feature='geo_monitoring' AND source='ai_engine') "
         "THEN requests ELSE 0 END),0) checks, "
         f"COALESCE(SUM(CASE WHEN feature IN ({marks}) THEN cost_usd ELSE 0 END),0) monitoring_usd, "
+        "COALESCE(SUM(CASE WHEN feature='workflows' THEN COALESCE(input_tokens,0)+COALESCE(output_tokens,0) ELSE 0 END),0) workflow_tokens, "
         "COALESCE(SUM(cost_usd),0) total_usd FROM dp_ai_calls WHERE org_id=? AND created_at>=?",
         [*MONITORING_FEATURES, org_id, start]) or {}
     return {"checks": float(row.get("checks") or 0), "monitoring_usd": float(row.get("monitoring_usd") or 0),
-            "total_usd": float(row.get("total_usd") or 0), "since": start}
+            "workflow_tokens": int(row.get("workflow_tokens") or 0), "total_usd": float(row.get("total_usd") or 0), "since": start}
 
 
 def tracked_prompts(org_id: str) -> int:
@@ -156,6 +162,7 @@ def usage(org_id: str) -> Dict[str, Any]:
     plan = active_plan(org_id)
     led = _ledger_month(org_id)
     used = {"projects": active_projects(org_id), "tracked_prompts": tracked_prompts(org_id), "checks_this_month": int(led["checks"]),
+            "workflow_tokens_this_month": led["workflow_tokens"],
             "monitoring_llm_usd_this_month": round(led["monitoring_usd"], 4), "all_llm_usd_this_month": round(led["total_usd"], 4)}
     lim = plan["limits"]
     meters: List[Dict[str, Any]] = []
@@ -164,6 +171,7 @@ def usage(org_id: str) -> Dict[str, Any]:
             ("projects", "Projects", used["projects"], lim["max_projects"]),
             ("tracked_prompts", "Tracked prompts", used["tracked_prompts"], lim["max_tracked_prompts"]),
             ("checks", "AI checks this month", used["checks_this_month"], lim["max_checks_per_month"]),
+            ("workflow_tokens", "Workflow AI tokens this month", used["workflow_tokens_this_month"], lim["max_workflow_tokens_per_month"]),
         ):
             if cap is None:
                 continue
@@ -194,6 +202,24 @@ def citation_allowance(org_id: str, wanted: int) -> Dict[str, Any]:
         reason = (f"{plan['name']} includes {lim['max_checks_per_month']} AI checks a month; {checks_left} left. "
                   f"{wanted - allowed} check(s) were not run.")
     return {"allowed": allowed, "reason": reason}
+
+
+def workflow_run_tokens(org_id: Optional[str]) -> int:
+    """Most tokens one workflow run may use on this organisation's plan."""
+    lim = active_plan(org_id)["limits"] if org_id and enforced() else None
+    return lim["max_workflow_tokens_per_run"] if lim else MAX_RUN_TOKENS
+
+
+def check_workflow_tokens(org_id: str, needed: int) -> None:
+    """Raise PlanLimitReached when the next AI call does not fit in this month's workflow tokens."""
+    plan = active_plan(org_id)
+    lim = plan["limits"]
+    if not lim or not enforced():
+        return
+    cap, used = lim["max_workflow_tokens_per_month"], _ledger_month(org_id)["workflow_tokens"]
+    if used + needed > cap:
+        raise PlanLimitReached(f"{plan['name']} includes {cap:,} workflow AI tokens a month and {used:,} are used. "
+                               "Upgrade, or run this again next month.", limit="max_workflow_tokens_per_month")
 
 
 def check_new_prompts(org_id: str, adding: int = 1) -> None:

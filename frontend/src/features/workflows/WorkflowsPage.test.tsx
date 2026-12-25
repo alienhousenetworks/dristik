@@ -78,7 +78,7 @@ const { get, post, put } = vi.hoisted(() => ({
 get.mockImplementation(async (path: string) => responses[path.replace(B, '')] ?? {});
 post.mockImplementation(async (path: string) => (path === `${B}/validate`
   ? { valid: false, errors: [{ node_id: 'agent', field: 'objective', message: '“Objective” is required.' }], warnings: [], order: [], parallel_groups: [['start'], ['agent']],
-    estimated_max_tokens: 12000, permissions_needed: ['audit:read'] }
+    estimated_max_tokens: 12000, plan_run_tokens: 500000, permissions_needed: ['audit:read'] }
   : {}));
 vi.mock('@/stores/projectStore', () => ({ useActiveProject: () => ({ project, isLoading: false }) }));
 vi.mock('@/api/client', async (orig) => {
