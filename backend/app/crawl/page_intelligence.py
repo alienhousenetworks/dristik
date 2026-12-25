@@ -990,6 +990,8 @@ class PageIntelligenceAgent(BaseAgent):
             depth_mode = "frontier_all"
         frontier_cap = int(budget_plan.get("frontier_copy_page_cap") or (len(pages) if depth_mode == "frontier_all" else 20))
 
+        page_tokens = int(budget_plan.get("per_page_token_cap") or 0)
+
         indexed_pages = list(enumerate(pages))
         prioritized = sorted(indexed_pages, key=lambda pair: (_page_priority(pair[1]), pair[0]))
         frontier_indices = {orig_idx for orig_idx, _ in prioritized[:frontier_cap]}
@@ -1059,6 +1061,7 @@ class PageIntelligenceAgent(BaseAgent):
                     model_tier=tier,
                     adapt_from=adapt_from,
                     copy_mode=copy_mode,
+                    token_cap=page_tokens * max(1, int(page.page_credits or 1)) if page_tokens else None,
                 )
 
         if pages:
@@ -1202,6 +1205,7 @@ class PageIntelligenceAgent(BaseAgent):
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
         copy_mode: str = "full",
+        token_cap: Optional[int] = None,
     ) -> PageReport:
         seo = audit_page_seo(page)
         ux = audit_page_ux(page)
@@ -1209,7 +1213,7 @@ class PageIntelligenceAgent(BaseAgent):
         if enable_llm_copy:
             try:
                 copy = await self._llm_copy(
-                    page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from, copy_mode=copy_mode
+                    page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from, copy_mode=copy_mode, token_cap=token_cap
                 )
             except Exception as exc:
                 from app.domain.ai.execution_contract import classify_ai_exception
@@ -1239,6 +1243,7 @@ class PageIntelligenceAgent(BaseAgent):
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
         copy_mode: str = "full",
+        token_cap: Optional[int] = None,
     ) -> PageCopyAudit:
         intent = profile.primary_intent.value if hasattr(profile.primary_intent, "value") else str(profile.primary_intent)
         clean_page_url = (page.url or "").rstrip("/").lower()
@@ -1359,6 +1364,7 @@ class PageIntelligenceAgent(BaseAgent):
             allow_fallback=False,
             model_tier=model_tier,
             max_tokens=(SECTION_FIX_MAX_OUTPUT_TOKENS if copy_mode == "sections" else None),
+            total_token_cap=token_cap,
             rubric=(
                 "Judge only this URL. Name sections the way this page names them.\n"
                 "Write replacement copy only for a section that needs it.\n"

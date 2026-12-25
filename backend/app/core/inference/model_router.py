@@ -47,6 +47,13 @@ def use_provider_override(provider_id: str, org_id: str):
         finally:
             _ACTIVE_PROVIDER_OVERRIDE.reset(token)
 
+MIN_ANSWER_TOKENS = 1500  # below this a structured answer is cut off and wasted
+
+
+def _prompt_tokens(*parts: str) -> int:
+    return sum(len(p or "") for p in parts) // 4 + 1
+
+
 class ModelRouter:
     def __init__(
         self,
@@ -454,8 +461,11 @@ class ModelRouter:
         json_schema: Optional[Dict[str, Any]] = None,
         cache_evidence: bool = False,
         grounding_text: Optional[str] = None,
+        total_token_cap: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
+        total_token_cap: most input + output tokens this request may use, retries included. Evidence is
+        shortened to fit first, then the answer; if it still does not fit, no call is made.
         grounding_text: extra source text (e.g. evidence embedded in task_contract) that numbers in
         the output may be grounded against; it is not added to the prompt.
         output_schema / json_schema: optional strict output contract, enforced by the provider when
@@ -504,18 +514,21 @@ class ModelRouter:
         evidence_budget = int(evidence_max_tokens) if evidence_max_tokens is not None else default_ev_budget
 
         # 1. Compile structured prompt with 70B envelope
-        prompts = self.prompt_compiler.compile(
-            agent_role=agent_role,
-            task_contract=task_contract,
-            evidence_list=evidence_list,
-            rubric=rubric,
-            output_schema_desc=output_schema_desc,
-            additional_context=additional_context,
-            site_facts=site_facts,
-            task_card=task_card,
-            max_claims=max_claims,
-            evidence_max_tokens=evidence_budget,
-        )
+        def _compile(evidence_tokens: int) -> Dict[str, Any]:
+            return self.prompt_compiler.compile(
+                agent_role=agent_role,
+                task_contract=task_contract,
+                evidence_list=evidence_list,
+                rubric=rubric,
+                output_schema_desc=output_schema_desc,
+                additional_context=additional_context,
+                site_facts=site_facts,
+                task_card=task_card,
+                max_claims=max_claims,
+                evidence_max_tokens=evidence_tokens,
+            )
+
+        prompts = _compile(evidence_budget)
         strict_schema: Optional[Dict[str, Any]] = json_schema
         if strict_schema is None and output_schema is not None and hasattr(output_schema, "model_json_schema"):
             strict_schema = output_schema.model_json_schema()
@@ -534,6 +547,22 @@ class ModelRouter:
         max_tokens = int(max_tokens or settings.LLM_MAX_TOKENS)
         if capability in ("content_intelligence", "synthesizer", "geo_analysis") and max_tokens < 4096:
             max_tokens = 4096
+        tokens_used = 0
+        if total_token_cap is not None:
+            size = _prompt_tokens(prompts["system"], user_prompt)
+            for share in (0.5, 0.25, 0.1):
+                if size + max_tokens <= total_token_cap:
+                    break
+                prompts = _compile(max(400, int(evidence_budget * share)))
+                if strict_schema is not None and "observations_json" in json.dumps(strict_schema):
+                    prompts["user"] = f"{prompts['user']}\n\n{STRICT_OUTPUT_NOTE}"
+                user_prompt = prompts["user"]
+                size = _prompt_tokens(prompts["system"], user_prompt)
+            max_tokens = min(max_tokens, total_token_cap - size)
+            if max_tokens < MIN_ANSWER_TOKENS:
+                reason = f"max_page_tokens_reached (needs about {size + MIN_ANSWER_TOKENS:,} of {total_token_cap:,})"
+                logger.warning("[ModelRouter][%s] Not sent: %s", capability, reason)
+                return {"status": "budget_exceeded", "unavailable_reason": reason, "claims": []}
         call_timeout = int(timeout_sec) if timeout_sec else None
         if call_timeout and str(getattr(self.client, "provider", "") or "").lower() in ("nvidia", "nvidiaapi", "nim"):
             # Agent timeouts (15-30s) are tuned for fast providers; NVIDIA evidence calls need longer.
@@ -553,6 +582,12 @@ class ModelRouter:
             try:
                 if current_model in tried_missing:
                     break
+                if total_token_cap is not None and tokens_used:
+                    room = total_token_cap - tokens_used - _prompt_tokens(prompts["system"], user_prompt)
+                    if room < MIN_ANSWER_TOKENS:
+                        last_error = ValueError(f"max_page_tokens_reached ({tokens_used:,} of {total_token_cap:,} used, no room to retry)")
+                        break
+                    max_tokens = min(max_tokens, room)
 
                 call_kwargs = dict(
                     model=current_model,
@@ -584,6 +619,8 @@ class ModelRouter:
                     is_reasoning=is_reasoning,
                 )
 
+                if not (response.get("cache_hit") or response.get("cached")):
+                    tokens_used += int(response.get("input_tokens") or 0) + int(response.get("output_tokens") or 0)
                 parsed = repair_and_parse_json(response["content"])
                 if parsed and strict_schema is not None:
                     from app.core.inference.schemas.strict_outputs import normalize_strict_output

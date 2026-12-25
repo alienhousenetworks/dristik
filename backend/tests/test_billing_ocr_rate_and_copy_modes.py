@@ -143,7 +143,7 @@ async def test_page_intelligence_splits_full_rewrites_and_section_fixes(monkeypa
     pages = [PageEvidence(url=f"https://s.in/{'' if i == 0 else f'p{i}'}", page_type="general", word_count=300) for i in range(8)]
     calls = []
 
-    async def fake_analyze(self, page, profile, blackboard=None, enable_llm_copy=True, model_tier="", adapt_from=None, copy_mode="full"):
+    async def fake_analyze(self, page, profile, blackboard=None, enable_llm_copy=True, model_tier="", adapt_from=None, copy_mode="full", token_cap=None):
         calls.append((page.url, model_tier, copy_mode))
         from app.domain.models import PageReport
 

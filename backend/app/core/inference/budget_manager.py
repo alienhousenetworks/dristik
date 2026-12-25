@@ -15,6 +15,11 @@ from app.core.inference.pricing import _LIST_USD_PER_MILLION, canonical_provider
 logger = logging.getLogger(__name__)
 
 
+# One page rewrite takes about 10,000 tokens, and about 16,000 for the longest prompt the app builds.
+# Every tier fits that; higher tiers also have room for a retry.
+PAGE_TOKENS_BY_TIER = {"starter": 20_000, "growth": 25_000, "premium": 30_000, "enterprise": 40_000}
+
+
 @dataclass
 class AuditBudgetPlan:
     """Per-audit AI call, copy and token limits scaled from pages_crawled."""
@@ -23,7 +28,7 @@ class AuditBudgetPlan:
     max_model_calls: int  # planned calls for this size and tier
     call_limit: int  # where the audit stops: planned calls with headroom, 0 = no AI in this tier
     frontier_copy_page_cap: int
-    per_page_token_cap: int
+    per_page_token_cap: int  # input + output tokens the AI may use on one page, retries included; long pages get it per page credit
     template_copy_slots: int = 0
     frontier_full_rewrite_cap: int = 0  # 0 = every frontier copy page is a full rewrite
 
@@ -99,11 +104,6 @@ class BudgetManager:
             max_calls = max(base_floor, min(600, 140 + (n * 4)))
             frontier_copy_cap = min(n, 40)
 
-        per_page_tokens = 12000 if n <= 20 else (8000 if n <= 50 else 5000)
-        if norm_tier == "enterprise":
-            # One page credit covers 8,000 words (~12k tokens); Luna keeps this cheap at any pack size.
-            per_page_tokens = 12000
-
         return AuditBudgetPlan(
             pages_count=n,
             depth_mode=mode,
@@ -111,7 +111,7 @@ class BudgetManager:
             # One-page audits already make about 70 calls, so every plan has a floor.
             call_limit=max(int(settings.AUDIT_MIN_CALL_LIMIT), int(max_calls * settings.AUDIT_CALL_LIMIT_HEADROOM)),
             frontier_copy_page_cap=frontier_copy_cap,
-            per_page_token_cap=per_page_tokens,
+            per_page_token_cap=PAGE_TOKENS_BY_TIER.get(norm_tier, PAGE_TOKENS_BY_TIER["premium"]),
             template_copy_slots=template_slots,
             frontier_full_rewrite_cap=full_rewrite_cap,
         )
