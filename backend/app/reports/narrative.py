@@ -3,6 +3,7 @@ Dristik AI Narrative Generator - Big 4 Executive Briefing Caliber
 Synthesizes C-Suite Strategic Macro Diagnostic, 3-Way Stakeholder Comparison Matrix,
 and pragmatic 'What to Ignore' management consulting advisory.
 """
+import re
 from typing import Dict, Any, List, Optional
 from app.domain.models import BusinessProfile, Finding, OverallScoreResult, ThreeWayComparison
 from app.scoring.calibration import (
@@ -30,6 +31,33 @@ def _is_security_header(finding: Finding) -> bool:
         token in text
         for token in ("hsts", "strict-transport", "content-security-policy", "security header", "x-frame-options")
     )
+
+
+_HEADLINE_FINDING = (
+    (re.compile(r"(?<=Highest commercial impact: )(?P<title>.+?) \(technical [^)]*\)"), True),
+    (re.compile(r"(?<=highest business-impact finding first: )(?P<title>.+?)(?=\. Other pillars)"), False),
+    (re.compile(r"(?<=resolving ')(?P<title>.+?)(?=' before)"), False),
+)
+
+
+def refresh_headline_finding(report: Any) -> bool:
+    """Name a finding the report still holds. The summary is written before the last checks, which can reject its finding."""
+    held = [f for f in (report.findings or []) if not getattr(f, "held_from_executive", False)]
+    titles = {f.title for f in held}
+    top = max(held, key=commercial_sort_key) if held else None
+    changed = False
+    for field in ("story_summary", "primary_strategic_opportunity", "consultant_advice_what_to_ignore"):
+        text = getattr(report, field, None) or ""
+        for pattern, with_axes in _HEADLINE_FINDING:
+            found = pattern.search(text)
+            if not found or found.group("title") in titles:
+                continue
+            name = (_axes(top) if with_axes else top.title) if top else "no verified commercial defect"
+            text = text[:found.start()] + name + text[found.end():]
+        if text != (getattr(report, field, None) or ""):
+            setattr(report, field, text)
+            changed = True
+    return changed
 
 
 def compose_executive_lines(

@@ -7,6 +7,7 @@ from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType
+from app.crawl.probe_status import confirmed_missing, sitemap_status
 
 
 class CrawlDiscoveryAgent(BaseAgent):
@@ -51,7 +52,7 @@ class CrawlDiscoveryAgent(BaseAgent):
                 effort=3,
             )
             claims.append(claim)
-        elif not sitemap_found:
+        elif confirmed_missing(sitemap_status(manifest)):
             claim = self.register_claim(
                 blackboard=blackboard,
                 statement="No XML sitemap was detected at standard locations (/sitemap.xml or referenced in robots.txt).",

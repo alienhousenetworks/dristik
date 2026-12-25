@@ -65,7 +65,7 @@ def _parse_date(raw: Any) -> Optional[datetime]:
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except ValueError:
             continue
-    for fmt in ("%d %b %Y", "%d %B %Y", "%B %d, %Y", "%Y-%m-%d"):
+    for fmt in ("%B %d, %Y - %H:%M UTC", "%B %d, %Y %H:%M UTC", "%Y-%m-%d %H:%M UTC", "%d %b %Y", "%d %B %Y", "%B %d, %Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(s, fmt).replace(tzinfo=timezone.utc)
         except ValueError:

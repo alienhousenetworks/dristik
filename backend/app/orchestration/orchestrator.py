@@ -200,6 +200,7 @@ class AnalysisOrchestrator:
         audit_tier: str = "basic",
         credits_charged: int = 0,
         project_id: Optional[str] = None,
+        max_pages: Optional[int] = None,
     ) -> AnalysisRun:
         if not org_id or not isinstance(org_id, str) or not org_id.strip():
             raise ValueError("Tenant org_id is required and cannot be empty.")
@@ -235,6 +236,7 @@ class AnalysisOrchestrator:
             target_pillars=norm_pillars,
             audit_tier=audit_tier,
             credits_charged=int(credits_charged or 0),
+            max_pages=max(1, int(max_pages or 1)),
         )
         self.runs[analysis_id] = run
         self.event_queues[analysis_id] = asyncio.Queue()
@@ -434,6 +436,7 @@ class AnalysisOrchestrator:
                         kept["audit_tier"] = str(payload["audit_tier"])
                 run = AnalysisRun(
                     **kept,
+                    max_pages=max(1, int(stored.get("max_pages") or 1)),
                     analysis_id=stored["analysis_id"],
                     org_id=stored["org_id"],
                     workspace_id=stored.get("workspace_id"),
@@ -1623,6 +1626,8 @@ class AnalysisOrchestrator:
         team_orchestrator = TeamOrchestrator(model_router)
 
         crawl_limit = max_pages or settings.MAX_CRAWL_PAGES
+        if run is not None:
+            run.max_pages = int(crawl_limit)
 
         async def _check_pause() -> bool:
             if controller.is_pause_requested():
@@ -2493,7 +2498,9 @@ class AnalysisOrchestrator:
             agent_readiness = None
             geo_bench_report = None
             ai_citation_dash = None
-            should_run_geo_live = effective_pillars is None or bool(effective_pillars.intersection({"geo", "aeo"}))
+            geo_in_scope = effective_pillars is None or bool(effective_pillars.intersection({"geo", "aeo"}))
+            # Live engine questions are sold with the plans that carry this flag; others are not billed for them.
+            should_run_geo_live = geo_in_scope and tier_features.enable_live_geo_probes
             # §5.2/§5.5: preliminary buyer-question pass. It selects the questions to ask live
             # engines verbatim and raises AEO-01 deterministically from the crawled headings.
             aeo_live_questions = None
@@ -2582,7 +2589,10 @@ class AnalysisOrchestrator:
                     logger.warning("ai_citation_tracker runtime execution note: %s", cit_e)
                     ai_citation_dash = None
             else:
-                visibility_detail = "Live AI visibility benchmark skipped in selective non-GEO execution."
+                visibility_detail = (
+                    f"Live AI visibility checks are not part of the {tier_spec.name} plan." if geo_in_scope
+                    else "Live AI visibility benchmark skipped in selective non-GEO execution."
+                )
 
             blackboard.blackboard_state["geo_benchmark_report"] = geo_bench_report
             blackboard.blackboard_state["ai_citation_dashboard"] = ai_citation_dash
@@ -3810,6 +3820,7 @@ class AnalysisOrchestrator:
                             findings=ch_findings,
                             is_geo=False,
                             client=getattr(model_router, "client", None),
+                            tier_id=tier_id,
                         )
                     return ch["id"], ch_num, narr
 
@@ -3862,14 +3873,16 @@ class AnalysisOrchestrator:
             controller.mark_node_status("node_ai_remediation", GraphNodeStatus.RUNNING)
             _ws = _wspan(analysis_id, "node_ai_remediation", "ai_remediation", {"findings": len(all_strategic_findings), "pages": len(eval_pages or []), "competitors": competitor_ctx.get("domains")})
             ai_remediator = AiRemediationSynthesizer(model_router)
-            ai_code_patches, ai_rem_patches = await ai_remediator.synthesize_patches(
-                findings=all_strategic_findings,
-                business_profile=blackboard.business_profile,
-                website_url=website_url,
-                pages=eval_pages,
-                page_reports=getattr(blackboard, "page_reports", None),
-                competitor_context=competitor_ctx,
-            )
+            ai_code_patches, ai_rem_patches = [], []
+            if tier_features.remediation_mode in ("ai_patch_pack", "ai_pr_sync"):
+                ai_code_patches, ai_rem_patches = await ai_remediator.synthesize_patches(
+                    findings=all_strategic_findings,
+                    business_profile=blackboard.business_profile,
+                    website_url=website_url,
+                    pages=eval_pages,
+                    page_reports=getattr(blackboard, "page_reports", None),
+                    competitor_context=competitor_ctx,
+                )
 
             _ws.done(summary=f"{len(ai_code_patches)} AI code patches, {len(ai_rem_patches)} AI remediation patches", result={"code_patches": [p.title for p in ai_code_patches[:20]], "remediation_patches": len(ai_rem_patches)})
             _ws = _wspan(analysis_id, "node_ai_remediation", "remediation_planner", {"findings": len(all_strategic_findings)})
@@ -4065,7 +4078,7 @@ class AnalysisOrchestrator:
                 lifecycle_revenue=lifecycle_rep,
                 website_url=website_url,
                 domain=domain,
-                generated_at=datetime.now().strftime("%B %d, %Y - %H:%M UTC"),
+                generated_at=datetime.now(timezone.utc).strftime("%B %d, %Y - %H:%M UTC"),
                 business_profile=blackboard.business_profile,
                 resolved_entity=blackboard.resolved_entity,
                 scores=overall_scores,
@@ -4315,7 +4328,8 @@ class AnalysisOrchestrator:
                     logger.warning("Stage 7b AI report narrative synthesis note: %s", narr7b_err)
                     _ws.fail(narr7b_err)
             else:
-                report.narrative_mode = "deterministic_fallback"
+                # Not a failure: this plan has no AI-written summaries. The page says so instead of "unavailable".
+                report.narrative_mode = "excluded"
                 report.narrative_tier = tier_id
             controller.mark_node_status("node_report_documents", GraphNodeStatus.COMPLETED, output_summary=str(report.narrative_mode))
 
@@ -4327,29 +4341,9 @@ class AnalysisOrchestrator:
             report, gate_result = ValidationGate.enforce_gate(report, manifest=manifest)
             _ws.done(summary="Validation gate passed" if gate_result.is_valid else f"Validation gate failed: {', '.join(gate_result.failed_checks)}", status="completed" if gate_result.is_valid else "failed", result={"failed_checks": getattr(gate_result, "failed_checks", None)})
             if not gate_result.is_valid:
-                logger.error(f"VALIDATION GATE FAILED for run {analysis_id}:\n{gate_result.summary()}")
-                run.status = AnalysisStage.FAILED
-                run.current_step = f"Report validation gate failure: {', '.join(gate_result.failed_checks)}"
-                reasons = getattr(gate_result, "failure_reasons", None)
-                if isinstance(reasons, dict):
-                    reason_items = [f"[{k}]: {v}" for k, v in list(reasons.items())[:5]]
-                elif isinstance(reasons, (list, tuple)):
-                    reason_items = [str(r) for r in reasons[:5]]
-                else:
-                    reason_items = []
-                run.error = "; ".join(reason_items) if reason_items else "VALIDATION_GATE_FAILED"
-                try:
-                    self.repository.save_run(run)
-                except Exception:
-                    logger.exception("Failed to persist validation gate failure for %s", analysis_id)
-                await self._emit_event(
-                    analysis_id,
-                    "failed",
-                    100,
-                    f"Report validation gate failed: {', '.join(gate_result.failed_checks)}",
-                    {"failure_reasons": gate_result.failure_reasons}
-                )
-                return
+                # The report is kept with its reasons and marked QA_FAILED, so the publication gate blocks the PDFs
+                # while the customer still sees the audit they paid for. Dropping it lost completed work.
+                logger.error("Validation gate failed for run %s:\n%s", analysis_id, gate_result.summary())
 
             # Re-reconcile after ValidationGate.enforce_gate so finding totals, severity counts,
             # url_registry, root_cause_links, and scoring_methodology_appendix never drift.
@@ -4363,6 +4357,8 @@ class AnalysisOrchestrator:
                 report.scoring_methodology_appendix = scoring_methodology_appendix
                 report.url_registry = build_canonical_url_registry(report)
                 report.root_cause_links = build_root_cause_links(report.findings)
+                from app.reports.narrative import refresh_headline_finding
+                refresh_headline_finding(report)
             except Exception as post_gate_err:
                 logger.warning("Post-gate consistency & registry synchronization note: %s", post_gate_err)
 

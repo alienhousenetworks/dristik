@@ -741,7 +741,12 @@ def _canonical_line(book: _Book, label: str) -> Tuple[str, str]:
 def _robots_txt_line(book: _Book) -> Tuple[str, str]:
     if book.manifest is None:
         return "NOT_TESTED", "No crawl record was stored, so robots.txt was not fetched."
-    if not _get(book.manifest, "robots_txt_found"):
+    from app.crawl.probe_status import robots_status
+
+    status = robots_status(book.manifest)
+    if status == "NOT_MEASURED":
+        return "NOT_TESTED", "robots.txt could not be read in this crawl, so its presence is not known."
+    if status == "MISSING":
         return "ISSUE_VERIFIED", "robots.txt was not found at the domain root in this crawl."
     content = str(_get(book.manifest, "robots_txt_content", "") or "").strip()
     snippet = content[:400] if content else "The file was recorded and its body was not stored."

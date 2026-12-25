@@ -93,9 +93,23 @@ def active_plan(org_id: str) -> Dict[str, Any]:
     try:
         from app.domain.commercial.payments.store import get_payment_store
 
+        pstore = get_payment_store()
+        sub = pstore.active_subscription(org_id)
+        if sub is not None and sub.plan_id in MONITORING_LIMITS:
+            return {
+                "plan_id": sub.plan_id,
+                "name": PLAN_NAMES.get(sub.plan_id, sub.plan_name),
+                "source": "subscription",
+                "subscription_id": sub.subscription_id,
+                "subscription_status": sub.status,
+                "cancel_at_cycle_end": sub.cancel_at_cycle_end,
+                "renews_by": float(sub.current_end) if sub.current_end else None,
+                "limits": dict(MONITORING_LIMITS[sub.plan_id]),
+            }
+
         cutoff = time.time() - SUBSCRIPTION_DAYS * 86400
         # Paid orders only: abandoned checkouts must not push the active subscription off the list.
-        for o in get_payment_store().list_orders(org_id, limit=50, status="paid"):
+        for o in pstore.list_orders(org_id, limit=50, status="paid"):
             if o.plan_id in MONITORING_LIMITS and float(o.created_at or 0) >= cutoff:
                 return {"plan_id": o.plan_id, "name": PLAN_NAMES.get(o.plan_id, o.plan_name), "source": "monitoring_order",
                         "renews_by": float(o.created_at) + SUBSCRIPTION_DAYS * 86400, "limits": dict(MONITORING_LIMITS[o.plan_id])}

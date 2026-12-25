@@ -181,6 +181,10 @@ def _infer_intent_and_stage(q_text: str) -> tuple[QuestionIntent, FunnelStage, B
 _SEED_STOPWORDS = {"the", "and", "for", "with", "from", "of", "a", "an", "in", "on", "by", "to"}
 
 
+# Placeholders for facts the crawl could not establish. Searching for the word itself returns unrelated questions.
+_UNKNOWN_SEEDS = {"", "unknown", "n/a", "none", "not determinable", "not measured"}
+
+
 def _mentions_seed(text: str, seed: str) -> bool:
     """True when ``text`` names ``seed`` as whole words (plural/possessive allowed).
 
@@ -401,6 +405,7 @@ class QuestionUniverseGenerator:
             if bm_seed:
                 # A lookup seed only: questions still come from live demand, never from a template.
                 seeds.append(f"{b} {bm_seed[0]}")
+            seeds = [s for s in seeds if (s or "").strip().lower() not in _UNKNOWN_SEEDS]
             paa_qs = _fetch_serper_paa(seeds)
             if paa_qs:
                 sources_used.append("LIVE_PEOPLE_ALSO_ASK")

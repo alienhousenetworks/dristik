@@ -1852,7 +1852,8 @@ def list_five_main_books(
         global_block_reason = f"Executive report not yet synthesized (audit status: {run_status})."
     elif cert_status == "QA_FAILED":
         gate_reasons = (
-            getattr(report, "qa_failure_reasons", None)
+            getattr(report, "publication_blocking_reasons", None)
+            or getattr(report, "qa_failure_reasons", None)
             or getattr(report, "publication_gate_failures", None)
             or getattr(report, "withheld_sections", None)
         )

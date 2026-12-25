@@ -39,7 +39,7 @@ class OrderRecord(BaseModel):
     company_name: Optional[str] = None
     gstin: Optional[str] = None
     created_at: float = Field(default_factory=time.time)
-    status: str = "created"  # created | paid | failed
+    status: str = "created"  # created | paid | failed | refunded
     payment_id: Optional[str] = None
     signature: Optional[str] = None
 
@@ -55,8 +55,32 @@ class VoucherRecord(BaseModel):
     redeemed_count: int = 0
 
 
+class SubscriptionRecord(BaseModel):
+    subscription_id: str
+    org_id: str
+    plan_id: str
+    plan_name: str
+    razorpay_plan_id: str
+    status: str = "created"  # created | authenticated | active | pending | halted | cancelled | completed
+    amount_inr: int
+    amount_paise: int
+    currency: str = "INR"
+    short_url: Optional[str] = None
+    current_start: Optional[float] = None
+    current_end: Optional[float] = None
+    cancel_at_cycle_end: bool = False
+    cancelled_at: Optional[float] = None
+    latest_payment_id: Optional[str] = None
+    created_at: float = Field(default_factory=time.time)
+    updated_at: float = Field(default_factory=time.time)
+
+
+# Time for Razorpay to retry a renewal charge before the plan stops.
+SUBSCRIPTION_GRACE_SECONDS = 3 * 86400
+
 _ORDER_FIELDS = list(OrderRecord.model_fields.keys())
 _VOUCHER_FIELDS = list(VoucherRecord.model_fields.keys())
+_SUBSCRIPTION_FIELDS = list(SubscriptionRecord.model_fields.keys())
 
 
 class PaymentStore:
@@ -106,6 +130,20 @@ class PaymentStore:
                     provider TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL,
                     received_at REAL NOT NULL, PRIMARY KEY (provider, event_id))"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_subscriptions (
+                    subscription_id TEXT PRIMARY KEY, org_id TEXT NOT NULL, plan_id TEXT NOT NULL,
+                    plan_name TEXT NOT NULL, razorpay_plan_id TEXT NOT NULL, status TEXT NOT NULL,
+                    amount_inr INTEGER NOT NULL, amount_paise INTEGER NOT NULL, currency TEXT NOT NULL,
+                    short_url TEXT, current_start REAL, current_end REAL,
+                    cancel_at_cycle_end INTEGER NOT NULL DEFAULT 0, cancelled_at REAL,
+                    latest_payment_id TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)"""
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_payment_subs_org ON payment_subscriptions(org_id, updated_at DESC)")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_razorpay_plans (
+                    cache_key TEXT PRIMARY KEY, razorpay_plan_id TEXT NOT NULL, created_at REAL NOT NULL)"""
+            )
             conn.commit()
 
     # -- orders -----------------------------------------------------------------
@@ -142,7 +180,7 @@ class PaymentStore:
         """Mark paid atomically. Returns (order, newly_paid)."""
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "UPDATE payment_orders SET status = 'paid', payment_id = ?, signature = ? WHERE order_id = ? AND status != 'paid'",
+                "UPDATE payment_orders SET status = 'paid', payment_id = ?, signature = ? WHERE order_id = ? AND status NOT IN ('paid', 'refunded')",
                 (payment_id, signature, order_id),
             )
             conn.commit()
@@ -228,6 +266,105 @@ class PaymentStore:
             conn.commit()
         return removed
 
+    # -- refunds & subscriptions ------------------------------------------------
+    def order_for_payment(self, payment_id: str) -> Optional[OrderRecord]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT order_id FROM payment_orders WHERE payment_id = ?", (payment_id,)).fetchone()
+        return self.get_order(row["order_id"]) if row else None
+
+    def mark_order_refunded(self, payment_id: str) -> Optional[OrderRecord]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT order_id FROM payment_orders WHERE payment_id = ?", (payment_id,)).fetchone()
+            if not row:
+                return None
+            conn.execute("UPDATE payment_orders SET status = 'refunded' WHERE order_id = ?", (row["order_id"],))
+            # An unused voucher is spent here, so it cannot start an audit after the money went back.
+            conn.execute("UPDATE payment_vouchers SET redeemed_count = 1 WHERE order_id = ?", (row["order_id"],))
+            conn.commit()
+        return self.get_order(row["order_id"])
+
+    def get_cached_razorpay_plan_id(self, cache_key: str) -> Optional[str]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT razorpay_plan_id FROM payment_razorpay_plans WHERE cache_key = ?", (cache_key,)).fetchone()
+        return str(row["razorpay_plan_id"]) if row else None
+
+    def save_razorpay_plan_id(self, cache_key: str, razorpay_plan_id: str) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO payment_razorpay_plans (cache_key, razorpay_plan_id, created_at) VALUES (?, ?, ?)",
+                (cache_key, razorpay_plan_id, time.time()),
+            )
+            conn.commit()
+
+    def _sub_from_row(self, row: sqlite3.Row) -> SubscriptionRecord:
+        raw = {k: row[k] for k in _SUBSCRIPTION_FIELDS}
+        raw["cancel_at_cycle_end"] = bool(raw["cancel_at_cycle_end"])
+        return SubscriptionRecord(**raw)
+
+    def save_subscription(self, sub: SubscriptionRecord) -> SubscriptionRecord:
+        data = sub.model_dump()
+        data["cancel_at_cycle_end"] = 1 if sub.cancel_at_cycle_end else 0
+        cols = ", ".join(_SUBSCRIPTION_FIELDS)
+        marks = ", ".join("?" for _ in _SUBSCRIPTION_FIELDS)
+        with self._lock, self._connect() as conn:
+            conn.execute(f"INSERT OR REPLACE INTO payment_subscriptions ({cols}) VALUES ({marks})",
+                         [data[f] for f in _SUBSCRIPTION_FIELDS])
+            conn.commit()
+        return sub
+
+    def get_subscription(self, subscription_id: str) -> Optional[SubscriptionRecord]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM payment_subscriptions WHERE subscription_id = ?", (subscription_id,)).fetchone()
+        return self._sub_from_row(row) if row else None
+
+    def list_subscriptions(self, org_id: Optional[str], limit: int = 20) -> List[SubscriptionRecord]:
+        if not org_id:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM payment_subscriptions WHERE org_id = ? ORDER BY updated_at DESC LIMIT ?",
+                (org_id, limit),
+            ).fetchall()
+        return [self._sub_from_row(r) for r in rows]
+
+    def active_subscription(self, org_id: Optional[str]) -> Optional[SubscriptionRecord]:
+        """Latest subscription that grants entitlement now: active/authenticated, or cancelled with time left in cycle."""
+        now = time.time()
+        for sub in self.list_subscriptions(org_id, limit=20):
+            if sub.status in ("active", "authenticated"):
+                # Without this, one missed "cancelled" webhook would leave the plan on for ever.
+                if sub.current_end and float(sub.current_end) + SUBSCRIPTION_GRACE_SECONDS < now:
+                    continue
+                return sub
+            if sub.status == "cancelled" and sub.current_end and float(sub.current_end) > now:
+                return sub
+        return None
+
+    def update_subscription(
+        self,
+        subscription_id: str,
+        *,
+        status: Optional[str] = None,
+        current_start: Optional[float] = None,
+        current_end: Optional[float] = None,
+        cancel_at_cycle_end: Optional[bool] = None,
+        cancelled_at: Optional[float] = None,
+        latest_payment_id: Optional[str] = None,
+    ) -> Optional[SubscriptionRecord]:
+        existing = self.get_subscription(subscription_id)
+        if not existing:
+            return None
+        updated = existing.model_copy(update={
+            "status": status if status is not None else existing.status,
+            "current_start": current_start if current_start is not None else existing.current_start,
+            "current_end": current_end if current_end is not None else existing.current_end,
+            "cancel_at_cycle_end": cancel_at_cycle_end if cancel_at_cycle_end is not None else existing.cancel_at_cycle_end,
+            "cancelled_at": cancelled_at if cancelled_at is not None else existing.cancelled_at,
+            "latest_payment_id": latest_payment_id if latest_payment_id is not None else existing.latest_payment_id,
+            "updated_at": time.time(),
+        })
+        return self.save_subscription(updated)
+
     # -- webhooks ---------------------------------------------------------------
     def webhook_event_seen(self, provider: str, event_id: str) -> bool:
         with self._connect() as conn:
@@ -254,6 +391,8 @@ class PaymentStore:
             conn.execute("DELETE FROM payment_orders")
             conn.execute("DELETE FROM payment_vouchers")
             conn.execute("DELETE FROM payment_webhook_events")
+            conn.execute("DELETE FROM payment_subscriptions")
+            conn.execute("DELETE FROM payment_razorpay_plans")
             conn.commit()
 
 

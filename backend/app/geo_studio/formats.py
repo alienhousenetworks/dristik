@@ -1,7 +1,7 @@
 """The ten content formats: structure the writer follows, length, and the schema.org types they publish with."""
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 FORMATS: Dict[str, Dict[str, Any]] = {
     "blog_post": {"label": "Blog post", "words": 1200, "schema": ["Article", "FAQPage"],
@@ -27,5 +27,6 @@ FORMATS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def public() -> Dict[str, Any]:
-    return FORMATS
+def public() -> List[Dict[str, Any]]:
+    """The formats as the list the studio page reads."""
+    return [{"key": key, **spec} for key, spec in FORMATS.items()]

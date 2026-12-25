@@ -91,9 +91,14 @@ class TeamOrchestrator:
             # Deterministic execution
             if self.capability_router.is_deterministic(cap_id):
                 det_results = self.capability_router.execute_deterministic_capability(cap_id, manifest, blackboard)
-                fallback_ev_ids = [ev.id for ev in blackboard.evidence_store.get_all()[:3] if getattr(ev, "id", None)]
+                evidence = [ev for ev in blackboard.evidence_store.get_all() if getattr(ev, "id", None)]
+                fallback_ev_ids = [ev.id for ev in evidence[:3]]
                 for r in det_results:
                     ev_refs = list(r.get("evidence_refs") or [])
+                    if not ev_refs and r.get("affected_urls"):
+                        # Evidence from the pages that have the defect, not from whichever page was read first.
+                        affected = set(r["affected_urls"])
+                        ev_refs = [ev.id for ev in evidence if getattr(ev, "url", None) in affected][:3]
                     if not ev_refs and fallback_ev_ids:
                         ev_refs = list(fallback_ev_ids[:1])
                     blackboard.claim_registry.register_claim(

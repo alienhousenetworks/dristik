@@ -57,6 +57,30 @@ CREATE TABLE IF NOT EXISTS password_resets (
     created_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS email_verifications (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS org_invitations (
+    invite_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    full_name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    invited_by TEXT NOT NULL,
+    expires_at REAL NOT NULL,
+    accepted_at REAL,
+    revoked_at REAL,
+    created_at REAL NOT NULL,
+    FOREIGN KEY (org_id) REFERENCES organizations(org_id)
+);
+CREATE INDEX IF NOT EXISTS idx_org_invitations_org ON org_invitations(org_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS contacts (
     contact_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -198,6 +222,8 @@ class IdentityStore:
             self._execute("ALTER TABLE users ADD COLUMN oauth_id TEXT")
         if "avatar_url" not in user_cols:
             self._execute("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+        if "email_verified" not in user_cols:
+            self._execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
         org_cols = {row["name"] for row in self._query("PRAGMA table_info(organizations)")}
         if "credit_balance" not in org_cols:
             default_credits = int(getattr(settings, "DEFAULT_NEW_ORG_CREDITS", 20))
@@ -306,6 +332,26 @@ class IdentityStore:
         )
         return [dict(r) for r in rows]
 
+    def take_back_credits(self, org_id: str, amount: int, *, reference_id: str, note: str = "") -> int:
+        """Remove credits after a refund, once per payment and never below zero. Returns how many were removed."""
+        with self._transaction() as conn:
+            if conn.execute("UPDATE organizations SET credit_balance = credit_balance WHERE org_id = ?", (org_id,)).rowcount != 1:
+                return 0
+            if conn.execute("SELECT 1 FROM credit_ledger WHERE org_id = ? AND entry_type = 'PURCHASE_REFUND' AND reference_id = ?",
+                            (org_id, reference_id)).fetchone():
+                return 0
+            row = conn.execute("SELECT credit_balance FROM organizations WHERE org_id = ?", (org_id,)).fetchone()
+            balance = int(row["credit_balance"] or 0)
+            taken = min(max(0, int(amount or 0)), max(0, balance))
+            conn.execute("UPDATE organizations SET credit_balance = ? WHERE org_id = ?", (balance - taken, org_id))
+            conn.execute(
+                """INSERT INTO credit_ledger
+                   (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, note, created_at)
+                   VALUES (?, ?, ?, ?, 'PURCHASE_REFUND', ?, ?, ?)""",
+                (f"crd_{uuid.uuid4().hex[:12]}", org_id, -taken, balance - taken, reference_id, note, _now()),
+            )
+        return taken
+
     def debit_credits(
         self,
         org_id: str,
@@ -362,7 +408,7 @@ class IdentityStore:
         reference_id: Optional[str] = None,
         note: str = "",
     ) -> int:
-        """Atomically credit an org wallet. Idempotent on (org_id, entry_type, reference_id) for PURCHASE/AUDIT_REFUND."""
+        """Atomically credit an org wallet. Idempotent on (org_id, entry_type, reference_id) for purchases, refunds and renewals."""
         delta = int(amount or 0)
         if delta <= 0:
             return self.get_credit_balance(org_id)
@@ -374,7 +420,7 @@ class IdentityStore:
                 return 0
             current = conn.execute("SELECT credit_balance FROM organizations WHERE org_id = ?", (org_id,)).fetchone()
             balance = int(current["credit_balance"] or 0)
-            if reference_id and entry_type in ("PURCHASE", "AUDIT_REFUND"):
+            if reference_id and entry_type in ("PURCHASE", "AUDIT_REFUND", "subscription_renewal"):
                 dup = conn.execute(
                     "SELECT 1 FROM credit_ledger WHERE org_id = ? AND entry_type = ? AND reference_id = ?",
                     (org_id, entry_type, reference_id),
@@ -415,11 +461,12 @@ class IdentityStore:
         password: str,
         role: UserRole,
         is_system: bool = False,
+        email_verified: bool = True,
     ) -> UserIdentity:
         user_id = f"usr_{uuid.uuid4().hex[:10]}"
         self._execute(
-            """INSERT INTO users (user_id, org_id, email, full_name, password_hash, role, is_active, is_system, created_at, auth_provider)
-               VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 'local')""",
+            """INSERT INTO users (user_id, org_id, email, full_name, password_hash, role, is_active, is_system, email_verified, created_at, auth_provider)
+               VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'local')""",
             (
                 user_id,
                 org_id,
@@ -428,6 +475,7 @@ class IdentityStore:
                 hash_password(password),
                 role.value,
                 1 if is_system else 0,
+                1 if email_verified else 0,
                 _now(),
             ),
         )
@@ -523,6 +571,7 @@ class IdentityStore:
             auth_provider=row["auth_provider"] if ("auth_provider" in keys and row["auth_provider"]) else "local",
             oauth_id=row["oauth_id"] if "oauth_id" in keys else None,
             avatar_url=row["avatar_url"] if "avatar_url" in keys else None,
+            email_verified=bool(row["email_verified"]) if "email_verified" in keys else True,
         )
 
     def get_user(self, user_id: str) -> Optional[UserIdentity]:
@@ -635,6 +684,95 @@ class IdentityStore:
             # Older links for the same account stop working once the password changes.
             conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ?", (row["user_id"],))
             return row["user_id"]
+
+    # -- email verification -----------------------------------------------------
+    def create_email_verification(self, user_id: str, token: str, hours: float = 24.0) -> None:
+        self._execute(
+            "INSERT INTO email_verifications (token_hash, user_id, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)",
+            (token_hash(token), user_id, _now() + hours * 3600, _now()),
+        )
+
+    def consume_email_verification(self, token: str) -> Optional[str]:
+        row = self._one(
+            "SELECT user_id, expires_at, used FROM email_verifications WHERE token_hash = ?",
+            (token_hash(token),),
+        )
+        if not row or row["used"] or row["expires_at"] < _now():
+            return None
+        self._execute("UPDATE email_verifications SET used = 1 WHERE token_hash = ?", (token_hash(token),))
+        self._execute("UPDATE users SET email_verified = 1 WHERE user_id = ?", (row["user_id"],))
+        return row["user_id"]
+
+    # -- email-link organization invitations ------------------------------------
+    def create_invitation(
+        self,
+        org_id: str,
+        email: str,
+        role: UserRole,
+        token: str,
+        invited_by: str,
+        full_name: str = "",
+        days: float = 7.0,
+    ) -> Dict[str, Any]:
+        invite_id = f"inv_{uuid.uuid4().hex[:12]}"
+        now = _now()
+        expires_at = now + days * 86400
+        mail = email.strip().lower()
+        # Supersede any previous open invitation for the same org+email.
+        self._execute(
+            "UPDATE org_invitations SET revoked_at = ? WHERE org_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+            (now, org_id, mail),
+        )
+        self._execute(
+            """INSERT INTO org_invitations
+               (invite_id, org_id, email, full_name, role, token_hash, invited_by, expires_at, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (invite_id, org_id, mail, full_name.strip(), role.value, token_hash(token), invited_by, expires_at, now),
+        )
+        return {
+            "invite_id": invite_id,
+            "org_id": org_id,
+            "email": mail,
+            "full_name": full_name.strip(),
+            "role": role.value,
+            "invited_by": invited_by,
+            "expires_at": expires_at,
+            "created_at": now,
+        }
+
+    def list_invitations(self, org_id: str) -> List[Dict[str, Any]]:
+        now = _now()
+        rows = self._query(
+            """SELECT invite_id, org_id, email, full_name, role, invited_by, expires_at, created_at
+               FROM org_invitations
+               WHERE org_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+               ORDER BY created_at DESC""",
+            (org_id, now),
+        )
+        return [dict(r) for r in rows]
+
+    def revoke_invitation(self, org_id: str, invite_id: str) -> bool:
+        cur = self._execute(
+            "UPDATE org_invitations SET revoked_at = ? WHERE org_id = ? AND invite_id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+            (_now(), org_id, invite_id),
+        )
+        return cur.rowcount > 0
+
+    def get_invitation_by_token(self, token: str) -> Optional[Dict[str, Any]]:
+        row = self._one(
+            """SELECT i.invite_id, i.org_id, i.email, i.full_name, i.role, i.invited_by,
+                      i.expires_at, i.accepted_at, i.revoked_at, i.created_at, o.name AS org_name
+               FROM org_invitations i
+               JOIN organizations o ON o.org_id = i.org_id
+               WHERE i.token_hash = ? AND o.is_active = 1 AND o.deleted_at IS NULL""",
+            (token_hash(token),),
+        )
+        if not row or row["accepted_at"] is not None or row["revoked_at"] is not None or row["expires_at"] < _now():
+            return None
+        return dict(row)
+
+    def mark_invitation_accepted(self, invite_id: str) -> None:
+        self._execute("UPDATE org_invitations SET accepted_at = ? WHERE invite_id = ?", (_now(), invite_id))
 
     def list_members(self, org_id: str) -> List[UserIdentity]:
         rows = self._query(

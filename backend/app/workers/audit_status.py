@@ -95,6 +95,13 @@ def persist_pipeline_result(analysis_id: str) -> None:
     stage = str(getattr(run, "current_step", "") or status)
     error = getattr(run, "error", None)
     has_report = getattr(run, "report", None) is not None
+    if status == "paused":
+        # Stop pressed while the pipeline was still winding down after a pause: the stop is what the user wants.
+        from app.orchestration.pipeline_dag import get_pipeline_controller
+
+        if get_pipeline_controller(analysis_id).is_stop_requested():
+            status, stage = "stopped", "Audit stopped by user"
+            run.status, run.current_step = AnalysisStage.STOPPED, stage
     if status in ACTIVE_AUDIT_STATUSES:
         if has_report:
             status = "completed"

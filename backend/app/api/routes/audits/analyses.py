@@ -99,6 +99,12 @@ def _listed_cro_score(report: Any) -> Optional[float]:
     return canonical_scores(report)["pillars"]["CRO"]
 
 
+def _pages_read(report: Any) -> int:
+    """Pages the crawl actually read, 0 when there is no report yet."""
+    pages = _read_report_path(report, "crawl_manifest", "pages")
+    return len(pages) if isinstance(pages, (list, tuple)) else 0
+
+
 def _listed_cro_metrics(report: Any) -> List[Dict[str, Any]]:
     """Expose only CRO metric observations actually stored with an audit report."""
     records = _read_report_path(report, "cro_audit", "intelligence", "metrics")
@@ -290,7 +296,7 @@ def list_analyses(
                 "cro_metrics": _listed_cro_metrics(r.report),
                 "started_at": r.created_at.isoformat() if hasattr(r.created_at, "isoformat") else str(r.created_at),
                 "completed_at": r.completed_at.isoformat() if getattr(r, "completed_at", None) and hasattr(r.completed_at, "isoformat") else None,
-                "page_count": getattr(r, "max_pages", 1),
+                "page_count": _pages_read(r.report) or getattr(r, "max_pages", 1),
             })
 
     # DB stored runs. A terminal database row wins over a stale in-memory active status.
@@ -324,7 +330,7 @@ def list_analyses(
             "cro_metrics": _listed_cro_metrics(raw_rep),
             "started_at": r.get("started_at") or r.get("created_at"),
             "completed_at": r.get("completed_at"),
-            "page_count": r.get("max_pages", 1),
+            "page_count": r.get("page_count") or r.get("max_pages") or 1,
         }
         previous = by_id.get(aid)
         previous_status = str(previous.get("status") or "").lower() if previous else ""
@@ -522,6 +528,7 @@ async def start_analysis(
         audit_tier=tier_id,
         credits_charged=credits_charged,
         project_id=linked_project_id,
+        max_pages=requested_pages,
     )
     if voucher_code:
         accepted, reason, v_pages = get_payment_store().redeem_voucher(
@@ -561,6 +568,7 @@ async def start_analysis(
             )
 
     max_pages = allowed_pages
+    run.max_pages = max_pages
     get_store().record_audit(
         analysis_id=run.analysis_id,
         org_id=user.org_id,

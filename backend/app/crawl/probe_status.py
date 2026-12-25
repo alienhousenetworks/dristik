@@ -40,6 +40,11 @@ def sitemap_status(manifest: Any) -> str:
     return "PRESENT" if (_get(manifest, "sitemap_found") or _get(manifest, "sitemap_urls")) else "MISSING"  # legacy
 
 
+def confirmed_missing(status: str) -> bool:
+    """True only when the site answered that the file does not exist. A failed fetch proves nothing."""
+    return status == "MISSING"
+
+
 def llms_status(manifest: Any) -> str:
     if manifest is None:
         return "NOT_MEASURED"

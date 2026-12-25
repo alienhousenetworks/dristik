@@ -173,6 +173,12 @@ export function LoginPage() {
             Create account
           </Link>
         </div>
+
+        <div className="mt-4 flex items-center justify-center gap-3 text-[11px] text-ink-muted">
+          <Link to="/terms" className="hover:text-ink-primary hover:underline">Terms</Link>
+          <span>·</span>
+          <Link to="/privacy" className="hover:text-ink-primary hover:underline">Privacy</Link>
+        </div>
       </div>
     </div>
   );

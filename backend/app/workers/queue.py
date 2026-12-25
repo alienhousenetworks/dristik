@@ -76,7 +76,10 @@ class DurableJobQueue:
         # A full audit (crawl, specialists, scoring, report) runs about an hour.
         # The 10-minute default cancels it and the retry starts again from the crawl checkpoint.
         audit_job_timeout_seconds: float = 10800.0,
+        # Jobs this process runs side by side, so one long audit does not hold up every other customer.
+        concurrency: Optional[int] = None,
     ):
+        self.concurrency = max(1, int(concurrency or os.getenv("WORKER_CONCURRENCY") or 2))
         self.database_url = database_url
         self._use_postgres = bool(database_url and is_postgres_url(database_url)) or (
             database_url is None and db_path is None and is_postgres_url()
@@ -549,8 +552,11 @@ class DurableJobQueue:
                     logger.warning("DurableJobQueue worker loop error: %s", exc)
                     await asyncio.sleep(self.poll_interval)
 
-        self._worker_task = asyncio.create_task(_loop())
-        logger.info("DurableJobQueue worker started (id=%s, postgres=%s)", self.worker_id, self._use_postgres)
+        async def _run() -> None:
+            await asyncio.gather(*(_loop() for _ in range(self.concurrency)))
+
+        self._worker_task = asyncio.create_task(_run())
+        logger.info("DurableJobQueue worker started (id=%s, postgres=%s, jobs at once=%d)", self.worker_id, self._use_postgres, self.concurrency)
 
     async def stop(self) -> None:
         if self._stop_event is not None:

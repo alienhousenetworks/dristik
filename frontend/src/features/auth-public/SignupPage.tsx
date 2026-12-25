@@ -113,7 +113,19 @@ export function SignupPage() {
           </button>
         </form>
 
-        <p className="mt-4 text-center text-[12px] text-ink-secondary">
+        <p className="mt-4 text-center text-[11px] text-ink-muted">
+          By creating an account you agree to our{' '}
+          <Link to="/terms" className="text-accent hover:underline">
+            Terms of Service
+          </Link>{' '}
+          and{' '}
+          <Link to="/privacy" className="text-accent hover:underline">
+            Privacy Policy
+          </Link>
+          .
+        </p>
+
+        <p className="mt-3 text-center text-[12px] text-ink-secondary">
           Already have an account?{' '}
           <Link to="/login" className="font-medium text-accent hover:underline">
             Sign in

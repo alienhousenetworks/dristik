@@ -53,6 +53,7 @@ class UserIdentity(BaseModel):
     auth_provider: str = "local"
     oauth_id: Optional[str] = None
     avatar_url: Optional[str] = None
+    email_verified: bool = True
 
     @field_validator("role", mode="before")
     @classmethod

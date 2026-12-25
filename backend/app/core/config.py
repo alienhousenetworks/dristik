@@ -180,7 +180,7 @@ class Settings(BaseSettings):
     OPENROUTER_RPM: int = Field(default=300, description="Client-side request ceiling per minute for OpenRouter (paid keys have no low per-minute cap)")
     OPENROUTER_TPM: int = Field(default=1000000, description="Client-side token ceiling per minute for OpenRouter; the old fixed 60k throttled specialist agents into timeouts")
     NVIDIA_TPM: int = Field(default=250000, description="Client-side token budget per minute for NVIDIA NIM (estimate includes half of max_tokens)")
-    NVIDIA_MIN_CALL_TIMEOUT_SECONDS: int = Field(default=60, description="Floor for a single NVIDIA call; large evidence prompts often take 20-40s")
+    NVIDIA_MIN_CALL_TIMEOUT_SECONDS: int = Field(default=120, description="Floor for a single NVIDIA call; large evidence prompts have taken about 90s in production")
     NVIDIA_AGENT_TIMEOUT_SECONDS: int = Field(default=240, description="Wall-clock budget per specialist agent on NVIDIA, including queueing for a call slot")
     NVIDIA_DEEP_ANALYSIS_MAX_TOKENS: int = Field(default=16384, description="Total generation token budget for NVIDIA deep analysis calls")
 

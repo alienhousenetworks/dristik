@@ -32,7 +32,7 @@ declare global {
 let loading: Promise<void> | null = null;
 
 /** Razorpay's script is loaded on the first purchase only, never on page load. */
-function loadCheckout(): Promise<void> {
+export function loadCheckout(): Promise<void> {
   if (window.Razorpay) return Promise.resolve();
   loading ??= new Promise<void>((resolve, reject) => {
     const script = document.createElement('script');

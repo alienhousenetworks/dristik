@@ -543,9 +543,11 @@ def _compute_profile_metrics(
     elif avg_ttfb < 1200:
         tech_base += 10
     if is_target and manifest is not None:
-        if not getattr(manifest, "robots_txt_found", True):
+        from app.crawl.probe_status import confirmed_missing, robots_status, sitemap_status
+
+        if confirmed_missing(robots_status(manifest)):
             tech_base -= 20.0
-        if not getattr(manifest, "sitemap_found", True):
+        if confirmed_missing(sitemap_status(manifest)):
             tech_base -= 15.0
     tech_score = _clamp_score(tech_base)
     onpage_score = _clamp_score((title_opt_pct * 0.35) + (meta_opt_pct * 0.35) + (h1_health_pct * 0.30))

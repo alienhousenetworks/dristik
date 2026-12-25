@@ -297,7 +297,7 @@ class AuditRepository:
             "progress": progress_val,
             "stage": stage_val,
             "max_pages": max_pages_val,
-            "page_count": max_pages_val,
+            "page_count": len(getattr(getattr(rep, "crawl_manifest", None), "pages", None) or []) or max_pages_val,
             "overall_score": score_overall,
             "score_overall": score_overall,
             "score_human": score_human,

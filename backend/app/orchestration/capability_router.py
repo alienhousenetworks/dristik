@@ -42,7 +42,9 @@ class CapabilityRouter:
 
         if capability_id == "01_discovery":
             # Sitemap & Robots.txt health
-            if not manifest.sitemap_found:
+            from app.crawl.probe_status import confirmed_missing, robots_status, sitemap_status
+
+            if confirmed_missing(sitemap_status(manifest)):
                 page_count = len(manifest.pages) if getattr(manifest, "pages", None) else 0
                 sev = Severity.LOW if page_count <= 25 else Severity.MEDIUM
                 results.append({
@@ -52,7 +54,7 @@ class CapabilityRouter:
                     "confidence": 0.95,
                     "recommendation": "Generate an automated XML sitemap and reference it in robots.txt."
                 })
-            if not manifest.robots_txt_found:
+            if confirmed_missing(robots_status(manifest)):
                 results.append({
                     "statement": "robots.txt file was not detected at domain root.",
                     "category": Category.TECHNICAL_SEO,
@@ -79,6 +81,7 @@ class CapabilityRouter:
             missing_canonicals = [p.url for p in pages if not p.canonical_url]
             if missing_canonicals:
                 results.append({
+                    "affected_urls": missing_canonicals,
                     "statement": f"{len(missing_canonicals)} page(s) lack a rel='canonical' tag.",
                     "category": Category.TECHNICAL_SEO,
                     "severity": Severity.MEDIUM,
@@ -134,6 +137,7 @@ class CapabilityRouter:
             missing_viewport = [p.url for p in pages if not p.viewport]
             if missing_viewport:
                 results.append({
+                    "affected_urls": missing_viewport,
                     "statement": f"{len(missing_viewport)} page(s) are missing a meta viewport declaration.",
                     "category": Category.TECHNICAL_SEO,
                     "severity": Severity.HIGH,
@@ -156,6 +160,7 @@ class CapabilityRouter:
             missing_og = [p.url for p in pages if not p.og_tags.get("og:title") or not p.og_tags.get("og:image")]
             if missing_og:
                 results.append({
+                    "affected_urls": missing_og,
                     "statement": f"{len(missing_og)} page(s) lack complete OpenGraph social sharing meta tags (og:title / og:image).",
                     "category": Category.ON_PAGE_SEO,
                     "severity": Severity.LOW,

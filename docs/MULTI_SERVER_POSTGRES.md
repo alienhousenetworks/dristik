@@ -52,6 +52,7 @@ docker compose --profile enterprise up -d worker
 - **The `worker` service** runs `python -m app.workers.run`, which handles the job queue, the scheduler and audit reconciliation. Its health check reads the heartbeat file the worker writes every 15 seconds.
 - **Job claiming:** jobs are claimed with `FOR UPDATE SKIP LOCKED`. Two workers never run the same job, and you can run more than one worker.
 - **API readiness:** with `RUN_BACKGROUND_WORKERS=false`, `/ready` reports the queue and scheduler as `"mode": "external"`.
+- **Jobs at once:** each worker process runs `WORKER_CONCURRENCY` jobs side by side (default 2). Raise it only when the server has memory for more browsers.
 - **Default:** `RUN_BACKGROUND_WORKERS=true`, so a single server still does everything, as before.
 
 ## 3. Shared state: `REDIS_URL`

@@ -86,6 +86,11 @@ class ProviderCircuitBreaker:
                 self.recovery_seconds,
             )
 
+    def longest_wait(self) -> float:
+        """Seconds until every open breaker lets a probe through (0 when none is open)."""
+        now = time.monotonic()
+        return max([0.0, *(until - now for until in self._opened_until.values())])
+
     def reset(self, provider: Optional[str] = None) -> None:
         if provider is None:
             self._failures.clear()
@@ -629,6 +634,88 @@ def _put_cached_response(key: str, data: Dict[str, Any]) -> None:
     _RESPONSE_CACHE[key] = (now, copy.deepcopy(data))
 
 
+def _brain_pool_enabled(provider: str, provider_override: Optional[str]) -> bool:
+    return bool(
+        getattr(settings, "BRAIN_ROUND_ROBIN", False)
+        and not provider_override
+        and (provider or "").strip().lower() in ("openrouter", "nvidia", "nvidiaapi", "nim", "auto")
+    )
+
+
+def _brain_pool() -> List[Dict[str, Any]]:
+    """Every configured OpenRouter and NVIDIA key, interleaved."""
+    or_keys = settings.get_openrouter_api_keys()
+    nv_keys = settings.get_nvidia_api_keys()
+    or_model = settings.OPENROUTER_MODEL or "z-ai/glm-5.3:free"
+    nv_model = settings.NVIDIA_MODEL or "moonshotai/kimi-k3.1-pro"
+    nv_fallback = settings.NVIDIA_MODEL_FALLBACK or "thinkingmachines/inkling-2-small"
+    or_headers = {
+        "HTTP-Referer": settings.OPENROUTER_SITE_URL or "https://dristik.ai",
+        "X-Title": settings.OPENROUTER_SITE_NAME or "Dristik AI",
+    }
+    nv_base = settings.NVIDIA_BASE_URL or "https://integrate.api.nvidia.com/v1"
+    pool: List[Dict[str, Any]] = []
+    # Interleave OpenRouter and NVIDIA slots so consecutive requests spread across both.
+    for i in range(max(len(or_keys), len(nv_keys))):
+        if i < len(or_keys):
+            pool.append({
+                "provider": "openrouter",
+                "api_key": or_keys[i],
+                "number": i + 1,
+                "base_url": "https://openrouter.ai/api/v1",
+                "headers": or_headers,
+                "models": [or_model],
+            })
+        if i < len(nv_keys):
+            nv_models = [nv_model]
+            if nv_fallback and nv_fallback != nv_model:
+                nv_models.append(nv_fallback)
+            pool.append({
+                "provider": "nvidia",
+                "api_key": nv_keys[i],
+                "number": i + 1,
+                "base_url": nv_base,
+                "headers": {},
+                "models": nv_models,
+            })
+    return pool
+
+
+def brain_pool_uses_nvidia() -> bool:
+    return bool(getattr(settings, "BRAIN_ROUND_ROBIN", False) and settings.get_nvidia_api_keys())
+
+
+# (provider, key, model) or (provider, key, "*") -> monotonic time until which the slot is left alone.
+_SLOT_COOLDOWN: Dict[Tuple[str, str, str], float] = {}
+_POOL_MAX_WAIT_SECONDS = 20.0
+
+
+def _slot_wait(provider: str, key: str, model: str) -> float:
+    until = max(_SLOT_COOLDOWN.get((provider, key, model), 0.0), _SLOT_COOLDOWN.get((provider, key, "*"), 0.0))
+    return max(0.0, until - time.monotonic())
+
+
+def _cool_down_slot(provider: str, key: str, model: str, exc: Exception) -> float:
+    """Rest a failing slot so later calls do not each wait on it. Returns the seconds (0 = the request was at fault)."""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        found = re.search(r"HTTP (\d{3})", str(exc))
+        status = int(found.group(1)) if found else None
+    scope = model
+    if status in (400, 413):
+        return 0.0
+    if status in (401, 402, 403):
+        seconds, scope = 600.0, "*"  # bad key or no credit left: no model works with it
+    elif status == 404:
+        seconds = 1800.0  # this key has no access to the model
+    elif isinstance(exc, RateLimitException):
+        seconds = min(max(float(exc.retry_after_seconds or 0), 20.0), 600.0)
+    else:
+        seconds = 60.0
+    _SLOT_COOLDOWN[(provider, key, scope)] = time.monotonic() + seconds
+    return seconds
+
+
 class LLMClient:
     def __init__(
         self,
@@ -1131,7 +1218,10 @@ class LLMClient:
         started_wall = time.time()
         ctx = dict(_LIVE_LLM_CTX.get() or {})
         corr_id = get_correlation_id()
-        provider_circuit_breaker.check(str(provider or ""))
+        # The shared key pool rests failing keys one by one; a single breaker would shut out the healthy ones too.
+        pooled = _brain_pool_enabled(str(self.provider or "groq"), kwargs.get("provider_override"))
+        if not pooled:
+            provider_circuit_breaker.check(str(provider or ""))
         _emit_live_llm_event({
             "event_type": "llm_call.started",
             "call_id": call_id,
@@ -1152,7 +1242,7 @@ class LLMClient:
             resp = await self._generate_chat_completion_impl(*args, **kwargs)
         except Exception as exc:
             # A rejected request (bad schema, prompt too long) says nothing about the provider's health.
-            if not (isinstance(exc, NonRetryableLLMError) and exc.status_code in (400, 413)):
+            if not pooled and not (isinstance(exc, NonRetryableLLMError) and exc.status_code in (400, 413)):
                 provider_circuit_breaker.record_failure(str(provider or ""))
             ai_ledger.record_router_response({}, error=exc, model=model, provider=provider)
             _emit_live_llm_event({
@@ -1235,89 +1325,55 @@ class LLMClient:
         # Brain round-robin pool: rotate across all configured OpenRouter and NVIDIA key slots
         # with NO external backup providers. NVIDIA slots try NVIDIA_MODEL_FALLBACK once on the
         # same key before failing over to the next slot in the pool.
-        if (
-            getattr(settings, "BRAIN_ROUND_ROBIN", False)
-            and not provider_override
-            and primary_prov in ("openrouter", "nvidia", "nvidiaapi", "nim", "auto")
-        ):
-            or_keys = settings.get_openrouter_api_keys()
-            nv_keys = settings.get_nvidia_api_keys()
-            or_model = settings.OPENROUTER_MODEL or "z-ai/glm-5.3:free"
-            nv_model = settings.NVIDIA_MODEL or "moonshotai/kimi-k3.1-pro"
-            nv_fallback = settings.NVIDIA_MODEL_FALLBACK or "thinkingmachines/inkling-2-small"
-            or_headers = {
-                "HTTP-Referer": settings.OPENROUTER_SITE_URL or "https://dristik.ai",
-                "X-Title": settings.OPENROUTER_SITE_NAME or "Dristik AI",
-            }
-            nv_base = settings.NVIDIA_BASE_URL or "https://integrate.api.nvidia.com/v1"
-            pool: List[Dict[str, Any]] = []
-            # Interleave OpenRouter and NVIDIA slots so consecutive requests spread across both.
-            for i in range(max(len(or_keys), len(nv_keys))):
-                if i < len(or_keys):
-                    pool.append({
-                        "provider": "openrouter",
-                        "api_key": or_keys[i],
-                        "base_url": "https://openrouter.ai/api/v1",
-                        "headers": or_headers,
-                        "models": [or_model],
-                    })
-                if i < len(nv_keys):
-                    nv_models = [nv_model]
-                    if nv_fallback and nv_fallback != nv_model:
-                        nv_models.append(nv_fallback)
-                    pool.append({
-                        "provider": "nvidia",
-                        "api_key": nv_keys[i],
-                        "base_url": nv_base,
-                        "headers": {},
-                        "models": nv_models,
-                    })
+        if _brain_pool_enabled(primary_prov, provider_override):
+            pool = _brain_pool()
             if pool:
                 start_idx = next(_BRAIN_RR_COUNTER) % len(pool)
                 rotated = pool[start_idx:] + pool[:start_idx]
-                call_timeout = timeout or self.timeout
+                attempts = [(slot, m) for slot in rotated for m in slot["models"]]
+                ready = [a for a in attempts if not _slot_wait(a[0]["provider"], a[0]["api_key"], a[1])]
+                if not ready:
+                    # Every slot is resting. Wait for the first one to come back rather than fail the caller.
+                    soonest = min(attempts, key=lambda a: _slot_wait(a[0]["provider"], a[0]["api_key"], a[1]))
+                    await asyncio.sleep(min(_slot_wait(soonest[0]["provider"], soonest[0]["api_key"], soonest[1]), _POOL_MAX_WAIT_SECONDS))
+                    ready = [soonest]
                 rr_last_error: Optional[Exception] = None
-                for slot_idx, slot in enumerate(rotated):
-                    s_prov = slot["provider"]
-                    s_key = slot["api_key"]
-                    s_tail = s_key[-6:] if len(s_key) >= 6 else s_key
-                    sem = get_provider_semaphore(s_prov)
-                    for m_idx, s_model in enumerate(slot["models"]):
-                        try:
-                            async with sem:
-                                res = await self._single_chat_completion(
-                                    provider=s_prov,
-                                    base_url=slot["base_url"],
-                                    api_key=s_key,
-                                    extra_headers=slot["headers"],
-                                    model=s_model,
-                                    system_prompt=system_prompt,
-                                    user_prompt=user_prompt,
-                                    temperature=temperature,
-                                    max_tokens=max_tokens,
-                                    response_format=response_format,
-                                    timeout=call_timeout,
-                                    user_shared_prefix=user_shared_prefix,
-                                    json_schema=json_schema,
-                                    thinking_effort=thinking_effort,
-                                    user_cache_points=user_cache_points,
-                                )
-                            if cache_key and res:
-                                _put_cached_response(cache_key, res)
-                            return res
-                        except Exception as exc:
-                            rr_last_error = exc
-                            logger.warning(
-                                "[LLMClient][RR] Slot %d/%d (%s ...%s) model=%s failed: %s (%s). %s",
-                                slot_idx + 1,
-                                len(rotated),
-                                s_prov,
-                                s_tail,
-                                s_model,
-                                exc,
-                                type(exc).__name__,
-                                "Trying NVIDIA fallback model." if m_idx + 1 < len(slot["models"]) else "Transferring to next slot.",
+                for slot, s_model in ready:
+                    s_prov, s_key = slot["provider"], slot["api_key"]
+                    if rr_last_error is not None and _slot_wait(s_prov, s_key, s_model):
+                        continue  # the key was rejected on its previous model
+                    call_timeout = timeout or self.timeout
+                    if s_prov == "nvidia":
+                        call_timeout = max(call_timeout, int(getattr(settings, "NVIDIA_MIN_CALL_TIMEOUT_SECONDS", 120)))
+                    try:
+                        async with get_provider_semaphore(s_prov):
+                            res = await self._single_chat_completion(
+                                provider=s_prov,
+                                base_url=slot["base_url"],
+                                api_key=s_key,
+                                extra_headers=slot["headers"],
+                                model=s_model,
+                                system_prompt=system_prompt,
+                                user_prompt=user_prompt,
+                                temperature=temperature,
+                                max_tokens=max_tokens,
+                                response_format=response_format,
+                                timeout=call_timeout,
+                                user_shared_prefix=user_shared_prefix,
+                                json_schema=json_schema,
+                                thinking_effort=thinking_effort,
+                                user_cache_points=user_cache_points,
                             )
+                        if cache_key and res:
+                            _put_cached_response(cache_key, res)
+                        return res
+                    except Exception as exc:
+                        rr_last_error = exc
+                        rest = _cool_down_slot(s_prov, s_key, s_model, exc)
+                        logger.warning(
+                            "[LLMClient][RR] %s key #%d model=%s failed: %s (%s). Resting it for %.0fs.",
+                            s_prov, slot["number"], s_model, exc, type(exc).__name__, rest,
+                        )
                 if isinstance(rr_last_error, (RateLimitException, NonRetryableLLMError)):
                     raise rr_last_error
                 raise RuntimeError(f"All round-robin LLM slots failed. Last error: {rr_last_error}")

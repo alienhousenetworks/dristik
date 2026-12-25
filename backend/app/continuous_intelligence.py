@@ -132,7 +132,7 @@ async def execute_continuous_run(profile,run_id,trigger_type):
     try:
         limit=min(int(profile.get("max_pages") or 10),_paid_page_limit(profile["org_id"]))
         store.update_run(run_id,status="RUNNING")
-        run=orchestrator.create_run(profile["website_url"],org_id=profile["org_id"],created_by=None,target_pillars=PILLARS)
+        run=orchestrator.create_run(profile["website_url"],org_id=profile["org_id"],created_by=None,target_pillars=PILLARS,max_pages=limit)
         get_store().record_audit(analysis_id=run.analysis_id,org_id=profile["org_id"],user_id=None,website_url=profile["website_url"],
           status=run.status.value if hasattr(run.status,"value") else str(run.status),page_count=limit)
         store.update_run(run_id,analysis_id=run.analysis_id)

@@ -15,6 +15,18 @@ import { useUiStore } from '@/stores/uiStore';
 const SignupPage = lazy(() =>
   import('@/features/auth-public/SignupPage').then((m) => ({ default: m.SignupPage })),
 );
+const VerifyEmailPage = lazy(() =>
+  import('@/features/auth-public/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
+);
+const AcceptInvitePage = lazy(() =>
+  import('@/features/auth-public/AcceptInvitePage').then((m) => ({ default: m.AcceptInvitePage })),
+);
+const TermsOfServicePage = lazy(() =>
+  import('@/features/auth-public/LegalPages').then((m) => ({ default: m.TermsOfServicePage })),
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('@/features/auth-public/LegalPages').then((m) => ({ default: m.PrivacyPolicyPage })),
+);
 const PublicGraderPage = lazy(() =>
   import('@/features/auth-public/PublicGraderPage').then((m) => ({ default: m.PublicGraderPage })),
 );
@@ -500,6 +512,10 @@ const withErrorPages = (routes: RouteObject[]): RouteObject[] =>
 export const router = createBrowserRouter(withErrorPages([
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: withSuspense(<SignupPage />) },
+  { path: '/verify-email', element: withSuspense(<VerifyEmailPage />) },
+  { path: '/accept-invite', element: withSuspense(<AcceptInvitePage />) },
+  { path: '/terms', element: withSuspense(<TermsOfServicePage />) },
+  { path: '/privacy', element: withSuspense(<PrivacyPolicyPage />) },
   { path: '/forgot-password', element: withSuspense(<ForgotPasswordPage />) },
   { path: '/reset-password', element: withSuspense(<ResetPasswordPage />) },
   { path: '/grader', element: withSuspense(<PublicGraderPage />) },

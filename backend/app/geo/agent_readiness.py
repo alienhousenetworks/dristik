@@ -27,7 +27,11 @@ def _signal(key: str, status: str, summary: str) -> AgentReadinessSignal:
 
 
 def _robots_signal(manifest: Optional[CrawlManifest], page_path: str = "/") -> AgentReadinessSignal:
-    if manifest is None or manifest.robots_txt_found is None:
+    from app.crawl.probe_status import robots_status
+
+    if manifest is None or manifest.robots_txt_found is None or (
+        not manifest.robots_txt_found and robots_status(manifest) == "NOT_MEASURED"
+    ):
         return _signal("ai_bot_robots", "NOT_MEASURED", "robots.txt was not fetched on this crawl.")
     if not manifest.robots_txt_found:
         # No robots.txt means no robots rule blocks any crawler. That is access, not a block;

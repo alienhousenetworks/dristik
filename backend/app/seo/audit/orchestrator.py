@@ -484,6 +484,8 @@ class SEOAuditOrchestrator:
             if pages:
                 self._pages = pages
                 if not self._crawl_manifest:
+                    from app.crawl.probe_status import sitemap_status
+
                     source_manifest = self._source_manifest()
                     disc_urls = list(dict.fromkeys(
                         [str(p.get("url")) for p in pages if p.get("url")]
@@ -498,7 +500,8 @@ class SEOAuditOrchestrator:
                         "robots_txt_found": bool(source_manifest.get("robots_txt_found")),
                         "sitemap_found": bool(source_manifest.get("sitemap_found")),
                         "sitemap_urls": list(source_manifest.get("sitemap_urls") or []),
-                        "sitemap_checked": bool(source_manifest),
+                        # An unanswered request for the sitemap is not proof that there is none.
+                        "sitemap_checked": bool(source_manifest) and sitemap_status(source_manifest) != "NOT_MEASURED",
                         "sampling_status": "SAMPLED_AUDIT" if len(disc_urls) > len(pages) else "FULL_CRAWL",
                     }
             else:

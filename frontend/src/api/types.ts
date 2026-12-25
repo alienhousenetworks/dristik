@@ -71,6 +71,8 @@ export interface UserIdentity {
   mfa_enabled?: boolean;
   /** The organisation requires two-factor and this user has not set it up yet. */
   mfa_setup_required?: boolean;
+  /** Whether the user has verified their email address. */
+  email_verified?: boolean;
 }
 
 export function isSystemAdmin(user: UserIdentity | null | undefined): boolean {
