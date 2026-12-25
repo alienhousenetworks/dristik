@@ -1228,7 +1228,7 @@ class LLMClient:
         ):
             or_keys = settings.get_openrouter_api_keys()
             nv_keys = settings.get_nvidia_api_keys()
-            or_model = settings.OPENROUTER_MODEL or "meta/muse-ember-1.1:free"
+            or_model = settings.OPENROUTER_MODEL or "z-ai/glm-5.3:free"
             nv_model = settings.NVIDIA_MODEL or "moonshotai/kimi-k3.1-pro"
             nv_fallback = settings.NVIDIA_MODEL_FALLBACK or "thinkingmachines/inkling-2-small"
             or_headers = {
