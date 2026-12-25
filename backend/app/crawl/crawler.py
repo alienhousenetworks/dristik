@@ -192,15 +192,41 @@ class CrawlerService:
             logger.info("Status probe failed for %s: %s", url, type(exc).__name__)
         return "NOT_MEASURED"
 
+    async def _safe_get_limited(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        timeout: float,
+        max_bytes: int,
+        max_redirects: int = 3,
+    ) -> Tuple[Optional[int], Dict[str, str], bytes]:
+        """GET with bounded body and SSRF-checked redirect hops (client has follow_redirects=False)."""
+        current = url
+        for _ in range(max_redirects + 1):
+            if settings.SSRF_PROTECTION_ENABLED:
+                safe, reason = is_safe_url(current)
+                if not safe:
+                    logger.warning("Blocked unsafe URL %s: %s", current, reason)
+                    return None, {}, b""
+            async with client.stream("GET", current, headers=self.headers, timeout=timeout) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("location")
+                    if not loc:
+                        return resp.status_code, dict(resp.headers), b""
+                    current = urljoin(current, loc.strip())
+                    continue
+                body = await read_response_limited(resp, max_bytes)
+                return resp.status_code, dict(resp.headers), body
+        return None, {}, b""
+
     async def _probe_text(self, url: str, client: httpx.AsyncClient, max_bytes: int = 200_000) -> Tuple[str, Optional[str]]:
         """Like ``_probe_status`` but keeps the body, so validity and accuracy can be checked."""
         try:
-            async with client.stream("GET", url, headers=self.headers, timeout=5.0) as resp:
-                if 200 <= resp.status_code < 300:
-                    body = await read_response_limited(resp, max_bytes)
-                    return "PRESENT", body.decode("utf-8", errors="replace")
-                if resp.status_code in (404, 410):
-                    return "MISSING", None
+            status_code, _headers, body = await self._safe_get_limited(client, url, 5.0, max_bytes)
+            if status_code is not None and 200 <= status_code < 300:
+                return "PRESENT", body.decode("utf-8", errors="replace")
+            if status_code in (404, 410):
+                return "MISSING", None
         except Exception as exc:
             logger.info("Text probe failed for %s: %s", url, type(exc).__name__)
         return "NOT_MEASURED", None
@@ -209,15 +235,14 @@ class CrawlerService:
         robots_url = f"{base_origin}/robots.txt"
         sitemap_urls: List[str] = []
         try:
-            async with client.stream("GET", robots_url, headers=self.headers, timeout=5.0) as resp:
-                if resp.status_code == 200:
-                    max_bytes = int(getattr(settings, "CRAWL_MAX_SITEMAP_BYTES", 2 * 1024 * 1024) or 2 * 1024 * 1024)
-                    body = await read_response_limited(resp, max_bytes)
-                    content = body.decode("utf-8", errors="replace")
-                    sitemap_urls.extend(declared_sitemaps(content))
-                    # Keep enough of the file to evaluate every group's rules (a 2,000-character
-                    # cut could drop the very AI-crawler group being evaluated).
-                    return True, content[:100_000], sitemap_urls
+            max_bytes = int(getattr(settings, "CRAWL_MAX_SITEMAP_BYTES", 2 * 1024 * 1024) or 2 * 1024 * 1024)
+            status_code, _headers, body = await self._safe_get_limited(client, robots_url, 5.0, max_bytes)
+            if status_code == 200:
+                content = body.decode("utf-8", errors="replace")
+                sitemap_urls.extend(declared_sitemaps(content))
+                # Keep enough of the file to evaluate every group's rules (a 2,000-character
+                # cut could drop the very AI-crawler group being evaluated).
+                return True, content[:100_000], sitemap_urls
         except Exception as exc:
             logger.info("robots.txt fetch failed for %s: %s", robots_url, type(exc).__name__)
         return False, None, sitemap_urls
@@ -264,28 +289,22 @@ class CrawlerService:
                 discovered_urls.append(norm)
 
         async def read_sitemap(sitemap_url: str, timeout: float) -> Optional[str]:
-            if settings.SSRF_PROTECTION_ENABLED:
-                safe, reason = is_safe_url(sitemap_url)
-                if not safe:
-                    logger.warning("Blocked unsafe sitemap URL %s: %s", sitemap_url, reason)
-                    return None
             try:
-                async with client.stream(
-                    "GET", sitemap_url, headers=self.headers, timeout=timeout
-                ) as response:
-                    if response.status_code != 200:
-                        logger.info("Sitemap fetch returned HTTP %s for %s", response.status_code, sitemap_url)
-                        return None
-                    body = await read_response_limited(response, max_sitemap_bytes)
-                    text = body.decode("utf-8", errors="replace")
-                    content_type = response.headers.get("content-type", "").lower()
-                    looks_like_xml = (
-                        "xml" in content_type
-                        or text.lstrip().startswith("<?xml")
-                        or "<urlset" in text.lower()
-                        or "<sitemapindex" in text.lower()
-                    )
-                    return text if looks_like_xml else None
+                status_code, headers, body = await self._safe_get_limited(
+                    client, sitemap_url, timeout, max_sitemap_bytes
+                )
+                if status_code != 200:
+                    logger.info("Sitemap fetch returned HTTP %s for %s", status_code, sitemap_url)
+                    return None
+                text = body.decode("utf-8", errors="replace")
+                content_type = headers.get("content-type", "").lower()
+                looks_like_xml = (
+                    "xml" in content_type
+                    or text.lstrip().startswith("<?xml")
+                    or "<urlset" in text.lower()
+                    or "<sitemapindex" in text.lower()
+                )
+                return text if looks_like_xml else None
             except Exception as exc:
                 logger.info("Sitemap fetch failed for %s: %s", sitemap_url, type(exc).__name__)
                 return None
