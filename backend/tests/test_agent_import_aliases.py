@@ -9,7 +9,7 @@ def test_backward_compatible_agent_imports():
     from app.geo.agents import AiSearchCitationAgent, GeoReadinessAgent
     from app.seo import ContentSeoAgent, TechnicalSeoAgent
     from app.seo.agents.technical import TechnicalSeoAgent as CanonicalTechnical
-    from app.seo.agents.technical_seo_agent import TechnicalSeoAgent as LegacyTechnical
+    from app.seo.agents.technical import TechnicalSeoAgent as LegacyTechnical
 
     assert TechnicalSeoAgent is CanonicalTechnical is LegacyTechnical
     assert ContentSeoAgent is not None

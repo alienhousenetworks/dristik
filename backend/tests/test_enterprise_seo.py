@@ -4,7 +4,6 @@ from app.domain.models import PageEvidence
 from app.seo.enterprise.agents import AGENT_CATALOG, execution_order
 from app.seo.enterprise.assess import build_enterprise_seo
 from app.seo.enterprise.contracts import EnterpriseFinding
-from app.seo.enterprise.lifecycle import LifecycleError, transition
 from app.seo.enterprise.policy import SHARED_POLICY
 from app.seo.enterprise.report_html import render_enterprise_appendix
 from app.seo.enterprise.rules import UnknownExpression, evaluate_condition
@@ -59,16 +58,6 @@ def test_rule_evaluator_rejects_code():
         evaluate_condition("__import__('os').system('echo no')", {})
         raised = False
     except UnknownExpression:
-        raised = True
-    assert raised
-
-
-def test_lifecycle_blocks_unverified_closure():
-    assert transition("open", "in_progress") == "in_progress"
-    try:
-        transition("open", "verified")
-        raised = False
-    except LifecycleError:
         raised = True
     assert raised
 

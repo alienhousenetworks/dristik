@@ -14,7 +14,6 @@ import re
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from app.core.config import settings
 from app.domain.models import KeywordGapItem, KeywordGapReport
 from app.connectors.authority.store import ExternalStore
 
@@ -204,7 +203,6 @@ class KeywordGapEngine:
         competitor_domain: str,
         org_id: Optional[str] = None,
     ) -> List[KeywordGapItem]:
-        import httpx
         items: List[KeywordGapItem] = []
         try:
             payload = [{

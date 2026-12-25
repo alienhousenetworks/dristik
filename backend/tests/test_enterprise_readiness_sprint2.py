@@ -15,10 +15,10 @@ from datetime import datetime, timezone
 import asyncio
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -479,16 +479,16 @@ def test_llm_response_cache_is_tenant_isolated_and_zero_billed():
     assert r_a2.get("cache_hit") is True and r_a2.get("provider_cost_usd") == 0.0
     assert r_a1["content"] != r_b1["content"]
 
-    # Verify ModelRouter records $0.00 for cache hits and enforces BudgetManager
-    router = ModelRouter(max_budget_usd=0.01, max_model_calls=2)
+    # Verify ModelRouter records $0.00 for cache hits and enforces the call limit
+    router = ModelRouter(max_model_calls=2)
     router._record_llm_call(
         response=r_a2, capability="test", model="llama-3.3-70b-versatile", system_prompt="s", user_prompt="u", agent_id="a1"
     )
     assert router.telemetry.telemetry.estimated_cost_usd == 0.0
     assert router.telemetry.telemetry.input_tokens == 0
 
-    # Push spend past max_budget_usd -> generate_structured must return budget_exceeded without calling LLM
-    router.telemetry.telemetry.estimated_cost_usd = 0.02
+    # At the call limit generate_structured must return budget_exceeded without calling LLM
+    router.telemetry.telemetry.model_calls_count = 2
     blocked = asyncio.run(
         router.generate_structured(capability="test", agent_role="tester", task_contract="do work")
     )
@@ -521,14 +521,14 @@ def test_browser_render_service_multi_loop_pdf_does_not_hang():
 def test_worker_modules_import_cleanly_without_circular_error():
     import app.tasks as tasks_mod
     import app.workers.audit_tasks as audit_tasks_mod
-    import app.workers.celery_app as celery_mod
+    import app.workers.queue as queue_mod
     import app.workers.crawl_tasks as crawl_tasks_mod
     import app.workers.report_tasks as report_tasks_mod
 
     assert callable(audit_tasks_mod.run_audit_task)
     assert callable(crawl_tasks_mod.run_crawl_task)
     assert callable(report_tasks_mod.run_report_task)
-    assert tasks_mod.task_queue is celery_mod.task_queue
+    assert tasks_mod.task_queue is queue_mod.task_queue
 
 
 def test_durable_job_queue_lifecycle_retries_and_crash_lease_recovery(tmp_path: Path):

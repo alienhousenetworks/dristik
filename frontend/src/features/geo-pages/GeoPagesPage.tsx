@@ -63,7 +63,7 @@ function PagesTable({ data }: { data: GeoPagesPayload }) {
           {data.pages.map((p) => (
             <Fragment key={p.path}>
               <tr className="cursor-pointer border-t border-line-subtle hover:bg-elevated" onClick={() => setOpen(open === p.path ? null : p.path)}>
-                <td className="max-w-[320px] truncate px-4 py-2 text-ink-primary" title={p.url}>{p.path}</td>
+                <td className="max-w-[320px] truncate px-4 py-2 text-ink-primary" title={p.url}><button type="button" aria-expanded={open === p.path} className="max-w-full truncate text-left hover:text-accent">{p.path}</button></td>
                 <td className={cn('px-4 py-2 text-right', p.ai_citations ? 'font-medium text-ink-primary' : 'text-ink-muted')}>{p.ai_citations}</td>
                 <td className="px-4 py-2 text-[12px] text-ink-muted">{p.cited_by_engines.join(', ') || '—'}</td>
                 <td className="px-4 py-2 text-right">{p.passages}</td>

@@ -105,25 +105,36 @@ def test_tenant_context_attributes_calls_without_explicit_org(env):
 
 
 def test_ai_budget_blocks_calls_before_they_are_made(env):
-    executions.set_budget("org_b", "admin", scope="ai", feature="content_studio", period="day", limit_usd=0.01)
+    executions.set_budget("org_b", "admin", scope="ai", feature="content_studio", period="day", limit_calls=1)
     client = _Fake({"content": "x", "provider": "openrouter", "model": "m", "input_tokens": 1, "output_tokens": 1, "provider_cost_usd": 0.02})
     r = _router(client)
     with ai_ledger.ai_context("org_b", feature="content_studio"):
         run(r._generate_chat_completion(user_prompt="1"))  # under the limit when it starts
-        with pytest.raises(ai_ledger.BudgetExceeded, match="AI budget for GEO Content Studio"):
+        with pytest.raises(ai_ledger.BudgetExceeded, match="AI call limit for GEO Content Studio"):
             run(r._generate_chat_completion(user_prompt="2"))
     assert client.n == 1
     with ai_ledger.ai_context("org_b", feature="workflows"):  # other features are not limited by it
         run(r._generate_chat_completion(user_prompt="3"))
     st = {b["feature"]: b for b in ai_ledger.budget_status("org_b")}["content_studio"]
     assert st["state"] == "exceeded" and st["spent_usd"] == pytest.approx(0.02)
-    executions.set_budget("org_b", "admin", scope="ai", feature="content_studio", period="day", limit_usd=0.01, enforcement="warn")
+    executions.set_budget("org_b", "admin", scope="ai", feature="content_studio", period="day", limit_calls=1, enforcement="warn")
     with ai_ledger.ai_context("org_b", feature="content_studio"):
         run(r._generate_chat_completion(user_prompt="4"))  # warn mode never blocks
     with pytest.raises(executions.ExecutionError):
-        executions.set_budget("org_b", "admin", scope="ai", feature="nope", limit_usd=1)
+        executions.set_budget("org_b", "admin", scope="ai", feature="nope", limit_calls=1)
     with pytest.raises(executions.ExecutionError):
         executions.set_budget("org_b", "admin", scope="ai", feature="*")  # no limit
+
+
+def test_dollar_budgets_saved_before_are_no_longer_applied(env):
+    from app.data_platform import store as dp
+
+    with dp.conn() as c:
+        c.execute("INSERT INTO dp_budgets (budget_id, org_id, scope, feature, period, limit_usd, enforcement, warn_at_pct, updated_by, updated_at) "
+                  "VALUES ('bud_old','org_old','ai','*','month',0.0,'block',80,'x',?)", (dp.now(),))
+    with ai_ledger.ai_context("org_old", feature="workflows"):
+        ai_ledger.check_budget()
+    assert ai_ledger.budget_status("org_old") == []
 
 
 def test_engine_queries_are_recorded_and_unsent_ones_cost_nothing(env):
@@ -147,14 +158,6 @@ def test_engine_queries_are_recorded_and_unsent_ones_cost_nothing(env):
     assert ok["source"] == "ai_engine" and ok["model"] == "fake-1-0601" and ok["cost_basis"] == "adapter_estimate"
     assert ok["cost_usd"] == pytest.approx(0.00025) and ok["execution_id"] == "avrun"
     assert unsent["status"] == "not_sent" and unsent["requests"] == 0 and unsent["cost_usd"] == 0
-
-
-def test_workflow_model_cost_estimate_uses_the_pricing_api_correctly(env):
-    from app.workflows import llm
-
-    # this raised TypeError (positional arguments to a keyword-only function) before the fix
-    v = llm.estimate_cost("platform", "org_w", 1000, 1000)
-    assert v is None or v >= 0
 
 
 # ------------------------------------------------------------------------------ durable queue
@@ -402,9 +405,9 @@ def test_platform_api_is_tenant_scoped_and_permissioned(env):
         ai_ledger.record(source="model_router", provider="openrouter", model="m", provider_cost_usd=9)
     u = c.get(f"{API}/platform/ai-usage").json()
     assert u["totals"]["cost_usd"] == pytest.approx(0.25) and u["by_feature"][0]["label"] == "GEO Content Studio"
-    r = c.put(f"{API}/platform/budgets", json={"scope": "ai", "feature": "content_studio", "period": "month", "limit_usd": 10})
+    r = c.put(f"{API}/platform/budgets", json={"scope": "ai", "feature": "content_studio", "period": "month", "limit_calls": 10})
     assert r.status_code == 200, r.text
-    assert c.put(f"{API}/platform/budgets", json={"scope": "ai", "feature": "bogus", "limit_usd": 1}).status_code == 422
+    assert c.put(f"{API}/platform/budgets", json={"scope": "ai", "feature": "bogus", "limit_calls": 1}).status_code == 422
     b = c.get(f"{API}/platform/budgets").json()["budgets"][0]
     assert b["spent_usd"] == pytest.approx(0.25) and b["state"] == "ok"
     jid = env.queue.enqueue_job("report.generate", {}, org_id="someone_else")

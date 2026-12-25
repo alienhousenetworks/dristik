@@ -238,6 +238,13 @@ class OutcomeAttributionScheduler:
             row = db.execute("SELECT * FROM outcome_attribution_jobs WHERE job_id = ?", (job_id,)).fetchone()
         return self._row_to_dict(row)
 
+    def record_error(self, job: Dict[str, Any], exc: Exception) -> Dict[str, Any]:
+        """An evaluation that raised: try again tomorrow, and give up after as many days as a fix may take to go live."""
+        result = {"tier": job["tier"], "observed": False, "error": f"Evaluation failed: {type(exc).__name__}: {str(exc)[:200]}"}
+        if int(job.get("attempts") or 0) + 1 >= MAX_GO_LIVE_CHECKS:
+            return self._update_job(job["job_id"], status="FAILED", result=result)
+        return self._reschedule(job["job_id"], delay_days=1, result=result)
+
     def mark_live(self, deployment_id: str, live_at: datetime) -> None:
         """Record when a fix actually went live and move its outcome milestones to count from then.
 

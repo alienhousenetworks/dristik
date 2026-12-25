@@ -599,13 +599,15 @@ def sanitize_patch(p: Any) -> Optional[Patch]:
 # --------------------------------------------------------------------------- #
 
 _SHOT_CACHE: Dict[str, str] = {}
+_SHOT_CACHE_MAX = 100  # each entry is an inlined image of roughly 100 KB
 
 
 def screenshot_data_uri(path: str, max_w: int = 900) -> str:
     if not path:
         return ""
-    if path in _SHOT_CACHE:
-        return _SHOT_CACHE[path]
+    cached = _SHOT_CACHE.get(path)
+    if cached is not None:
+        return cached
     p = Path(path)
     if not p.is_file():
         return ""
@@ -627,6 +629,8 @@ def screenshot_data_uri(path: str, max_w: int = 900) -> str:
         uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
     except Exception:
         uri = ""
+    if len(_SHOT_CACHE) >= _SHOT_CACHE_MAX:
+        _SHOT_CACHE.pop(next(iter(_SHOT_CACHE), ""), None)
     _SHOT_CACHE[path] = uri
     return uri
 

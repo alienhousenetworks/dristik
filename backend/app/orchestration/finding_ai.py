@@ -31,7 +31,7 @@ import asyncio
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)

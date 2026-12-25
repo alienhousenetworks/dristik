@@ -34,12 +34,9 @@ from app.domain.models import (
 )
 from app.domain.enums import (
     Category,
-    Severity,
     PatchRiskLevel,
     PatchOperation,
     PatchApprovalStatus,
-    VerificationStatus,
-    RubricConfidence,
 )
 
 # Placeholder sentinel — if biz_name resolves to one of these, patches are BLOCKED.

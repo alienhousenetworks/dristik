@@ -19,7 +19,7 @@ import hashlib
 import hmac
 import logging
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 

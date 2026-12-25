@@ -8,8 +8,7 @@ Evaluates:
 """
 from __future__ import annotations
 
-import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from app.domain.enums import Category, EvidenceClass, FindingStatus, Severity

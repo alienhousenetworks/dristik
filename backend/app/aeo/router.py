@@ -5,7 +5,8 @@ Active endpoints for AEO analytics, intelligence, and historical scorecards.
 (Note: /aeo-report and /export/aeo-*.csv are served by app.reports.pdf_generator.)
 """
 import hashlib
-from typing import Any, Dict, List, Optional
+import json
+from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -125,12 +126,16 @@ def _materialize_report_proposals(run: Any, tenant_id: str, analysis_id: str) ->
             or item.get("content_hash")
             or hashlib.sha256(f"{analysis_id}:{target_url}:{finding_id}".encode("utf-8")).hexdigest()[:16]
         )
+        remediation_type = str(item.get("remediation_type") or "CONTENT_DIRECT_ANSWER")
+        # A stable id: two first-time readers of the same list must not store every proposal twice.
+        identity = json.dumps([tenant_id, analysis_id, finding_id, target_url, remediation_type, item], sort_keys=True, default=str)
         prop = PersistedRemediationProposal(
+            proposal_id=f"rem_{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:16]}",
             tenant_id=tenant_id,
             analysis_id=analysis_id,
             finding_id=finding_id,
             target_url=target_url,
-            remediation_type=str(item.get("remediation_type") or "CONTENT_DIRECT_ANSWER"),
+            remediation_type=remediation_type,
             priority=str(item.get("priority") or "HIGH"),
             original_content_hash=content_hash,
             proposed_content=dict(item),
@@ -191,7 +196,10 @@ def approve_aeo_remediation(analysis_id: str, proposal_id: str, user: UserIdenti
     if not existing or existing.analysis_id != analysis_id:
         raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     approver = getattr(user, "email", None) or getattr(user, "user_id", None) or "user"
-    prop = aeo_remediation_store.approve(tenant_id=tenant_id, proposal_id=proposal_id, approver=str(approver))
+    try:
+        prop = aeo_remediation_store.approve(tenant_id=tenant_id, proposal_id=proposal_id, approver=str(approver))
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     if not prop:
         raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     return prop.model_dump()
@@ -237,12 +245,15 @@ def verify_aeo_remediation(
     existing = aeo_remediation_store.get_proposal(tenant_id=tenant_id, proposal_id=proposal_id)
     if not existing or existing.analysis_id != analysis_id:
         raise HTTPException(status_code=404, detail="Remediation proposal not found.")
-    prop = aeo_remediation_store.mark_verified(
-        tenant_id=tenant_id,
-        proposal_id=proposal_id,
-        verified=body.verified,
-        verification_note=body.verification_note,
-    )
+    try:
+        prop = aeo_remediation_store.mark_verified(
+            tenant_id=tenant_id,
+            proposal_id=proposal_id,
+            verified=body.verified,
+            verification_note=body.verification_note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     if not prop:
         raise HTTPException(status_code=404, detail="Remediation proposal not found.")
     return prop.model_dump()

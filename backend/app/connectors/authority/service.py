@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
 from app.connectors.authority.analyze import build_report
@@ -277,7 +277,8 @@ class ExternalAuthorityService:
         result = provider.collect(ctx)
         return self._persist(project_id, provider, domain, period_days, mode, result, key_suffix=property_id)
 
-    def enqueue(self, project_id: str, domain: str, job_types: Optional[List[str]] = None, periods: Optional[List[int]] = None, *, force: bool = False, automatic: bool = False) -> List[Dict[str, Any]]:
+    def enqueue(self, project_id: str, domain: str, job_types: Optional[List[str]] = None, periods: Optional[List[int]] = None, *, force: bool = False, automatic: bool = False, provider: Optional[str] = None) -> List[Dict[str, Any]]:
+        """``provider`` limits the job to one of the job type's providers."""
         domain = _domain(domain)
         kinds = job_types or list(JOB_PROVIDERS)
         windows = periods or [28]
@@ -294,8 +295,9 @@ class ExternalAuthorityService:
                     "project_id": project_id,
                     "domain": domain,
                     "job_type": kind,
+                    "provider": provider,
                     "period_days": period,
-                    "idempotency_key": f"{project_id}|{kind}|{domain}|{period}|{self.now().date().isoformat()}",
+                    "idempotency_key": f"{project_id}|{kind}|{domain}|{period}|{self.now().date().isoformat()}" + (f"|{provider}" if provider else ""),
                     "force": force,
                     "next_run_at": isoformat(self.now()),
                 }))

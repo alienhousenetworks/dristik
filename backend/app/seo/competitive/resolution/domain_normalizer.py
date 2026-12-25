@@ -6,7 +6,6 @@ and filters invalid or out-of-scope targets.
 from __future__ import annotations
 
 import re
-from typing import List, Optional
 from urllib.parse import urlparse
 
 GLOBAL_TECH_PLATFORMS = {

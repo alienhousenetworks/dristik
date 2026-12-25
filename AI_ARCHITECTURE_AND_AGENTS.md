@@ -707,7 +707,7 @@ backend/app/
 ├── scoring/                               # engine, weights, scoring_rubric
 ├── tenancy/                               # manager, agency, white_label
 ├── verification/verifier.py
-├── workers/                               # cognitive workers + distributed_engine
+├── workers/                               # cognitive workers
 └── notifications/dispatcher.py
 ```
 

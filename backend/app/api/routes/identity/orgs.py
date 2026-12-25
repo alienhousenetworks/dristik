@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.domain.enums import UserRole
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.identity.deps import get_current_user, require_permission
 from app.identity import service
@@ -166,5 +167,9 @@ def reset_member_mfa(user_id: str, user: UserIdentity = Depends(require_permissi
     member = get_store().get_user(user_id)
     if not member or member.org_id != user.org_id:
         raise HTTPException(status_code=404, detail="Member not found.")
+    if member.user_id == user.user_id:
+        raise HTTPException(status_code=409, detail="Turn off your own two-factor sign-in with a code from your authenticator app.")
+    if member.role == UserRole.OWNER and user.role != UserRole.OWNER and not Authorizer.is_system(user):
+        raise HTTPException(status_code=403, detail="Only an owner can reset another owner's two-factor sign-in.")
     mfa.admin_reset(user_id)
     return {"ok": True}

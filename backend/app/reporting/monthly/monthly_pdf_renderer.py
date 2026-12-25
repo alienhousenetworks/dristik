@@ -4,7 +4,7 @@ from __future__ import annotations
 import html
 from typing import Optional
 
-from app.reporting.monthly.monthly_models import MonthlySeoReportData, PeriodMetric
+from app.reporting.monthly.monthly_models import MonthlySeoReportData
 from app.reporting.monthly.svg_charts import (
     render_audit_trend_svg,
     render_bar_chart_svg,

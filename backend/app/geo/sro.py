@@ -18,6 +18,7 @@ Architectural Principles:
 from __future__ import annotations
 
 from app.core.security.safe_http import safe_async_client
+import logging
 import asyncio
 import json
 import re
@@ -26,13 +27,14 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
 from pydantic import BaseModel, Field
 
 from app.core.security.ssrf import is_safe_url
 from app.geo.adapters.gemini import compute_selection_rate
 from app.geo.adapters.registry import get_adapter, get_available_adapters
 
+
+logger = logging.getLogger(__name__)
 
 class SROStageStatus(str, Enum):
     COMPLETED = "COMPLETED"
@@ -309,10 +311,7 @@ async def _model_router_synthesis(
     synthesis_model: Optional[str] = None,
 ) -> Optional[tuple[SROSynthesisPayload, str]]:
     """Model-agnostic synthesis via Dristik's ModelRouter with strict schema validation."""
-    try:
-        from app.core.inference.model_router import model_router
-    except Exception:
-        return None
+    from app.core.inference.model_router import ModelRouter
 
     evidence_blob = {
         "target_url": target_url,
@@ -351,19 +350,16 @@ async def _model_router_synthesis(
     user_prompt = json.dumps(evidence_blob, ensure_ascii=False)[:12000]
 
     try:
-        resp = await model_router.generate_text(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            model_override=synthesis_model or None,
-            max_tokens=900,
-            temperature=0.2,
-        )
-        raw = resp.text if hasattr(resp, "text") else str(resp)
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip()).strip()
+        res = await ModelRouter().generate_prose_detailed(
+            "geo_sro_synthesis", system_prompt, user_prompt, temperature=0.2, max_tokens=900)
+        if res["error"]:
+            logger.warning("SRO synthesis skipped: %s", res["error"])
+            return None
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", res["text"].strip()).strip()
         parsed = SROSynthesisPayload.model_validate_json(cleaned)
-        used_model = str(getattr(resp, "model", None) or synthesis_model or "model_router")
-        return parsed, used_model
+        return parsed, str(res["model"] or "model_router")
     except Exception:
+        logger.warning("SRO synthesis failed", exc_info=True)
         return None
 
 

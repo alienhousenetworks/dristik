@@ -3,8 +3,8 @@ Dristik AI Evidence Acquisition Planner (Active Investigation)
 Determines what missing evidence would most effectively reduce uncertainty during an audit.
 Prioritizes targeted pages for secondary crawl passes.
 """
-from typing import List, Dict, Any
-from pydantic import BaseModel, Field
+from typing import List
+from pydantic import BaseModel
 from app.domain.models import PageEvidence, BusinessProfile
 
 class AcquisitionTarget(BaseModel):

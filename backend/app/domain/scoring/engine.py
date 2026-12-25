@@ -10,7 +10,6 @@ from app.domain.models import (
     OverallScoreResult,
     BusinessProfile,
     CheckResult,
-    LLMJudgeRecord,
     AuditScopeInfo,
     HonestScores,
     GeoReadinessReport,
@@ -591,7 +590,9 @@ class ScoringEngine:
                         passed = 0
                         failed = 0
                     elif cid == "robots_txt_rfc9309":
-                        robots_found = getattr(manifest, "robots_txt_found", None) if manifest is not None else None
+                        from app.crawl.probe_status import robots_status
+
+                        robots_found = {"PRESENT": True, "MISSING": False}.get(robots_status(manifest))
                         has_robot_defect = any(
                             any(k in (f.title or "").lower() or k in (f.finding or f.description or "").lower() for k in ("robot", "disallow"))
                             for f in check_findings
@@ -609,7 +610,9 @@ class ScoringEngine:
                                 "evidence": [{"url": "robots.txt", "status": "PASS", "detail": "robots.txt was fetched."}],
                             })
                     elif cid == "sitemap_urls_valid_200":
-                        sitemap_found = getattr(manifest, "sitemap_found", None) if manifest is not None else None
+                        from app.crawl.probe_status import sitemap_status
+
+                        sitemap_found = {"PRESENT": True, "MISSING": False}.get(sitemap_status(manifest))
                         has_sitemap_defect = any(
                             any(k in (f.title or "").lower() or k in (f.finding or f.description or "").lower() for k in ("sitemap", "xml"))
                             for f in check_findings

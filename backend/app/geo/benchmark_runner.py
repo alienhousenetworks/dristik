@@ -7,14 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 import re
-import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, Field
 
@@ -27,7 +25,6 @@ from app.geo.metrics import (
     calculate_response_impressions,
     wilson_score_interval,
     continuous_confidence_interval,
-    calculate_sample_variance,
 )
 
 # Compared by value: app.geo and its app.intelligence.geo alias can load separate module copies.
@@ -151,7 +148,6 @@ class GeoBenchmarkReport(BaseModel):
     repeats: int = 1
     failed_runs: int = 0
     total_cost_usd: float = 0.0
-    cost_cap_exceeded: bool = False
     run_metadata: Dict[str, Any] = Field(default_factory=dict)
     matrix_grounding: Optional[str] = None
     evaluations: List[EvaluatedQueryRun] = Field(default_factory=list)
@@ -285,7 +281,6 @@ class GeoBenchmarkRunner:
         suite_override: Optional[BenchmarkSuite] = None,
         repeats: int = 1,
         max_queries: Optional[int] = None,
-        budget_cap_usd: float = 5.0,
         adaptive_sampling: bool = True,
     ) -> GeoBenchmarkReport:
         clean_domain = domain.lower().replace("https://", "").replace("http://", "").split("/")[0]
@@ -640,7 +635,6 @@ class GeoBenchmarkRunner:
         overall_dristik_ci = continuous_confidence_interval(all_dristik) if all_dristik else None
 
         total_cost_usd = round(sum(ev.cost_usd for ev in evaluations), 4)
-        cost_cap_exceeded = total_cost_usd > budget_cap_usd
         failed_runs = sum(1 for ev in evaluations if ev.status != "SUCCESS")
 
         # Blindspots only when a successful response omitted the brand. Errors are not omissions.
@@ -687,8 +681,6 @@ class GeoBenchmarkRunner:
                 for ad in active_adapters
             },
             "cost_tracking_enabled": True,
-            "budget_cap_usd": budget_cap_usd,
-            "cost_cap_exceeded": cost_cap_exceeded,
             "fixed_run_count_is_statistically_sufficient": False,
             "sampling_note": (
                 "The repeat count is a measurement budget. It is not a claim that the "
@@ -766,7 +758,6 @@ class GeoBenchmarkRunner:
             repeats=repeat_count,
             failed_runs=failed_runs,
             total_cost_usd=total_cost_usd,
-            cost_cap_exceeded=cost_cap_exceeded,
             run_metadata=run_metadata,
             sentiment_audit=sentiment_audit_dict,
             offpage_citation_summary=offpage_dict,

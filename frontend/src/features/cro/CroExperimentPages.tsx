@@ -87,7 +87,7 @@ const pctText = (v: number | null | undefined, digits = 1) => (typeof v === 'num
 /** /cro/experiments/new: register a hypothesis-driven A/B experiment. */
 export function CroExperimentCreatePage() {
   const navigate = useNavigate();
-  const { auditId } = useActiveAudit(null, 20);
+  const { auditId } = useActiveAudit(null, 50);
   const [form, setForm] = useState({
     title: '',
     experiment_type: 'ab_test',

@@ -3,7 +3,7 @@ Brand Perspective Understanding Agent:
 Analyzes brand identity, entity salience, tone of voice, institutional trust signals,
 and market positioning from observed content and brand footprint.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

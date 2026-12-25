@@ -3,12 +3,11 @@ Dristik AI Mission Director
 Top-level strategic mission planner and dynamic capability selector.
 Decomposes user objectives into an adaptive execution plan tailored to site complexity and business type.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 from app.core.config import settings
 from app.orchestration.mission.state import MissionState, WebsiteTarget, MissionObjective, BudgetState
-from app.orchestration.mission.policies import get_industry_policy
-from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier
+from app.domain.capability import CAPABILITY_REGISTRY
 
 class MissionDirector:
     """
@@ -24,7 +23,6 @@ class MissionDirector:
         industry: Optional[str] = None,
         competitors: Optional[List[str]] = None,
         max_pages: Optional[int] = None,
-        budget_usd: Optional[float] = None,
     ) -> MissionState:
         if not org_id or not isinstance(org_id, str) or not org_id.strip() or org_id.strip() in ("org_default", "default"):
             raise ValueError(f"Valid tenant org_id required for mission; '{org_id}' is forbidden.")
@@ -43,16 +41,8 @@ class MissionDirector:
             "competitive_intel": 3,
             "ai_visibility": 2
         }
-        budget_map = {
-            "quick": 0.10,
-            "standard_growth": 0.25,
-            "deep_enterprise": 0.50,
-            "competitive_intel": 0.40,
-            "ai_visibility": 0.25
-        }
 
         depth = depth_map.get(audit_type, 2)
-        effective_budget = budget_usd or budget_map.get(audit_type, 0.25)
         effective_pages = max_pages or (5 if audit_type == "quick" else settings.MAX_CRAWL_PAGES)
 
         target = WebsiteTarget(
@@ -66,7 +56,6 @@ class MissionDirector:
             audit_type=audit_type,
             depth=depth,
             max_pages=effective_pages,
-            budget_usd=effective_budget,
             deadline_seconds=180 if audit_type == "quick" else 300
         )
 
@@ -82,7 +71,6 @@ class MissionDirector:
             target=target,
             objective=objective,
             budget=BudgetState(
-                max_budget_usd=effective_budget,
                 policy=policy
             )
         )

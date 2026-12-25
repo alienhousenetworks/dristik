@@ -2,7 +2,7 @@
 Dristik AI Scoring Rubric & Methodology Specification (v4.0)
 Published mathematical definitions, weights, diminishing returns curves, and confidence gating rules.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 SCORING_RUBRIC_V4: Dict[str, Any] = {
     "version": "enterprise_web_intel_v4",

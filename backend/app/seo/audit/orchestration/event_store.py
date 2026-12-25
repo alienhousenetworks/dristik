@@ -37,6 +37,12 @@ _TERMINAL_EVENTS = frozenset({
     "audit.partial",
     "audit.failed",
     "audit.cancelled",
+    "cro.audit.completed",
+    "cro.audit.partial",
+    "cro.audit.failed",
+    "geo.audit.completed",
+    "geo.audit.partial",
+    "geo.audit.failed",
 })
 
 

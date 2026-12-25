@@ -1708,7 +1708,7 @@ class SeoPrintReportRenderer:
                     </div>
                     <div class="kpi-card">
                         <span class="kpi-label">Audit Mode</span>
-                        <div class="kpi-val" style="font-size: 11pt; color: #0284c7; padding-top: 2mm;">{sampling_status}</div>
+                        <div class="kpi-val" style="font-size: 11pt; color: #0284c7; padding-top: 2mm;">{html.escape(str(sampling_status))}</div>
                         <span class="kpi-sub">Zero-Fake Provenance</span>
                     </div>
                 </div>
@@ -1873,7 +1873,7 @@ class SeoPrintReportRenderer:
                     <span class="kpi-sub">Socket / timeout failures</span>
                 </div>
                 <div class="kpi-card">
-                    <span class="kpi-label">Sample Coverage ({canon_inv.sampling_status})</span>
+                    <span class="kpi-label">Sample Coverage ({html.escape(str(canon_inv.sampling_status))})</span>
                     <div class="kpi-val" style="color: #0284c7;">{cov_pct}%</div>
                     <span class="kpi-sub">{tested_pages} / {eligible_total} eligible URLs</span>
                 </div>
@@ -4129,7 +4129,7 @@ class SeoPrintReportRenderer:
             cert_banner = f"""
             <div style="background: #fef2f2; border: 1.5px solid #dc2626; border-radius: 6px; padding: 4mm 6mm; margin-bottom: 5mm; display: flex; align-items: center; justify-content: space-between;">
                 <div>
-                    <div style="font-size: 11pt; font-weight: 800; color: #991b1b;">❌ PUBLICATION BLOCKED — QA GATE FAILED ({cert_status})</div>
+                    <div style="font-size: 11pt; font-weight: 800; color: #991b1b;">❌ PUBLICATION BLOCKED — QA GATE FAILED ({html.escape(str(cert_status))})</div>
                     <div style="font-size: 8pt; color: #b91c1c; margin-top: 1mm;">One or more mandatory publication gates failed validation. Certification withheld.</div>
                 </div>
                 <span class="badge badge-crit" style="font-size: 9pt; padding: 1.5mm 4mm;">QA_FAILED</span>

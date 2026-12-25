@@ -3,18 +3,23 @@ from __future__ import annotations
 
 import uuid
 
+from app.domain.models import TrackedKeyword
 from app.external_authority.store import ExternalStore
-from app.intelligence.serp_tracker import SerpTrackingEngine
 from app.research import rank_merge, rank_tracking
 from app.workspace.store import get_registry
 from tests.test_rank_tracking import _setup, provider  # noqa: F401  (fixture re-export)
 
 
+def _add_keyword(store, **row):
+    """A keyword row as the old tracker stored it."""
+    kid = store.upsert_project_keyword({"intent": "Commercial", "tags": [], "search_volume": 0, "cpc_usd": 0.0, **row})
+    return TrackedKeyword(**store.get_project_keyword(kid))
+
+
 def _legacy(tmp_path, org):
     store = ExternalStore(str(tmp_path / "legacy.db"))
-    eng = SerpTrackingEngine(store=store)
-    kw = eng.add_keyword(project_id=org, domain="www.acme.io", keyword="crm software", tags=["core"])
-    orphan = eng.add_keyword(project_id=org, domain="other-site.com", keyword="orphan kw")
+    kw = _add_keyword(store, project_id=org, domain="acme.io", keyword="crm software", tags=["core"])
+    orphan = _add_keyword(store, project_id=org, domain="other-site.com", keyword="orphan kw")
     with store._connect() as conn:
         for i, (day, pos) in enumerate((("2026-12-01", 12), ("2026-12-02", 9))):
             conn.execute("INSERT INTO keyword_serp_history (history_id, keyword_id, project_id, domain, position, ranking_url, "

@@ -32,7 +32,6 @@ def env(tmp_path, monkeypatch):
 
     env_answer: dict = {}
     monkeypatch.setattr(llm, "complete", fake_complete)
-    monkeypatch.setattr(llm, "estimate_cost", lambda *a, **k: 0.001)
     monkeypatch.setattr(llm, "models", lambda org: [{"id": "platform", "label": "Test", "available": True}])
     return {"calls": calls, "answer": env_answer}
 
@@ -164,7 +163,7 @@ def test_parallel_branching_report_notification_monitoring_and_costs(env):
     assert c2.get(f"{b}-runs/{rid}").status_code == 404
 
 
-def test_retries_schema_repair_and_cost_limit(env, monkeypatch):
+def test_retries_schema_repair_and_token_limit(env):
     from app.main import app
 
     c = TestClient(app)
@@ -189,11 +188,26 @@ def test_retries_schema_repair_and_cost_limit(env, monkeypatch):
     assert any(lg["kind"] == "error" and "503" in lg["message"] for lg in node["logs"])
     assert "did not match the schema" in env["calls"][-1]["user"]
 
-    monkeypatch.setattr(llm, "estimate_cost", lambda *a, **k: 9.0)
+    graph["settings"] = {"max_run_tokens": 1000}
+    graph["nodes"][1]["config"]["objective"] = "o" * 4000
     _, rid = publish_and_run(c, b, graph)
     assert drive(rid) == "failed"
     d = c.get(f"{b}-runs/{rid}").json()
-    assert "Cost limit" in d["nodes"]["agent"]["error"] and d["nodes"]["agent"]["attempt"] == 1  # not retried
+    assert "limit of 1,000 tokens" in d["nodes"]["agent"]["error"] and d["nodes"]["agent"]["attempt"] == 1  # not retried
+
+
+def test_run_stops_without_a_model_call_when_the_months_tokens_are_used(env, monkeypatch):
+    from app.domain.commercial import plan_limits
+    from app.main import app
+
+    c = TestClient(app)
+    org, pid = _signup(c)
+    monkeypatch.setattr(plan_limits, "_ledger_month", lambda o: {"workflow_tokens": 10**9})
+    b = f"/api/v1/projects/{pid}/workflows"
+    _, rid = publish_and_run(c, b, {"nodes": [n("start", "trigger"), n("agent", "ai_agent", objective="o", max_steps=1)], "edges": [e("start", "agent")]})
+    before = len(env["calls"])
+    assert drive(rid) == "failed" and len(env["calls"]) == before
+    assert "workflow AI tokens a month" in c.get(f"{b}-runs/{rid}").json()["nodes"]["agent"]["error"]
 
 
 def test_agent_tools_are_permission_controlled(env):

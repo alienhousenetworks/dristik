@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.domain.models import CrawlManifest, Finding
+from app.domain.models import CrawlManifest
 from app.identity.access import require_analysis
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import get_current_user, require_permission

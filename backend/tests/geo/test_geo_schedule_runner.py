@@ -53,7 +53,7 @@ def store(tmp_path, monkeypatch):
 
 def _sched(store, cadence="daily", tenant="org_a"):
     return GEOMonitoringEngine(store=store).create_schedule(tenant_id=tenant, domain="acme.io", cadence=cadence,
-                                                           platforms=["chatgpt"], max_budget_per_run_usd=1.5)
+                                                           platforms=["chatgpt"], max_live_calls_per_run=15)
 
 
 def test_due_rules():
@@ -80,7 +80,7 @@ def test_dispatch_runs_monitoring_audit_once_and_records_result(store):
     assert [o["status"] for o in out] == ["COMPLETED"]
     kw = FakeOrchestrator.calls[0]
     assert kw["mode"] == "monitoring" and kw["target_url"] == "https://acme.io" and kw["platforms_requested"] == ["chatgpt"]
-    assert kw["budget_usd"] == 1.5 and kw["idempotency_key"].startswith(f"geo-schedule:{sched.schedule_id}:")
+    assert kw["max_live_calls"] == 15 and kw["idempotency_key"].startswith(f"geo-schedule:{sched.schedule_id}:")
     saved = store.get_schedule("org_a", sched.schedule_id)
     assert saved.last_run_status == "COMPLETED" and saved.last_audit_id == out[0]["audit_id"] and saved.run_count == 1
     assert asyncio.run(schedule_runner.run_all_due(store)) == []  # not due again inside the window
@@ -155,3 +155,18 @@ def test_schedule_api_pause_run_delete_and_isolation(store):
         assert c.get("/api/v1/geo/monitoring/schedules").json()["schedules"] == []
     finally:
         app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_run_is_cut_to_the_checks_left_and_skipped_when_none_are(store, monkeypatch):
+    from app.domain.commercial import plan_limits
+
+    left = {"n": 4}
+    monkeypatch.setattr(plan_limits, "citation_allowance",
+                        lambda org, wanted: {"allowed": min(wanted, left["n"]), "reason": f"{left['n']} checks left."})
+    _sched(store, tenant="org_a")
+    assert asyncio.run(schedule_runner.run_all_due(store))[0]["status"] == "COMPLETED"
+    assert FakeOrchestrator.calls[0]["max_live_calls"] == 4
+    left["n"] = 0
+    sched = _sched(store, tenant="org_b")
+    assert asyncio.run(schedule_runner.run_all_due(store))[0]["status"] == "SKIPPED"
+    assert len(FakeOrchestrator.calls) == 1 and "0 checks left" in store.get_schedule("org_b", sched.schedule_id).last_run_detail

@@ -11,12 +11,8 @@ from typing import List, Dict, Any, Optional, Set, Tuple
 from app.domain.models import (
     ExecutiveReport,
     Finding,
-    RoadmapItem,
-    CodePatch,
-    OverallScoreResult,
-    CategoryScore,
 )
-from app.domain.enums import Severity, Category, PublicationStatus
+from app.domain.enums import PublicationStatus
 import logging
 logger = logging.getLogger(__name__)
 try:
@@ -49,6 +45,40 @@ ASSURANCE_TERMS = [
     "client privileged",
     "official attestation",
 ]
+
+
+def _bare_host(url: str) -> str:
+    from urllib.parse import urlparse
+
+    text = str(url or "").strip().lower()
+    host = urlparse(text if "://" in text else f"//{text}").hostname or ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _same_site(host: str, other: str) -> bool:
+    return bool(host and other) and (host == other or host.endswith("." + other) or other.endswith("." + host))
+
+
+def _hosts_used_by_site(domain: str, manifest: Any) -> Set[str]:
+    """The audited host plus every host its own pages redirect to, link to or load files from.
+
+    A store's PDFs and images usually sit on a CDN such as cdn.shopify.com. The crawl saw the page use that
+    host, so evidence there belongs to the site. A host no page refers to is still rejected.
+    """
+    hosts = {domain, _bare_host(getattr(manifest, "base_url", "") or "")}
+    for page in getattr(manifest, "pages", None) or []:
+        urls = [getattr(page, "url", None), getattr(page, "final_url", None), *(getattr(page, "external_links", None) or [])]
+        urls += [a.get("url") or a.get("src") for a in (getattr(page, "image_assets", None) or []) if isinstance(a, dict)]
+        for origins in (getattr(page, "resource_origins", None) or {}).values():
+            urls += list(origins or [])
+        hosts.update(_bare_host(u) for u in urls if isinstance(u, str))
+    pdf = getattr(manifest, "pdf_audit", None)
+    if isinstance(pdf, dict):
+        # Only documents some crawled page links to.
+        hosts.update(_bare_host(d.get("url") or "") for d in pdf.get("inventory") or []
+                     if isinstance(d, dict) and (d.get("linked_from") or d.get("source_pages")))
+    hosts.discard("")
+    return hosts
 
 
 def _canonical_composite(report: Any) -> Optional[float]:
@@ -706,7 +736,8 @@ class ValidationGate:
         # -------------------------------------------------------------
         unbacked_findings = []
         cross_site_leaks = []
-        report_domain = (report.domain or "").lower().replace("www.", "")
+        report_domain = _bare_host(report.domain or "")
+        site_hosts = _hosts_used_by_site(report_domain, manifest or getattr(report, "crawl_manifest", None))
         for f in (report.findings or []):
             if getattr(f, "held_from_executive", False):
                 continue
@@ -721,9 +752,8 @@ class ValidationGate:
                 for ev in ev_items:
                     ev_url = getattr(ev, "url", "") or ""
                     if ev_url and ev_url.startswith("http"):
-                        from urllib.parse import urlparse
-                        parsed_host = urlparse(ev_url).netloc.lower().replace("www.", "")
-                        if parsed_host and report_domain not in parsed_host and parsed_host not in report_domain:
+                        parsed_host = _bare_host(ev_url)
+                        if parsed_host and not any(_same_site(parsed_host, h) for h in site_hosts):
                             ev_type = getattr(ev, "evidence_type", None) or getattr(ev, "source_type", None) or ""
                             if "external" not in str(ev_type).lower() and "competitor" not in str(ev_type).lower():
                                 cross_site_leaks.append(f"{f.finding_id}: evidence URL '{ev_url}' does not match site domain '{report_domain}'")
@@ -1927,6 +1957,37 @@ class ValidationGate:
         return report, repairs_made
 
     @classmethod
+    def withhold_offending_items(cls, report: ExecutiveReport, manifest: Optional[Any], failed_checks: List[str]) -> List[str]:
+        """Remove the individual items a failed check names. Returns one note per item for the integrity log."""
+        notes: List[str] = []
+        if "zero_duplicate_findings_root_cause" in failed_checks:
+            seen: Set[str] = set()
+            kept: List[Finding] = []
+            for f in report.findings:
+                key = f"{f.category}:{f.title.lower().strip()}"
+                if key in seen:
+                    notes.append(f"Merged duplicate root cause finding: {f.title}")
+                    continue
+                seen.add(key)
+                kept.append(f)
+            report.findings = kept
+        if "composite_scores_derivable" in failed_checks and report.honest_scores is not None:
+            report.honest_scores.ai_citation_score = None
+            notes.append("Cleared the AI citation score because it could not be derived from the stored measurements.")
+        if "every_finding_has_valid_evidence" in failed_checks:
+            # Judge each finding alone, with the same check that rejected the report.
+            all_findings = list(report.findings or [])
+            kept = []
+            for f in all_findings:
+                report.findings = [f]
+                if "every_finding_has_valid_evidence" in cls.validate_report(report, manifest).failed_checks:
+                    notes.append(f"Withheld finding {f.finding_id} ('{f.title}'): its evidence could not be tied to this site.")
+                else:
+                    kept.append(f)
+            report.findings = kept
+        return notes
+
+    @classmethod
     def enforce_gate(cls, report: ExecutiveReport, manifest: Optional[Any] = None) -> Tuple[ExecutiveReport, ValidationResult]:
         """
         Runs validation gate, attempts deterministic repair if needed,
@@ -1941,6 +2002,12 @@ class ValidationGate:
             # Attempt deterministic auto-repair
             repaired_report, repairs = cls.repair_report(report, manifest)
             final_result = cls.validate_report(repaired_report, manifest)
+            if not final_result.is_valid:
+                # One bad finding must not cost the customer the whole audit: set aside only what fails.
+                withheld_notes = cls.withhold_offending_items(repaired_report, manifest, final_result.failed_checks)
+                if withheld_notes:
+                    repairs = repairs + withheld_notes
+                    final_result = cls.validate_report(repaired_report, manifest)
             final_result.repaired = len(repairs) > 0
         else:
             final_result = initial_result

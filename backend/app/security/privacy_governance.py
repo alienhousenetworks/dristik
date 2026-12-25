@@ -123,7 +123,7 @@ def verify_webhook_signature(
         parts = dict(item.split("=", 1) for item in signature_header.split(",") if "=" in item)
         ts_str = parts.get("t")
         v1 = parts.get("v1")
-        if not ts_str or not v1:
+        if not ts_str or not ts_str.isdecimal() or not v1:
             return False, "Malformed Stripe signature header."
         if abs(now - int(ts_str)) > max_skew_seconds:
             return False, "Stripe webhook timestamp expired."

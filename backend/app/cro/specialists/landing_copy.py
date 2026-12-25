@@ -19,7 +19,6 @@ from app.cro.models import (
     CROAgentOutput,
     CRODimensionCheck,
     CROFinding,
-    CRORecommendation,
     CROSeverity,
     EvidenceSourceType,
 )

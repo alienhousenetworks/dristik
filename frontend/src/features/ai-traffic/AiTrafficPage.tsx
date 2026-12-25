@@ -133,9 +133,9 @@ function Dashboard({ data }: { data: AiTrafficPayload }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="AI-referred sessions" value={String(k.ai_sessions.value ?? 0)} kpi={k.ai_sessions} />
+        <Kpi label="AI-referred sessions" value={String(k.ai_sessions.value ?? '—')} kpi={k.ai_sessions} />
         <Kpi label="Share of all sessions" value={k.ai_share_pct.value === null ? '—' : `${k.ai_share_pct.value}%`} kpi={k.ai_share_pct} unit="pts" />
-        <Kpi label="AI conversions" value={String(k.ai_conversions.value ?? 0)} kpi={k.ai_conversions} />
+        <Kpi label="AI conversions" value={String(k.ai_conversions.value ?? '—')} kpi={k.ai_conversions} />
         <Kpi label="AI revenue" value={money(k.ai_revenue.value, data.currency)} kpi={k.ai_revenue} />
       </div>
       <p className="text-[12px] text-ink-muted">

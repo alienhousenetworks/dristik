@@ -16,7 +16,7 @@ vi.mock('@/api/client', async (orig) => {
         cost_per_check: { usd: 0.02, basis: 'default', samples: 0 },
         meters: [
           { key: 'checks', label: 'AI checks this month', used: 600, limit: 640, remaining: 40, used_pct: 93.8, state: 'warning' },
-          { key: 'llm_budget', label: 'AI budget this month (USD)', used: 15.2, limit: 15, remaining: 0, used_pct: 101.3, state: 'exceeded' },
+          { key: 'tracked_prompts', label: 'Tracked prompts', used: 41, limit: 40, remaining: 0, used_pct: 102.5, state: 'exceeded' },
         ],
       })),
     },
@@ -32,6 +32,6 @@ test('shows used, limit and what is left for each meter', async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByText('600 of 640 · 40 left')).toBeInTheDocument();
-  expect(screen.getByText('$15.20 of $15.00 · $0.00 left')).toBeInTheDocument();
-  expect(screen.getByRole('progressbar', { name: 'AI budget this month (USD)' })).toHaveAttribute('aria-valuenow', '100');
+  expect(screen.getByText('41 of 40 · 0 left')).toBeInTheDocument();
+  expect(screen.getByRole('progressbar', { name: 'Tracked prompts' })).toHaveAttribute('aria-valuenow', '100');
 });

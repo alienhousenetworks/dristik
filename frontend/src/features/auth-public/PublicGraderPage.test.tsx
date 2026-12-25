@@ -24,7 +24,7 @@ const measured = run({
     per_engine: [{ engine: 'perplexity', label: 'Perplexity', measured: 3, attempted: 4, cited: 1, visibility_pct: 33.3, status: 'MEASURED' }],
     cited_instead: [{ domain: 'g2.com', answers: 3 }],
     probes: [{ engine: 'perplexity', prompt: 'What are the best options for crm for startups?', status: 'MEASURED', cited: true, mentioned: true, rank: 2, cited_domains: [], reason: null }],
-    budget_stopped: false, method: 'Share of live answers citing the domain.',
+    method: 'Share of live answers citing the domain.',
   },
 });
 

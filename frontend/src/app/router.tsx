@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, useLocation, useNavigate, type RouteObject } from 'react-router-dom';
 import { RouteErrorPage } from '@/components/states/RouteErrorPage';
 import { AppShell } from '@/components/shell/AppShell';
-import { LoadingSkeleton } from '@/components/states/DataStates';
+import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
+import { ApiError } from '@/api/client';
+import { claimDevice } from '@/lib/session';
 import { LoginPage } from '@/features/auth-public/LoginPage';
 import { useAuth } from '@/features/auth-public/useAuth';
 import { ROUTE_REGISTRY } from './registry';
@@ -288,21 +290,32 @@ function withSuspense(node: ReactNode) {
 }
 
 function ProtectedShell() {
-  const { user, isLoading, logout } = useAuth();
+  const { user, isLoading, error, refetch, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const setContext = useUiStore((s) => s.setContext);
 
   useEffect(() => {
-    if (user?.organization_name) {
-      setContext({ organizationName: user.organization_name });
-    }
-  }, [user?.organization_name, setContext]);
+    if (!user) return;
+    claimDevice(user);
+    const organizationName = user.org_name ?? user.organization_name;
+    if (organizationName) setContext({ organizationName });
+  }, [user, setContext]);
 
   if (isLoading) {
     return (
       <div className="mx-auto max-w-workspace p-8">
         <LoadingSkeleton rows={6} />
+      </div>
+    );
+  }
+
+  // The server could not be reached (a deploy, a dropped connection): the session may still be good.
+  const refused = error instanceof ApiError && error.status < 500;
+  if (!user && error && !refused) {
+    return (
+      <div className="mx-auto max-w-workspace p-8">
+        <ErrorState error={error} onRetry={() => void refetch()} />
       </div>
     );
   }
@@ -317,14 +330,19 @@ function ProtectedShell() {
   }
 
   return (
-    <AppShell
-      user={user}
-      onLogout={() => {
-        logout.mutate(undefined, {
-          onSettled: () => navigate('/login', { replace: true }),
-        });
-      }}
-    />
+    <>
+      <AppShell
+        user={user}
+        onLogout={() => {
+          logout.mutate(undefined, { onSuccess: () => navigate('/login', { replace: true }) });
+        }}
+      />
+      {logout.error ? (
+        <div role="alert" className="fixed inset-x-0 top-0 z-50 bg-status-failed px-4 py-2 text-center text-[13px] font-medium text-white">
+          You are still signed in: signing out failed. Check your connection and try again.
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -465,7 +483,6 @@ const WILDCARD_ROUTES: { path: string; element: ReactNode }[] = [
   { path: '/integrations/*', element: withSuspense(<IntegrationsWorkspacePage />) },
   { path: '/organisation/white-label', element: withSuspense(<OrganisationWorkspacePage initialTab="white-label" />) },
   { path: '/organisation/security', element: withSuspense(<OrganisationWorkspacePage initialTab="security" />) },
-  { path: '/account/security', element: withSuspense(<OrganisationWorkspacePage initialTab="security" />) },
   { path: '/organisation/clients', element: withSuspense(<ClientPortfolioPage />) },
   { path: '/organisation/*', element: withSuspense(<OrganisationWorkspacePage />) },
   { path: '/billing/plans', element: withSuspense(<BillingWorkspacePage initialTab="plans" />) },

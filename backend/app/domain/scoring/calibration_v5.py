@@ -4,9 +4,9 @@ Enables statistical calibration against ~50-100 real-world benchmark websites ac
 SaaS, E-commerce, Local Business, Content Publishing, and B2B Professional Services.
 """
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Tuple, Optional
+from typing import List, Dict, Any, Tuple
 from app.domain.enums import BusinessIntent, Category, Severity
-from app.domain.models import BusinessProfile, Finding, FindingEvidence
+from app.domain.models import BusinessProfile, Finding
 from app.domain.scoring.engine import ScoringEngine
 
 

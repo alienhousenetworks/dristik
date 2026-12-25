@@ -5,11 +5,15 @@ to hydrate into the DOM. Uses high-performance asset blocking (images, media, fo
 for fast execution and minimal CPU/memory overhead.
 """
 import os
+import json
 import signal
+import sys
 import time
 import asyncio
 import logging
-from typing import Optional, Tuple, Dict, Any
+from pathlib import Path
+from typing import Optional, Tuple, Dict, Any, Set
+from weakref import WeakKeyDictionary
 from app.core.config import settings
 from app.core.security.ssrf import is_safe_url
 
@@ -24,15 +28,51 @@ except ImportError:
     _PLAYWRIGHT_AVAILABLE = False
 
 
+def _chromium_installed(headless: bool) -> bool:
+    """Whether the Chromium build this Playwright release launches has been downloaded.
+
+    The pip package installs without a browser; every launch then fails. When the package layout is
+    not the expected one the answer is True, so an unusual install is tried rather than refused.
+    """
+    try:
+        import playwright
+
+        package = Path(playwright.__file__).parent / "driver" / "package"
+        entries = {b["name"]: b for b in json.loads((package / "browsers.json").read_text())["browsers"]}
+        name = "chromium-headless-shell" if headless and "chromium-headless-shell" in entries else "chromium"
+        entry = entries[name]
+    except Exception:
+        return True
+    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if configured == "0":
+        root = package / ".local-browsers"
+    elif configured:
+        root = Path(configured)
+    elif sys.platform == "darwin":
+        root = Path.home() / "Library" / "Caches" / "ms-playwright"
+    elif sys.platform == "win32":
+        root = Path.home() / "AppData" / "Local" / "ms-playwright"
+    else:
+        root = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ms-playwright"
+    revisions = {str(entry["revision"]), *map(str, (entry.get("revisionOverrides") or {}).values())}
+    return any((root / f"{name.replace('-', '_')}-{rev}").is_dir() for rev in revisions)
+
+
+_RECYCLE_AFTER_PAGES = 100
+_RETIRE_GRACE_SECONDS = 180
+
+
 class BrowserRenderService:
     _playwright: Optional[Any] = None
     _browser: Optional[Any] = None
     _browser_loop: Optional[Any] = None
     # Per-event-loop synchronization primitives so multi-loop TestClient/worker
     # runs never deadlock on import-time locks bound to a previous loop.
-    _locks_by_loop: Dict[int, asyncio.Lock] = {}
-    _render_semaphores_by_loop: Dict[int, asyncio.Semaphore] = {}
-    _pdf_locks_by_loop: Dict[int, asyncio.Lock] = {}
+    # Keyed by the loop itself: ids are reused, and a dead loop must not be remembered.
+    _locks_by_loop: "WeakKeyDictionary[Any, asyncio.Lock]" = WeakKeyDictionary()
+    _render_semaphores_by_loop: "WeakKeyDictionary[Any, asyncio.Semaphore]" = WeakKeyDictionary()
+    _pdf_locks_by_loop: "WeakKeyDictionary[Any, asyncio.Lock]" = WeakKeyDictionary()
+    _retiring: Set[asyncio.Task] = set()
     _rendered_pages_count: int = 0
 
     @staticmethod
@@ -60,31 +100,50 @@ class BrowserRenderService:
 
     @classmethod
     async def recycle_browser_if_needed(cls) -> None:
-        """Recycles the headless browser after 100 pages to prevent memory leaks during large crawls."""
-        if cls._rendered_pages_count >= 100:
-            async with cls._get_lock():
-                if cls._browser is not None:
-                    try:
-                        await cls._browser.close()
-                    except Exception:
-                        pass
-                if cls._playwright is not None:
-                    try:
-                        await cls._playwright.stop()
-                    except Exception:
-                        pass
-                cls._browser = None
-                cls._playwright = None
-                cls._browser_loop = None
-                cls._rendered_pages_count = 0
+        """Replaces the headless browser after 100 pages to prevent memory leaks during large crawls.
+
+        Other pages and PDFs may still be using it, so it is only closed once they are done.
+        """
+        async with cls._get_lock():
+            if cls._rendered_pages_count < _RECYCLE_AFTER_PAGES:
+                return
+            browser, playwright = cls._browser, cls._playwright
+            cls._browser = None
+            cls._playwright = None
+            cls._browser_loop = None
+            cls._rendered_pages_count = 0
+        if browser is not None or playwright is not None:
+            task = asyncio.create_task(cls._close_when_idle(browser, playwright))
+            cls._retiring.add(task)
+            task.add_done_callback(cls._retiring.discard)
 
     @classmethod
-    def _current_loop_id(cls) -> int:
-        return id(asyncio.get_running_loop())
+    async def _close_when_idle(cls, browser: Any, playwright: Any) -> None:
+        deadline = time.monotonic() + _RETIRE_GRACE_SECONDS
+        stopped = False
+        try:
+            while browser is not None and time.monotonic() < deadline:
+                await asyncio.sleep(1)
+                if not browser.is_connected() or not browser.contexts:
+                    break
+            if browser is not None:
+                await browser.close()
+            if playwright is not None:
+                await playwright.stop()
+            stopped = True
+        except Exception as exc:
+            logger.warning("Retired browser did not close cleanly: %s", exc)
+        finally:
+            if not stopped and playwright is not None:
+                cls._kill_playwright_driver(playwright)
+
+    @classmethod
+    def _current_loop(cls) -> Any:
+        return asyncio.get_running_loop()
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
-        lid = cls._current_loop_id()
+        lid = cls._current_loop()
         lock = cls._locks_by_loop.get(lid)
         if lock is None:
             lock = asyncio.Lock()
@@ -93,7 +152,7 @@ class BrowserRenderService:
 
     @classmethod
     def _get_render_semaphore(cls) -> asyncio.Semaphore:
-        lid = cls._current_loop_id()
+        lid = cls._current_loop()
         sem = cls._render_semaphores_by_loop.get(lid)
         if sem is None:
             sem = asyncio.Semaphore(3)
@@ -103,7 +162,7 @@ class BrowserRenderService:
     @classmethod
     def _get_pdf_lock(cls) -> asyncio.Lock:
         """One print job at a time per loop so Chromium never piles concurrent page.pdf() calls."""
-        lid = cls._current_loop_id()
+        lid = cls._current_loop()
         lock = cls._pdf_locks_by_loop.get(lid)
         if lock is None:
             lock = asyncio.Lock()
@@ -112,7 +171,11 @@ class BrowserRenderService:
 
     @classmethod
     def is_available(cls) -> bool:
-        """Returns True if Playwright is installed and enabled in settings."""
+        """True when Playwright is enabled and both the package and its Chromium build are installed."""
+        return cls._enabled() and _chromium_installed(bool(settings.PLAYWRIGHT_HEADLESS))
+
+    @classmethod
+    def _enabled(cls) -> bool:
         return _PLAYWRIGHT_AVAILABLE and settings.PLAYWRIGHT_ENABLED
 
     @classmethod
@@ -132,6 +195,9 @@ class BrowserRenderService:
                 cls._browser_loop = None
 
             if cls._browser is None or not cls._browser.is_connected():
+                if cls._playwright is not None:  # the browser crashed: its driver process is still there
+                    cls._kill_playwright_driver(cls._playwright)
+                    cls._playwright = None
                 try:
                     cls._playwright = await async_playwright().start()
                     cls._browser = await cls._playwright.chromium.launch(
@@ -147,6 +213,12 @@ class BrowserRenderService:
                     cls._browser_loop = running_loop
                 except Exception as exc:
                     logger.warning("Failed to launch headless Chromium: %s", exc)
+                    if cls._playwright is not None:
+                        try:
+                            await cls._playwright.stop()
+                        except Exception:
+                            cls._kill_playwright_driver(cls._playwright)
+                        cls._playwright = None
                     cls._browser = None
                     cls._browser_loop = None
                     return None
@@ -167,7 +239,7 @@ class BrowserRenderService:
         perf_data contains W3C Navigation Timing Level 2, resource footprint, and
         (when capture_visual=True) an internal `_visual_bundle` with screenshot bytes and DOM boxes.
         """
-        if not cls.is_available():
+        if not cls._enabled():
             return None, 0, 0.0, {}, "playwright_not_installed", None, None
 
         timeout = timeout_ms or settings.PLAYWRIGHT_TIMEOUT_MS
@@ -175,15 +247,23 @@ class BrowserRenderService:
         vp_width = int(getattr(settings, "VISUAL_CAPTURE_VIEWPORT_WIDTH", 1440) or 1440)
         vp_height = int(getattr(settings, "VISUAL_CAPTURE_VIEWPORT_HEIGHT", 900) or 900)
 
-        browser = await cls.get_browser()
-        if not browser:
-            return None, 0, 0.0, {}, "browser_launch_failed", None, None
-
-        render_start_time = time.time()
         context = None
         page = None
         blocked_unsafe_request = False
+        redirect_checks: Dict[str, asyncio.Task] = {}
+
+        async def unsafe_redirect_seen() -> bool:
+            if not redirect_checks:
+                return False
+            results = await asyncio.gather(*redirect_checks.values(), return_exceptions=True)
+            return any(r is not True for r in results)
+
         async with cls._get_render_semaphore():
+            # Taken after the wait: a handle taken before it may have been recycled meanwhile.
+            browser = await cls.get_browser()
+            if not browser:
+                return None, 0, 0.0, {}, "browser_launch_failed", None, None
+            render_start_time = time.time()
             try:
                 context = await browser.new_context(
                     user_agent=settings.USER_AGENT,
@@ -232,9 +312,28 @@ class BrowserRenderService:
 
                 await page.route("**/*", filter_route)
 
+                def check_redirect(req: Any) -> None:
+                    # Playwright does not route redirected requests, so filter_route never sees where a 302
+                    # leads. The page is discarded when a document or frame was sent to an unsafe address.
+                    if req.redirected_from is None or not req.is_navigation_request() or req.url in redirect_checks:
+                        return
+
+                    async def check(target: str) -> bool:
+                        safe, reason = await asyncio.wait_for(asyncio.to_thread(is_safe_url, target), timeout=8.0)
+                        if not safe and reason.startswith("DNS resolution failed"):
+                            return True  # nothing answered there, for example a dead ad frame
+                        if not safe:
+                            logger.warning("Browser was redirected to unsafe address %s: %s", target, reason)
+                        return bool(safe)
+
+                    redirect_checks[req.url] = asyncio.create_task(check(req.url))
+
+                if settings.SSRF_PROTECTION_ENABLED:
+                    page.on("request", check_redirect)
+
                 # networkidle hangs on long-polling/WebGL sites; DOM + a short hydrate wait is enough
                 response = await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
-                if blocked_unsafe_request:
+                if blocked_unsafe_request or await unsafe_redirect_seen():
                     return None, 0, 0.0, {}, "ssrf_blocked_browser_request", None, None
                 status_code = response.status if response is not None else 0
                 raw_resp_headers: Dict[str, str] = {}
@@ -436,6 +535,9 @@ class BrowserRenderService:
                         viewport_height=vp_height,
                     )
 
+                if await unsafe_redirect_seen():
+                    return None, 0, 0.0, {}, "ssrf_blocked_browser_request", None, None
+
                 resp_headers = {**raw_resp_headers, "x-crawler": "playwright-local-js"}
 
                 return html_content, status_code, ttfb_ms, resp_headers, None, inner_text, perf_data
@@ -447,6 +549,8 @@ class BrowserRenderService:
                 return None, 0, 0.0, {}, str(e), None, {"wall_clock_render_ms": wall_clock_render_ms}
 
             finally:
+                for check_task in redirect_checks.values():
+                    check_task.cancel()
                 if page:
                     try:
                         await page.close()
@@ -458,7 +562,7 @@ class BrowserRenderService:
                     except Exception:
                         pass
                 cls._rendered_pages_count += 1
-                if cls._rendered_pages_count >= 100:
+                if cls._rendered_pages_count >= _RECYCLE_AFTER_PAGES:
                     try:
                         await cls.recycle_browser_if_needed()
                     except Exception:
@@ -823,6 +927,8 @@ class BrowserRenderService:
     @classmethod
     async def shutdown(cls):
         """Cleanly releases browser and playwright resources."""
+        for task in list(cls._retiring):
+            task.cancel()  # its driver is killed on the way out
         async with cls._get_lock():
             if cls._browser:
                 try:

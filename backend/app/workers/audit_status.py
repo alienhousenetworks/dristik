@@ -1,7 +1,7 @@
 """Keep stored audit status aligned with the durable worker.
 
 A finished job must not leave the audit row in queued or another in-progress
-stage. A saved report, score, or completed checkpoint means the audit completed.
+stage. A cancelled job stops the audit. A saved report, score, or completed checkpoint means the audit completed.
 A finished job with none of those means it failed.
 """
 from __future__ import annotations
@@ -49,7 +49,7 @@ def decide_terminal_status(
     if current not in ACTIVE_AUDIT_STATUSES:
         return None
     job = (job_status or "").strip().lower()
-    if job not in {"completed", "failed"}:
+    if job not in {"completed", "failed", "cancelled"}:
         return None
 
     has_result = bool(has_report or has_score or (checkpoint_stage or "").strip().lower() == "completed")
@@ -63,6 +63,9 @@ def decide_terminal_status(
             "progress": 100,
             "stage": current_stage,
         }
+
+    if job == "cancelled":
+        return {"status": "stopped", "error": None, "progress": int(progress or 0), "stage": "Audit cancelled"}
 
     error = (job_error or "").strip() or FINISHED_WITHOUT_REPORT
     return {
@@ -92,6 +95,13 @@ def persist_pipeline_result(analysis_id: str) -> None:
     stage = str(getattr(run, "current_step", "") or status)
     error = getattr(run, "error", None)
     has_report = getattr(run, "report", None) is not None
+    if status == "paused":
+        # Stop pressed while the pipeline was still winding down after a pause: the stop is what the user wants.
+        from app.orchestration.pipeline_dag import get_pipeline_controller
+
+        if get_pipeline_controller(analysis_id).is_stop_requested():
+            status, stage = "stopped", "Audit stopped by user"
+            run.status, run.current_step = AnalysisStage.STOPPED, stage
     if status in ACTIVE_AUDIT_STATUSES:
         if has_report:
             status = "completed"

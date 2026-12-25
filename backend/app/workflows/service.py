@@ -230,7 +230,7 @@ def start_run(org: str, pid: str, wid: str, user: Any, *, inputs: Optional[Dict[
         raise Invalid(f"Fill in: {', '.join(missing)}.")
     idem = idempotency_key or store.new_id("manual")
     run, created = store.create_run(org, pid, wid, version, "manual", {"inputs": inputs, "started_by": user.email}, idem, user.email,
-                                    graph, granted, res.get("estimated_max_cost_usd"), is_test=test)
+                                    graph, granted, is_test=test)
     if created:
         store.audit(org, pid, user.email, "run.requested", workflow_id=wid, run_id=run["run_id"], detail={"test": test, "version": version})
         engine.kick(run["run_id"])
@@ -242,7 +242,7 @@ def _event_run(wf: Dict[str, Any], event: Dict[str, Any]) -> Optional[str]:
     run, created = store.create_run(wf["org_id"], wf["project_id"], wf["workflow_id"], v["version"], "event",
                                     {"event_id": event["event_id"], "event_type": event["event_type"], "payload": event["payload"],
                                      "occurred_at": event.get("occurred_at"), "test_event": event["source"].startswith("test:")},
-                                    f"event:{event['event_id']}", "system", v["graph"], v["granted"], None)
+                                    f"event:{event['event_id']}", "system", v["graph"], v["granted"])
     if created:
         store.audit(wf["org_id"], wf["project_id"], "system", "run.triggered", workflow_id=wf["workflow_id"], run_id=run["run_id"],
                     detail={"event_type": event["event_type"], "event_id": event["event_id"]})
@@ -276,7 +276,7 @@ def fire_schedules() -> int:
                          (nxt, wf["workflow_id"], wf["next_fire_at"])).rowcount != 1:
                 continue
         run, created = store.create_run(wf["org_id"], wf["project_id"], wf["workflow_id"], v["version"], "schedule",
-                                        {"scheduled_for": wf["next_fire_at"]}, f"schedule:{wf['next_fire_at']}", "system", v["graph"], v["granted"], None)
+                                        {"scheduled_for": wf["next_fire_at"]}, f"schedule:{wf['next_fire_at']}", "system", v["graph"], v["granted"])
         if created:
             store.audit(wf["org_id"], wf["project_id"], "system", "run.scheduled", workflow_id=wf["workflow_id"], run_id=run["run_id"],
                         detail={"scheduled_for": wf["next_fire_at"], "next": nxt})
@@ -365,9 +365,10 @@ def _summary(run: Dict[str, Any], nodes: Dict[str, Dict[str, Any]]) -> Dict[str,
 def runs(org: str, pid: str, **kw: Any) -> List[Dict[str, Any]]:
     out = []
     names = {w["workflow_id"]: w["name"] for w in store.list_workflows(org, pid, True)}
-    for r in store.list_runs(org, pid, **kw):
-        nodes = store.nodes(r["run_id"])
-        r["progress"] = _summary(r, nodes)
+    rows = store.list_runs(org, pid, **kw)
+    progress = store.node_progress([r["run_id"] for r in rows])
+    for r in rows:
+        r["progress"] = _summary(r, progress[r["run_id"]])
         r["workflow_name"] = names.get(r["workflow_id"])
         r.pop("graph")
         r.pop("granted")
@@ -396,12 +397,11 @@ def costs(org: str, pid: str, days: int = 30) -> Dict[str, Any]:
     with store.conn() as c:
         tot = dict(c.execute("SELECT COUNT(*) runs, COALESCE(SUM(cost_usd),0) cost_usd, COALESCE(SUM(input_tokens),0) input_tokens, "
                              "COALESCE(SUM(output_tokens),0) output_tokens, COALESCE(SUM(model_calls),0) model_calls, COALESCE(SUM(api_calls),0) api_calls, "
-                             "COALESCE(SUM(external_api_calls),0) external_api_calls, COALESCE(SUM(unpriced_calls),0) unpriced_calls, "
-                             "COALESCE(SUM(estimated_max_cost_usd),0) estimated_max_cost_usd FROM wf_runs WHERE org_id=? AND project_id=? AND created_at>=?",
+                             "COALESCE(SUM(external_api_calls),0) external_api_calls, COALESCE(SUM(unpriced_calls),0) unpriced_calls FROM wf_runs WHERE org_id=? AND project_id=? AND created_at>=?",
                              (org, pid, since)).fetchone())
         by_wf = [dict(r) | {"name": names.get(r["workflow_id"])} for r in c.execute(
             "SELECT workflow_id, COUNT(*) runs, SUM(cost_usd) cost_usd, SUM(input_tokens+output_tokens) tokens, SUM(model_calls) model_calls, "
-            "SUM(api_calls) api_calls, SUM(estimated_max_cost_usd) estimated_max_cost_usd, SUM(unpriced_calls) unpriced_calls FROM wf_runs "
+            "SUM(api_calls) api_calls, SUM(unpriced_calls) unpriced_calls FROM wf_runs "
             "WHERE org_id=? AND project_id=? AND created_at>=? GROUP BY workflow_id ORDER BY 3 DESC", (org, pid, since)).fetchall()]
         by_day = [dict(r) for r in c.execute("SELECT substr(created_at,1,10) day, COUNT(*) runs, SUM(cost_usd) cost_usd, SUM(input_tokens+output_tokens) tokens "
                                              "FROM wf_runs WHERE org_id=? AND project_id=? AND created_at>=? GROUP BY 1 ORDER BY 1", (org, pid, since)).fetchall()]

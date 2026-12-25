@@ -7,8 +7,7 @@ Architecture:
 - Code renders 100% of layouts, charts, tables, scorecards, finding IDs, and numbers.
 - Runs strictly AFTER Stage 5 (Critic + Zero-Fake Integrity Gate), Stage 6 (Synthesizer +
   Single Scorecard), and Stage 7 (AI Remediation + Dynamic Roadmap).
-- Spend priority: Executive PDF -> Executive PPT FIRST (protected by REPORT_MIN_BUDGET_USD
-  floor), then active pillar PDFs (SEO, GEO, AEO, CRO), then companion pillar PPTXs condensed
+- Order: Executive PDF -> Executive PPT FIRST, then active pillar PDFs (SEO, GEO, AEO, CRO), then companion pillar PPTXs condensed
   directly from their validated PDF narratives.
 - Every document tracks its own `narrative_mode`: `ai_full` | `reduced` | `deterministic_fallback`.
 """
@@ -26,7 +25,6 @@ from app.reports.narrative_validator import (
     build_scorecard_vars,
     inspect_bundle_for_raw_digits,
     validate_and_hydrate_bundle,
-    verified_findings_for_reporting,
 )
 
 logger = logging.getLogger("dristik.reports.ai_report_narrator")
@@ -199,17 +197,6 @@ def resolve_reporting_tier(pages_count: int, findings_count: int) -> str:
     min_pages = int(getattr(settings, "REPORT_DEEP_MIN_PAGES", 50) or 50)
     min_findings = int(getattr(settings, "REPORT_DEEP_MIN_FINDINGS", 60) or 60)
     return "deep" if (pages_count > min_pages or findings_count > min_findings) else "standard"
-
-
-def compute_reporting_budget_cap_usd(audit_budget_usd: float) -> float:
-    """Apply 15% budget share with a minimum USD floor so small-site Executive docs are never squeezed."""
-    share = float(getattr(settings, "REPORT_BUDGET_SHARE_PCT", 0.15) or 0.15)
-    floor_usd = float(getattr(settings, "REPORT_MIN_BUDGET_USD", 0.35) or 0.35)
-    computed = max(floor_usd, float(audit_budget_usd or 0.0) * share)
-    # Never exceed total audit budget if audit budget itself is smaller than floor
-    if audit_budget_usd > 0:
-        return round(min(computed, float(audit_budget_usd)), 4)
-    return round(floor_usd, 4)
 
 
 def _filter_findings_for_doc(doc_type: str, findings: List[Any]) -> List[Any]:
@@ -725,7 +712,6 @@ async def narrate_all_documents(
     report: Any,
     model_router: Any,
     active_pillars: Optional[Set[str]] = None,
-    audit_budget_usd: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], str, str]:
     """
     Stage 7b entrypoint. With REPORTS_VIA_BATCH on, direct-Anthropic calls made while narrating
@@ -738,7 +724,6 @@ async def narrate_all_documents(
             report=report,
             model_router=model_router,
             active_pillars=active_pillars,
-            audit_budget_usd=audit_budget_usd,
         )
 
 
@@ -747,12 +732,11 @@ async def _narrate_all_documents_impl(
     report: Any,
     model_router: Any,
     active_pillars: Optional[Set[str]] = None,
-    audit_budget_usd: Optional[float] = None,
 ) -> Tuple[Dict[str, Any], str, str]:
     """
     Stage 7b Orchestrator Entrypoint:
     Narrates all 5 PDFs + 5 PPTXs (Executive, SEO, GEO, AEO, CRO) with strict priority:
-      1. Executive PDF -> Executive PPT (ALWAYS first, protected by REPORT_MIN_BUDGET_USD floor)
+      1. Executive PDF -> Executive PPT (ALWAYS first)
       2. Active pillar PDFs (SEO, GEO, AEO, CRO)
       3. Companion pillar PPTXs condensed from their own validated PDF narratives
     Tracks per-document `narrative_mode` (`ai_full` | `reduced` | `deterministic_fallback`) and
@@ -774,11 +758,7 @@ async def _narrate_all_documents_impl(
         "roadmap_90_days": [getattr(r, "title", str(r)) for r in (getattr(report, "roadmap_90_days", None) or [])[:5]],
     }
 
-    router_max_budget = float(getattr(getattr(model_router, "budget_manager", None), "max_budget_usd", 2.50) or 2.50)
-    eff_audit_budget = float(audit_budget_usd if audit_budget_usd is not None else router_max_budget)
-    reporting_cap_usd = compute_reporting_budget_cap_usd(eff_audit_budget)
     reporting_start_usd = _current_spent_usd(model_router)
-
     enabled = bool(getattr(settings, "ENABLE_AI_REPORT_NARRATIVES", True))
     pillars_ordered: List[DocType] = ["seo", "geo", "aeo", "cro"]
     if active_pillars:
@@ -787,11 +767,7 @@ async def _narrate_all_documents_impl(
     bundles: Dict[str, NarrativeBundle] = {}
 
     def _cap_reached() -> bool:
-        if not enabled:
-            return True
-        if not getattr(settings, "ENFORCE_HARD_BUDGET_CAP", True):
-            return False
-        return (_current_spent_usd(model_router) - reporting_start_usd) >= reporting_cap_usd
+        return not enabled
 
     all_verified_ids = {f.finding_id for f in findings if getattr(f, "finding_id", None)}
 
@@ -887,7 +863,6 @@ async def _narrate_all_documents_impl(
     serialized["_summary"] = {
         "tier": tier,
         "overall_narrative_mode": overall_mode,
-        "reporting_budget_cap_usd": reporting_cap_usd,
         "reporting_spent_usd": total_rep_usd,
         "reporting_spent_inr_est": round(total_rep_usd * inr_rate, 2),
         "per_document_modes": per_doc_modes,

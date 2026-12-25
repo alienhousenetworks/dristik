@@ -11,6 +11,7 @@ import uuid
 import httpx
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -453,7 +454,7 @@ class AdminCreditGrantRequest(BaseModel):
 
 class VoucherResponse(BaseModel):
     success: bool
-    voucher_code: str
+    voucher_code: Optional[str] = None  # none when the purchase was credits
     plan_id: str
     plan_name: str
     target_url: str
@@ -597,9 +598,9 @@ def get_plans():
         "value_proposition": "Investigates your website like a dedicated cross-functional team of technical, SEO, GEO, AI-search, and business analysts—with verified evidence for every conclusion."
     }
 
-def _all_purchasable_plans():
+def _addon_plans() -> List[Dict[str, Any]]:
     from app.domain.commercial.execution_addons import list_execution_addons
-    addon_plans = [
+    return [
         {
             "id": a["id"],
             "name": a["name"],
@@ -609,7 +610,15 @@ def _all_purchasable_plans():
         }
         for a in list_execution_addons()
     ]
-    return AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS + addon_plans
+
+
+def _all_purchasable_plans():
+    return AUDIT_PLANS + MONITORING_PLANS + CREDIT_PACKS + _addon_plans()
+
+
+def _credit_purchase(plan_id: str) -> Optional[Dict[str, Any]]:
+    """The credit pack or execution add-on behind a plan id; both put credits in the wallet when paid."""
+    return get_credit_pack(plan_id) or next((a for a in _addon_plans() if a["id"] == plan_id), None)
 
 
 @router.post("/create-order", response_model=OrderResponse)
@@ -801,7 +810,7 @@ def verify_payment(req: VerifyPaymentRequest):
             req.razorpay_payment_id,
         )
 
-        if not hmac.compare_digest(generated_signature, req.razorpay_signature):
+        if not hmac.compare_digest(generated_signature.encode(), req.razorpay_signature.encode("utf-8", "replace")):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="PAYMENT_VERIFICATION_FAILED: Razorpay HMAC payment signature verification failed."
@@ -829,12 +838,12 @@ def verify_payment(req: VerifyPaymentRequest):
 
     return VoucherResponse(
         success=True,
-        voucher_code=voucher.voucher_code,
+        voucher_code=voucher.voucher_code if voucher else None,
         plan_id=req.plan_id,
         plan_name=plan["name"],
         target_url=req.target_url,
         payment_id=req.razorpay_payment_id,
-        timestamp=voucher.created_at,
+        timestamp=voucher.created_at if voucher else time.time(),
         message=(
             f"Payment verified! {credits_added} credits added to your workspace."
             if credits_added > 0
@@ -930,7 +939,9 @@ def _upi_intent(total_inr: int, order_ref: str) -> Optional[str]:
 
 
 def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url: Optional[str], org_id: Optional[str]):
-    """Mark an order paid, issue its voucher and grant credits exactly once.
+    """Mark an order paid, then grant its credits or issue its voucher, exactly once.
+
+    A purchase of credits gives credits only; any other plan gives a voucher.
 
     Shared by the browser verification callback and the Razorpay webhook. Credits use
     the payment id as the ledger reference, so a replay never grants them twice.
@@ -939,27 +950,29 @@ def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url:
     order, _newly_paid = store.mark_order_paid_once(order_id, payment_id, signature)
     if order is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="PAYMENT_VERIFICATION_FAILED: Unknown order.")
+    if order.status == "refunded":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PAYMENT_REFUNDED: This payment was refunded.")
     all_plans = _all_purchasable_plans()
     plan = next((p for p in all_plans if p["id"] == order.plan_id), None) or {}
-    voucher = store.issue_voucher(
+    credits_added = 0
+    new_balance: Optional[int] = None
+    purchase = _credit_purchase(order.plan_id)
+    voucher = None if purchase else store.issue_voucher(
         order_id=order_id,
         plan_id=order.plan_id,
         target_url=target_url or order.target_url,
         payment_id=payment_id,
         max_pages=(plan.get("limits") or {}).get("max_pages", 1),
     )
-    credits_added = 0
-    new_balance: Optional[int] = None
-    pack = get_credit_pack(order.plan_id)
     credit_org = org_id or order.org_id
-    if pack and credit_org:
-        credits_added = int(pack["credits"])
+    if purchase and credit_org:
+        credits_added = int(purchase["credits"])
         new_balance = get_store().add_credits(
             credit_org,
             credits_added,
             entry_type="PURCHASE",
             reference_id=payment_id,
-            note=f"Razorpay purchase: {pack['name']} ({credits_added} credits)",
+            note=f"Razorpay purchase: {purchase['name']} ({credits_added} credits)",
         )
     return voucher, credits_added, new_balance
 
@@ -968,8 +981,8 @@ def _fulfil_order(order_id: str, payment_id: str, signature: str, *, target_url:
 async def razorpay_webhook(request: Request):
     """Razorpay webhook: signature-verified, idempotent, and the source of truth for paid orders.
 
-    Configure the webhook in the Razorpay dashboard for `payment.captured` and `order.paid`
-    with the secret in RAZORPAY_WEBHOOK_SECRET.
+    Configure the webhook in the Razorpay dashboard for `payment.captured`, `order.paid`,
+    `refund.processed` and the `subscription.*` events with the secret in RAZORPAY_WEBHOOK_SECRET.
     """
     secret = (settings.RAZORPAY_WEBHOOK_SECRET or "").strip()
     if not secret:
@@ -977,7 +990,7 @@ async def razorpay_webhook(request: Request):
     body = await request.body()
     supplied = request.headers.get("x-razorpay-signature", "")
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    if not supplied or not hmac.compare_digest(expected, supplied):
+    if not supplied or not hmac.compare_digest(expected.encode(), supplied.encode("utf-8", "replace")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature.")
     try:
         event = json.loads(body.decode("utf-8"))
@@ -987,17 +1000,20 @@ async def razorpay_webhook(request: Request):
     event_type = str(event.get("event") or "")
     event_id = request.headers.get("x-razorpay-event-id") or hashlib.sha256(body).hexdigest()
     store = get_payment_store()
-    if not store.record_webhook_event("razorpay", event_id, event_type):
+    if store.webhook_event_seen("razorpay", event_id):
         return {"ok": True, "duplicate": True}
+    result = await run_in_threadpool(_process_razorpay_event, event, event_type)
+    # Recorded only once it worked: if granting the credits fails, Razorpay's retry of the same event must
+    # not be dropped as a duplicate. Granting is idempotent, so a parallel delivery is harmless.
+    store.record_webhook_event("razorpay", event_id, event_type)
+    return result
 
-    if event_type == "payment.refunded":
-        payload = event.get("payload") or {}
-        payment = ((payload.get("payment") or {}).get("entity")) or {}
-        payment_id = payment.get("id")
-        if payment_id:
-            refunded = store.mark_order_refunded(payment_id)
-            return {"ok": True, "refunded": bool(refunded), "payment_id": payment_id}
-        return {"ok": True, "ignored": "missing_payment_id"}
+
+def _process_razorpay_event(event: Dict[str, Any], event_type: str) -> Dict[str, Any]:
+    store = get_payment_store()
+    # Razorpay reports a completed refund as refund.processed.
+    if event_type in ("refund.processed", "payment.refunded"):
+        return _handle_refund_webhook(event, store)
 
     if event_type.startswith("subscription."):
         return _handle_subscription_webhook(event_type, event, store)
@@ -1019,8 +1035,36 @@ async def razorpay_webhook(request: Request):
     if amount is not None and int(amount) != int(order.amount_paise):
         logger.error("Razorpay webhook amount mismatch for order %s", order_id)
         return {"ok": True, "ignored": "amount_mismatch"}
+    if order.status == "refunded":
+        return {"ok": True, "ignored": "refunded"}
     _voucher, credits_added, _balance = _fulfil_order(order_id, payment_id, "webhook", target_url=None, org_id=None)
     return {"ok": True, "order_id": order_id, "credits_added": credits_added}
+
+
+def _handle_refund_webhook(event: Dict[str, Any], store) -> Dict[str, Any]:
+    """A full refund takes back what the payment bought. A partial refund is left for a person to settle."""
+    payload = event.get("payload") or {}
+    refund = ((payload.get("refund") or {}).get("entity")) or {}
+    payment = ((payload.get("payment") or {}).get("entity")) or {}
+    payment_id = payment.get("id") or refund.get("payment_id")
+    if not payment_id:
+        return {"ok": True, "ignored": "missing_payment_id"}
+    order = store.order_for_payment(payment_id)
+    if order is None:
+        return {"ok": True, "refunded": False, "payment_id": payment_id}
+    returned = payment.get("amount_refunded") or refund.get("amount")
+    if returned is not None and int(returned) < int(order.amount_paise):
+        logger.warning("Partial refund on order %s: settle its credits or voucher by hand", order.order_id)
+        return {"ok": True, "refunded": False, "partial": True, "payment_id": payment_id}
+    store.mark_order_refunded(payment_id)
+    credits_removed = 0
+    purchase = _credit_purchase(order.plan_id)
+    if purchase and order.org_id:
+        credits_removed = get_store().take_back_credits(
+            order.org_id, int(purchase["credits"]), reference_id=payment_id,
+            note=f"Refunded purchase: {purchase['name']}",
+        )
+    return {"ok": True, "refunded": True, "payment_id": payment_id, "credits_removed": credits_removed}
 
 
 _SUB_EVENT_STATUS = {
@@ -1032,6 +1076,9 @@ _SUB_EVENT_STATUS = {
     "subscription.cancelled": "cancelled",
     "subscription.completed": "completed",
 }
+
+
+_SUB_FINAL = ("cancelled", "completed")
 
 
 def _handle_subscription_webhook(event_type: str, event: dict, store) -> dict:
@@ -1048,6 +1095,12 @@ def _handle_subscription_webhook(event_type: str, event: dict, store) -> dict:
     if existing is None:
         logger.warning("Razorpay webhook %s for unknown subscription %s", event_type, sub_id)
         return {"ok": True, "ignored": "unknown_subscription"}
+
+    if existing.status in _SUB_FINAL and mapped not in _SUB_FINAL and event_type != "subscription.charged":
+        # Razorpay does not promise order of delivery: a late "activated" must not revive a finished plan.
+        return {"ok": True, "ignored": "subscription_finished", "subscription_id": sub_id}
+    if existing.status in _SUB_FINAL:
+        mapped = existing.status
 
     current_start = sub_entity.get("current_start")
     current_end = sub_entity.get("current_end")
@@ -1140,7 +1193,7 @@ def list_subscriptions(user: UserIdentity = Depends(get_current_user)):
 
 
 @router.post("/subscriptions")
-async def create_subscription(req: CreateSubscriptionRequest, user: UserIdentity = Depends(get_current_user)):
+async def create_subscription(req: CreateSubscriptionRequest, user: UserIdentity = Depends(require_permission("billing:manage"))):
     """Create a recurring monthly Razorpay Subscription for a monitoring plan."""
     plan = next((p for p in MONITORING_PLANS if p["id"] == req.plan_id), None)
     if not plan:
@@ -1158,6 +1211,12 @@ async def create_subscription(req: CreateSubscriptionRequest, user: UserIdentity
     total_inr = total_with_gst_inr(base_price)
     total_paise = total_inr * 100
     store = get_payment_store()
+    running = store.active_subscription(user.org_id)
+    if running is not None and running.status != "cancelled" and not running.cancel_at_cycle_end:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"SUBSCRIPTION_EXISTS: {running.plan_name} is already active. Cancel it before starting another, so you are not billed twice.",
+        )
 
     try:
         async with httpx.AsyncClient() as client:
@@ -1228,6 +1287,9 @@ def verify_subscription(
     expected = subscription_signature(secret, req.razorpay_payment_id, subscription_id)
     if not hmac.compare_digest(expected, req.razorpay_signature):
         raise HTTPException(status_code=400, detail="PAYMENT_VERIFICATION_FAILED: Invalid Razorpay subscription signature.")
+    if sub.status in _SUB_FINAL or sub.latest_payment_id == req.razorpay_payment_id:
+        # The same signature stays valid for ever: replaying it must not revive or extend a plan.
+        return {"ok": True, "subscription": sub.model_dump()}
     now = time.time()
     updated = store.update_subscription(
         subscription_id,
@@ -1243,7 +1305,7 @@ def verify_subscription(
 async def cancel_subscription(
     subscription_id: str,
     req: CancelSubscriptionRequest = CancelSubscriptionRequest(),
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity = Depends(require_permission("billing:manage")),
 ):
     """Cancel a Razorpay recurring subscription (at cycle end by default, or immediately)."""
     store = get_payment_store()
@@ -1270,7 +1332,8 @@ async def cancel_subscription(
 
     updated = store.update_subscription(
         subscription_id,
-        status="active" if req.cancel_at_cycle_end else "cancelled",
+        # A checkout that was never paid has no cycle to finish.
+        status=sub.status if req.cancel_at_cycle_end else "cancelled",
         cancel_at_cycle_end=req.cancel_at_cycle_end,
         cancelled_at=time.time(),
     )

@@ -10,7 +10,7 @@ Single source of truth for:
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -457,6 +457,29 @@ def normalize_tier_id(tier_id: Optional[str], default: str = "basic") -> str:
 
 def get_tier_spec(tier_id: Optional[str], default: str = "basic") -> AuditTierSpec:
     return AUDIT_TIERS[normalize_tier_id(tier_id, default=default)]
+
+
+# Highest audit tier a voucher bought with each one-time plan may run. Spelled out because plan and tier names
+# collide: the "growth" plan (100 pages) costs more than "business" and is not the mid-level "growth" tier.
+_VOUCHER_TIERS: Dict[str, str] = {
+    "free_scan": "basic",
+    "starter": "starter",
+    "professional": "growth",
+    "diagnostic": "premium",
+    "business": "premium",
+    "growth": "premium",
+    "diagnostic_bakeoff": "enterprise",
+    "enterprise": "enterprise",
+}
+
+
+def voucher_tier(plan_id: Optional[str]) -> str:
+    """The highest tier a voucher for this plan covers; plans that are not audits cover only the basic scan."""
+    return _VOUCHER_TIERS.get((plan_id or "").strip().lower(), "basic")
+
+
+def tier_within(tier_id: str, highest: str) -> bool:
+    return get_tier_spec(tier_id, default="enterprise").rank <= get_tier_spec(highest).rank
 
 
 def get_credit_pack(pack_id: str) -> Optional[Dict[str, Any]]:

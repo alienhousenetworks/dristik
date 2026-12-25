@@ -1,6 +1,7 @@
 """Audit background task handler registered on the durable job queue."""
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict
 
 from app.core.inference.llm_client import use_tenant_context
@@ -35,6 +36,7 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
 
     from app.workers.audit_status import persist_pipeline_result
 
+    interrupted = False
     try:
         if model_provider_id and org_id:
             with use_provider_override(str(model_provider_id), org_id):
@@ -80,8 +82,14 @@ async def run_audit_task(payload: Dict[str, Any]) -> Any:
                 competitors=competitors,
                 audit_depth=audit_depth,
             )
+    except asyncio.CancelledError:
+        # Worker shutdown, user cancellation or timeout. The queue decides whether the job runs again, and
+        # reconcile_finished_audits() closes the audit when it does not: do not report it as failed here.
+        interrupted = True
+        raise
     finally:
-        persist_pipeline_result(analysis_id)
+        if not interrupted:
+            persist_pipeline_result(analysis_id)
 
 
 task_queue.register_handler("audit.execute", run_audit_task)

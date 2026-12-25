@@ -197,10 +197,9 @@ def test_global_frontier_all_still_wins_for_lower_tiers(monkeypatch):
     assert r.effective_depth_mode() == "frontier_all"
 
 
-@pytest.mark.parametrize("pages,min_usd", [(10, 12.0), (20, 14.0), (50, 20.0)])
-def test_enterprise_budget_floor_covers_small_full_depth_audits(pages, min_usd):
+@pytest.mark.parametrize("pages", [10, 20, 50])
+def test_enterprise_call_limit_covers_small_full_depth_audits(pages):
     plan = BudgetManager.compute_audit_budget(pages, tier_id="enterprise", depth_mode="frontier_all")
-    assert plan.max_budget_usd >= min_usd
     assert plan.max_model_calls >= 650
 
 

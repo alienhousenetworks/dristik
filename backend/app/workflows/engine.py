@@ -102,6 +102,10 @@ class Step:
     def inputs(self, key: str = "input_sources") -> Dict[str, Any]:
         return {src: self.ctx["nodes"].get(src) for src in self.cfg.get(key) or []}
 
+    def text(self, key: str) -> str:
+        """A text setting with its {{…}} references filled in."""
+        return str(expr.render(self.cfg.get(key) or "", self.ctx) or "")
+
     def tool(self, key: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         res = tools.run(key, self.org, self.project, args, self.run["granted"])
         store.node_usage(self.rid, self.nid, api_calls=1, external_api_calls=1 if res["external_cost"] else 0)
@@ -116,23 +120,25 @@ class Step:
             return {"status": "unavailable", "reason": str(exc)}
 
     async def model(self, system: str, user: str, *, max_out: int = 1500) -> Dict[str, Any]:
-        """One model call within the step's token and cost limits and the run's cost limit."""
+        """One model call within the step's, the run's and the plan's monthly token limits."""
         choice = self.cfg.get("model") or "platform"
         max_tokens = int(self.cfg.get("max_tokens") or 8000)
-        max_cost = float(self.cfg.get("max_cost_usd") or 0.5)
         prompt_tokens = (len(system) + len(user)) // 4 + 1
         remaining = max_tokens - self.tokens - prompt_tokens
         if remaining < 150:
             raise StepFailed(f"Token limit reached ({self.tokens + prompt_tokens} of {max_tokens} tokens).", retryable=False)
         out = min(max_out, remaining)
-        est = llm.estimate_cost(choice, self.org, prompt_tokens, out)
-        if est is not None and self.cost + est > max_cost:
-            raise StepFailed(f"Cost limit: this call could cost ${est:.4f}; the step has ${max_cost - self.cost:.4f} of ${max_cost:.2f} left.",
-                             retryable=False)
-        run_cap = float(self.settings.get("max_run_cost_usd") or 5)
-        spent = store.get_run(None, None, self.rid)["cost_usd"]
-        if est is not None and spent + est > run_cap:
-            raise StepFailed(f"The run's cost limit of ${run_cap:.2f} would be exceeded (spent ${spent:.4f}).", retryable=False)
+        from app.domain.commercial import plan_limits
+
+        run = store.get_run(None, None, self.rid)
+        plan_cap = plan_limits.workflow_run_tokens(self.org)
+        used, cap = run["input_tokens"] + run["output_tokens"], min(int(self.settings.get("max_run_tokens") or plan_cap), plan_cap)
+        if used + prompt_tokens + out > cap:
+            raise StepFailed(f"The run's limit of {cap:,} tokens would be exceeded ({used:,} used).", retryable=False)
+        try:
+            plan_limits.check_workflow_tokens(self.org, prompt_tokens + out)
+        except plan_limits.PlanLimitReached as exc:
+            raise StepFailed(str(exc), retryable=False)
         try:
             from app.data_platform.ai_ledger import ai_context
 
@@ -582,13 +588,10 @@ async def _cms_publish(s: Step) -> Tuple[Any, str]:
     if s.cfg.get("require_approval", True) and not s.run.get("is_test"):
         dec = store.approval_for(s.rid, s.nid)
         if dec is None:
-            store.request_approval(
-                s.org, s.pid, s.run["workflow_id"], s.rid, s.nid,
-                message=f"Approve {platform} ({mode}): {title}",
-                approvers=[],
-                timeout_hours=72,
-                on_timeout="reject",
-            )
+            store.add_approval(s.org, s.pid, s.rid, s.run["workflow_id"], s.nid, f"Approve {platform} ({mode}): {title}", [],
+                               {"title": title, "body": body[:20000]}, 72, "reject")
+            raise WaitForApproval()
+        if dec["status"] == "pending":
             raise WaitForApproval()
         if dec["status"] != "approved":
             raise _Rejected(dec)
@@ -605,7 +608,8 @@ async def _cms_publish(s: Step) -> Tuple[Any, str]:
             s.project,
             "workflow",
             title=title,
-            fmt="blog_article",
+            fmt="blog_post",
+            prompt=title,
         )
         cid = item["content_id"]
         await asyncio.to_thread(
@@ -742,8 +746,12 @@ async def advance(rid: str, owner: str) -> str:
     try:
         run = store.get_run(None, None, rid)
         graph = run["graph"]
-        settings = {**{"max_parallel": 4, "max_run_cost_usd": 5.0, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
-        project = _project(run["org_id"], run["project_id"])
+        settings = {**{"max_parallel": 4, "run_timeout_minutes": 120}, **(graph.get("settings") or {})}
+        try:
+            project = _project(run["org_id"], run["project_id"])
+        except LookupError:
+            _finish(run, "failed", "The project of this run no longer exists.")
+            return "failed"
         if not run.get("started_at"):
             store.audit(run["org_id"], run["project_id"], "engine", "run.started", workflow_id=run["workflow_id"], run_id=rid)
         if run["status"] in ("queued", "retry_wait"):
@@ -842,16 +850,47 @@ def kick(rid: str) -> None:
     t = _local_tasks.get(rid)
     if t and not t.done():
         return
-    _local_tasks[rid] = loop.create_task(drive(rid))
+    _start_task(loop, rid, drive(rid))
+
+
+def _start_task(loop: asyncio.AbstractEventLoop, rid: str, work: Any) -> asyncio.Task:
+    t = _local_tasks[rid] = loop.create_task(work)
+
+    def done(task: asyncio.Task) -> None:
+        if _local_tasks.get(rid) is task:
+            del _local_tasks[rid]
+        if not task.cancelled() and task.exception():
+            log.error("workflow run %s stopped unexpectedly", rid, exc_info=task.exception())
+
+    t.add_done_callback(done)
+    return t
+
+
+RESUME_PARALLEL = 5
+RESUME_WAIT_S = 45.0
 
 
 async def resume_due() -> int:
-    """Scheduler hook: advance queued runs, due retries, and runs whose worker died."""
-    n = 0
-    for r in store.runnable_runs():
-        st = await drive(r["run_id"], max_wait_s=0)
-        n += st not in ("locked",)
-    return n
+    """Scheduler hook: advance queued runs, due retries, and runs whose worker died.
+
+    Long runs continue in the background after ``RESUME_WAIT_S``, so one of them does not hold up the schedules, events
+    and approvals of every customer; a run that raises does not stop the ones after it.
+    """
+    loop = asyncio.get_running_loop()
+    free = RESUME_PARALLEL - len(_local_tasks)
+    due = [r["run_id"] for r in store.runnable_runs() if r["run_id"] not in _local_tasks]
+    advanced = 0
+    deadline = loop.time() + RESUME_WAIT_S
+    running: set = set()
+    while due or running:
+        while due and len(running) < max(1, free):
+            rid = due.pop(0)
+            running.add(_start_task(loop, rid, drive(rid, max_wait_s=0)))
+        done, running = await asyncio.wait(running, timeout=max(0.0, deadline - loop.time()), return_when=asyncio.FIRST_COMPLETED)
+        advanced += sum(1 for t in done if not t.cancelled() and not t.exception() and t.result() != "locked")
+        if loop.time() >= deadline:
+            break  # the rest of ``due`` is still queued: the next tick starts it
+    return advanced
 
 
 def expire_approvals() -> int:

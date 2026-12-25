@@ -6,7 +6,7 @@ Zero-fake policy: If search overlap has not been measured, emits status=UNMEASUR
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from app.seo.competitive.models import (
     CompetitorEvidenceItem,
     DimensionScore,

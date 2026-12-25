@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from app.domain.models import TrackedKeyword
 from app.external_authority.store import ExternalStore
 from app.intelligence.competitive.keyword_gap import KeywordGapEngine
-from app.intelligence.serp_tracker import SerpTrackingEngine
 from app.workers.scheduler import DristikScheduler
 from app.main import app
 
@@ -18,11 +17,16 @@ def temp_store(tmp_path):
     return ExternalStore(str(db_file))
 
 
-def test_keyword_crud_and_movement(temp_store):
-    engine = SerpTrackingEngine(store=temp_store)
+def _add_keyword(store, **row):
+    """A keyword row as the old tracker stored it."""
+    kid = store.upsert_project_keyword({"intent": "Commercial", "tags": [], "search_volume": 0, "cpc_usd": 0.0, **row})
+    return TrackedKeyword(**store.get_project_keyword(kid))
 
+
+def test_keyword_crud_and_movement(temp_store):
     # 1. Add keyword
-    kw = engine.add_keyword(
+    kw = _add_keyword(
+        temp_store,
         project_id="proj_1",
         domain="dristik.ai",
         keyword="AI SEO platform",
@@ -37,9 +41,9 @@ def test_keyword_crud_and_movement(temp_store):
     assert kw.current_position is None
 
     # 2. List keywords
-    kws = engine.list_keywords("proj_1")
+    kws = temp_store.list_project_keywords("proj_1")
     assert len(kws) == 1
-    assert kws[0].keyword_id == kw.keyword_id
+    assert kws[0]["keyword_id"] == kw.keyword_id
 
     # 3. Record history with rank improvement (35 -> 18)
     temp_store.record_keyword_serp_history({
@@ -58,35 +62,29 @@ def test_keyword_crud_and_movement(temp_store):
     })
 
     # Verify history
-    history = engine.get_history(kw.keyword_id)
+    history = temp_store.get_keyword_serp_history(kw.keyword_id)
     assert len(history) == 1
-    assert history[0].position == 18
-    assert history[0].position_delta == 17
-    assert history[0].has_ai_overview is True
+    assert history[0]["position"] == 18
+    assert history[0]["position_delta"] == 17
+    assert history[0]["has_ai_overview"] is True
 
     # Check updated keyword
-    updated = engine.list_keywords("proj_1")[0]
-    assert updated.current_position == 18
-    assert updated.best_position == 18
+    updated = temp_store.list_project_keywords("proj_1")[0]
+    assert updated["current_position"] == 18
+    assert updated["best_position"] == 18
 
-    # 4. Movement Summary
-    summary = engine.calculate_movement_summary([updated])
-    assert summary.total_tracked == 1
-    assert summary.improved_count == 1
-    assert summary.ai_overview_count == 1
-
-    # 5. Delete keyword
-    deleted = engine.remove_keyword("proj_1", kw.keyword_id)
+    # 4. Delete keyword
+    deleted = temp_store.delete_project_keyword("proj_1", kw.keyword_id)
     assert deleted is True
-    assert len(engine.list_keywords("proj_1")) == 0
+    assert len(temp_store.list_project_keywords("proj_1")) == 0
 
 
 def test_keyword_gap_engine(temp_store):
-    serp_engine = SerpTrackingEngine(store=temp_store)
     gap_engine = KeywordGapEngine(store=temp_store)
 
     # Setup tracked keyword where target is unranked and competitor ranks #3
-    kw = serp_engine.add_keyword(
+    kw = _add_keyword(
+        temp_store,
         project_id="proj_gap",
         domain="target.com",
         keyword="cloud migration services",

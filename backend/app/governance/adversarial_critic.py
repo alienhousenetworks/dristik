@@ -13,7 +13,6 @@ Executes a mandatory 9-point adversarial review before any report is certified:
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Optional
 
 from app.governance.models import (

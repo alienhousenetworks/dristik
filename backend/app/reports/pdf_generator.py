@@ -4,9 +4,14 @@ Generates multi-page vector-styled presentation decks for C-level executives.
 """
 import asyncio
 from collections import OrderedDict
+import hashlib
+import html as html_lib
+import json
 import logging
+import os
 from pathlib import Path
 import re
+import uuid
 from typing import Dict, Any, Optional
 
 from app.evidence_integrity import validate_score
@@ -27,6 +32,15 @@ BOOK_TEMPLATE_VERSION = "v9"  # v9: workspace modules (AI visibility, perception
 _BOOK_FORMATS = ("html", "print", "print_html", "book", "pdf")
 
 
+def _filename_part(value: Any, default: str = "report") -> str:
+    """ASCII-only host/section name for a Content-Disposition filename.
+
+    Headers are latin-1 encoded, so an internationalised domain otherwise turned the download into a 500.
+    """
+    host = str(value or "").replace("https://", "").replace("http://", "").split("/")[0]
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", host).strip("_") or default
+
+
 async def _render_dristik_book(
     analysis_id: str, report: Any, book_key: str, family: str, fmt: str, download: bool, regenerate: bool
 ) -> Response:
@@ -36,7 +50,7 @@ async def _render_dristik_book(
     from app.reports.books.publication_gate import evaluate_report_book, override_for
 
     workspace = await asyncio.to_thread(_workspace_snapshot, analysis_id, report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     # Phase 2 publication gate: runs before the cache so a stale PDF can never bypass it.
     gate = await asyncio.to_thread(evaluate_report_book, report, family)
     overridden = gate.blocked and override_for(report, gate) is not None
@@ -66,12 +80,16 @@ async def _render_dristik_book(
 
     # The workspace modules change after the audit, so their fingerprint is part of the cache key:
     # new monitoring data, a new Agent Page version or an approved claim gives a freshly rendered PDF.
-    cache_key = f"{book_key}-{fingerprint(workspace)}"
+    # The report version is part of it too: a resumed analysis keeps its id but gets a new report.
+    cache_key = f"{book_key}-{_report_version(report)}-{fingerprint(workspace)}"
     pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, cache_key)
     if not pdf_bytes:
         pdf_bytes = await render_book_pdf(report, family, workspace=workspace)
         if pdf_bytes:
-            _write_cached_book_pdf(analysis_id, cache_key, pdf_bytes)
+            _write_cached_book_pdf(analysis_id, cache_key, pdf_bytes, supersedes=book_key)
+            from app.reports.books.pdf_qa_gate import pdf_warnings
+
+            _write_pdf_warnings(analysis_id, cache_key, await asyncio.to_thread(pdf_warnings, pdf_bytes, report, family))
     if not pdf_bytes:
         raise HTTPException(
             status_code=503,
@@ -113,6 +131,25 @@ def _book_cache_path(analysis_id: str, book_key: str) -> Path:
     return _RUNS_ROOT / safe_id / "books" / f"{safe_key}.{BOOK_TEMPLATE_VERSION}.pdf"
 
 
+def _report_version(report: Any) -> str:
+    """Changes whenever the stored report is replaced under the same analysis id."""
+    raw = "|".join(str(x) for x in (
+        getattr(report, "report_id", ""), getattr(report, "generated_at", ""), len(getattr(report, "findings", None) or []),
+        getattr(report, "behavior_analytics", None),  # refreshed in place after the audit
+    ))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+
+
+def _versioned_books(analysis_id: str, book_key: str) -> list:
+    """Cached PDFs of one book, newest first."""
+    path = _book_cache_path(analysis_id, book_key)
+    try:
+        found = [p for p in path.parent.glob(f"{book_key}-*.{BOOK_TEMPLATE_VERSION}.pdf") if p.stat().st_size > 0]
+        return sorted(found, key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+
+
 def _read_cached_book_pdf(analysis_id: str, book_key: str) -> Optional[bytes]:
     path = _book_cache_path(analysis_id, book_key)
     try:
@@ -123,15 +160,40 @@ def _read_cached_book_pdf(analysis_id: str, book_key: str) -> Optional[bytes]:
     return None
 
 
-def _write_cached_book_pdf(analysis_id: str, book_key: str, pdf_bytes: bytes) -> None:
+def _write_cached_book_pdf(analysis_id: str, book_key: str, pdf_bytes: bytes, supersedes: Optional[str] = None) -> None:
+    """Cache a PDF. ``supersedes`` names the book whose older versions are removed, so one audit keeps one file per book."""
     if not pdf_bytes:
         return
     path = _book_cache_path(analysis_id, book_key)
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(pdf_bytes)
+        tmp.write_bytes(pdf_bytes)
+        os.replace(tmp, path)  # atomic: a concurrent reader never sees half a PDF
+        for old in _versioned_books(analysis_id, supersedes) if supersedes else []:
+            if old != path:
+                old.unlink(missing_ok=True)
+                old.with_suffix(".checks.json").unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("Failed to cache %s PDF for %s: %s", book_key, analysis_id, exc)
+
+
+def _write_pdf_warnings(analysis_id: str, cache_key: str, warnings: list) -> None:
+    try:
+        _book_cache_path(analysis_id, cache_key).with_suffix(".checks.json").write_text(json.dumps(warnings), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("PDF check result not saved for %s: %s", analysis_id, exc)
+
+
+def book_pdf_warnings(analysis_id: str, report: Any, family: str) -> Optional[list]:
+    """Problems found in the latest PDF of a book, or None when this report has no checked PDF yet."""
+    book_key = "master" if family == "COMPLETE" else family.lower()
+    for path in _versioned_books(analysis_id, f"{book_key}-{_report_version(report)}"):
+        try:
+            return list(json.loads(path.with_suffix(".checks.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def _attach_live_search_console(run: Any) -> None:
@@ -148,6 +210,11 @@ class ExecutiveDeckGenerator:
     """
 
     def render_executive_deck_html(self, run_data: Dict[str, Any]) -> str:
+        # Domain, narrative and roadmap text come from the crawled site and the model: escape all of it.
+        run_data = {
+            k: html_lib.escape(v) if isinstance(v, str) else [html_lib.escape(str(x)) for x in v] if isinstance(v, list) else v
+            for k, v in run_data.items()
+        }
         domain = run_data.get("domain") or "unspecified"
         dossier_score = validate_score(run_data.get("dossier_score"))
         if dossier_score is not None:
@@ -576,7 +643,7 @@ def get_presentation_deck_pptx(
     from app.agents.deck.coordinator import generate_executive_pptx_deck
     pptx_bytes, blueprint = generate_executive_pptx_deck(report, mode=mode)
 
-    domain_clean = (report.domain or "executive_deck").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "executive_deck")
     filename = f"{domain_clean}_executive_deck_{blueprint.total_slides}_slides.pptx"
     doc_narr = (getattr(report, "document_narratives", None) or {}).get("executive_ppt") or {}
     narr_mode = str(doc_narr.get("narrative_mode") or getattr(report, "narrative_mode", "deterministic_fallback"))
@@ -651,10 +718,9 @@ def get_enterprise_seo_assessment(
             status_code=422,
             detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
         )
-    from app.seo.enterprise import build_enterprise_seo
-    from app.seo.enterprise.ai_runtime import resolve_live_ai_runner
+    from app.seo.enterprise.assessment_cache import get_enterprise_assessment
 
-    return build_enterprise_seo(report, ai_runner=resolve_live_ai_runner()).model_dump()
+    return get_enterprise_assessment(report, analysis_id=analysis_id, org_id=str(getattr(run, "org_id", "") or ""))
 
 
 @router.get("/{analysis_id}/seo-report")
@@ -698,8 +764,8 @@ async def get_complete_seo_report(
         from app.routers.seo_unified_api_router import _resolve_audit_bundle
         from app.seo.reporting.enterprise_pdf_engine import enterprise_pdf_engine
 
-        bundle = _resolve_audit_bundle(analysis_id, user)
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        bundle = await asyncio.to_thread(_resolve_audit_bundle, analysis_id, user)
+        domain_clean = _filename_part(report.domain, "website")
         raw_rep = report.model_dump() if hasattr(report, "model_dump") else {}
         report_data = {
             **raw_rep,
@@ -716,7 +782,8 @@ async def get_complete_seo_report(
             "methodology_version": (bundle["scorecard"] or {}).get("methodology_version", "dristik_seo_v3.0"),
             "executive_summary_finding_count": len(bundle["findings"]),
         }
-        html_out, qa_rep, sha_hash = enterprise_pdf_engine.publish_with_qa_gate(
+        html_out, qa_rep, sha_hash = await asyncio.to_thread(
+            enterprise_pdf_engine.publish_with_qa_gate,
             assessment=bundle["assessment"],
             report_data=report_data,
             profile=profile,
@@ -735,7 +802,7 @@ async def get_complete_seo_report(
                 content=pdf_bytes,
                 media_type="application/pdf",
                 headers={
-                    "Content-Disposition": f'{disposition}; filename="{domain_clean}_{profile}_seo_book.pdf"',
+                    "Content-Disposition": f'{disposition}; filename="{domain_clean}_{_filename_part(profile)}_seo_book.pdf"',
                     "X-Dristik-Integrity-SHA256": sha_hash,
                     "X-Dristik-QA-Status": qa_rep.status,
                 },
@@ -747,7 +814,8 @@ async def get_complete_seo_report(
         )
 
     from app.seo.reporting.canonical_seo_pdf_bridge import enrich_report_for_pdf
-    report = enrich_report_for_pdf(
+    report = await asyncio.to_thread(
+        enrich_report_for_pdf,
         report,
         org_id=getattr(user, "org_id", None),
         workspace_id=getattr(run, "workspace_id", None),
@@ -757,14 +825,14 @@ async def get_complete_seo_report(
     from app.seo.reporting import seo_audit_book_renderer
 
     if format.lower() == "json":
-        return seo_report_generator.render_json_report(report)
+        return await asyncio.to_thread(seo_report_generator.render_json_report, report)
 
     if template.lower() == "classic":
         if format.lower() in ("print", "print_html"):
-            print_html = seo_report_generator.render_print_html_report(report)
+            print_html = await asyncio.to_thread(seo_report_generator.render_print_html_report, report)
             return Response(content=print_html, media_type="text/html")
         if format.lower() == "pdf":
-            domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+            domain_clean = _filename_part(report.domain, "website")
             disposition = "attachment" if download else "inline"
             pdf_bytes = await seo_report_generator.render_book_pdf(report)
             if not pdf_bytes:
@@ -778,23 +846,23 @@ async def get_complete_seo_report(
                 media_type="application/pdf",
                 headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_seo_audit.pdf"'},
             )
-        html_content = seo_report_generator.render_html_report(report)
+        html_content = await asyncio.to_thread(seo_report_generator.render_html_report, report)
         return Response(content=html_content, media_type="text/html")
 
     # Master Book template (default)
     if format.lower() in ("print", "print_html", "html", "book"):
-        book_html = seo_audit_book_renderer.render_html_report(report)
+        book_html = await asyncio.to_thread(seo_audit_book_renderer.render_html_report, report)
         return Response(content=book_html, media_type="text/html")
 
     if format.lower() == "pdf":
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        domain_clean = _filename_part(report.domain, "website")
         disposition = "attachment" if download else "inline"
-        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "seo")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, f"legacy_seo_{_report_version(report)}")
         if not pdf_bytes:
             # Primary enterprise renderer: dedicated SEO Audit Book
             pdf_bytes = await seo_audit_book_renderer.render_book_pdf(report)
             if pdf_bytes:
-                _write_cached_book_pdf(analysis_id, "seo", pdf_bytes)
+                _write_cached_book_pdf(analysis_id, f"legacy_seo_{_report_version(report)}", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(
                 status_code=503,
@@ -807,7 +875,7 @@ async def get_complete_seo_report(
             headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_master_seo_audit_book.pdf"'},
         )
 
-    book_html = seo_audit_book_renderer.render_html_report(report)
+    book_html = await asyncio.to_thread(seo_audit_book_renderer.render_html_report, report)
     return Response(content=book_html, media_type="text/html")
 
 
@@ -1025,14 +1093,14 @@ async def export_issue_register_csv(
     user: UserIdentity = Depends(get_current_user),
 ):
     """One row per affected URL per issue (no caps): the full list behind Appendix F."""
-    import csv
     import io
 
     from app.reports.books.issue_register import TIER_LABEL
+    from app.domain.csv_export import SafeCsvWriter
 
     d = await asyncio.to_thread(_issue_register_for, analysis_id, user)
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCsvWriter(buf)
     w.writerow(["issue_id", "severity", "pillar", "also_affects", "title", "source", "evidence_refs", "linked_finding",
                 "url_count", "url", "template", "measured_detail", "selector", "observed", "expected", "fix", "analysis", "analysis_is_ai"])
     from app.reports.books.issue_register import template_kind
@@ -1044,11 +1112,11 @@ async def export_issue_register_csv(
             w.writerow(base + ["", "", "", ""] + tail)
         for x in i.instances:
             w.writerow(base + [x.path, "Site-wide" if x.path == "site" else template_kind(x.path), x.detail, x.selector] + tail)
-    domain_clean = (d.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(d.domain, "website")
     return Response(
         content=buf.getvalue(),
         media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{domain_clean}_issue_register{"_" + pillar.lower() if pillar else ""}.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="{domain_clean}_issue_register{"_" + _filename_part(pillar.lower()) if pillar else ""}.csv"'},
     )
 
 
@@ -1073,7 +1141,7 @@ def export_urls_csv(
     from app.reports.export_service import generate_urls_csv
 
     csv_data = generate_urls_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_urls.csv"
 
     return Response(
@@ -1105,7 +1173,7 @@ def export_remediation_tracker_csv(
     from app.reports.export_service import generate_remediation_tracker_csv
 
     csv_data = generate_remediation_tracker_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_remediation_tracker.csv"
 
     return Response(
@@ -1145,22 +1213,22 @@ async def get_complete_geo_report(
     from app.geo.reporting.geo_report_generator import geo_report_generator
 
     if format.lower() == "json":
-        return geo_report_generator.render_json_report(report)
+        return await asyncio.to_thread(geo_report_generator.render_json_report, report)
 
     if format.lower() in ("print", "print_html"):
         from app.reports.adaptive_audit_book import render_adaptive_audit_book_html
-        return Response(content=render_adaptive_audit_book_html(report, report_type="GEO"), media_type="text/html")
+        return Response(content=await asyncio.to_thread(render_adaptive_audit_book_html, report, report_type="GEO"), media_type="text/html")
 
     if format.lower() == "pdf":
-        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "geo")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, f"legacy_geo_{_report_version(report)}")
         if not pdf_bytes:
             from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
             pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="GEO")
             if pdf_bytes:
-                _write_cached_book_pdf(analysis_id, "geo", pdf_bytes)
+                _write_cached_book_pdf(analysis_id, f"legacy_geo_{_report_version(report)}", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(status_code=503, detail="PDF rendering engine is currently unavailable.")
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        domain_clean = _filename_part(report.domain, "website")
         disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
@@ -1168,7 +1236,7 @@ async def get_complete_geo_report(
             headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_geo_audit_book.pdf"'},
         )
 
-    html_content = geo_report_generator.render_html_report(report)
+    html_content = await asyncio.to_thread(geo_report_generator.render_html_report, report)
     return Response(content=html_content, media_type="text/html")
 
 
@@ -1194,7 +1262,7 @@ def export_geo_remediation_tracker_csv(
     from app.reports.export_service import generate_geo_remediation_csv
 
     csv_data = generate_geo_remediation_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_geo_remediation_tracker.csv"
 
     return Response(
@@ -1234,22 +1302,22 @@ async def get_complete_aeo_report(
     from app.aeo.reporting import aeo_report_generator
 
     if format.lower() == "json":
-        return aeo_report_generator.render_json_report(report)
+        return await asyncio.to_thread(aeo_report_generator.render_json_report, report)
 
     if format.lower() in ("print", "print_html"):
         from app.reports.adaptive_audit_book import render_adaptive_audit_book_html
-        return Response(content=render_adaptive_audit_book_html(report, report_type="AEO"), media_type="text/html")
+        return Response(content=await asyncio.to_thread(render_adaptive_audit_book_html, report, report_type="AEO"), media_type="text/html")
 
     if format.lower() == "pdf":
-        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "aeo")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, f"legacy_aeo_{_report_version(report)}")
         if not pdf_bytes:
             from app.reports.adaptive_audit_book import render_adaptive_audit_book_pdf
             pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="AEO")
             if pdf_bytes:
-                _write_cached_book_pdf(analysis_id, "aeo", pdf_bytes)
+                _write_cached_book_pdf(analysis_id, f"legacy_aeo_{_report_version(report)}", pdf_bytes)
         if not pdf_bytes:
             raise HTTPException(status_code=503, detail="PDF rendering engine is currently unavailable.")
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+        domain_clean = _filename_part(report.domain, "website")
         disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
@@ -1257,7 +1325,7 @@ async def get_complete_aeo_report(
             headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_aeo_audit_book.pdf"'},
         )
 
-    html_content = aeo_report_generator.render_html_report(report)
+    html_content = await asyncio.to_thread(aeo_report_generator.render_html_report, report)
     return Response(content=html_content, media_type="text/html")
 
 
@@ -1290,7 +1358,7 @@ async def get_complete_cro_report(
 
     from app.cro import build_from_executive_report, cro_report_generator
 
-    intel = build_from_executive_report(report)
+    intel = await asyncio.to_thread(build_from_executive_report, report)
     kwargs = {
         "domain": report.domain or "",
         "website_url": report.website_url or "",
@@ -1298,7 +1366,7 @@ async def get_complete_cro_report(
         "analysis_id": analysis_id,
     }
     if format.lower() == "json":
-        return cro_report_generator.render_json_report(intel, **kwargs)
+        return await asyncio.to_thread(cro_report_generator.render_json_report, intel, **kwargs)
 
     if format.lower() in ("print", "print_html", "pdf"):
         from app.reports.adaptive_audit_book import (
@@ -1307,8 +1375,8 @@ async def get_complete_cro_report(
         )
 
         if format.lower() != "pdf":
-            return Response(content=render_adaptive_audit_book_html(report, report_type="CRO"), media_type="text/html")
-        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, "cro")
+            return Response(content=await asyncio.to_thread(render_adaptive_audit_book_html, report, report_type="CRO"), media_type="text/html")
+        pdf_bytes = None if regenerate else _read_cached_book_pdf(analysis_id, f"legacy_cro_{_report_version(report)}")
         if not pdf_bytes:
             pdf_bytes, qa = await render_adaptive_audit_book_pdf(report, report_type="CRO")
             if not pdf_bytes:
@@ -1316,8 +1384,8 @@ async def get_complete_cro_report(
                     status_code=503,
                     detail="PDF rendering engine is currently unavailable. Open the report with ?format=print and use 'Print / Save as PDF'.",
                 )
-            _write_cached_book_pdf(analysis_id, "cro", pdf_bytes)
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+            _write_cached_book_pdf(analysis_id, f"legacy_cro_{_report_version(report)}", pdf_bytes)
+        domain_clean = _filename_part(report.domain, "website")
         disposition = "attachment" if download else "inline"
         return Response(
             content=pdf_bytes,
@@ -1325,7 +1393,7 @@ async def get_complete_cro_report(
             headers={"Content-Disposition": f'{disposition}; filename="{domain_clean}_cro_audit_book.pdf"'},
         )
 
-    html_content = cro_report_generator.render_html_report(intel, **kwargs)
+    html_content = await asyncio.to_thread(cro_report_generator.render_html_report, intel, **kwargs)
     return Response(content=html_content, media_type="text/html")
 
 
@@ -1351,7 +1419,7 @@ def export_aeo_remediation_tracker_csv(
     from app.reports.export_service import generate_aeo_remediation_csv
 
     csv_data = generate_aeo_remediation_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_aeo_remediation_tracker.csv"
 
     return Response(
@@ -1383,7 +1451,7 @@ def export_aeo_question_dataset_csv(
     from app.reports.export_service import generate_aeo_question_dataset_csv
 
     csv_data = generate_aeo_question_dataset_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_aeo_question_dataset.csv"
 
     return Response(
@@ -1415,7 +1483,7 @@ def export_aeo_live_benchmark_csv(
     from app.reports.export_service import generate_aeo_live_benchmark_csv
 
     csv_data = generate_aeo_live_benchmark_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_aeo_live_benchmark.csv"
 
     return Response(
@@ -1447,7 +1515,7 @@ def export_aeo_brand_facts_csv(
     from app.reports.export_service import generate_aeo_brand_facts_csv
 
     csv_data = generate_aeo_brand_facts_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_aeo_brand_facts.csv"
 
     return Response(
@@ -1479,7 +1547,7 @@ def export_aeo_evidence_ledger_csv(
     from app.reports.export_service import generate_aeo_evidence_ledger_csv
 
     csv_data = generate_aeo_evidence_ledger_csv(report)
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
+    domain_clean = _filename_part(report.domain, "website")
     filename = f"{domain_clean}_aeo_evidence_ledger.csv"
 
     return Response(
@@ -1539,24 +1607,26 @@ async def get_section_pdf_report(
 
     if section_key.lower() == "seo":
         from app.seo.reporting.canonical_seo_pdf_bridge import enrich_report_for_pdf
-        report = enrich_report_for_pdf(
+        report = await asyncio.to_thread(
+            enrich_report_for_pdf,
             report,
             org_id=getattr(user, "org_id", None),
             workspace_id=getattr(run, "workspace_id", None),
         )
 
     from app.reports.section_exports import section_report_generator
-    html_content = section_report_generator.render_section_html(report, section_key)
+    html_content = await asyncio.to_thread(section_report_generator.render_section_html, report, section_key)
     if format.lower() == "html":
         return Response(content=html_content, media_type="text/html")
 
-    domain_clean = snap.domain
+    domain_clean = _filename_part(snap.domain, "website")
+    section_name = _filename_part(section_key.lower(), "section")
     disposition = "attachment" if download else "inline"
     cache_key = (
         f"{analysis_id}:{snap.report_ref}:{snap.snapshot_digest}:"
         f"{snap.execution_timestamp}:{section_key.lower()}:{snap.total_findings_count}"
     )
-    filename = f"{domain_clean}_{section_key.lower()}_audit_book.pdf" if section_key.lower() in ("seo", "cro", "geo", "aeo") else f"{domain_clean}_{section_key.lower()}_audit.pdf"
+    filename = f"{domain_clean}_{section_name}_audit_book.pdf" if section_key.lower() in ("seo", "cro", "geo", "aeo") else f"{domain_clean}_{section_name}_audit.pdf"
 
     cached_pdf = _lru_get(_SECTION_PDF_CACHE, cache_key)
     if cached_pdf is not None:
@@ -1595,7 +1665,7 @@ async def get_section_pdf_report(
 
     resp = await _html_to_pdf_response(html_content, filename, disposition=disposition)
     if resp.body:
-        _SECTION_PDF_CACHE[cache_key] = resp.body
+        _lru_set(_SECTION_PDF_CACHE, cache_key, resp.body, _SECTION_PDF_CACHE_MAX)
     return resp
 
 
@@ -1624,8 +1694,8 @@ def get_section_pptx_deck(
     from app.agents.deck.coordinator import generate_section_pptx_deck
     pptx_bytes, blueprint = generate_section_pptx_deck(report, section_key, mode=mode)
 
-    domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
-    filename = f"{domain_clean}_{section_key.lower()}_audit_deck.pptx"
+    domain_clean = _filename_part(report.domain, "website")
+    filename = f"{domain_clean}_{_filename_part(section_key.lower(), 'section')}_audit_deck.pptx"
     doc_narr = (getattr(report, "document_narratives", None) or {}).get(f"{section_key.lower()}_ppt") or {}
     narr_mode = str(doc_narr.get("narrative_mode") or getattr(report, "narrative_mode", "deterministic_fallback"))
 
@@ -1635,7 +1705,7 @@ def get_section_pptx_deck(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Dristik-Slide-Count": str(blueprint.total_slides),
-            "X-Dristik-Section": section_key,
+            "X-Dristik-Section": _filename_part(section_key, "section"),
             "X-Dristik-Narrative-Mode": narr_mode,
         }
     )
@@ -1703,7 +1773,8 @@ async def get_adaptive_audit_book(
             "status": "READY",
         }
 
-    html_content = render_adaptive_audit_book_html(
+    html_content = await asyncio.to_thread(
+        render_adaptive_audit_book_html,
         report,
         report_type=profile,
         title_override=title,
@@ -1712,8 +1783,9 @@ async def get_adaptive_audit_book(
     )
 
     if format.lower() == "pdf":
-        domain_clean = (report.domain or "website").replace("https://", "").replace("http://", "").split("/")[0]
-        cache_key = "master" if not profile else f"master_{profile.lower()}"
+        domain_clean = _filename_part(report.domain, "website")
+        # Keyed by the detected family, not the raw query value: any profile string used to add a file.
+        cache_key = f"master_{family.lower()}_{_report_version(report)}"
         use_cache = not any([title, subtitle, classification]) and not regenerate
         pdf_bytes = _read_cached_book_pdf(analysis_id, cache_key) if use_cache else None
         qa_headers: Dict[str, str] = {}
@@ -1800,9 +1872,9 @@ def list_five_main_books(
 
     books = []
     for key, title_text, pillar, base_url in specs:
-        cache_path = _book_cache_path(analysis_id, key)
-        cached = cache_path.is_file() and cache_path.stat().st_size > 0
-        size_bytes = cache_path.stat().st_size if cached else None
+        cached_files = _versioned_books(analysis_id, key)
+        cached = bool(cached_files)
+        size_bytes = cached_files[0].stat().st_size if cached else None
         status_val = "ready" if not global_block_reason else "blocked"
         reason_val = global_block_reason
 

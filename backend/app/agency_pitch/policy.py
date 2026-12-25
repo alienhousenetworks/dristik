@@ -31,12 +31,12 @@ ALWAYS_READABLE = {"", "competitors", "brand", "domains", "markets", "dashboard"
 
 # platform maximums for any pitch; agencies set their own caps at or below these
 PLATFORM_MAX = {"max_prompts": 100, "max_engines": 9, "max_pages": 200, "crawl_budget": 1000, "max_reports": 20, "max_concurrent_jobs": 3,
-                "max_cost_usd": 100.0, "retention_days": 90, "duration_days": 7}
+                "max_ai_answers": 5000, "retention_days": 90, "duration_days": 7}
 DEFAULT_CAPS = {"max_prompts": 25, "max_engines": 4, "max_pages": 50, "crawl_budget": 250, "max_reports": 5, "max_concurrent_jobs": 2,
-                "max_cost_usd": 15.0, "retention_days": 30, "max_active_pitches": 10}
-QUOTA_KEYS = ("max_prompts", "max_engines", "max_pages", "crawl_budget", "max_reports", "max_concurrent_jobs", "max_cost_usd", "retention_days")
+                "max_ai_answers": 750, "retention_days": 30, "max_active_pitches": 10}
+QUOTA_KEYS = ("max_prompts", "max_engines", "max_pages", "crawl_budget", "max_reports", "max_concurrent_jobs", "max_ai_answers", "retention_days")
 QUOTA_LABELS = {"max_prompts": "Prompts", "max_engines": "AI engines", "max_pages": "Pages per analysis", "crawl_budget": "Crawl budget (pages)",
-                "max_reports": "Reports", "max_concurrent_jobs": "Concurrent jobs", "max_cost_usd": "API cost (USD, estimated)",
+                "max_reports": "Reports", "max_concurrent_jobs": "Concurrent jobs", "max_ai_answers": "AI answers (all runs)",
                 "retention_days": "Data retention after expiry (days)"}
 DURATION_DAYS = 7
 
@@ -57,7 +57,7 @@ def agency(org: str) -> Dict[str, Any]:
     a = store.one("SELECT * FROM ap_agencies WHERE org_id=?", (org,))
     if not a:
         return {"org_id": org, "mode": "STANDARD", "caps": dict(DEFAULT_CAPS), "branding": {}, "updated_at": None, "updated_by": None}
-    a["caps"] = {**DEFAULT_CAPS, **(a.get("caps") or {})}
+    a["caps"] = {k: (a.get("caps") or {}).get(k, v) for k, v in DEFAULT_CAPS.items()}  # drops limits that no longer exist
     return a
 
 
@@ -67,11 +67,11 @@ def validate_caps(caps: Dict[str, Any]) -> Dict[str, Any]:
         if k not in DEFAULT_CAPS:
             raise QuotaError(f"Unknown limit: {k}.")
         try:
-            num = float(v) if k == "max_cost_usd" else int(v)
+            num = int(v)
         except (TypeError, ValueError):
             raise QuotaError(f"{k} must be a number.")
         top = PLATFORM_MAX.get(k, 50)
-        if num < (0.5 if k == "max_cost_usd" else 1) or num > top:
+        if num < 1 or num > top:
             raise QuotaError(f"{QUOTA_LABELS.get(k, k)} must be between 1 and {top}.")
         out[k] = num
     return out
@@ -82,7 +82,7 @@ def validate_quotas(requested: Dict[str, Any], caps: Dict[str, Any]) -> Dict[str
     for k in QUOTA_KEYS:
         v = requested.get(k, caps[k])
         try:
-            num = float(v) if k == "max_cost_usd" else int(v)
+            num = int(v)
         except (TypeError, ValueError):
             raise QuotaError(f"{QUOTA_LABELS[k]} must be a number.")
         if num <= 0:
@@ -101,10 +101,11 @@ def usage(pitch: Dict[str, Any]) -> Dict[str, Any]:
     by = {r["kind"]: {"units": int(r["u"] or 0), "cost_usd": round(float(r["c"] or 0), 4)} for r in rows}
     running = store.one("SELECT COUNT(*) n FROM ap_jobs WHERE pitch_id=? AND status IN ('queued','running')", (pid,))
     reports = store.one("SELECT COUNT(*) n FROM ap_reports WHERE pitch_id=?", (pid,))
-    q = pitch["quotas"]
+    q = {**DEFAULT_CAPS, **pitch["quotas"]}  # pitches made before a limit existed get its default
     used = {"max_prompts": len(pitch.get("prompts") or []), "max_engines": len(pitch.get("engines") or []),
             "crawl_budget": by.get("pages", {}).get("units", 0), "max_reports": int(reports["n"]), "max_concurrent_jobs": int(running["n"]),
-            "max_cost_usd": round(sum(v["cost_usd"] for v in by.values()), 4), "ai_answers": by.get("ai_answers", {}).get("units", 0)}
+            "max_ai_answers": by.get("ai_answers", {}).get("units", 0), "ai_answers": by.get("ai_answers", {}).get("units", 0),
+            "cost_usd": round(sum(v["cost_usd"] for v in by.values()), 4)}
     rows_out = []
     for k in QUOTA_KEYS:
         if k in ("max_pages", "retention_days"):
@@ -112,7 +113,7 @@ def usage(pitch: Dict[str, Any]) -> Dict[str, Any]:
             continue
         lim, u = q[k], used[k]
         rows_out.append({"key": k, "label": QUOTA_LABELS[k], "limit": lim, "used": u, "kind": "consumable",
-                         "pct": round(u / lim * 100, 1) if lim else None, "estimate": k == "max_cost_usd"})
+                         "pct": round(u / lim * 100, 1) if lim else None})
     return {"quotas": rows_out, "used": used, "by_kind": by,
             "cost_note": f"Estimated at ${cost_per_answer():.3f} per AI answer and ${cost_per_page():.3f} per audited page "
                          "(PITCH_COST_* settings); AI engine adapters do not report provider billing."}
@@ -123,7 +124,7 @@ def check(pitch: Dict[str, Any], *, prompts: int = 0, answers: int = 0, pages: i
     if pitch["status"] != "ACTIVE":
         raise QuotaError(f"This pitch workspace is {pitch['status'].lower()}; no further work can run.")
     u = usage(pitch)["used"]
-    q = pitch["quotas"]
+    q = {**DEFAULT_CAPS, **pitch["quotas"]}
     if prompts and prompts > q["max_prompts"]:
         raise QuotaError(f"{prompts} prompts exceed the limit of {q['max_prompts']}.")
     if pages and pages > q["max_pages"]:
@@ -134,8 +135,9 @@ def check(pitch: Dict[str, Any], *, prompts: int = 0, answers: int = 0, pages: i
         raise QuotaError(f"The report limit of {q['max_reports']} is reached.")
     if job and u["max_concurrent_jobs"] >= q["max_concurrent_jobs"]:
         raise QuotaError(f"{q['max_concurrent_jobs']} job(s) are already running; wait for one to finish.")
+    if answers and u["max_ai_answers"] + answers > q["max_ai_answers"]:
+        raise QuotaError(f"This pitch has {max(0, q['max_ai_answers'] - u['max_ai_answers'])} of {q['max_ai_answers']} AI answers left; {answers} were requested.")
     cost = round(answers * cost_per_answer() + pages * cost_per_page(), 4)
-    # Unit-based caps (prompts, pages, crawl_budget, reports, concurrent jobs) enforce limits; cost is tracked only.
     return cost
 
 

@@ -7,7 +7,7 @@ and performance dossiers for every evaluated URL across the audit crawl.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 from app.domain.models import (

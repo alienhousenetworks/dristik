@@ -546,43 +546,47 @@ def create_approval(
     }
 
 
+def _approval(r: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "approval_id": r["approval_id"],
+        "action_type": r["action_type"],
+        "title": r["title"],
+        "description": r["description"],
+        "permission_level": r["permission_level"],
+        "status": r["status"],
+        "payload": json.loads(r["payload_json"]),
+        "decision_note": r["decision_note"],
+        "decided_by": r["decided_by"],
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
 def list_approvals(org_id: str, project_id: str) -> List[Dict[str, Any]]:
     with _conn() as conn:
         rows = conn.execute(
             "SELECT * FROM ask_ai_approvals WHERE org_id = ? AND project_id = ? ORDER BY created_at DESC LIMIT 50",
             (org_id, project_id),
         ).fetchall()
-    return [
-        {
-            "approval_id": r["approval_id"],
-            "action_type": r["action_type"],
-            "title": r["title"],
-            "description": r["description"],
-            "permission_level": r["permission_level"],
-            "status": r["status"],
-            "payload": json.loads(r["payload_json"]),
-            "decision_note": r["decision_note"],
-            "decided_by": r["decided_by"],
-            "created_at": r["created_at"],
-            "updated_at": r["updated_at"],
-        }
-        for r in rows
-    ]
+    return [_approval(r) for r in rows]
 
 
 def decide_approval(org_id: str, project_id: str, approval_id: str, status: str, decided_by: str, note: str = "") -> Optional[Dict[str, Any]]:
-    now = _now()
+    """Decide a pending approval once. None when it does not exist; ValueError when it was already decided."""
     with _conn() as conn:
         cur = conn.execute(
             "UPDATE ask_ai_approvals SET status = ?, decided_by = ?, decision_note = ?, updated_at = ? "
-            "WHERE approval_id = ? AND org_id = ? AND project_id = ?",
-            (status, decided_by, note[:500], now, approval_id, org_id, project_id),
+            "WHERE approval_id = ? AND org_id = ? AND project_id = ? AND status = 'pending'",
+            (status, decided_by, note[:500], _now(), approval_id, org_id, project_id),
         )
         conn.commit()
-        if cur.rowcount == 0:
-            return None
-    items = [a for a in list_approvals(org_id, project_id) if a["approval_id"] == approval_id]
-    return items[0] if items else None
+        row = conn.execute("SELECT * FROM ask_ai_approvals WHERE approval_id = ? AND org_id = ? AND project_id = ?",
+                           (approval_id, org_id, project_id)).fetchone()
+    if row is None:
+        return None
+    if cur.rowcount == 0:
+        raise ValueError(f"This request was already {row['status']}.")
+    return _approval(row)
 
 
 # ---- Phase 7: Continuous Monitoring Rules ----

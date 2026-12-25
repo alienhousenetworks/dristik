@@ -6,7 +6,7 @@ Guarantees zero cross-category evidence borrowing (e.g. image-alt evidence cited
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, List, Tuple
 
 logger = logging.getLogger("dristik.seo.evidence.compatibility_gate")
 

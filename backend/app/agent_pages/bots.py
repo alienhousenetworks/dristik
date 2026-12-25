@@ -14,7 +14,6 @@ import socket
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-import httpx
 
 BOTS: List[Dict[str, Any]] = [
     {"token": "GPTBot", "operator": "OpenAI", "purpose": "training", "ranges": ["https://openai.com/gptbot.json"]},
@@ -110,6 +109,7 @@ async def ranges(url: str, fetch: Optional[FetchJson] = None) -> Optional[List[A
 
 
 # ------------------------------------------------------------------------------ reverse + forward DNS
+DNS_CACHE = 10_000
 _dns: Dict[str, Tuple[float, Optional[str], List[str]]] = {}
 
 
@@ -135,6 +135,8 @@ async def _rdns(ip: str) -> Tuple[Optional[str], List[str]]:
     if hit and time.time() - hit[0] < DNS_TTL:
         return hit[1], hit[2]
     host, addrs = await asyncio.get_running_loop().run_in_executor(None, resolver, ip)
+    if len(_dns) >= DNS_CACHE:  # keyed by visitor IP, so it must not grow with traffic
+        _dns.clear()
     _dns[ip] = (time.time(), host, addrs)
     return host, addrs
 

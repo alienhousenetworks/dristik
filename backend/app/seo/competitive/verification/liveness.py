@@ -5,11 +5,8 @@ sites (Clutch, G2, Yelp, etc.), and extracts light DOM signals.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-import re
 from typing import Any, Dict, Optional, Set
-from urllib.parse import urlparse
 
 logger = logging.getLogger("dristik.competitor_verification")
 

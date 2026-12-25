@@ -6,7 +6,7 @@ Never returns hardcoded or fake coordinates.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 from app.seo.competitive.models import (
     DimensionScore,
     EvidenceConfidence,

@@ -11,9 +11,8 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
-from app.cognition.blackboard import CognitiveBlackboard
 
 logger = logging.getLogger("dristik.pipeline_dag")
 
@@ -1068,6 +1067,13 @@ class PipelineExecutionController:
             self._pause_requested = controls["pause"]
             self._stop_requested = controls["stop"]
 
+    def reload_from_store(self) -> None:
+        """Take the shared state as it is, including steps another process has reset to pending."""
+        if not _store().available():
+            return
+        self.nodes_state = {node_id: NodeExecutionState(node_id) for node_id in NODES_REGISTRY}
+        self.refresh_from_store()
+
     def _persist_controls(self) -> None:
         _store().set_controls(self.analysis_id, pause=self._pause_requested, stop=self._stop_requested)
 
@@ -1310,12 +1316,18 @@ class PipelineExecutionController:
 
 # Process-wide store of controllers
 _controllers: Dict[str, PipelineExecutionController] = {}
+_MAX_CONTROLLERS = 200
 
 
 def get_pipeline_controller(analysis_id: str) -> PipelineExecutionController:
-    if analysis_id not in _controllers:
-        _controllers[analysis_id] = PipelineExecutionController(analysis_id)
-    return _controllers[analysis_id]
+    controller = _controllers.pop(analysis_id, None) or PipelineExecutionController(analysis_id)
+    _controllers[analysis_id] = controller  # newest last
+    if len(_controllers) > _MAX_CONTROLLERS and _store().available():
+        # Everything a controller holds is in the store, so an evicted one is rebuilt on its next use.
+        for aid, old in list(_controllers.items())[: len(_controllers) - _MAX_CONTROLLERS]:
+            if not any(st.status == GraphNodeStatus.RUNNING for st in old.nodes_state.values()):
+                _controllers.pop(aid, None)
+    return controller
 
 
 def remove_pipeline_controller(analysis_id: str) -> None:

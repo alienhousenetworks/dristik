@@ -29,7 +29,8 @@ interface Diff {
   status: string;
   message?: string;
   diff: null | {
-    overall_score_delta: number;
+    /** Null when either audit has no measured score. */
+    overall_score_delta: number | null;
     category_deltas: Record<string, number>;
     pages_added: string[];
     pages_removed: string[];
@@ -151,8 +152,8 @@ function DomainDetail({ workspaceId, domainId }: { workspaceId: string; domainId
         {diff.data && !d ? <p className="text-ink-muted">{diff.data.message ?? 'Needs two audits to compare.'}</p> : null}
         {d ? (
           <div className="space-y-1">
-            <p className={cn('tabular-nums', d.overall_score_delta > 0 ? 'text-status-ok' : d.overall_score_delta < 0 ? 'text-status-failed' : 'text-ink-secondary')}>
-              Score {d.overall_score_delta > 0 ? '+' : ''}{d.overall_score_delta}
+            <p className={cn('tabular-nums', (d.overall_score_delta ?? 0) > 0 ? 'text-status-ok' : (d.overall_score_delta ?? 0) < 0 ? 'text-status-failed' : 'text-ink-secondary')}>
+              Score {d.overall_score_delta === null ? 'change not measured' : `${d.overall_score_delta > 0 ? '+' : ''}${d.overall_score_delta}`}
             </p>
             <p className="text-ink-secondary">{d.pages_added.length} pages added, {d.pages_removed.length} removed{d.schema_types_dropped.length ? `, structured data lost: ${d.schema_types_dropped.join(', ')}` : ''}.</p>
             {d.alerts.slice(0, 6).map((a, i) => (

@@ -230,6 +230,8 @@ class AeoRemediationStore:
         prop = self.get_proposal(tenant_id, proposal_id)
         if not prop:
             return None
+        if prop.executed_at:
+            raise ValueError("This proposal was already executed.")
         prop.approval_status = RemediationApprovalStatus.APPROVED
         prop.execution_status = RemediationExecutionStatus.READY_TO_EXECUTE
         prop.approved_by = approver
@@ -253,7 +255,7 @@ class AeoRemediationStore:
             raise ValueError(
                 f"Stale proposal rejected: current hash '{current_content_hash}' != original '{prop.original_content_hash}'."
             )
-        if prop.execution_status in (RemediationExecutionStatus.EXECUTED, RemediationExecutionStatus.VERIFIED):
+        if prop.executed_at:
             raise ValueError("Duplicate remediation execution blocked.")
 
         now = datetime.now(timezone.utc).isoformat()
@@ -280,6 +282,8 @@ class AeoRemediationStore:
         prop = self.get_proposal(tenant_id, proposal_id)
         if not prop:
             return None
+        if not prop.executed_at:
+            raise ValueError("Only an executed proposal can be verified.")
         now = datetime.now(timezone.utc).isoformat()
         prop.execution_status = (
             RemediationExecutionStatus.VERIFIED if verified else RemediationExecutionStatus.VERIFICATION_FAILED

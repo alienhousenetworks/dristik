@@ -7,17 +7,16 @@ Implements:
 - Incremental regression diffing with fallback to stored analyses runs
 """
 from app.core.config import data_path
-import json
 import sqlite3
 from app.db.compat import connect as db_connect
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.audit.regression_engine import get_regression_engine
+from app.core.security.enterprise_audit_logger import ensure_enterprise_org
 from app.db.enterprise_schema import init_enterprise_schema
 from app.identity.authorizer import Authorizer, UserIdentity
 from app.identity.deps import get_current_user, require_permission
@@ -55,291 +54,100 @@ class DomainCreateRequest(BaseModel):
     max_pages: int = 500
 
 
-# In-memory storage with SQLite persistence
-_WORKSPACES_STORE: Dict[str, Dict[str, Any]] = {}
-_DOMAINS_STORE: Dict[str, Dict[str, Any]] = {}
-_DOMAIN_RUNS_STORE: Dict[str, List[Dict[str, Any]]] = {}
+_WORKSPACE_COLUMNS = "id, org_id, name, slug, created_at"
+_DOMAIN_COLUMNS = ("id, workspace_id, hostname, default_scheme, site_type, "
+                   "crawl_frequency, max_pages, is_active, created_at")
+_MAX_HISTORY_RUNS = 20
+
+# Everything is read from the database: with several API servers, or after a restart, process memory is
+# either stale or empty.
 
 
-def _persist_workspace(ws: Dict[str, Any]) -> None:
+def _query(sql: str, params: tuple) -> List[Dict[str, Any]]:
+    conn = _get_ws_conn()
     try:
-        conn = _get_ws_conn()
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+    finally:
+        conn.close()
+
+
+def _insert_workspace(ws: Dict[str, Any], *, if_missing: bool = False) -> None:
+    conn = _get_ws_conn()
+    try:
         with conn:
+            ensure_enterprise_org(conn, ws["org_id"])
             conn.execute(
-                """
-                INSERT OR REPLACE INTO workspaces (id, org_id, name, slug, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
+                f"INSERT INTO workspaces ({_WORKSPACE_COLUMNS}) VALUES (?, ?, ?, ?, ?)"
+                + (" ON CONFLICT DO NOTHING" if if_missing else ""),
                 (ws["id"], ws["org_id"], ws["name"], ws["slug"], ws["created_at"]),
             )
+    finally:
         conn.close()
-    except Exception:
-        pass
 
 
 def _load_workspace(workspace_id: str) -> Optional[Dict[str, Any]]:
-    if workspace_id in _WORKSPACES_STORE:
-        return _WORKSPACES_STORE[workspace_id]
-    try:
-        conn = _get_ws_conn()
-        row = conn.execute(
-            "SELECT id, org_id, name, slug, created_at FROM workspaces WHERE id = ?",
-            (workspace_id,),
-        ).fetchone()
-        conn.close()
-        if row:
-            ws = dict(row)
-            _WORKSPACES_STORE[workspace_id] = ws
-            return ws
-    except Exception:
-        pass
-    return None
+    rows = _query(f"SELECT {_WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?", (workspace_id,))
+    return rows[0] if rows else None
 
 
 def _load_org_workspaces(org_id: str) -> List[Dict[str, Any]]:
-    merged: Dict[str, Dict[str, Any]] = {}
-    try:
-        conn = _get_ws_conn()
-        rows = conn.execute(
-            "SELECT id, org_id, name, slug, created_at FROM workspaces WHERE org_id = ? ORDER BY created_at ASC",
-            (org_id,),
-        ).fetchall()
-        conn.close()
-        for r in rows:
-            ws = dict(r)
-            merged[ws["id"]] = ws
-            _WORKSPACES_STORE[ws["id"]] = ws
-    except Exception:
-        pass
-    for ws_id, ws in _WORKSPACES_STORE.items():
-        if ws.get("org_id") == org_id:
-            merged[ws_id] = ws
-    return list(merged.values())
+    return _query(f"SELECT {_WORKSPACE_COLUMNS} FROM workspaces WHERE org_id = ? ORDER BY created_at ASC", (org_id,))
 
 
-def _persist_domain(domain: Dict[str, Any]) -> None:
+def _insert_domain(domain: Dict[str, Any]) -> None:
+    conn = _get_ws_conn()
     try:
-        conn = _get_ws_conn()
         with conn:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO domains (
-                    id, workspace_id, hostname, default_scheme, site_type,
-                    crawl_frequency, max_pages, is_active, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                f"INSERT INTO domains ({_DOMAIN_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    domain["id"],
-                    domain["workspace_id"],
-                    domain["hostname"],
-                    domain.get("default_scheme", "https"),
-                    domain.get("site_type", "b2b_saas"),
-                    domain.get("crawl_frequency", "weekly"),
-                    int(domain.get("max_pages", 500)),
-                    1 if domain.get("is_active", True) else 0,
-                    domain["created_at"],
+                    domain["id"], domain["workspace_id"], domain["hostname"], domain["default_scheme"],
+                    domain["site_type"], domain["crawl_frequency"], int(domain["max_pages"]),
+                    1 if domain["is_active"] else 0, domain["created_at"],
                 ),
             )
+    finally:
         conn.close()
-    except Exception:
-        pass
+
+
+def _domain_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {**row, "is_active": bool(row.get("is_active", 1))}
 
 
 def _load_domain(domain_id: str) -> Optional[Dict[str, Any]]:
-    if domain_id in _DOMAINS_STORE:
-        return _DOMAINS_STORE[domain_id]
-    try:
-        conn = _get_ws_conn()
-        row = conn.execute(
-            """
-            SELECT id, workspace_id, hostname, default_scheme, site_type,
-                   crawl_frequency, max_pages, is_active, created_at
-            FROM domains WHERE id = ?
-            """,
-            (domain_id,),
-        ).fetchone()
-        conn.close()
-        if row:
-            dom = dict(row)
-            dom["is_active"] = bool(dom.get("is_active", 1))
-            _DOMAINS_STORE[domain_id] = dom
-            return dom
-    except Exception:
-        pass
-    return None
+    rows = _query(f"SELECT {_DOMAIN_COLUMNS} FROM domains WHERE id = ?", (domain_id,))
+    return _domain_row(rows[0]) if rows else None
 
 
 def _load_workspace_domains(workspace_id: str) -> List[Dict[str, Any]]:
-    merged: Dict[str, Dict[str, Any]] = {}
-    try:
-        conn = _get_ws_conn()
-        rows = conn.execute(
-            """
-            SELECT id, workspace_id, hostname, default_scheme, site_type,
-                   crawl_frequency, max_pages, is_active, created_at
-            FROM domains WHERE workspace_id = ? ORDER BY created_at ASC
-            """,
-            (workspace_id,),
-        ).fetchall()
-        conn.close()
-        for r in rows:
-            dom = dict(r)
-            dom["is_active"] = bool(dom.get("is_active", 1))
-            merged[dom["id"]] = dom
-            _DOMAINS_STORE[dom["id"]] = dom
-    except Exception:
-        pass
-    for dom_id, dom in _DOMAINS_STORE.items():
-        if dom.get("workspace_id") == workspace_id:
-            merged[dom_id] = dom
-    return list(merged.values())
+    return [_domain_row(r) for r in _query(
+        f"SELECT {_DOMAIN_COLUMNS} FROM domains WHERE workspace_id = ? ORDER BY created_at ASC", (workspace_id,))]
 
 
-def persist_domain_run(domain_id: str, run_payload: Dict[str, Any]) -> None:
-    run_id = str(run_payload.get("audit_id") or run_payload.get("id") or f"run_{uuid.uuid4().hex[:8]}")
-    run_payload["audit_id"] = run_id
-    existing = _DOMAIN_RUNS_STORE.setdefault(domain_id, [])
-    if not any(r.get("audit_id") == run_id for r in existing):
-        existing.append(run_payload)
-    try:
-        conn = _get_ws_conn()
-        now = run_payload.get("created_at") or datetime.now(timezone.utc).isoformat()
-        with conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO audit_runs (
-                    id, domain_id, triggered_by, status, stage, pages_crawled,
-                    overall_score, confidence_score, evidence_coverage, error_message,
-                    started_at, completed_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    run_id,
-                    domain_id,
-                    run_payload.get("triggered_by"),
-                    run_payload.get("status", "completed"),
-                    run_payload.get("stage", "completed"),
-                    len(run_payload.get("pages") or []),
-                    int(run_payload.get("overall_score") or 0),
-                    run_payload.get("confidence_score"),
-                    run_payload.get("evidence_coverage"),
-                    json.dumps(run_payload),
-                    run_payload.get("started_at", now),
-                    run_payload.get("completed_at", now),
-                    now,
-                ),
-            )
-        conn.close()
-    except Exception:
-        pass
-
-
-def _load_domain_runs(domain_id: str, hostname: str, org_id: str) -> List[Dict[str, Any]]:
-    merged_by_id: Dict[str, Dict[str, Any]] = {}
-
-    # 1. Load from SQLite audit_runs table
-    try:
-        conn = _get_ws_conn()
-        rows = conn.execute(
-            """
-            SELECT id, domain_id, status, pages_crawled, overall_score, error_message, created_at
-            FROM audit_runs WHERE domain_id = ? ORDER BY created_at ASC
-            """,
-            (domain_id,),
-        ).fetchall()
-        conn.close()
-        for r in rows:
-            raw_json = r["error_message"]
-            parsed: Optional[Dict[str, Any]] = None
-            if isinstance(raw_json, str) and raw_json.strip().startswith("{"):
-                try:
-                    parsed = json.loads(raw_json)
-                except Exception:
-                    parsed = None
-            if parsed and isinstance(parsed, dict):
-                parsed.setdefault("audit_id", r["id"])
-                merged_by_id[r["id"]] = parsed
-            else:
-                merged_by_id[r["id"]] = {
-                    "audit_id": r["id"],
-                    "domain_id": r["domain_id"],
-                    "status": r["status"],
-                    "overall_score": r["overall_score"] or 0,
-                    "category_scores": {},
-                    "pages": [],
-                    "schema_types": [],
-                    "created_at": r["created_at"],
-                }
-    except Exception:
-        pass
-
-    # 2. Merge with in-memory _DOMAIN_RUNS_STORE
-    for idx, mem_run in enumerate(_DOMAIN_RUNS_STORE.get(domain_id, [])):
-        rid = str(mem_run.get("audit_id") or mem_run.get("id") or f"mem_{idx}")
-        mem_run["audit_id"] = rid
-        if rid in merged_by_id:
-            # Persist any in-memory additions not yet in SQLite
-            pass
-        else:
-            persist_domain_run(domain_id, mem_run)
-        merged_by_id[rid] = mem_run
-
-    runs_list = list(merged_by_id.values())
-    if len(runs_list) >= 2:
-        _DOMAIN_RUNS_STORE[domain_id] = runs_list
-        return runs_list
-
-    # 3. Fallback: query stored analyses runs for this org & domain
-    clean_target = (hostname or "").lower().replace("https://", "").replace("http://", "").replace("www.", "").split("/")[0]
-    if clean_target:
-        candidate_runs: List[Any] = []
-        seen_aids = set()
-
-        for aid, arun in list(orchestrator.runs.items()):
-            if getattr(arun, "org_id", None) == org_id:
-                r_host = (
-                    getattr(arun, "domain", None)
-                    or urlparse(str(getattr(arun, "website_url", ""))).netloc
-                ).lower().replace("www.", "")
-                if r_host == clean_target and getattr(arun, "report", None) is not None:
-                    candidate_runs.append(arun)
-                    seen_aids.add(aid)
-
-        try:
-            db_summaries = orchestrator.repository.list_runs(org_id=org_id, limit=100)
-            for row in (db_summaries or []):
-                aid = row.get("analysis_id")
-                if not aid or aid in seen_aids:
-                    continue
-                r_host = str(row.get("domain") or urlparse(str(row.get("website_url", ""))).netloc).lower().replace("www.", "")
-                if r_host == clean_target:
-                    full_run = orchestrator.repository.get_run(aid, org_id=org_id)
-                    if full_run and getattr(full_run, "report", None) is not None:
-                        candidate_runs.append(full_run)
-                        seen_aids.add(aid)
-        except Exception:
-            pass
-
-        candidate_runs.sort(key=lambda r: str(getattr(r, "started_at", "") or getattr(r, "created_at", "") or ""))
-        for arun in candidate_runs:
-            aid = arun.analysis_id
-            if aid not in merged_by_id and arun.report:
-                reg_dict = _report_to_regression_dict(arun.report, aid)
-                reg_dict["created_at"] = str(getattr(arun, "started_at", "") or "")
-                merged_by_id[aid] = reg_dict
-
-    runs_list = list(merged_by_id.values())
-    if runs_list:
-        _DOMAIN_RUNS_STORE[domain_id] = runs_list
-    return runs_list
+def _load_domain_runs(hostname: str, org_id: str) -> List[Dict[str, Any]]:
+    """The organization's latest finished audits of this host, oldest first."""
+    host = (hostname or "").strip().lower().removeprefix("www.")
+    if not host:
+        return []
+    runs: List[Dict[str, Any]] = []
+    for row in orchestrator.repository.list_run_summaries(org_id=org_id, domains=[host], limit=100):
+        run = orchestrator.get_run(row["analysis_id"])
+        report = getattr(run, "report", None)
+        if report is None or getattr(run, "org_id", None) != org_id:
+            continue
+        entry = _report_to_regression_dict(report, row["analysis_id"])
+        entry["status"] = str(row.get("status") or "")
+        entry["created_at"] = str(row.get("started_at") or row.get("created_at") or "")
+        runs.append(entry)
+        if len(runs) >= _MAX_HISTORY_RUNS:
+            break
+    return runs[::-1]
 
 
 def _owned_workspace(workspace_id: str, user: UserIdentity) -> dict:
     workspace = _load_workspace(workspace_id)
-    if not workspace:
+    if not workspace or not Authorizer.can_access_org(user, workspace["org_id"]):
         raise HTTPException(status_code=404, detail="Workspace not found.")
-    if workspace.get("org_id") != user.org_id and not Authorizer.is_system(user):
-        raise HTTPException(status_code=403, detail="Cross-tenant workspace access forbidden")
     return workspace
 
 
@@ -364,9 +172,8 @@ def list_workspaces(user: UserIdentity = Depends(get_current_user)):
             "slug": "default",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        _WORKSPACES_STORE[default_id] = default_ws
-        _persist_workspace(default_ws)
-        org_workspaces = [default_ws]
+        _insert_workspace(default_ws, if_missing=True)
+        org_workspaces = _load_org_workspaces(org_id)
     return {"workspaces": org_workspaces}
 
 
@@ -385,8 +192,10 @@ def create_workspace(
         "slug": slug,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    _WORKSPACES_STORE[ws_id] = ws
-    _persist_workspace(ws)
+    try:
+        _insert_workspace(ws)
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(status_code=409, detail="A workspace with this name already exists.") from exc
     return ws
 
 
@@ -421,8 +230,7 @@ def add_domain(
         "is_active": True,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    _DOMAINS_STORE[dom_id] = domain
-    _persist_domain(domain)
+    _insert_domain(domain)
     return domain
 
 
@@ -434,7 +242,7 @@ def get_domain_history(
 ):
     ws = _owned_workspace(workspace_id, user)
     domain = _owned_domain(workspace_id, domain_id, user)
-    runs = _load_domain_runs(domain_id, domain.get("hostname", ""), ws.get("org_id", user.org_id))
+    runs = _load_domain_runs(domain["hostname"], ws["org_id"])
     return {"domain_id": domain_id, "total_runs": len(runs), "runs": runs}
 
 
@@ -449,16 +257,20 @@ def get_domain_regression_diff(
     ws = _owned_workspace(workspace_id, user)
     domain = _owned_domain(workspace_id, domain_id, user)
     
-    runs = _load_domain_runs(domain_id, domain.get("hostname", ""), ws.get("org_id", user.org_id))
-    if len(runs) < 2 and not (audit_id and baseline_id):
+    runs = _load_domain_runs(domain["hostname"], ws["org_id"])
+    by_id = {r["audit_id"]: r for r in runs}
+    for wanted in (audit_id, baseline_id):
+        if wanted and wanted not in by_id:
+            raise HTTPException(status_code=404, detail="Audit not found for this domain.")
+    if len(runs) < 2:
         return {
             "status": "INSUFFICIENT_HISTORY",
             "message": "At least 2 audit runs are required to compute regression diff.",
             "diff": None
         }
 
-    curr = runs[-1] if not audit_id else next((r for r in runs if r.get("audit_id") == audit_id), runs[-1])
-    base = runs[-2] if not baseline_id else next((r for r in runs if r.get("audit_id") == baseline_id), runs[-2])
+    curr = by_id[audit_id] if audit_id else runs[-1]
+    base = by_id[baseline_id] if baseline_id else runs[-2]
 
     reg_engine = get_regression_engine()
     diff = reg_engine.compare_audits(curr, base)

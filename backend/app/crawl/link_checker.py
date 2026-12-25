@@ -84,7 +84,7 @@ async def check_links(
                     res = fetcher(url)
                     row["status_code"] = int(await res if asyncio.iscoroutine(res) else res)
                     return row
-                ok, reason = is_safe_url(url)
+                ok, reason = await asyncio.to_thread(is_safe_url, url)
                 if not ok:
                     row["skipped"] = "SSRF_BLOCKED"
                     return row

@@ -18,7 +18,6 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import httpx
 from pydantic import BaseModel, Field
 
 from app.core.security.ssrf import is_safe_url

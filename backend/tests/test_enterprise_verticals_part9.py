@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from app.domain.business_model import CanonicalBusinessModel
-from app.domain.enterprise_capabilities import evaluate_enterprise_capabilities
 from app.domain.verticals import VerticalProfile, select_vertical_profile
 from app.domain.verticals.ecommerce_audit import run_ecommerce_audit
 from app.domain.verticals.local_audit import run_local_audit
@@ -97,11 +96,3 @@ def test_local_business_vertical_runs_all_11_checks():
     assert by_id["local_ai_visibility"].status == "NOT_CONNECTED"
 
 
-def test_17_area_enterprise_capabilities_registry():
-    res = evaluate_enterprise_capabilities({"ga4": True, "gsc": False})
-    assert res["total_areas"] == 17
-    by_id = {a["area_id"]: a for a in res["areas"]}
-    assert by_id["ecommerce"]["status"] == "READY"
-    assert by_id["analytics"]["status"] == "PARTIAL"
-    assert by_id["analytics"]["missing_connectors"] == ["gsc"]
-    assert by_id["backlinks"]["status"] == "NOT_CONNECTED"

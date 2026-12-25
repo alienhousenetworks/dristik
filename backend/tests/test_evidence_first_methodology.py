@@ -32,7 +32,6 @@ Audit 2 Failure Patterns:
 - Confidence or verification claims unsupported by evidence.
 """
 import pytest
-from datetime import datetime, timezone
 from typing import Tuple
 
 from app.domain.models import (
@@ -43,22 +42,14 @@ from app.domain.models import (
     OverallScoreResult,
     CrawlManifest,
     PageEvidence,
-    AuditScopeInfo,
-    ClaimLedger,
-    ClaimLedgerEntry,
 )
 from app.domain.enums import (
     Category,
     Severity,
-    VerificationStatus,
-    ClaimType,
-    ClaimSourceType,
     ProvenanceType,
     CollectionStatus,
 )
-from app.domain.evidence.models import Evidence, MachineObservation
 from app.domain.evidence.store import EvidenceStore
-from app.domain.evidence.semantic_validator import SemanticEvidenceValidator
 from app.seo.audit.scoring.score_engine import ScoreEngine
 from app.reports.validation_gate import ValidationGate
 from app.orchestration.cognition.decision_engine import DecisionEngine
@@ -208,21 +199,6 @@ def test_5_unavailable_analytics_disclosed_not_scored():
 # ------------------------------------------------------------------------------
 # 6. Conflicting evidence (Caught by Semantic Validator)
 # ------------------------------------------------------------------------------
-def test_6_conflicting_evidence_rejected_by_semantic_validator():
-    store = EvidenceStore("run_conflict")
-    obs = store.add_observation(attribute="http_status", value=200, source="http", url="https://spycenow.com")
-    validator = SemanticEvidenceValidator("run_conflict", store)
-
-    # Claim asserts site is down but evidence says 200 OK
-    claim = Claim(
-        id="CLM_001",
-        statement="Site is 100% down and completely unreachable.",
-        evidence_refs=[obs.evidence_id],
-        claim_type=ClaimType.OBSERVED,
-    )
-    result = validator.validate_claim(claim)
-    assert result.is_valid is False
-    assert result.status == VerificationStatus.REJECTED
 
 
 # ------------------------------------------------------------------------------
@@ -301,63 +277,16 @@ def test_12_recommendations_with_irrelevant_jargon_rejected():
 # ------------------------------------------------------------------------------
 # 13. Claims with invalid evidence references
 # ------------------------------------------------------------------------------
-def test_13_claims_with_invalid_evidence_refs_rejected():
-    store = EvidenceStore("run_invalid_ref")
-    validator = SemanticEvidenceValidator("run_invalid_ref", store)
-    claim = Claim(
-        id="CLM_999",
-        statement="Robots.txt contains syntax errors.",
-        evidence_refs=["EV_NONEXISTENT_999"],
-        claim_type=ClaimType.OBSERVED,
-    )
-    res = validator.validate_claim(claim)
-    assert res.is_valid is False
-    assert res.status == VerificationStatus.UNSUPPORTED
 
 
 # ------------------------------------------------------------------------------
 # 14. Claims whose evidence does not semantically support them
 # ------------------------------------------------------------------------------
-def test_14_claim_http_code_mismatch_rejected():
-    store = EvidenceStore("run_code_mismatch")
-    obs = store.add_observation(attribute="status_code", value=200, source="http", response_status=200)
-    validator = SemanticEvidenceValidator("run_code_mismatch", store)
-    claim = Claim(
-        id="CLM_500",
-        statement="Page returned HTTP 500 error code.",
-        evidence_refs=[obs.evidence_id],
-        claim_type=ClaimType.OBSERVED,
-    )
-    res = validator.validate_claim(claim)
-    assert res.is_valid is False
-    assert res.status == VerificationStatus.REJECTED
 
 
 # ------------------------------------------------------------------------------
 # 15. Evidence belonging to another audit (Cross-audit rejection)
 # ------------------------------------------------------------------------------
-def test_15_cross_audit_evidence_rejected():
-    store = EvidenceStore("run_A")
-    # Evidence was tagged with another run ID
-    foreign_ev = store.add_evidence(source_type="dom", analyzer="test", text="Sample")
-    # Force audit_run_id of another audit
-    foreign_ev_dict = foreign_ev.model_dump()
-    foreign_ev_dict["audit_run_id"] = "run_B"
-    foreign_ev_dict["id"] = "ev_run_b_001"
-    store._evidence["ev_run_b_001"] = Evidence(**foreign_ev_dict)
-
-    validator = SemanticEvidenceValidator("run_A", store)
-    claim = Claim(
-        id="CLM_CROSS",
-        audit_run_id="run_A",
-        statement="Observed foreign evidence.",
-        evidence_refs=["ev_run_b_001"],
-        claim_type=ClaimType.OBSERVED,
-    )
-    res = validator.validate_claim(claim)
-    assert res.is_valid is False
-    assert res.status == VerificationStatus.REJECTED
-    assert "belongs to another audit run" in res.rejection_reason
 
 
 # ------------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # from sqlalchemy import Column, String, DateTime, ForeignKey, Text, JSON
 from datetime import datetime, timezone
-from app.db.base import Base, Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+from app.db.base import Base, Column, String, DateTime, ForeignKey, JSON
 
 class Evidence(Base):
     __tablename__ = "evidence"

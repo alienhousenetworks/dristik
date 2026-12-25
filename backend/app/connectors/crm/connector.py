@@ -7,13 +7,11 @@ Integrates with HubSpot, Salesforce, Stripe, and PostgreSQL data stores:
 - revenue
 - conversion
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from datetime import datetime, timezone
-import json
 
 from app.connectors.base.interface import BaseConnector
 from app.connectors.base.models import (
-    ConnectorCredentials,
     ConnectorHealth,
     PatchApplicationResult,
     RollbackResult,

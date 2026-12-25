@@ -4,7 +4,7 @@ Compares Target Enterprise vs Competitor across the canonical 6 Commercial Inqui
 Identity, ICP, Pricing, Alternatives, Trust, and ROI.
 Generates an executive side-by-side sales table showing who AI models can answer for.
 """
-from typing import List, Dict, Any, Optional
+from typing import List, Optional
 from urllib.parse import urlparse
 from app.domain.models import (
     BusinessProfile,

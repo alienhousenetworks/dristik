@@ -158,7 +158,7 @@ export function CreateView({ open }: AViewProps) {
         <div className="grid gap-2 md:grid-cols-4">
           {keys.map((k) => (
             <label key={k} className="text-[12px]">{catalog.quota_labels[k]}
-              <input type="number" aria-label={catalog.quota_labels[k]} className={input} min={1} max={limits[k]} step={k === 'max_cost_usd' ? 0.5 : 1}
+              <input type="number" aria-label={catalog.quota_labels[k]} className={input} min={1} max={limits[k]} step={1}
                 placeholder={String(limits[k])} value={quotas[k] ?? ''} onChange={(e) => setQuotas({ ...quotas, [k]: e.target.value === '' ? undefined : Number(e.target.value) })} />
               <span className="text-[10px] text-ink-muted">agency limit {limits[k]}</span>
             </label>
@@ -324,9 +324,9 @@ function UsageTable({ p }: { p: PitchDetail }) {
         <tbody>
           {p.usage.quotas.map((r) => (
             <tr key={r.key}>
-              <Td>{r.label}{r.estimate && <span className="ml-1 text-[10px] text-ink-muted">(estimate)</span>}</Td>
-              <Td>{r.kind === 'setting' ? <span className="text-ink-muted">setting</span> : r.key === 'max_cost_usd' ? money(r.used) : r.used}</Td>
-              <Td>{r.key === 'max_cost_usd' ? money(r.limit) : r.limit}</Td>
+              <Td>{r.label}</Td>
+              <Td>{r.kind === 'setting' ? <span className="text-ink-muted">setting</span> : r.used}</Td>
+              <Td>{r.limit}</Td>
               <Td>{r.kind === 'consumable' && (
                 <div className="h-2 rounded bg-elevated" role="progressbar" aria-label={`${r.label} used`} aria-valuenow={r.pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
                   <div className={cn('h-2 rounded', (r.pct ?? 0) >= 90 ? 'bg-status-failed' : (r.pct ?? 0) >= 70 ? 'bg-status-degraded' : 'bg-status-ok')} style={{ width: `${Math.min(100, r.pct ?? 0)}%` }} />

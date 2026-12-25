@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { Card, Empty, Loading, btn, input, primary } from '@/features/brand-vault/ui';
 import { base, defaults, errorText, problems as apiProblems, useMeta, useWorkflow, useWMutation, type GEdge, type GNode, type Graph, type Meta,
-  type Problem, type Validation, type Workflow, usd } from './api';
+  type Problem, type Validation, type Workflow, num } from './api';
 import { nodeTypes, toFlowEdge, type StepNode } from './Canvas';
 import { NodeForm } from './NodeForm';
 import type { WViewProps } from './WorkflowsPage';
@@ -228,9 +228,10 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
                 <label className="block"><span className="font-medium">Steps that may run at the same time</span>
                   <input type="number" className={input} min={1} max={8} value={settings.max_parallel ?? 4}
                     onChange={(e) => { setSettings({ ...settings, max_parallel: Number(e.target.value) }); touch(); }} /></label>
-                <label className="block"><span className="font-medium">Cost limit per run (USD)</span>
-                  <input type="number" className={input} min={0.01} step="0.5" value={settings.max_run_cost_usd ?? 5}
-                    onChange={(e) => { setSettings({ ...settings, max_run_cost_usd: Number(e.target.value) }); touch(); }} /></label>
+                <label className="block"><span className="font-medium">Token limit per run (input + output)</span>
+                  <input type="number" className={input} min={1000} step="1000" value={settings.max_run_tokens ?? ''}
+                    placeholder={check ? `${num(check.plan_run_tokens)} (your plan's limit)` : "Your plan's limit"}
+                    onChange={(e) => { setSettings({ ...settings, max_run_tokens: e.target.value === '' ? undefined : Number(e.target.value) }); touch(); }} /></label>
                 <label className="block"><span className="font-medium">Time limit per run (minutes)</span>
                   <input type="number" className={input} min={1} value={settings.run_timeout_minutes ?? 120}
                     onChange={(e) => { setSettings({ ...settings, run_timeout_minutes: Number(e.target.value) }); touch(); }} /></label>
@@ -251,7 +252,7 @@ function Editor({ pid, meta, wf, goTo }: WViewProps & { meta: Meta; wf: Workflow
               {check && (
                 <p className="pt-1 text-ink-muted">
                   {check.parallel_groups.length} stage{check.parallel_groups.length === 1 ? '' : 's'}
-                  {check.parallel_groups.some((g) => g.length > 1) ? ', with steps running in parallel' : ''} · AI spend at most {usd(check.estimated_max_cost_usd)} per run (with retries)
+                  {check.parallel_groups.some((g) => g.length > 1) ? ', with steps running in parallel' : ''} · AI steps use at most {num(check.estimated_max_tokens)} tokens per run (with retries)
                   {check.permissions_needed.length ? ` · needs ${check.permissions_needed.join(', ')}` : ''}
                 </p>
               )}

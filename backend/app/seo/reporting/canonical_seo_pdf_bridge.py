@@ -29,7 +29,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from app.connectors.seo_connector_manager import seo_connector_manager
 from app.db.seo_orchestrator_schema import default_seo_db_path, init_seo_orchestrator_schema
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
-from app.seo.audit.qa.seo_qa_validator import SeoQaValidator
 from app.seo.audit.remediation.post_audit_remediation_engine import PostAuditRemediationEngine
 from app.seo.audit.scoring.mathematical_score_engine import MathematicalScoreEngine
 

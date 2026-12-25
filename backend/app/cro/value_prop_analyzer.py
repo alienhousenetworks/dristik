@@ -30,8 +30,7 @@ from typing import Any, Dict, List, Optional
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
-from app.domain.models import PageEvidence, Finding, FindingEvidence, EvidenceRef
-from app.domain.enums import Category, Severity, EvidenceClass
+from app.domain.models import PageEvidence
 
 
 class BuyerQuestionAnswer(BaseModel):

@@ -51,11 +51,17 @@ export function subscribeSse(options: SseSubscriptionOptions): () => void {
         signal: controller.signal,
       });
 
+      if ([401, 403, 404].includes(res.status)) {
+        // Signed out, not allowed or deleted: trying again cannot succeed.
+        active = false;
+        onStatusChange?.('disconnected');
+        onError?.(new Error(`SSE stream failed with HTTP ${res.status}`));
+        return;
+      }
       if (!res.ok || !res.body) {
         throw new Error(`SSE stream failed with HTTP ${res.status}`);
       }
 
-      retries = 0;
       onStatusChange?.('connected');
 
       const reader = res.body.getReader();
@@ -82,6 +88,8 @@ export function subscribeSse(options: SseSubscriptionOptions): () => void {
           }
           if (frameId) lastId = frameId;
           if (dataLines.length > 0) {
+            // Only a stream that delivers resets the backoff; one that opens and closes keeps backing off.
+            retries = 0;
             const raw = dataLines.join('\n');
             try {
               onEvent(JSON.parse(raw), frameId);

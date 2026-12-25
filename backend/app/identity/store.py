@@ -6,6 +6,7 @@ from app.db.compat import connect as db_connect
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -80,12 +81,6 @@ CREATE TABLE IF NOT EXISTS org_invitations (
 );
 CREATE INDEX IF NOT EXISTS idx_org_invitations_org ON org_invitations(org_id, created_at DESC);
 
-CREATE TABLE IF NOT EXISTS login_failures (
-    email TEXT NOT NULL,
-    failed_at REAL NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_login_failures_email ON login_failures(email, failed_at);
-
 CREATE TABLE IF NOT EXISTS contacts (
     contact_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -125,6 +120,16 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
     FOREIGN KEY (org_id) REFERENCES organizations(org_id)
 );
 CREATE INDEX IF NOT EXISTS idx_credit_ledger_org_created ON credit_ledger(org_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+
+CREATE TABLE IF NOT EXISTS auth_failures (
+    failure_id TEXT PRIMARY KEY,
+    subject TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_failures_subject ON auth_failures(subject, created_at);
+CREATE INDEX IF NOT EXISTS idx_auth_failures_created ON auth_failures(created_at);
 """
 
 PLANS = ("starter", "professional", "business", "enterprise")
@@ -139,12 +144,49 @@ class IdentityStore:
         self.path = path
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = db_connect(path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn = self._open()
         self._conn.executescript(SCHEMA)
         self._conn.commit()
         self._migrate()
+
+    def _open(self):
+        conn = db_connect(self.path, timeout=15, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def _dropped(self) -> bool:
+        """True when PostgreSQL closed this long-lived connection (restart, failover, idle timeout)."""
+        raw = getattr(self._conn, "_raw", None)
+        return bool(raw is not None and raw.closed)
+
+    def _live(self):
+        """The shared connection, reopened if the server dropped it. Call with the lock held."""
+        if self._dropped():
+            self._conn = self._open()
+        return self._conn
+
+    def _rollback(self) -> None:
+        try:
+            self._conn.rollback()
+        except Exception:  # noqa: BLE001 - the original error is the one worth raising
+            pass
+
+    @contextmanager
+    def _transaction(self):
+        """All-or-nothing write on the shared connection.
+
+        Start with a write to the row being changed: that takes the row (PostgreSQL) or database (SQLite)
+        lock, so what is read afterwards is current even when other API servers write the same row.
+        """
+        with self._lock:
+            conn = self._live()
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                self._rollback()
+                raise
 
     def _migrate(self) -> None:
         # identity and app/db/schema.py both use dristik.db and both "CREATE TABLE IF NOT EXISTS
@@ -192,15 +234,18 @@ class IdentityStore:
             self._conn.close()
 
     def _execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        with self._lock:
-            cur = self._conn.execute(sql, params)
-            self._conn.commit()
-            return cur
+        # A failed statement must not leave its transaction (and its write lock) open.
+        with self._transaction() as conn:
+            return conn.execute(sql, params)
 
     def _query(self, sql: str, params: tuple = ()) -> List[sqlite3.Row]:
         with self._lock:
-            cur = self._conn.execute(sql, params)
-            return cur.fetchall()
+            try:
+                return self._live().execute(sql, params).fetchall()
+            except Exception:
+                if not self._dropped():
+                    raise
+                return self._live().execute(sql, params).fetchall()
 
     def _one(self, sql: str, params: tuple = ()) -> Optional[sqlite3.Row]:
         rows = self._query(sql, params)
@@ -210,7 +255,8 @@ class IdentityStore:
         existing = self._one("SELECT org_id FROM organizations WHERE is_system = 1")
         if not existing:
             self._execute(
-                "INSERT INTO organizations (org_id, name, slug, plan, is_system, is_active, created_at) VALUES (?, ?, ?, ?, 1, 1, ?)",
+                "INSERT INTO organizations (org_id, name, slug, plan, is_system, is_active, created_at) VALUES (?, ?, ?, ?, 1, 1, ?) "
+                "ON CONFLICT(org_id) DO NOTHING",
                 ("org_system", "Dristik", "dristik", "enterprise", _now()),
             )
         email = (settings.SYSTEM_ADMIN_EMAIL or "admin@dristik.ai").strip().lower()
@@ -220,7 +266,8 @@ class IdentityStore:
         if not admin:
             self._execute(
                 """INSERT INTO users (user_id, org_id, email, full_name, password_hash, role, is_active, is_system, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?)
+                   ON CONFLICT(user_id) DO NOTHING""",
                 (
                     "usr_system",
                     "org_system",
@@ -234,7 +281,10 @@ class IdentityStore:
             return
         # Do not overwrite existing admin password on reboot with default credentials
         custom_password_set = bool(settings.SYSTEM_ADMIN_PASSWORD and settings.SYSTEM_ADMIN_PASSWORD != "DristikAdmin1!")
-        reset_pwd = getattr(settings, "RESET_SYSTEM_ADMIN_PASSWORD_ON_STARTUP", False) or (admin["email"] != email) or custom_password_set
+        # An unchanged configured password needs no rewrite: rewriting it signs the admin out of every
+        # server each time any one of them (or a worker) starts.
+        reset_pwd = (getattr(settings, "RESET_SYSTEM_ADMIN_PASSWORD_ON_STARTUP", False) or (admin["email"] != email)
+                     or (custom_password_set and not verify_password(password, admin["password_hash"])))
         if reset_pwd:
             self._execute(
                 """UPDATE users
@@ -255,18 +305,17 @@ class IdentityStore:
         org_id = f"org_{uuid.uuid4().hex[:10]}"
         now = _now()
         starter_credits = int(getattr(settings, "DEFAULT_NEW_ORG_CREDITS", 20))
-        with self._lock:
-            self._conn.execute(
+        with self._transaction() as conn:
+            conn.execute(
                 "INSERT INTO organizations (org_id, name, slug, plan, is_system, is_active, created_at, credit_balance) VALUES (?, ?, ?, ?, 0, 1, ?, ?)",
                 (org_id, name.strip(), slug, plan, now, starter_credits),
             )
             if starter_credits > 0:
-                self._conn.execute(
+                conn.execute(
                     """INSERT INTO credit_ledger (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, note, created_at)
                        VALUES (?, ?, ?, ?, 'SIGNUP_BONUS', ?, ?, ?)""",
                     (f"crd_{uuid.uuid4().hex[:12]}", org_id, starter_credits, starter_credits, org_id, "New organization starter credits", now),
                 )
-            self._conn.commit()
         return {"org_id": org_id, "name": name.strip(), "slug": slug, "plan": plan, "credit_balance": starter_credits}
 
     def get_credit_balance(self, org_id: str) -> int:
@@ -283,6 +332,26 @@ class IdentityStore:
         )
         return [dict(r) for r in rows]
 
+    def take_back_credits(self, org_id: str, amount: int, *, reference_id: str, note: str = "") -> int:
+        """Remove credits after a refund, once per payment and never below zero. Returns how many were removed."""
+        with self._transaction() as conn:
+            if conn.execute("UPDATE organizations SET credit_balance = credit_balance WHERE org_id = ?", (org_id,)).rowcount != 1:
+                return 0
+            if conn.execute("SELECT 1 FROM credit_ledger WHERE org_id = ? AND entry_type = 'PURCHASE_REFUND' AND reference_id = ?",
+                            (org_id, reference_id)).fetchone():
+                return 0
+            row = conn.execute("SELECT credit_balance FROM organizations WHERE org_id = ?", (org_id,)).fetchone()
+            balance = int(row["credit_balance"] or 0)
+            taken = min(max(0, int(amount or 0)), max(0, balance))
+            conn.execute("UPDATE organizations SET credit_balance = ? WHERE org_id = ?", (balance - taken, org_id))
+            conn.execute(
+                """INSERT INTO credit_ledger
+                   (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, note, created_at)
+                   VALUES (?, ?, ?, ?, 'PURCHASE_REFUND', ?, ?, ?)""",
+                (f"crd_{uuid.uuid4().hex[:12]}", org_id, -taken, balance - taken, reference_id, note, _now()),
+            )
+        return taken
+
     def debit_credits(
         self,
         org_id: str,
@@ -298,22 +367,20 @@ class IdentityStore:
         req = int(amount or 0)
         if req <= 0:
             return True, self.get_credit_balance(org_id)
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT credit_balance FROM organizations WHERE org_id = ?",
-                (org_id,),
-            ).fetchone()
+        with self._transaction() as conn:
+            # The balance check and the deduction are one statement, so two API servers cannot both
+            # spend the same credits.
+            cur = conn.execute(
+                "UPDATE organizations SET credit_balance = credit_balance - ? WHERE org_id = ? AND credit_balance >= ?",
+                (req, org_id, req),
+            )
+            row = conn.execute("SELECT credit_balance FROM organizations WHERE org_id = ?", (org_id,)).fetchone()
             if not row:
                 return False, 0
-            current = int(row["credit_balance"] or 0)
-            if current < req:
-                return False, current
-            new_bal = current - req
-            self._conn.execute(
-                "UPDATE organizations SET credit_balance = ? WHERE org_id = ?",
-                (new_bal, org_id),
-            )
-            self._conn.execute(
+            new_bal = int(row["credit_balance"] or 0)
+            if cur.rowcount != 1:
+                return False, new_bal
+            conn.execute(
                 """INSERT INTO credit_ledger
                    (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, audit_tier, pages_count, note, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -330,7 +397,6 @@ class IdentityStore:
                     _now(),
                 ),
             )
-            self._conn.commit()
             return True, new_bal
 
     def add_credits(
@@ -342,34 +408,28 @@ class IdentityStore:
         reference_id: Optional[str] = None,
         note: str = "",
     ) -> int:
-        """Atomically credit an org wallet. Idempotent on (org_id, entry_type, reference_id) for PURCHASE/AUDIT_REFUND."""
+        """Atomically credit an org wallet. Idempotent on (org_id, entry_type, reference_id) for purchases, refunds and renewals."""
         delta = int(amount or 0)
         if delta <= 0:
             return self.get_credit_balance(org_id)
-        with self._lock:
-            if reference_id and entry_type in ("PURCHASE", "AUDIT_REFUND"):
-                dup = self._conn.execute(
-                    "SELECT balance_after FROM credit_ledger WHERE org_id = ? AND entry_type = ? AND reference_id = ?",
+        with self._transaction() as conn:
+            # Take the organization's row first: a browser callback and a webhook for the same payment on
+            # two servers then run one after the other, and the second sees the first one's ledger entry.
+            locked = conn.execute("UPDATE organizations SET credit_balance = credit_balance WHERE org_id = ?", (org_id,))
+            if locked.rowcount != 1:
+                return 0
+            current = conn.execute("SELECT credit_balance FROM organizations WHERE org_id = ?", (org_id,)).fetchone()
+            balance = int(current["credit_balance"] or 0)
+            if reference_id and entry_type in ("PURCHASE", "AUDIT_REFUND", "subscription_renewal"):
+                dup = conn.execute(
+                    "SELECT 1 FROM credit_ledger WHERE org_id = ? AND entry_type = ? AND reference_id = ?",
                     (org_id, entry_type, reference_id),
                 ).fetchone()
                 if dup:
-                    row = self._conn.execute(
-                        "SELECT credit_balance FROM organizations WHERE org_id = ?",
-                        (org_id,),
-                    ).fetchone()
-                    return int(row["credit_balance"] or 0) if row else int(dup["balance_after"] or 0)
-            row = self._conn.execute(
-                "SELECT credit_balance FROM organizations WHERE org_id = ?",
-                (org_id,),
-            ).fetchone()
-            if not row:
-                return 0
-            new_bal = int(row["credit_balance"] or 0) + delta
-            self._conn.execute(
-                "UPDATE organizations SET credit_balance = ? WHERE org_id = ?",
-                (new_bal, org_id),
-            )
-            self._conn.execute(
+                    return balance
+            new_bal = balance + delta
+            conn.execute("UPDATE organizations SET credit_balance = ? WHERE org_id = ?", (new_bal, org_id))
+            conn.execute(
                 """INSERT INTO credit_ledger
                    (entry_id, org_id, delta_credits, balance_after, entry_type, reference_id, note, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -384,15 +444,14 @@ class IdentityStore:
                     _now(),
                 ),
             )
-            self._conn.commit()
             return new_bal
 
     def slug_taken(self, slug: str) -> bool:
         return self._one("SELECT org_id FROM organizations WHERE slug = ?", (slug,)) is not None
 
     def email_taken(self, email: str) -> bool:
-        row = self._one("SELECT user_id FROM users WHERE email = ? AND deleted_at IS NULL", (email.lower(),))
-        return row is not None
+        """True when any account holds this address, deactivated ones included: the column is UNIQUE."""
+        return self._one("SELECT user_id FROM users WHERE email = ?", (email.strip().lower(),)) is not None
 
     def create_user(
         self,
@@ -544,7 +603,27 @@ class IdentityStore:
             (hash_password(password), user_id),
         )
 
+    # -- failed sign-in attempts, shared by every API server ---------------------
+    def auth_failures(self, subject: str, window_seconds: float) -> int:
+        row = self._one("SELECT COUNT(*) AS n FROM auth_failures WHERE subject = ? AND created_at > ?",
+                        (token_hash(subject), _now() - window_seconds))
+        return int(row["n"]) if row else 0
+
+    def record_auth_failure(self, subject: str, window_seconds: float) -> None:
+        now = _now()
+        with self._transaction() as conn:
+            conn.execute("DELETE FROM auth_failures WHERE created_at <= ?", (now - window_seconds,))
+            conn.execute("INSERT INTO auth_failures (failure_id, subject, created_at) VALUES (?, ?, ?)",
+                         (uuid.uuid4().hex, token_hash(subject), now))
+
+    def clear_auth_failures(self, subject: Optional[str] = None) -> None:
+        if subject is None:
+            self._execute("DELETE FROM auth_failures")
+        else:
+            self._execute("DELETE FROM auth_failures WHERE subject = ?", (token_hash(subject),))
+
     def create_session(self, user_id: str, token: str, days: int) -> None:
+        self.expire_sessions()  # nothing else removes sessions that are never presented again
         self._execute(
             "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
             (token_hash(token), user_id, _now() + days * 86400, _now()),
@@ -593,14 +672,18 @@ class IdentityStore:
         )
 
     def consume_reset(self, token: str) -> Optional[str]:
-        row = self._one(
-            "SELECT user_id, expires_at, used FROM password_resets WHERE token_hash = ?",
-            (token_hash(token),),
-        )
-        if not row or row["used"] or row["expires_at"] < _now():
-            return None
-        self._execute("UPDATE password_resets SET used = 1 WHERE token_hash = ?", (token_hash(token),))
-        return row["user_id"]
+        with self._transaction() as conn:
+            # Claim the token in one statement so a link opened twice at once works only once.
+            claimed = conn.execute(
+                "UPDATE password_resets SET used = 1 WHERE token_hash = ? AND used = 0 AND expires_at >= ?",
+                (token_hash(token), _now()),
+            )
+            if claimed.rowcount != 1:
+                return None
+            row = conn.execute("SELECT user_id FROM password_resets WHERE token_hash = ?", (token_hash(token),)).fetchone()
+            # Older links for the same account stop working once the password changes.
+            conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ?", (row["user_id"],))
+            return row["user_id"]
 
     # -- email verification -----------------------------------------------------
     def create_email_verification(self, user_id: str, token: str, hours: float = 24.0) -> None:
@@ -681,7 +764,7 @@ class IdentityStore:
                       i.expires_at, i.accepted_at, i.revoked_at, i.created_at, o.name AS org_name
                FROM org_invitations i
                JOIN organizations o ON o.org_id = i.org_id
-               WHERE i.token_hash = ?""",
+               WHERE i.token_hash = ? AND o.is_active = 1 AND o.deleted_at IS NULL""",
             (token_hash(token),),
         )
         if not row or row["accepted_at"] is not None or row["revoked_at"] is not None or row["expires_at"] < _now():
@@ -690,23 +773,6 @@ class IdentityStore:
 
     def mark_invitation_accepted(self, invite_id: str) -> None:
         self._execute("UPDATE org_invitations SET accepted_at = ? WHERE invite_id = ?", (_now(), invite_id))
-
-    # -- shared login lockout ---------------------------------------------------
-    def record_login_failure(self, email: str, now: Optional[float] = None) -> None:
-        self._execute("INSERT INTO login_failures (email, failed_at) VALUES (?, ?)", (email.strip().lower(), now or _now()))
-
-    def count_recent_login_failures(self, email: str, window_seconds: int, now: Optional[float] = None) -> int:
-        cutoff = (now or _now()) - window_seconds
-        mail = email.strip().lower()
-        self._execute("DELETE FROM login_failures WHERE email = ? AND failed_at < ?", (mail, cutoff))
-        row = self._one("SELECT COUNT(*) AS n FROM login_failures WHERE email = ? AND failed_at >= ?", (mail, cutoff))
-        return int(row["n"]) if row else 0
-
-    def clear_login_failures(self, email: str) -> None:
-        self._execute("DELETE FROM login_failures WHERE email = ?", (email.strip().lower(),))
-
-    def clear_all_login_failures(self) -> None:
-        self._execute("DELETE FROM login_failures")
 
     def list_members(self, org_id: str) -> List[UserIdentity]:
         rows = self._query(
@@ -815,14 +881,19 @@ class IdentityStore:
         if org["is_system"]:
             raise ValueError("The Dristik system organization cannot be deactivated.")
         if active:
-            self._execute(
-                "UPDATE organizations SET is_active = 1, deleted_at = NULL WHERE org_id = ?",
-                (org_id,),
-            )
-            self._execute(
-                "UPDATE users SET is_active = 1, deleted_at = NULL WHERE org_id = ? AND is_system = 0",
-                (org_id,),
-            )
+            with self._transaction() as conn:
+                conn.execute(
+                    "UPDATE organizations SET is_active = 1, deleted_at = NULL WHERE org_id = ?",
+                    (org_id,),
+                )
+                # Bring back only the members switched off together with the organization. People removed
+                # earlier stay removed.
+                if org["deleted_at"] is not None:
+                    conn.execute(
+                        "UPDATE users SET is_active = 1, deleted_at = NULL "
+                        "WHERE org_id = ? AND is_system = 0 AND deleted_at >= ?",
+                        (org_id, org["deleted_at"]),
+                    )
             return
         self.deactivate_org(org_id)
 
@@ -892,7 +963,7 @@ class IdentityStore:
 
     def vacuum(self) -> None:
         with self._lock:
-            self._conn.execute("VACUUM")
+            self._live().execute("VACUUM")
 
     def db_stats(self) -> Dict[str, Any]:
         path = Path(self.path)

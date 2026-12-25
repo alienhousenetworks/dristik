@@ -31,11 +31,11 @@ export interface PlanUsageResponse {
 
 const BAR: Record<UsageMeter['state'], string> = { ok: 'bg-accent', warning: 'bg-status-degraded', exceeded: 'bg-status-failed' };
 
-function fmt(key: string, v: number) {
-  return key === 'llm_budget' ? `$${v.toFixed(2)}` : Math.round(v).toLocaleString();
+function fmt(v: number) {
+  return Math.round(v).toLocaleString();
 }
 
-/** This month's plan usage: projects, tracked prompts, AI checks and the AI budget, with what is left. */
+/** This month's plan usage: projects, tracked prompts, and AI checks, with what is left. */
 export function PlanUsage() {
   const q = useQuery({ queryKey: ['payments', 'usage'], queryFn: () => api.get<PlanUsageResponse>('/payments/usage') });
   if (q.isLoading) return <LoadingSkeleton rows={2} />;
@@ -60,7 +60,7 @@ export function PlanUsage() {
               <div className="flex justify-between text-[12px]">
                 <span className="text-ink-secondary">{m.label}</span>
                 <span className={m.state === 'exceeded' ? 'font-medium text-status-failed' : 'text-ink-primary'}>
-                  {fmt(m.key, m.used)} of {fmt(m.key, m.limit)} · {fmt(m.key, m.remaining)} left
+                  {fmt(m.used)} of {fmt(m.limit)} · {fmt(m.remaining)} left
                 </span>
               </div>
               <div

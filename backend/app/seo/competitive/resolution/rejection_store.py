@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from app.core.config import data_path
 import os
-import sqlite3
 from app.db.compat import connect as db_connect
 import threading
 from typing import List, Optional

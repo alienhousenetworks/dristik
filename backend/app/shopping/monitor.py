@@ -7,6 +7,7 @@ UNOBSERVABLE, never as "not shown".
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -89,7 +90,8 @@ async def collect(org: str, project: Dict[str, Any], key: str, text: str, countr
         fs = {f: surfaces.UNOBSERVABLE for f in surfaces.FIELDS}
         return {**base, "status": "UNOBSERVABLE", "reason": s["note"], "field_status": fs, "raw": None, "answer_text": "", "rows": []}
     try:
-        got = await _perplexity(org, text, country) if s["provider"] == "engine:perplexity" else _dataforseo(org, project, key, text, country)
+        got = await _perplexity(org, text, country) if s["provider"] == "engine:perplexity" \
+            else await asyncio.to_thread(_dataforseo, org, project, key, text, country)
     except Exception as exc:  # noqa: BLE001 - one failed call is an observation, not a crash
         log.warning("Shopping collection %s failed: %s", key, type(exc).__name__)
         got = {"status": "FAILED", "reason": f"Collection failed ({type(exc).__name__}).", "raw": None, "answer": ""}
@@ -123,6 +125,22 @@ def _save(org: str, project: Dict[str, Any], prompt: Dict[str, Any], got: Dict[s
 
 async def run(org: str, project: Dict[str, Any], *, prompt_ids: Optional[List[str]] = None, surface_keys: Optional[List[str]] = None,
               trigger: str = "manual") -> Dict[str, Any]:
+    from app.workspace import run_lease
+
+    pid = project["project_id"]
+    lease = run_lease.acquire(f"shopping:{org}:{pid}")
+    if lease is None:
+        return {"run_id": None, "status": "ALREADY_RUNNING"}
+    try:
+        store.fail_interrupted_runs(org, pid)
+        return await _run(org, project, lease, prompt_ids, surface_keys, trigger)
+    finally:
+        store.fail_interrupted_runs(org, pid)  # nothing to close unless this run raised or was cancelled
+        lease.release()
+
+
+async def _run(org: str, project: Dict[str, Any], lease: Any, prompt_ids: Optional[List[str]], surface_keys: Optional[List[str]],
+               trigger: str) -> Dict[str, Any]:
     pid = project["project_id"]
     plist = [p for p in store.prompts(org, pid, enabled_only=True) if not prompt_ids or p["prompt_id"] in prompt_ids]
     run_id = store.insert_run(org, pid, trigger)
@@ -141,7 +159,8 @@ async def run(org: str, project: Dict[str, Any], *, prompt_ids: Optional[List[st
                 got = await collect(org, project, key, p["prompt_text"], p["country"])
                 if got["status"] in BLOCKING and provider:
                     blocked[provider] = {"status": got["status"], "reason": got.get("reason")}
-            _save(org, project, p, got, run_id, ix)
+            await asyncio.to_thread(_save, org, project, p, got, run_id, ix)
+            await asyncio.to_thread(lease.renew)
             counts["observations"] += 1
             counts["products"] += len(got["rows"])
             counts[{"OBSERVED": "observed", "NO_PRODUCTS": "no_products", "UNOBSERVABLE": "unobservable"}.get(got["status"],

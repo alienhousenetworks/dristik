@@ -13,7 +13,6 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.connectors import probes
 from app.connectors.base.models import ConnectorCredentials
 from app.connectors.store import connector_store
 from app.core.config import settings
@@ -157,26 +156,6 @@ def test_crux_never_borrows_the_gemini_google_api_key(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(settings, "GOOGLE_API_KEY", "gemini-key", raising=False)
     assert resolve_crux_api_key(None, credential_mode="env") is None
-
-
-def test_clarity_counts_sessions_from_the_traffic_metric():
-    from app.connectors.replay.providers import MicrosoftClarityConnector
-
-    body = [
-        {"metricName": "Traffic", "information": [{"totalSessionCount": "120"}, {"totalSessionCount": "30"}]},
-        {"metricName": "ScrollDepth", "information": [{"averageScrollDepth": 50}]},
-    ]
-    summary = MicrosoftClarityConnector(api_token="t").fetch_behavioral_insights(http_get=lambda *a, **k: (200, body))
-    assert summary.recorded_sessions == 150
-
-
-def test_posthog_does_not_treat_a_page_as_a_total():
-    from app.connectors.replay.providers import PostHogReplayConnector
-
-    body = {"results": [{"id": 1}, {"id": 2}], "has_next": True}
-    conn = PostHogReplayConnector(api_key="phx_x", project_id="1")
-    summary = conn.fetch_recordings(total_site_sessions=100, http_get=lambda *a, **k: (200, body))
-    assert summary.recorded_sessions is None and summary.consent_recording_coverage_pct is None
 
 
 def test_local_embedding_failure_never_sends_text_to_a_remote_api(monkeypatch):

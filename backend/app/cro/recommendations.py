@@ -15,10 +15,9 @@ Generates concrete remediation actions across:
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
-from app.domain.models import Finding
 from app.cro.experimentation_engine import ExperimentSpec
 
 

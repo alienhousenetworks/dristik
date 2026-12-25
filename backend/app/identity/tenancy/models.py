@@ -2,7 +2,7 @@
 Dristik AI Multi-Tenancy Hierarchy
 Platform -> Organization -> Workspace -> Project -> Mission -> Evidence Graph Snapshot
 """
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 import time
 import uuid
 from pydantic import BaseModel, Field
@@ -16,8 +16,6 @@ class Organization(BaseModel):
     data_residency: DataResidency = DataResidency.GLOBAL
     encryption_key_id: str = "kms_default_key"
     allowed_domains: List[str] = Field(default_factory=list)
-    budget_limit_usd: float = 500.0
-    budget_used_usd: float = 0.0
     max_concurrent_missions: int = 5
     created_at: float = Field(default_factory=time.time)
     is_active: bool = True

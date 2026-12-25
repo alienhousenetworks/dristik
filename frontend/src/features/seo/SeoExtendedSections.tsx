@@ -1,4 +1,5 @@
 import { AuthorityDataPanel } from "./AuthorityDataPanel";
+import { PageChangesCard } from "./PageChangesCard";
 import { useState } from "react";
 import { NotMeasured } from "@/components/trust/NotMeasured";
 import { SeverityBadge } from "@/components/trust/SeverityBadge";
@@ -830,7 +831,8 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
   if (section.id === "changes") {
     const reg = report?.regression_report;
     const regressions = compareData?.regressions ?? reg?.regressions ?? [];
-    const driftAlerts = compareData?.structural_drift_alerts ?? [];
+    const driftAlerts = compareData?.alerts ?? [];
+    const pageChanges = compareData?.page_changes;
     const hasBaseline = Boolean(
       history?.has_history || compareData || reg?.has_regression,
     );
@@ -880,6 +882,7 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
           </div>
         }
         dataTable={
+          <div className="space-y-4">
           <DataTableCard
             title="Detected Regressions & Structural Drift"
             count={regressions.length + driftAlerts.length}
@@ -915,10 +918,10 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
               ]),
               ...driftAlerts.map((a) => [
                 <span key="m" className="font-medium">
-                  {a.metric || "Structural Drift"}
+                  {a.alert_type?.replaceAll("_", " ").toLowerCase() || "structural drift"}
                 </span>,
-                <span key="p">—</span>,
-                <span key="c">—</span>,
+                <span key="p" className="break-all">{a.previous_val ?? "—"}</span>,
+                <span key="c" className="break-all">{a.current_val ?? "—"}</span>,
                 <span key="d" className="text-ink-secondary">
                   {a.message || "Drift detected"}
                 </span>,
@@ -935,6 +938,8 @@ export function SeoExtendedSections(props: ExtendedSectionsProps) {
             emptyTitle="No regressions detected"
             emptyDescription="No score drops or structural SEO regressions were detected against the baseline run."
           />
+          {pageChanges ? <PageChangesCard data={pageChanges} /> : null}
+          </div>
         }
       />
     );

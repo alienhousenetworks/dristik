@@ -14,7 +14,7 @@ Implements the mandatory 8-Point Passage Extraction Test:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 

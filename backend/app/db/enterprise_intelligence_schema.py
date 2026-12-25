@@ -17,6 +17,7 @@ from app.core.config import data_path
 import sqlite3
 from typing import Optional
 
+from app.db.compat import ensure_schema
 from app.db.connection import open_sqlite, resolve_default_sqlite_path
 
 ENTERPRISE_INTELLIGENCE_DDL = """
@@ -473,7 +474,7 @@ def init_enterprise_intelligence_schema(db_path: Optional[str] = None) -> str:
     resolved = get_enterprise_db_path(db_path)
     conn = open_sqlite(resolved)
     try:
-        conn.executescript(ENTERPRISE_INTELLIGENCE_DDL)
+        ensure_schema(conn, resolved, ENTERPRISE_INTELLIGENCE_DDL)
         conn.commit()
     finally:
         conn.close()

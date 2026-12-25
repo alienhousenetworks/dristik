@@ -19,7 +19,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 

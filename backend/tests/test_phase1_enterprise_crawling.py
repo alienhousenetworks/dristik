@@ -9,8 +9,6 @@ Verifies:
 5. Phase 1.5: Evidence snapshot engine, content-addressed storage, and independent retrieval.
 6. Phase 1.6: Crawl quality and multi-dimensional coverage intelligence.
 """
-import pytest
-import asyncio
 from pathlib import Path
 
 from app.crawl.url_discovery import (
@@ -24,25 +22,13 @@ from app.crawl.orchestration import (
     PriorityCrawlQueue,
     CrawlScheduler,
 )
-from app.crawl.inspection_modes import (
-    HttpInspector,
-    BrowserInspector,
-    HttpInspectionResult,
-    BrowserInspectionResult,
-)
 from app.crawl.template_discovery import (
     StandardPageType,
     PageClassifier,
     TemplateClusterEngine,
-    TemplateArchetype,
-)
-from app.crawl.snapshot_engine import (
-    SnapshotEngine,
-    FullPageSnapshotRecord,
 )
 from app.crawl.coverage_reporter import (
     CrawlCoverageReporter,
-    CrawlCoverageReport,
 )
 
 
@@ -202,49 +188,6 @@ def test_phase1_2_crawl_orchestration_profiles_and_priority_queue():
     assert "https://example.com/cart" in scheduler.excluded_urls
 
 
-def test_phase1_3_dual_inspection_modes():
-    """Verify Mode A (HTTP inspection) and Mode B (Browser inspection) extract expected telemetry."""
-    # 1. Mode A: HTTP Inspection
-    http_result = HttpInspector.inspect(
-        url="https://example.com/product-1",
-        status_code=200,
-        headers={
-            "Content-Type": "text/html; charset=utf-8",
-            "Content-Encoding": "gzip",
-            "Cache-Control": "public, max-age=3600",
-            "X-Robots-Tag": "index, follow",
-            "Link": '<https://example.com/canon-product>; rel="canonical"',
-        },
-        raw_html="<html><body><h1>Raw HTML Title</h1></body></html>",
-        ttfb_ms=288.5,
-    )
-    assert http_result.status_code == 200
-    assert http_result.is_compressed is True
-    assert http_result.ttfb_ms == 288.5
-    assert http_result.http_canonical == "https://example.com/canon-product"
-    assert http_result.x_robots_tag == "index, follow"
-
-    # 2. Mode B: Browser Inspection (Rendered DOM & JS Delta)
-    raw_html = "<html><body><div id='app'>Loading...</div></body></html>"
-    rendered_dom = "<html><body><div id='app'><button id='buy'>Buy Now</button><img loading='lazy' src='brush.jpg' /></div></body></html>"
-    
-    browser_result = BrowserInspector.inspect(
-        url="https://example.com/product-1",
-        raw_html=raw_html,
-        rendered_html=rendered_dom,
-        viewport="DESKTOP",
-        console_errors=["Uncaught TypeError in analytics.js"],
-        failed_resources=["https://cdn.example.com/missing-font.woff2"],
-        screenshot_bytes=b"fake_png_bytes",
-    )
-    assert browser_result.viewport == "DESKTOP"
-    assert browser_result.js_content_delta_bytes > 0
-    assert browser_result.interactive_elements_count >= 1
-    assert browser_result.lazy_images_count == 1
-    assert len(browser_result.console_errors) == 1
-    assert browser_result.screenshot_hash is not None
-
-
 def test_phase1_4_page_classification_and_template_clustering():
     """Verify 14 standard page types and AST DOM structural template clustering."""
     # 1. Page Classification
@@ -296,34 +239,6 @@ def test_phase1_4_page_classification_and_template_clustering():
 
     assert len(product_tpl.member_urls) == 3
     assert len(blog_tpl.member_urls) == 1
-
-
-def test_phase1_5_evidence_snapshot_engine():
-    """Verify content-addressed snapshot storage and retrieval."""
-    engine = SnapshotEngine(run_id="RUN_SNAP_TEST01")
-    
-    canonical_snap, full_record = engine.capture_and_store_snapshot(
-        domain_id="example.com",
-        page_id="pg_001",
-        url="https://example.com/about",
-        raw_html="<html><body><h1>About Us</h1></body></html>",
-        rendered_dom="<html><body><h1>About Us</h1><p>Dynamic Content</p></body></html>",
-        status_code=200,
-        headers={"Content-Type": "text/html"},
-        ttfb_ms=210.0,
-        extracted_headings=["About Us"],
-    )
-
-    assert canonical_snap.page_id == "pg_001"
-    assert canonical_snap.rendered_dom_captured is True
-    assert canonical_snap.snapshot_id.startswith("snap_")
-
-    # Independent retrieval without recrawling
-    retrieved = engine.retrieve_snapshot(canonical_snap.snapshot_id)
-    assert retrieved is not None
-    assert retrieved.url == "https://example.com/about"
-    assert retrieved.ttfb_ms == 210.0
-    assert "About Us" in retrieved.extracted_headings
 
 
 def test_phase1_6_crawl_quality_and_coverage_intelligence():

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -35,7 +34,6 @@ from app.geo.rank_signal.stats import CHECKPOINTS, MAX_TRIALS, posterior, verdic
 CREDIT_COST_CODE_SIGNAL = 1
 CREDIT_COST_LLM_SIGNAL = 2
 CREDIT_COST_FULL_SUITE = 10
-BYOK_DEFAULT_MAX_USD = float(os.environ.get("RANK_SIGNAL_MAX_USD_PER_RUN", "0.50") or 0.50)
 
 JUDGE_SYSTEM = (
     "You are the retrieval step of an AI answer engine. You get a user query and two "
@@ -71,7 +69,6 @@ class RankSignalCreditAccounting(BaseModel):
     charged_credits: float = 0.0
     refunded_credits: float = 0.0
     estimated_llm_cost_usd: float = 0.0
-    byok_cap_usd: Optional[float] = None
 
 
 class RankSignalResult(BaseModel):
@@ -123,6 +120,21 @@ JudgeFn = Callable[[str, str, str, str], Awaitable[Tuple[Optional[str], float]]]
 RewriteFn = Callable[[SignalDef, str, str, str], Awaitable[Tuple[Optional[Tuple[str, str, str]], float]]]
 
 
+# Planning estimates shown with the run; the AI ledger records the real cost of each call.
+_EST_JUDGE_USD = 0.0004
+_EST_REWRITE_USD = 0.0012
+
+
+async def _ask_model(*, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float) -> str:
+    from app.core.inference.model_router import ModelRouter
+
+    res = await ModelRouter().generate_prose_detailed(
+        "geo_rank_signal", system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
+    if res["error"]:
+        raise RuntimeError(f"The AI model did not answer: {res['error']}")
+    return res["text"]
+
+
 class RankSignalRunner:
     """Runs controlled paired A/B passage trials with pair caching and credit accounting."""
 
@@ -133,37 +145,29 @@ class RankSignalRunner:
         self._pair_cache.clear()
 
     async def _default_judge(self, keyword: str, a: str, b: str, model: str) -> Tuple[Optional[str], float]:
-        from app.core.inference.model_router import model_router
-
         user_msg = f"Query: {keyword}\n\n[Passage A]\n{a}\n\n[Passage B]\n{b}"
-        resp = await model_router.generate_text(
+        text = await _ask_model(
             system_prompt=JUDGE_SYSTEM,
             user_prompt=user_msg,
-            model_override=model or None,
             max_tokens=16,
             temperature=0.0,
         )
-        choice = parse_judge_choice(resp.text if hasattr(resp, "text") else str(resp))
-        cost = float(getattr(resp, "cost_usd", 0.0) or 0.0004)
-        return choice, cost
+        choice = parse_judge_choice(text)
+        return choice, _EST_JUDGE_USD
 
     async def _default_rewrite(
         self, signal: SignalDef, passage_text: str, keyword: str, model: str
     ) -> Tuple[Optional[Tuple[str, str, str]], float]:
-        from app.core.inference.model_router import model_router
-
         feat = signal.feature.replace("{keyword}", keyword)
         user_msg = f"Query: {keyword}\nFeature: {feat}\n\nPassage:\n{passage_text}"
-        resp = await model_router.generate_text(
+        text = await _ask_model(
             system_prompt=REWRITE_SYSTEM,
             user_prompt=user_msg,
-            model_override=model or None,
             max_tokens=600,
             temperature=0.2,
         )
-        raw = resp.text if hasattr(resp, "text") else str(resp)
-        cost = float(getattr(resp, "cost_usd", 0.0) or 0.0012)
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip()).strip()
+        cost = _EST_REWRITE_USD
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip()).strip()
         try:
             data = json.loads(cleaned)
             w = str(data.get("with") or "").strip()
@@ -186,7 +190,6 @@ class RankSignalRunner:
         max_trials: int = MAX_TRIALS,
         concurrency: int = 4,
         is_byok: bool = False,
-        byok_max_usd: Optional[float] = None,
         judge_fn: Optional[JudgeFn] = None,
         rewrite_fn: Optional[RewriteFn] = None,
         now: Optional[datetime] = None,
@@ -202,12 +205,17 @@ class RankSignalRunner:
         ctx = SignalContext(keyword=keyword, now=now or datetime.now(timezone.utc))
         cap_n = min(max(20, max_trials), MAX_TRIALS, len(passages))
         reserved = 0.0 if is_byok else float(credit_cost_for_signal(signal))
-        usd_cap = float(byok_max_usd if byok_max_usd is not None else BYOK_DEFAULT_MAX_USD)
 
         run_id = f"rs_{uuid.uuid4().hex[:12]}"
         started_at = datetime.now(timezone.utc).isoformat()
         j_fn = judge_fn or self._default_judge
         r_fn = rewrite_fn or self._default_rewrite
+        # The router picks the model from the configured provider; report the one that really answers.
+        if judge_fn is None or rewrite_fn is None:
+            from app.core.inference.model_router import ModelRouter
+            routed = ModelRouter()._select_model("geo_rank_signal")
+            judge_model = routed if judge_fn is None else judge_model
+            rewrite_model = routed if rewrite_fn is None else rewrite_model
 
         yield (
             "start",
@@ -219,7 +227,6 @@ class RankSignalRunner:
                 "max_n": cap_n,
                 "billing_mode": "byok" if is_byok else "credits",
                 "reserved_credits": reserved,
-                "byok_cap_usd": usd_cap if is_byok else None,
             },
         )
 
@@ -299,9 +306,6 @@ class RankSignalRunner:
                 break
             if cursor >= len(passages):
                 end_reason = "pool_exhausted"
-                break
-            if cost_usd >= usd_cap:
-                end_reason = "budget"
                 break
 
             next_stop = min(next((c for c in CHECKPOINTS if c > n_now), cap_n), cap_n)
@@ -393,7 +397,6 @@ class RankSignalRunner:
                 charged_credits=charged,
                 refunded_credits=refunded,
                 estimated_llm_cost_usd=round(cost_usd, 6),
-                byok_cap_usd=usd_cap if is_byok else None,
             ),
             trials=trials,
             examples=examples,

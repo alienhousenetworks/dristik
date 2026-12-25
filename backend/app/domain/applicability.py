@@ -12,7 +12,7 @@ Every business-specific rule declares:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Literal, Optional, Sequence, Set, Tuple
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field

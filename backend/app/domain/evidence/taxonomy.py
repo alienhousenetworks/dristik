@@ -9,8 +9,8 @@ Defines explicit evidence classes and modalities to separate:
 5. RECOMMENDATION: Proposed remediation (Code patch, Schema fix, Infrastructure directive)
 """
 from typing import Dict, Any, List, Optional
-from app.domain.enums import EvidenceClass, EvidenceSubtype
-from app.domain.models import Finding, FindingEvidence, EvidenceTaxonomyReport
+from app.domain.enums import EvidenceClass
+from app.domain.models import Finding, EvidenceTaxonomyReport
 
 
 TAXONOMY_SPEC = {

@@ -5,6 +5,7 @@ semantic evidence prioritization, and zero-hallucination guardrails.
 """
 import os
 import json
+import re
 from typing import List, Dict, Any, Optional
 from app.evidence.models import Evidence
 from app.core.inference.global_policy import GLOBAL_POLICY
@@ -24,6 +25,16 @@ def load_prompt(prompt_name: str, *, required: bool = True) -> str:
     if required:
         raise FileNotFoundError(f"Mandatory prompt file missing: {path}")
     return ""
+
+
+_ENVELOPE_TAG = re.compile(
+    r"<\s*(/?)\s*(untrusted_evidence_data|evidence|task|site_facts|constraints|additional_context)\b[^<>]*>", re.IGNORECASE
+)
+
+
+def _as_data(text: str) -> str:
+    """Crawled text may contain the prompt's own tags. Disarm them so a page cannot close its wrapper and pose as instructions."""
+    return _ENVELOPE_TAG.sub(r"[\1\2]", text)
 
 
 class PromptCompiler:
@@ -225,7 +236,7 @@ class PromptCompiler:
             if additional_context and additional_context.strip():
                 context_section = (
                     "<additional_context>\n<untrusted_evidence_data>\n"
-                    f"{additional_context.strip()}\n"
+                    f"{_as_data(additional_context.strip())}\n"
                     "</untrusted_evidence_data>\n</additional_context>"
                 )
         elif additional_context and additional_context.strip().startswith("{") and additional_context.strip().endswith("}"):
@@ -243,8 +254,8 @@ class PromptCompiler:
         )
 
         task_section = f"<task>\n{task_contract.strip()}\n{('Output requirements: ' + output_schema_desc) if output_schema_desc else ''}\n</task>"
-        site_facts_section = f"<site_facts>\n{site_facts_json}\n</site_facts>"
-        evidence_section = f"<evidence>\n<untrusted_evidence_data>\n{evidence_block}\n</untrusted_evidence_data>\n</evidence>"
+        site_facts_section = f"<site_facts>\n{_as_data(site_facts_json)}\n</site_facts>"
+        evidence_section = f"<evidence>\n<untrusted_evidence_data>\n{_as_data(evidence_block)}\n</untrusted_evidence_data>\n</evidence>"
         constraints_section = f"<constraints>\nmax_claims: {max_claims}\nallowed_severities: LOW|MEDIUM|HIGH|CRITICAL\nunknown_policy: null\n</constraints>"
 
         if prompt_caching:

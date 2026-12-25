@@ -15,16 +15,15 @@ from __future__ import annotations
 
 from app.remediation.hsts_policy import HSTS_RECOMMENDATION
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from app.crawl.audit.inventory_helper import get_canonical_crawl_inventory
-from app.domain.enums import Severity, DiagnosticStatus
+from app.domain.enums import DiagnosticStatus
 from app.domain.models import (
     CrawlManifest,
     DiagnosticCoverageMatrix,
     DiagnosticRecord,
     ExecutiveReport,
-    Finding,
     PageEvidence,
 )
 

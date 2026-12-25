@@ -17,7 +17,7 @@ from app.db.compat import connect as db_connect
 
 import re
 from collections import Counter
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Dict, Iterable, List, Set
 
 CLUSTER_THRESHOLD = 0.5
 PAGE_MATCH_THRESHOLD = 0.6

@@ -1,7 +1,6 @@
 """
 Unit & Integration Tests for Complete AEO Report & CSV Exports (2026 Master Standard)
 """
-import pytest
 from fastapi.testclient import TestClient
 
 from app.domain.enums import Category, FindingStatus, Severity
@@ -255,13 +254,6 @@ def test_aeo_report_fastapi_endpoints():
     original_get_run = orchestrator.get_run
     orchestrator.get_run = MagicMock(return_value=mock_run)
 
-    from app.reports.export_service import (
-        generate_aeo_remediation_csv,
-        generate_aeo_question_dataset_csv,
-        generate_aeo_live_benchmark_csv,
-        generate_aeo_brand_facts_csv,
-        generate_aeo_evidence_ledger_csv,
-    )
 
     try:
         # 1. HTML AEO Report
@@ -316,7 +308,7 @@ def test_aeo_report_fastapi_endpoints():
 
 def test_aeo_55_sections_and_7_parts_coverage():
     """Verify all 55 sections across 7 parts are present in both JSON and HTML."""
-    from app.intelligence.aeo.taxonomy_55 import AEO_SECTIONS_55, AEO_PARTS
+    from app.aeo.taxonomy import AEO_SECTIONS_55, AEO_PARTS
 
     report = _make_dummy_aeo_report()
     json_data = aeo_report_generator.render_json_report(report)
@@ -343,7 +335,7 @@ def test_aeo_55_sections_and_7_parts_coverage():
 
 def test_aeo_15_appendices_coverage():
     """Verify all 15 appendices (A through O) are generated in JSON and HTML."""
-    from app.intelligence.aeo.taxonomy_55 import AEO_APPENDICES_15
+    from app.aeo.taxonomy import AEO_APPENDICES_15
 
     report = _make_dummy_aeo_report()
     json_data = aeo_report_generator.render_json_report(report)
@@ -362,7 +354,7 @@ def test_aeo_15_appendices_coverage():
 
 def test_aeo_four_pillars_decoupled_scoring():
     """Verify that Content Readiness, Technical Eligibility, Observed Visibility, and Business Outcomes are decoupled."""
-    from app.intelligence.aeo.metrics_calculator import AeoMetricsCalculator, EvidenceState
+    from app.aeo.scoring import AeoMetricsCalculator, EvidenceState
 
     report = _make_dummy_aeo_report()
     scorecard = AeoMetricsCalculator.calculate(report)
@@ -397,7 +389,7 @@ def test_aeo_four_pillars_decoupled_scoring():
 
 def test_aeo_16_specialist_modules():
     """Verify all 16 specialists run independently and return structured evidence states."""
-    from app.intelligence.aeo.specialist_registry import AeoSpecialistRegistry
+    from app.aeo.specialists import AeoSpecialistRegistry
 
     report = _make_dummy_aeo_report()
     specialist_results = AeoSpecialistRegistry.execute_all(report)

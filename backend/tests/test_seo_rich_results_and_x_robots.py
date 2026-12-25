@@ -1,11 +1,10 @@
 """
 Unit tests for Google Rich Results Schema Validator and X-Robots-Tag Inspection.
 """
-import pytest
 from bs4 import BeautifulSoup
 from app.domain.models import PageEvidence
 from app.evidence.store import EvidenceStore
-from app.crawl.analyzers.meta import analyze_meta_tags
+from app.crawl.analyzers.metadata import analyze_meta_tags
 from app.seo.analyzers.schema_validator import analyze_schema_rich_results, validate_schema_entity
 
 

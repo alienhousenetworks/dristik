@@ -21,7 +21,6 @@ E.g., missing compression is reported as a technical finding; ranking impact is 
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 

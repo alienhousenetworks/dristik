@@ -14,7 +14,7 @@ Evaluates monitoring anomalies across 9 mission-critical operational conditions:
 from __future__ import annotations
 
 import uuid
-from typing import Any, Optional
+from typing import Optional
 
 from app.monitoring.models import (
     AlertSeverity,

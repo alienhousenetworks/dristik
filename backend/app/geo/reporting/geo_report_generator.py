@@ -8,10 +8,9 @@ Produces:
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from typing import Any, Dict
 
-from app.domain.models import ExecutiveReport, Finding, FindingStatus
+from app.domain.models import ExecutiveReport
 
 
 def _esc_text_or_list(value: Any, default: str) -> str:
@@ -1203,8 +1202,8 @@ class CompleteGeoReportGenerator:
                 </thead>
                 <tbody>
                     <tr><td>Evidence Ledger Size</td><td>{len(report.evidence_ledger) if report.evidence_ledger else 0} verified tokens</td></tr>
-                    <tr><td>Scoring Rubric Version</td><td>{report.scoring_rubric_version}</td></tr>
-                    <tr><td>Report Manifest Status</td><td>{(getattr(report, 'certification_status', None) or 'NOT_ASSESSED')}</td></tr>
+                    <tr><td>Scoring Rubric Version</td><td>{html.escape(str(report.scoring_rubric_version))}</td></tr>
+                    <tr><td>Report Manifest Status</td><td>{html.escape(str(getattr(report, 'certification_status', None) or 'NOT_ASSESSED'))}</td></tr>
                     <tr><td>Verification Rule</td><td>Fixed is not Verified. Retests must demonstrate crawler extraction.</td></tr>
                 </tbody>
             </table>

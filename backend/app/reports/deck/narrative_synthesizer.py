@@ -3,7 +3,7 @@ Grounded Executive Narrative Synthesizer
 Formulates institutional-grade headlines as Quantified Assertions citing exact pre-calculated metrics.
 Drafts mandatory analytical takeaways ('Read: ...') and strategic executive commentary.
 """
-from typing import Dict, Any, List, Optional
+from typing import Optional
 from app.reports.deck.math_engine import MetricBundle
 from app.reports.deck.adjudication import AdjudicatedFinding
 

@@ -20,20 +20,18 @@ import logging
 import os
 import sqlite3
 import time
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from app.connectors.seo_connector_manager import ConnectorManager, seo_connector_manager
+from app.connectors.seo_connector_manager import ConnectorManager
 from app.db.seo_orchestrator_schema import (
     connect_seo_db,
     default_seo_db_path,
     init_seo_orchestrator_schema,
 )
-from app.domain.models import CrawlInventory
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
-from app.seo.audit.orchestration.dag import AuditDAG, DAGNode, DAGStage
+from app.seo.audit.orchestration.dag import AuditDAG, DAGNode
 from app.seo.audit.orchestration.event_store import EventStore
 from app.seo.audit.orchestration.execution_state import (
     AuditConfiguration,
@@ -450,6 +448,16 @@ class SEOAuditOrchestrator:
             return out
         return []
 
+    def _source_manifest(self) -> Dict[str, Any]:
+        """Crawl manifest of the source report. Empty when pages were seeded without one."""
+        if self._seed_pages or self.source_report is None:
+            return {}
+        rep = self.source_report
+        manifest = rep.get("crawl_manifest") if isinstance(rep, dict) else getattr(rep, "crawl_manifest", None)
+        if hasattr(manifest, "model_dump"):
+            return manifest.model_dump()
+        return dict(manifest) if isinstance(manifest, dict) else {}
+
     def _register_all_agent_runners(self) -> None:
         """Registers executable runners for ALL 46 DAG nodes (40 specialist roles + 6 pipeline stages)."""
 
@@ -476,6 +484,9 @@ class SEOAuditOrchestrator:
             if pages:
                 self._pages = pages
                 if not self._crawl_manifest:
+                    from app.crawl.probe_status import sitemap_status
+
+                    source_manifest = self._source_manifest()
                     disc_urls = list(dict.fromkeys(
                         [str(p.get("url")) for p in pages if p.get("url")]
                         + list(self.config.custom_seed_urls or [])
@@ -486,8 +497,11 @@ class SEOAuditOrchestrator:
                         "total_pages_crawled": len(pages),
                         "discovered_urls": disc_urls,
                         "pages": pages,
-                        "robots_txt_found": bool(self._crawl_manifest.get("robots_txt_found")),
-                        "sitemap_found": bool(self._crawl_manifest.get("sitemap_urls")),
+                        "robots_txt_found": bool(source_manifest.get("robots_txt_found")),
+                        "sitemap_found": bool(source_manifest.get("sitemap_found")),
+                        "sitemap_urls": list(source_manifest.get("sitemap_urls") or []),
+                        # An unanswered request for the sitemap is not proof that there is none.
+                        "sitemap_checked": bool(source_manifest) and sitemap_status(source_manifest) != "NOT_MEASURED",
                         "sampling_status": "SAMPLED_AUDIT" if len(disc_urls) > len(pages) else "FULL_CRAWL",
                     }
             else:
@@ -502,6 +516,7 @@ class SEOAuditOrchestrator:
                     "pages": [],
                     "robots_txt_found": False,
                     "sitemap_found": False,
+                    "sitemap_checked": False,
                     "sampling_status": "SAMPLED_AUDIT",
                 }
 
@@ -532,7 +547,8 @@ class SEOAuditOrchestrator:
             sitemap_urls = list(self._crawl_manifest.get("sitemap_urls") or [])
             sitemap_found = bool(self._crawl_manifest.get("sitemap_found"))
             findings = []
-            if not sitemap_found:
+            # Pages can be supplied without a crawl, or the crawl can fail. Nothing looked for a sitemap then.
+            if not sitemap_found and self._crawl_manifest.get("sitemap_checked", True):
                 ev_id = self._add_evidence(
                     url=self.config.target_url,
                     check_id="seo.sitemap.missing",
@@ -797,8 +813,8 @@ class SEOAuditOrchestrator:
                     if not crux_lcp:
                         try:
                             from app.connectors.crux.connector import CruxConnector, resolve_crux_api_key
-                            from app.connectors.models import ConnectorCredentials, ConnectorType
-                            key = resolve_crux_api_key(creds)
+                            from app.connectors.base.models import ConnectorCredentials, ConnectorType
+                            key = resolve_crux_api_key(creds.get("api_key"))
                             crux_conn = CruxConnector(ConnectorCredentials(provider=ConnectorType.CRUX, api_key=key))
                             crux_res = await crux_conn.fetch_telemetry(self.domain)
                             if crux_res.is_connected and crux_res.metrics:
@@ -1581,6 +1597,10 @@ class SEOAuditOrchestrator:
                     break
 
                 self.state.current_stage = wave[0].stage.value
+                await asyncio.to_thread(self._sync_run_row)
+                if self.state.cancellation_requested:
+                    self.state.status = WorkflowStatus.CANCELLED
+                    break
                 pending_nodes = [
                     node for node in wave
                     if node.agent_id not in self.state.completed_tasks
@@ -1623,6 +1643,7 @@ class SEOAuditOrchestrator:
                             self.state.status = WorkflowStatus.FAILED
                             raise RuntimeError(f"Workflow failed at node '{res.agent_id}': {res.error_message}")
 
+            await asyncio.to_thread(self._sync_run_row)
             if not self.state.cancellation_requested and self.state.status != WorkflowStatus.FAILED:
                 self.state.status = WorkflowStatus.PARTIAL if self.state.failed_tasks else WorkflowStatus.COMPLETED
 
@@ -1638,13 +1659,14 @@ class SEOAuditOrchestrator:
             self.canonical_assessment = self.publish_canonical_result()
             self._persist_final_state()
 
-        terminal_event = "audit.partial" if self.state.status == WorkflowStatus.PARTIAL else "audit.completed"
-        self.events.emit(terminal_event, {
-            "status": self.state.status.value,
-            "findings_count": len(self._deduped_findings),
-            "overall_score": self.scorecard.overall_health_score if self.scorecard else None,
-            "qa_status": self.qa_report.status if self.qa_report else "PENDING",
-        })
+        if self.state.status != WorkflowStatus.CANCELLED:  # cancel() already sent the terminal event
+            terminal_event = "audit.partial" if self.state.status == WorkflowStatus.PARTIAL else "audit.completed"
+            self.events.emit(terminal_event, {
+                "status": self.state.status.value,
+                "findings_count": len(self._deduped_findings),
+                "overall_score": self.scorecard.overall_health_score if self.scorecard else None,
+                "qa_status": self.qa_report.status if self.qa_report else "PENDING",
+            })
 
         return {
             "audit_id": self.audit_id,
@@ -2035,6 +2057,29 @@ class SEOAuditOrchestrator:
                         ),
                     )
             conn.commit()
+
+    def _sync_run_row(self) -> None:
+        """Publish progress for other API processes, and pick up a cancellation one of them recorded."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE seo_audit_runs
+                SET status = ?, current_stage = ?, completed_tasks = ?, failed_tasks = ?, updated_at = ?
+                WHERE id = ? AND status != 'CANCELLED'
+                """,
+                (
+                    self.state.status.value,
+                    self.state.current_stage,
+                    len(self.state.completed_tasks),
+                    len(self.state.failed_tasks),
+                    datetime.now(timezone.utc).isoformat(),
+                    self.audit_id,
+                ),
+            )
+            row = conn.execute("SELECT status FROM seo_audit_runs WHERE id = ?", (self.audit_id,)).fetchone()
+            conn.commit()
+        if row and row["status"] == "CANCELLED" and not self.state.cancellation_requested:
+            self.state.cancellation_requested = True
 
     def _persist_final_state(self) -> None:
         now = datetime.now(timezone.utc).isoformat()

@@ -176,7 +176,21 @@ def planned(org_id: str, project: Dict[str, Any], cid: str, engine_keys: Optiona
 
 
 async def run(org_id: str, project_id: str, cid: str, actor: str, engine_keys: Optional[List[str]] = None) -> List[str]:
-    """Execute every turn for each (engine, location). Never raises; returns the run ids."""
+    """Execute every turn for each (engine, location). Returns the run ids; none while this conversation is already running."""
+    from app.workspace import run_lease
+
+    lease = run_lease.acquire(f"journey:{org_id}:{project_id}:{cid}")
+    if lease is None:
+        return []
+    try:
+        store.fail_interrupted_runs(org_id, project_id, cid)
+        return await _run(org_id, project_id, cid, actor, engine_keys, lease)
+    finally:
+        store.fail_interrupted_runs(org_id, project_id, cid)  # nothing to close unless this run raised or was cancelled
+        lease.release()
+
+
+async def _run(org_id: str, project_id: str, cid: str, actor: str, engine_keys: Optional[List[str]], lease: Any) -> List[str]:
     from app.ai_visibility import engines as eng
     from app.ai_visibility import extraction
     from app.ai_visibility.runner import brand_inputs
@@ -187,13 +201,18 @@ async def run(org_id: str, project_id: str, cid: str, actor: str, engine_keys: O
     inputs = brand_inputs(project)
     turns = _order(store.turns(org_id, project_id, cid))
     run_ids = []
+    from app.domain.commercial import plan_limits
+
     for slot in planned(org_id, project, cid, engine_keys):
+        if plan_limits.citation_allowance(org_id, len(turns))["allowed"] < len(turns):
+            break  # a conversation is only useful complete; the plan's monthly checks do not cover this one
         rid = store.insert_run(org_id, project_id, cid, slot["engine_key"], slot["location_key"], actor)
         run_ids.append(rid)
         answers: Dict[str, Optional[str]] = {}
         ok = failed = 0
         modes = set()
         for t in turns:
+            lease.renew()
             history: List[Dict[str, Any]] = []
             chain, p = [], t["parent_turn_id"]
             by_id = {x["turn_id"]: x for x in turns}

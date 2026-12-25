@@ -22,16 +22,12 @@ from app.domain.models import (
 )
 from app.crawl.knowledge.primitives import (
     KieAnswerRisk,
-    KieEvidenceState,
     QuestionBudgetTier,
 )
 from app.crawl.knowledge.website_knowledge_graph import WebsiteKnowledgeGraph
 from app.crawl.knowledge.grounded_simulator import (
     GroundedAnswerSimulator,
-    AiVisibilityIndexCalculator,
-    SIMULATION_DISCLAIMER,
 )
-from app.crawl.retrieval.hybrid_retriever import QueryPlanner
 from app.core.config import settings
 
 

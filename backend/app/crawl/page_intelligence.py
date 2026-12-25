@@ -16,7 +16,10 @@ from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity
 from app.domain.evidence.models import Evidence
 from app.core.inference.prompt_compiler import load_prompt
+from app.crawl.copy_analysis_brief import build_copy_analysis_brief
+from app.crawl.page_analysis import analyze_page_in_depth, page_credits
 from app.domain.models import (
+    PageInDepthAnalysis,
     BusinessProfile,
     CopyFaqItem,
     CopyIssue,
@@ -956,6 +959,16 @@ def _foreign_terms_in_copy(parsed: PageCopyAudit, page: PageEvidence, rep_page: 
     return distinctive & _terms(parsed.suggested.model_dump_json())
 
 
+def _is_homepage(page: PageEvidence) -> bool:
+    return (page.url or "").rstrip("/").count("/") <= 2 or page.page_type == "homepage"
+
+
+_ANALYSIS_DONE_BRIEF = (
+    "This page has already been analysed; the result is in `page_analysis`. Use it: the copy must fix the problems it "
+    "lists. Do not analyse or score the page again. Return only the `suggested` object.\n"
+)
+
+
 class PageIntelligenceAgent(BaseAgent):
     def __init__(self, model_router):
         super().__init__(agent_id="agent_page_intelligence", capability="content_intelligence", model_router=model_router)
@@ -965,7 +978,7 @@ class PageIntelligenceAgent(BaseAgent):
         pages = blackboard.pages or []
         profile = blackboard.business_profile or BusinessProfile()
         reports: List[PageReport] = []
-        semaphore = asyncio.Semaphore(4)
+        semaphore = asyncio.Semaphore(8)  # the AI client limits calls in flight per provider
 
         # Priority: Homepage (0), Pricing (1), Product/Services (2), About/Contact/FAQ (3), Other (4)
         def _page_priority(p: PageEvidence) -> int:
@@ -989,6 +1002,9 @@ class PageIntelligenceAgent(BaseAgent):
         if (getattr(settings, "AI_DEPTH_MODE", "") or "").strip().lower() == "frontier_all":
             depth_mode = "frontier_all"
         frontier_cap = int(budget_plan.get("frontier_copy_page_cap") or (len(pages) if depth_mode == "frontier_all" else 20))
+
+        analysis_tokens = int(budget_plan.get("page_analysis_token_cap") or 0)
+        copy_tokens = int(budget_plan.get("page_copy_token_cap") or 0)
 
         indexed_pages = list(enumerate(pages))
         prioritized = sorted(indexed_pages, key=lambda pair: (_page_priority(pair[1]), pair[0]))
@@ -1050,6 +1066,7 @@ class PageIntelligenceAgent(BaseAgent):
                 and adapt_from is None
             ):
                 copy_mode = "sections"
+            credits = page_credits(page)
             async with semaphore:
                 return await self._analyze_page(
                     page,
@@ -1059,6 +1076,8 @@ class PageIntelligenceAgent(BaseAgent):
                     model_tier=tier,
                     adapt_from=adapt_from,
                     copy_mode=copy_mode,
+                    analysis_token_cap=analysis_tokens * credits or None,
+                    copy_token_cap=copy_tokens * credits or None,
                 )
 
         if pages:
@@ -1096,7 +1115,12 @@ class PageIntelligenceAgent(BaseAgent):
         blackboard.page_reports = reports
 
         for report in reports:
-            if report.copywriting.llm_status != "ok":
+            copy_ok = report.copywriting.llm_status == "ok"
+            if report.ai_analysis.status == "ok":
+                page_issues: List[Any] = list(report.ai_analysis.issues[:6])
+            elif copy_ok:
+                page_issues = list(report.copywriting.issues[:4])
+            else:
                 continue
             clean_rep_url = (report.url or "").rstrip("/").lower()
             page_ev_ids = [
@@ -1107,10 +1131,10 @@ class PageIntelligenceAgent(BaseAgent):
                 page_ev_ids = [ev.id for ev in blackboard.evidence_store.get_all()[:1]]
             if not page_ev_ids:
                 continue
-            for copy_issue in report.copywriting.issues[:4]:
+            for copy_issue in page_issues:
                 sev = Severity.HIGH if copy_issue.severity == "HIGH" else Severity.MEDIUM
                 area_l = (copy_issue.area or "").lower()
-                sugg = report.copywriting.suggested
+                sugg = report.copywriting.suggested if copy_ok else None
                 extra_sugg = ""
                 page_obj = next((pg for pg in pages if (pg.url or "").rstrip("/").lower() == clean_rep_url), None)
 
@@ -1136,7 +1160,7 @@ class PageIntelligenceAgent(BaseAgent):
                     severity=sev,
                     confidence=0.9,
                     evidence_refs=page_ev_ids,
-                    recommendation=f"Replace {copy_issue.area} copy.{extra_sugg}",
+                    recommendation=(getattr(copy_issue, "fix", "") or f"Replace {copy_issue.area} copy.") + extra_sugg,
                     impact=8,
                     effort=3,
                 )
@@ -1202,14 +1226,38 @@ class PageIntelligenceAgent(BaseAgent):
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
         copy_mode: str = "full",
+        analysis_token_cap: Optional[int] = None,
+        copy_token_cap: Optional[int] = None,
     ) -> PageReport:
         seo = audit_page_seo(page)
         ux = audit_page_ux(page)
         copy = fallback_copy_audit(page, profile, seo)
+        analysis = PageInDepthAnalysis()
+        try:
+            analysis = await analyze_page_in_depth(
+                self.model_router,
+                page,
+                business={
+                    "business_name": profile.business_name,
+                    "audience": profile.target_audience,
+                    "value_proposition": profile.value_proposition,
+                },
+                brief=build_copy_analysis_brief(page, blackboard, _is_homepage(page)),
+                sections=_observed_sections(page),
+                model_tier=model_tier,
+                token_cap=analysis_token_cap,
+            )
+        except Exception as exc:
+            from app.domain.ai.execution_contract import classify_ai_exception
+
+            code, safe_reason = classify_ai_exception(exc)
+            logger.warning("Page analysis failed for %s (%s): %s", page.url, code.value, safe_reason)
+            analysis.status, analysis.reason = "failed", safe_reason
         if enable_llm_copy:
             try:
                 copy = await self._llm_copy(
-                    page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from, copy_mode=copy_mode
+                    page, profile, copy, blackboard, model_tier=model_tier, adapt_from=adapt_from, copy_mode=copy_mode,
+                    token_cap=copy_token_cap, analysis=analysis if analysis.status == "ok" else None,
                 )
             except Exception as exc:
                 from app.domain.ai.execution_contract import classify_ai_exception
@@ -1219,12 +1267,16 @@ class PageIntelligenceAgent(BaseAgent):
                 copy = _fail_copy_audit(copy, seo, safe_reason, code.value)
         overall = round(copy.score, 1) if copy.llm_status == "ok" and copy.score is not None else None
         findings = [i.issue for i in copy.issues[:6]] if copy.llm_status == "ok" else []
+        if analysis.status == "ok":
+            overall = analysis.score if analysis.score is not None else overall
+            findings = [i.issue for i in analysis.issues]
         return PageReport(
             url=page.url,
             page_type=page.page_type,
             title=page.title,
             overall_score=overall,
             seo=seo,
+            ai_analysis=analysis,
             copywriting=copy,
             ux=ux,
             findings=findings[:8],
@@ -1239,15 +1291,16 @@ class PageIntelligenceAgent(BaseAgent):
         model_tier: str = "reasoning_model",
         adapt_from: Optional[Tuple[PageEvidence, PageCopyAudit]] = None,
         copy_mode: str = "full",
+        token_cap: Optional[int] = None,
+        analysis: Optional[PageInDepthAnalysis] = None,
     ) -> PageCopyAudit:
         intent = profile.primary_intent.value if hasattr(profile.primary_intent, "value") else str(profile.primary_intent)
-        clean_page_url = (page.url or "").rstrip("/").lower()
-        is_homepage = clean_page_url.count("/") <= 2 or page.page_type == "homepage"
+        is_homepage = _is_homepage(page)
 
         # Step 1 — understand the audit: cross-pillar analysis brief for THIS URL
         # (verified SEO/AEO/GEO/CRO/trust/competitor findings, unanswered AEO questions,
         # weak AI buyer-query answers and the competitive gap summary).
-        from app.crawl.copy_analysis_brief import build_copy_analysis_brief, summarize_brief_inputs
+        from app.crawl.copy_analysis_brief import summarize_brief_inputs
 
         analysis_brief = build_copy_analysis_brief(page, blackboard, is_homepage)
         known_finding_ids = {f["id"] for f in analysis_brief["findings"] if f.get("id")}
@@ -1281,6 +1334,11 @@ class PageIntelligenceAgent(BaseAgent):
             "intent": intent,
             "analysis_brief": analysis_brief,
         }
+        if analysis is not None:
+            context["page_analysis"] = {
+                "summary": analysis.summary,
+                "issues": [i.model_dump(exclude={"why_it_matters"}, exclude_defaults=True) for i in analysis.issues[:15]],
+            }
         evidence_list = self._page_to_evidence(page, blackboard)
         page_prompt = load_prompt("page_intel")
         observed_names = ", ".join(item["name"] for item in observed) or "no headings were stored"
@@ -1322,6 +1380,8 @@ class PageIntelligenceAgent(BaseAgent):
             ) + (
                 _SECTION_FIX_BRIEF if copy_mode == "sections" else ""
             ) + (
+                _ANALYSIS_DONE_BRIEF if analysis is not None else ""
+            ) + (
                 (page_prompt + "\n\n") if page_prompt else ""
             ) + (
                 "Write copy for THIS URL only. Use <evidence> and <site_facts>.\n"
@@ -1332,7 +1392,7 @@ class PageIntelligenceAgent(BaseAgent):
                 "  • aeo_unanswered_questions: questions AI answer engines could not answer from this page.\n"
                 "  • ai_answer_gaps: buyer queries where AI answers were weak or ungrounded for this site.\n"
                 "  • competitor_brief: where competitors lead and why, and where this brand wins.\n"
-                "In `analysis`, state in 2-4 sentences which of these problems the copy must solve on this page.\n"
+                + ("" if analysis is not None else "In `analysis`, state in 2-4 sentences which of these problems the copy must solve on this page.\n") +
                 "STEP 2 — WRITE SECTION BY SECTION. Each rewrite must solve specific problems from the brief. "
                 "For every sections[] item set `addresses_findings` to the ids of the findings it fixes (only ids from the brief) "
                 "and `insight_sources` to the pillars that drove the change (seo, aeo, geo, cro, content, trust, competitor). "
@@ -1359,6 +1419,7 @@ class PageIntelligenceAgent(BaseAgent):
             allow_fallback=False,
             model_tier=model_tier,
             max_tokens=(SECTION_FIX_MAX_OUTPUT_TOKENS if copy_mode == "sections" else None),
+            total_token_cap=token_cap,
             rubric=(
                 "Judge only this URL. Name sections the way this page names them.\n"
                 "Write replacement copy only for a section that needs it.\n"
@@ -1367,6 +1428,7 @@ class PageIntelligenceAgent(BaseAgent):
             ),
             output_schema_desc=(
                 "{\n"
+                + ("" if analysis is not None else (
                 '  "score": 0-100,\n'
                 '  "seo_score": 0-100,\n'
                 '  "geo_score": 0-100,\n'
@@ -1385,6 +1447,7 @@ class PageIntelligenceAgent(BaseAgent):
                 '  "what_works": ["string"],\n'
                 '  "analysis": "2-4 sentence critique",\n'
                 '  "issues": [{"area": "title|meta|h1|hero|cta|body|faq|sections", "severity": "HIGH|MEDIUM|LOW", "issue": "string", "why_it_matters": "string"}],\n'
+                )) +
                 '  "suggested": {\n'
                 '    "title": "string",\n'
                 '    "meta_description": "string",\n'
@@ -1433,10 +1496,20 @@ class PageIntelligenceAgent(BaseAgent):
         payload = dict(result)
         if blob and not (isinstance(payload.get("suggested"), dict) and payload.get("suggested")):
             payload["suggested"] = blob
-        if not blob and not str(payload.get("analysis") or "").strip() and not payload.get("issues"):
+        no_change_needed = analysis is not None and isinstance(payload.get("suggested"), dict)
+        if not blob and not no_change_needed and not str(payload.get("analysis") or "").strip() and not payload.get("issues"):
             reason = str(payload.get("unavailable_reason") or payload.get("status") or "LLM returned no copy")
             code = str(payload.get("unavailable_reason") or payload.get("status") or "no_suggested")
             return _fail_copy_audit(fallback, PageSeoAudit(score=fallback.seo_score), reason, code)
+        if analysis is not None:
+            payload.update(
+                analysis.model_dump(include={
+                    "score", "seo_score", "geo_score", "voice", "clarity", "persuasion", "audience_fit", "cta_quality",
+                    "what_works", "issues",
+                }),
+                analysis=analysis.summary,
+                specialist_insights=analysis.insights,
+            )
         parsed = _parse_copy_result(payload, fallback, brand_name=profile.business_name)
         if parsed.suggested:
             parsed.suggested.sections = [
@@ -1451,7 +1524,9 @@ class PageIntelligenceAgent(BaseAgent):
             leaked = _foreign_terms_in_copy(parsed, page, adapt_from[0])
             if leaked:
                 logger.info("Template-adapted copy for %s carried %s from %s; writing it in full.", page.url, sorted(leaked)[:5], adapt_from[0].url)
-                return await self._llm_copy(page, profile, fallback, blackboard, model_tier=model_tier, adapt_from=None)
+                return await self._llm_copy(
+                    page, profile, fallback, blackboard, model_tier=model_tier, adapt_from=None, token_cap=token_cap, analysis=analysis
+                )
             if parsed.suggested:
                 parsed.suggested.notes = (
                     (parsed.suggested.notes or "") + f" template_adapted from representative page {adapt_from[0].url}."

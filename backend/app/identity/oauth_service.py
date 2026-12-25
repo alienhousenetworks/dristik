@@ -62,6 +62,8 @@ def safe_redirect_path(value: Optional[str]) -> str:
     path = (value or "/").strip()
     if not path.startswith("/") or path.startswith("//") or "\\" in path or "://" in path:
         return "/"
+    if any(ord(ch) < 32 for ch in path):  # browsers drop tabs and newlines: "/\t/evil.com" is "//evil.com"
+        return "/"
     return path
 
 

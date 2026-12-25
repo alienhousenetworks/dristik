@@ -13,7 +13,7 @@ Each tier requires independent, timestamped empirical observation.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Optional
 from app.remediation.models import ImpactAttribution, RemediationTaskRecord
 
 logger = logging.getLogger("dristik.remediation.impact")

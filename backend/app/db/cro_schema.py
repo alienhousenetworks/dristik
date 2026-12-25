@@ -8,10 +8,9 @@ from __future__ import annotations
 
 from app.core.config import data_path
 import json
-import os
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, List, Optional, TypeVar
 
 from pydantic import BaseModel
 
@@ -21,15 +20,12 @@ from app.cro.models import (
     CROAudit,
     CROBusinessProfile,
     CROExperiment,
-    CROExperimentResult,
     CROFinding,
     CROFunnel,
-    CROFunnelStep,
     CROGoal,
     CROHypothesis,
     CROInteractionTest,
     CROJourney,
-    CROJourneyStep,
     CROMonitoringAlert,
     CROMonitoringSchedule,
     CROPage,
@@ -39,9 +35,9 @@ from app.cro.models import (
     CRORemediationTask,
     CROReport,
     CROSnapshot,
-    CROVariant,
     CROVerification,
 )
+from app.db.compat import ensure_schema
 from app.db.storage_cas import get_cas_storage
 
 T = TypeVar("T", bound=BaseModel)
@@ -533,7 +529,7 @@ def init_cro_schema(db_path: Optional[str] = None) -> None:
     conn = open_sqlite(resolved)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.executescript(CRO_SQLITE_SCHEMA)
+        ensure_schema(conn, resolved, CRO_SQLITE_SCHEMA)
         conn.commit()
     finally:
         conn.close()

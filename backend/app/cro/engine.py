@@ -1826,9 +1826,6 @@ class _Rules:
     def identity_gap(self, check: Dict[str, Any]) -> Dict[str, Any]:
         return self.un(check, f"{check['label']}: identity resolution was not available. Users were not stitched across devices or sessions, and duplicate people were not counted.")
 
-    def form_persistence(self, check: Dict[str, Any]) -> Dict[str, Any]:
-        return self.nt(check, "Cart and form persistence were not tested by leaving and returning to the page.")
-
     def search_intent_match(self, check: Dict[str, Any]) -> Dict[str, Any]:
         if self.obs.h1:
             return self.inferred(check, f"The landing H1 is “{self.obs.h1}”. Match to a query was not measured because no query and landing pair was supplied.")
@@ -2222,6 +2219,8 @@ class _Rules:
         return self.nt(check, "Field order was not judged against a task.")
 
     def form_persistence(self, check: Dict[str, Any]) -> Dict[str, Any]:
+        if "cart" in str(check.get("label") or "").lower():
+            return self.nt(check, "Cart and form persistence were not tested by leaving and returning to the page.")
         return self.nt(check, "Form values were not reloaded after a refresh.")
 
     def qualification_questions(self, check: Dict[str, Any]) -> Dict[str, Any]:

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
+from app.core.security.client_ip import client_ip
 from app.crawler_telemetry import alerts, analytics, ingest, parsers, registry, s3, store
 from app.identity.authorizer import UserIdentity
 from app.identity.deps import require_permission
@@ -377,8 +378,8 @@ async def upload(project_id: str, source_id: str, request: Request, user: UserId
     s = _source(user, project_id, source_id)
     if int(request.headers.get("content-length") or 0) > ingest.MAX_BODY:
         raise HTTPException(status_code=413, detail="Upload is larger than 50 MB.")
-    raw = await request.body()
     try:
+        raw = await _read_body(request)
         return await ingest.ingest(s, raw, {}, auth_method=f"user_upload:{_actor(user)}")
     except ingest.IngestError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message)
@@ -452,7 +453,17 @@ def alert_action(project_id: str, alert_id: str, action: str, body: AlertAction,
 
 # ------------------------------------------------------------------------------ public ingestion
 def _client_ip(request: Request) -> Optional[str]:
-    return request.client.host if request.client else None
+    return client_ip(request) or None
+
+
+async def _read_body(request: Request) -> bytes:
+    """The body, refused as soon as it passes the limit: a chunked request carries no Content-Length."""
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > ingest.MAX_BODY:
+            raise ingest.IngestError(413, "Payload too large.")
+    return bytes(buf)
 
 
 async def _receive(source_id: str, request: Request) -> Dict[str, Any]:
@@ -461,9 +472,9 @@ async def _receive(source_id: str, request: Request) -> Dict[str, Any]:
     src = await asyncio.to_thread(store.source_by_id, source_id)
     if not src:
         raise ingest.IngestError(401, "Missing or invalid ingestion credentials.")
-    body = await request.body()
+    body = await _read_body(request)
     method = await asyncio.to_thread(ingest.authenticate, src, body, dict(request.headers))
-    await asyncio.to_thread(ingest.rate_limit, src, store.settings(src["org_id"], src["project_id"]))
+    await asyncio.to_thread(ingest.rate_limit, src, await asyncio.to_thread(store.settings, src["org_id"], src["project_id"]))
     return await ingest.ingest(src, body, dict(request.headers), auth_method=method, remote_ip=_client_ip(request))
 
 

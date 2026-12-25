@@ -14,7 +14,7 @@ Computes 10 executive-level KPIs for website health and engineering progress:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 from app.monitoring.models import (

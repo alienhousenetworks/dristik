@@ -6,15 +6,13 @@ def test_tenant_creation_and_domain_isolation():
     org_a = tenant_manager.register_organization(
         name="Acme Corp",
         slug="acme",
-        allowed_domains=["acme.com", "app.acme.com"],
-        budget_limit_usd=100.0
+        allowed_domains=["acme.com", "app.acme.com"]
     )
     
     org_b = tenant_manager.register_organization(
         name="Globex Inc",
         slug="globex",
-        allowed_domains=["globex.io"],
-        budget_limit_usd=50.0
+        allowed_domains=["globex.io"]
     )
 
     # Validate Acme domain access
@@ -27,26 +25,10 @@ def test_tenant_creation_and_domain_isolation():
     # Globex should NOT be allowed to audit Acme domain
     assert tenant_manager.validate_tenant_access(org_b.org_id, "https://acme.com") is False
 
-def test_tenant_budget_hard_stop():
-    org = tenant_manager.register_organization(
-        name="Budget Limited Org",
-        slug="budget-org",
-        budget_limit_usd=10.0
-    )
-
-    assert tenant_manager.validate_tenant_access(org.org_id, "https://example.com") is True
-    
-    # Simulate spending over budget
-    tenant_manager.record_cost(org.org_id, 12.50)
-    
-    # Should fail closed
-    assert tenant_manager.validate_tenant_access(org.org_id, "https://example.com") is False
-
 def test_tenant_soft_delete_and_legal_hold():
     org = tenant_manager.register_organization(
         name="Compliance Org",
-        slug="compliance",
-        budget_limit_usd=200.0
+        slug="compliance"
     )
 
     # Place legal hold

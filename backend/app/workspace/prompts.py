@@ -14,50 +14,53 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.workspace.db_schema import ensure_schema
 from app.workspace.store import get_registry
 
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS project_prompts (
+    prompt_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    prompt_text TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'commercial',
+    intent TEXT NOT NULL DEFAULT 'commercial_investigation',
+    market TEXT NOT NULL DEFAULT 'US',
+    language TEXT NOT NULL DEFAULT 'en',
+    tracking_frequency TEXT NOT NULL DEFAULT 'weekly',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proj_prompts ON project_prompts(org_id, project_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS project_prompt_runs (
+    run_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    prompt_id TEXT,
+    prompt_text TEXT NOT NULL,
+    engine_id TEXT NOT NULL,
+    engine_name TEXT NOT NULL,
+    testing_mode TEXT NOT NULL,
+    is_live INTEGER NOT NULL,
+    raw_content TEXT NOT NULL,
+    brand_mentioned INTEGER NOT NULL,
+    brand_cited INTEGER NOT NULL,
+    cited_urls_json TEXT NOT NULL,
+    competitors_mentioned_json TEXT NOT NULL,
+    latency_ms REAL,
+    error TEXT,
+    observed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_proj_prompt_runs ON project_prompt_runs(org_id, project_id, observed_at DESC);
+"""
+
+
 def _db() -> sqlite3.Connection:
-    conn = db_connect(get_registry().db_path, timeout=15)
+    path = get_registry().db_path
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS project_prompts (
-            prompt_id TEXT PRIMARY KEY,
-            org_id TEXT NOT NULL,
-            project_id TEXT NOT NULL,
-            prompt_text TEXT NOT NULL,
-            category TEXT NOT NULL DEFAULT 'commercial',
-            intent TEXT NOT NULL DEFAULT 'commercial_investigation',
-            market TEXT NOT NULL DEFAULT 'US',
-            language TEXT NOT NULL DEFAULT 'en',
-            tracking_frequency TEXT NOT NULL DEFAULT 'weekly',
-            is_active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_proj_prompts ON project_prompts(org_id, project_id, created_at DESC)")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS project_prompt_runs (
-            run_id TEXT PRIMARY KEY,
-            org_id TEXT NOT NULL,
-            project_id TEXT NOT NULL,
-            prompt_id TEXT,
-            prompt_text TEXT NOT NULL,
-            engine_id TEXT NOT NULL,
-            engine_name TEXT NOT NULL,
-            testing_mode TEXT NOT NULL,
-            is_live INTEGER NOT NULL,
-            raw_content TEXT NOT NULL,
-            brand_mentioned INTEGER NOT NULL,
-            brand_cited INTEGER NOT NULL,
-            cited_urls_json TEXT NOT NULL,
-            competitors_mentioned_json TEXT NOT NULL,
-            latency_ms REAL,
-            error TEXT,
-            observed_at TEXT NOT NULL
-        )
-    """)
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_proj_prompt_runs ON project_prompt_runs(org_id, project_id, observed_at DESC)")
+    ensure_schema(conn, path, "prompt_lab", _SCHEMA)
     return conn
 
 
@@ -201,6 +204,14 @@ async def run_prompt_test(
             "results": [],
         }
 
+    from app.domain.commercial import plan_limits
+
+    adapters = adapters[:6]
+    gate = await asyncio.to_thread(plan_limits.citation_allowance, org_id, len(adapters))  # same allowance as monitoring runs
+    adapters = adapters[:gate["allowed"]]
+    if not adapters:
+        return {"status": "LIMIT_REACHED", "reason": gate["reason"], "prompt_text": text, "results": []}
+
     brand_terms = []
     brand = project.get("brand") or {}
     if brand.get("brand_name"):
@@ -235,7 +246,7 @@ async def run_prompt_test(
                 "error": f"{type(exc).__name__}: {exc}",
             }
 
-    responses = await asyncio.gather(*(_exec(a) for a in adapters[:6]))
+    responses = await asyncio.gather(*(_exec(a) for a in adapters))
     now = datetime.now(timezone.utc).isoformat()
     results: List[Dict[str, Any]] = []
 

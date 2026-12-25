@@ -395,7 +395,7 @@ def recent(org: str, kind: str, limit: int = 25) -> List[Dict[str, Any]]:
         "brand_claim": "SELECT claim_id id, substr(statement,1,100) label, created_at at, status FROM brand_claims WHERE org_id=? ORDER BY created_at DESC LIMIT ?",
         "ai_visibility_run": "SELECT run_id id, trigger label, started_at at, status FROM ai_visibility_runs WHERE org_id=? ORDER BY started_at DESC LIMIT ?",
         "crawler_event": "SELECT event_id id, COALESCE(bot,'?') || ' ' || path label, ts at, verification status FROM ct_events WHERE org_id=? ORDER BY ts DESC LIMIT ?",
-        "rank_check": "SELECT check_id id, keyword || ' (' || country || ')' label, checked_at at, COALESCE(position,'not in top 100') status FROM project_rank_checks WHERE org_id=? ORDER BY checked_at DESC LIMIT ?",
+        "rank_check": "SELECT check_id id, keyword || ' (' || country || ')' label, checked_at at, COALESCE(CAST(position AS TEXT),'not in top 100') status FROM project_rank_checks WHERE org_id=? ORDER BY checked_at DESC LIMIT ?",
         "crm_record": "SELECT connection_id || ':' || entity || ':' || external_id id, provider || ' ' || entity label, last_seen at, '' status FROM ig_records WHERE org_id=? ORDER BY last_seen DESC LIMIT ?",
         "workflow_run": "SELECT run_id id, workflow_id label, created_at at, status FROM wf_runs WHERE org_id=? ORDER BY created_at DESC LIMIT ?",
         "ai_execution": "SELECT execution_id id, feature || ' — ' || COUNT(*) || ' calls' label, MAX(created_at) at, '' status FROM dp_ai_calls WHERE org_id=? AND execution_id IS NOT NULL GROUP BY execution_id, feature ORDER BY at DESC LIMIT ?",
@@ -409,7 +409,7 @@ def recent(org: str, kind: str, limit: int = 25) -> List[Dict[str, Any]]:
 
         out = []
         try:
-            runs = orchestrator.repository.list_runs(org_id=org, limit=5) if hasattr(orchestrator.repository, "list_runs") else []
+            runs = orchestrator.repository.list_run_summaries(org_id=org, limit=5)
         except Exception:  # noqa: BLE001
             runs = []
         for r in runs:

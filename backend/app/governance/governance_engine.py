@@ -16,7 +16,6 @@ from app.governance.adversarial_critic import IndependentAdversarialCritic
 from app.governance.metric_registry import EnterpriseMetricRegistry
 from app.governance.models import (
     AdversarialReviewVerdict,
-    SampledMetricRecord,
     ScoringAlgorithmSpecification,
     ScoringCategory,
     SeverityEvaluation,

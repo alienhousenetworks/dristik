@@ -8,7 +8,7 @@ Populates full contradiction precision fields (question_text, statement_a, state
 source_url_a, source_url_b, evidence_id_a, evidence_id_b, disputed_fact,
 conflict_explanation, authoritative_correction).
 """
-from typing import List, Optional
+from typing import List
 from app.domain.enums import SourceIntegrityLabel, VerificationStatus
 from app.domain.models import Claim, Contradiction, ContradictionReport
 

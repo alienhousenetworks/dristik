@@ -8,6 +8,7 @@ Missing values stay None: a value is never invented.
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import html as html_mod
@@ -33,6 +34,7 @@ KINDS = {
     "structured_data": "Product structured data on your pages (schema.org Product)",
     "csv": "CSV upload",
 }
+MAX_FEED_BYTES = 20_000_000
 SYNCABLE = {"shopify", "woocommerce", "merchant_center", "feed_url", "structured_data"}
 TRACKED = ("title", "brand", "price", "currency", "availability", "url", "image_url", "gtin", "sku", "mpn",
            "description", "variant_attrs", "rating", "review_count", "category", "group_id")
@@ -704,7 +706,8 @@ async def fetch_source(org: str, project: Dict[str, Any], source: Dict[str, Any]
     if fetch_fn is None:
         from app.source_intel.service import default_fetch
 
-        fetch_fn, close = default_fetch()
+        # one byte over the limit is enough to know the feed was cut
+        fetch_fn, close = default_fetch(html_only=False, max_bytes=MAX_FEED_BYTES + 1) if kind == "feed_url" else default_fetch()
     try:
         if kind == "feed_url":
             from app.core.security.ssrf import is_safe_url
@@ -720,7 +723,9 @@ async def fetch_source(org: str, project: Dict[str, Any], source: Dict[str, Any]
                 raise CatalogError(f"The feed could not be fetched ({type(exc).__name__}).") from exc
             if not st or st >= 400 or not body:
                 raise CatalogError(f"The feed URL returned HTTP {st}.")
-            return parse_feed(body, country=country)
+            if len(body.encode()) > MAX_FEED_BYTES:
+                raise CatalogError(f"The feed is larger than {MAX_FEED_BYTES // 1_000_000} MB.", "INVALID_INPUT")
+            return await asyncio.to_thread(parse_feed, body, country=country)
         if kind == "structured_data":
             return await structured_data_products(cfg.get("urls") or [], fetch_fn, country=country)
     finally:

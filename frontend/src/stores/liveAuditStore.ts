@@ -225,10 +225,38 @@ export function applyStreamEvent(
   state: LiveAuditState,
   event: ExecutionEvent,
 ): LiveAuditState {
-  if (!event || !event.event_id) return state;
-  if (state.seenEventIds[event.event_id]) return state;
+  return reduceEvent(state, event, { ...state.seenEventIds });
+}
 
-  const nextSeen = { ...state.seenEventIds, [event.event_id]: true as const };
+/** Applies many events, copying the seen-id map once instead of once per event. */
+export function applyStreamEvents(state: LiveAuditState, events: ExecutionEvent[]): LiveAuditState {
+  const seen = { ...state.seenEventIds };
+  return events.reduce((acc, event) => reduceEvent(acc, event, seen), state);
+}
+
+/**
+ * Adds stored history. When live events arrived first, both are replayed in order, so an old
+ * "running" event cannot overwrite a newer "completed" one.
+ */
+export function applyHistory(state: LiveAuditState, history: ExecutionEvent[]): LiveAuditState {
+  if (state.activityFeed.length === 0) return applyStreamEvents(state, history);
+  const inOrder = [...history, ...state.activityFeed].sort((a, b) => a.sequence - b.sequence);
+  return {
+    ...applyStreamEvents(createInitialLiveAuditState(state.analysisId), inOrder),
+    capturedPages: state.capturedPages,
+    connectionStatus: state.connectionStatus,
+    ...(state.followLiveCall ? {} : { followLiveCall: false, selectedCallId: state.selectedCallId }),
+    ...(state.followLiveAgent ? {} : { followLiveAgent: false, selectedPageHash: state.selectedPageHash }),
+    ...(state.selectedAgentId ? { selectedAgentId: state.selectedAgentId } : {}),
+  };
+}
+
+/** `seen` belongs to the caller and is updated in place. */
+function reduceEvent(state: LiveAuditState, event: ExecutionEvent, seen: Record<string, true>): LiveAuditState {
+  if (!event || !event.event_id) return state;
+  if (seen[event.event_id]) return state;
+  seen[event.event_id] = true;
+
   const nextSeq = Math.max(state.lastSequence, event.sequence ?? 0);
 
   const nextFeed = [...state.activityFeed, event]
@@ -564,7 +592,7 @@ export function applyStreamEvent(
     selectedCallId: nextSelectedCallId,
     activeHighlight: nextHighlight,
     activityFeed: nextFeed,
-    seenEventIds: nextSeen,
+    seenEventIds: seen,
     activeVisualFocus: nextFocus,
     selectedPageHash: state.followLiveAgent && nextFocus ? nextFocus.pageHash : state.selectedPageHash,
     lastSequence: nextSeq,
@@ -591,7 +619,7 @@ export const useLiveAuditStore = create<LiveAuditStore>((set) => ({
   initAudit: (analysisId) => set(createInitialLiveAuditState(analysisId)),
   ingestEvent: (event) => set((state) => applyStreamEvent(state, event)),
   ingestBatch: (events) =>
-    set((state) => events.reduce<LiveAuditState>((acc, ev) => applyStreamEvent(acc, ev), state)),
+    set((state) => applyHistory(state, events)),
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   selectCall: (selectedCallId) => set({ selectedCallId, followLiveCall: false }),

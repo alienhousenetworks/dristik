@@ -6,6 +6,7 @@ Center and kept for seven days.
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import html
 import io
@@ -269,7 +270,7 @@ async def export(org: str, project: Dict[str, Any], user: Any, *, kind: str, fmt
         if kind == "query":
             if not plan:
                 raise Invalid("Nothing to export: run a query first.")
-            res = engine.execute(org, project, plan, user=user, with_references=False)
+            res = await asyncio.to_thread(engine.execute, org, project, plan, user=user, with_references=False)
             name = title or "query"
             if fmt == "csv":
                 content, media, rows = to_csv(res), "text/csv", len(res["rows"])
@@ -278,7 +279,7 @@ async def export(org: str, project: Dict[str, Any], user: Any, *, kind: str, fmt
             else:
                 content, media, rows = await _pdf(render_html(name, [{"title": name, "result": res}], res["executed_at"])), "application/pdf", len(res["rows"])
         else:
-            run = run_report(org, project, user, report_id or "")
+            run = await asyncio.to_thread(run_report, org, project, user, report_id or "")
             name = title or run["title"]
             rows = sum(len((w.get("result") or {}).get("rows") or []) for w in run["widgets"])
             if fmt == "csv":

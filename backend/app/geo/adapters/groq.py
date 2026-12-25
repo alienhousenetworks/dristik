@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 import httpx
 
 from app.geo.adapters.base import BaseGeoEngineAdapter, EngineRawResponse

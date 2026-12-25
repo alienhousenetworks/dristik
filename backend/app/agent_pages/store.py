@@ -143,7 +143,7 @@ def pages(org: str, pid: str) -> List[Dict[str, Any]]:
 
 def all_pages_due() -> List[Dict[str, Any]]:
     with connect() as c:
-        rows = _rows(c.execute("SELECT * FROM axp_pages WHERE status='active'").fetchall())
+        rows = _rows(c.execute("SELECT * FROM axp_pages WHERE status='active' ORDER BY last_checked_at IS NOT NULL, last_checked_at").fetchall())
     t = datetime.now(timezone.utc)
     return [r for r in rows if not r.get("last_checked_at")
             or (t - datetime.fromisoformat(r["last_checked_at"])).total_seconds() >= r["check_interval_hours"] * 3600]

@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.connectors.authority.crypto import EncryptionKeyMissing, decrypt_json, encrypt_json
+from app.core.security.ssrf import is_safe_url
 from app.db.geo_schema import GEOStore, get_geo_store
 from app.geo.adapters.base import BaseGeoEngineAdapter
 from app.geo.adapters.registry import (
@@ -63,6 +63,19 @@ def redact_prompt_pii(prompt: str) -> Tuple[str, List[str]]:
     return redacted, found
 
 
+def _check_endpoint(adapter: Optional[BaseGeoEngineAdapter]) -> None:
+    """The server calls an adapter's customer-supplied address, so it must be a public one.
+
+    Reads the adapter rather than the form field: for some platforms that field carries a password.
+    """
+    url = str(getattr(adapter, "endpoint_url", "") or "").strip()
+    if not url:
+        return
+    safe, reason = is_safe_url(url)
+    if not safe:
+        raise ValueError(f"Endpoint URL is not allowed: {reason}")
+
+
 class GEOConnectorManager:
     """Manages encrypted per-tenant AI provider connections and dynamic capability matrices."""
 
@@ -87,6 +100,7 @@ class GEOConnectorManager:
         adapter = build_adapter_with_secret(pid, api_key=api_key.strip(), model=model or "", endpoint_url=endpoint_url or "")
         if adapter is None:
             raise ValueError(f"Unsupported GEO platform '{platform_id}'.")
+        _check_endpoint(adapter)
 
         caps = adapter.get_capabilities()
         conn = GEOProviderConnection(
@@ -122,12 +136,14 @@ class GEOConnectorManager:
                 secret = decrypt_json(ciphertext, key_material=_resolve_encryption_key())
                 conns = {c.platform_id: c for c in self.store.list_provider_connections(tenant_id)}
                 model = conns[pid].default_model if pid in conns else ""
-                return build_adapter_with_secret(
+                adapter = build_adapter_with_secret(
                     pid,
                     api_key=secret.get("api_key", ""),
                     model=model,
                     endpoint_url=secret.get("endpoint_url", ""),
                 )
+                _check_endpoint(adapter)
+                return adapter
             except Exception:
                 return build_adapter_with_secret(pid, api_key="")
         return get_adapter(pid)

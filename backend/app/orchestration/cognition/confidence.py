@@ -3,7 +3,7 @@ Dristik AI Calibrated Confidence Engine
 Calculates true Bayesian multi-signal confidence from evidence quality, coverage,
 cross-page consistency, model agreement, and contradiction penalties.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, List, Optional
 import math
 from pydantic import BaseModel, Field
 from app.domain.models import Claim, PageEvidence

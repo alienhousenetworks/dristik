@@ -5,7 +5,6 @@ to dynamically select and curate tailored visualizations and spotlight metrics f
 """
 from datetime import datetime
 from typing import Dict, Any, List, Optional
-import math
 
 from app.domain.models import (
     BusinessProfile,

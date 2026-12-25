@@ -28,7 +28,6 @@ from app.reporting.monthly.monthly_models import (
     SiteHealthIssueRow,
     TechnicalHealthCheckRow,
     TrackedKeywordRow,
-    WhiteLabelBrand,
     WinLossRiskRow,
 )
 

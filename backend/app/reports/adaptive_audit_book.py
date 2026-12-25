@@ -15,12 +15,11 @@ Supports 8 core report families:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
-import html
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from app.evidence_integrity import validate_score
 from app.reports.snapshot_provenance import (
     format_audit_execution_metadata,
     render_snapshot_provenance_bar,
@@ -34,7 +33,6 @@ from app.reports.publishing_engine import (
     PublicationHtmlRenderer,
     PublicationMetadata,
     PdfPublishingPipeline,
-    PdfQualityAssurance,
     PdfValidationReport,
     _esc,
 )
@@ -718,10 +716,8 @@ def compute_toc_pagination(manifest: Dict[str, Any]) -> Dict[str, int]:
 
 
 from app.reports.plain_english_engine import (
-    PlainEnglishEngine,
     generate_section_explanation,
     render_section_business_callout,
-    render_plain_english_finding_card,
 )
 
 
@@ -1059,7 +1055,7 @@ def _build_ch_seo(report: Any, manifest: Dict[str, Any]) -> str:
         <div class="card">
             <div class="card-kicker">ROBOTS &amp; SITEMAP</div>
             <div class="card-title">{robots_title} · {sitemap_title}</div>
-            <p style="font-size: 8pt; color: #475569;">{f'Sitemap confirmed at {sitemap_url}.' if sitemap_url else 'Direct crawler accessibility checked against origin rules.'}</p>
+            <p style="font-size: 8pt; color: #475569;">{f'Sitemap confirmed at {_esc(sitemap_url)}.' if sitemap_url else 'Direct crawler accessibility checked against origin rules.'}</p>
         </div>
     </div>
 
@@ -2466,7 +2462,7 @@ def _build_ch_cro_value_prop(report: Any, manifest: Dict[str, Any]) -> str:
     comp_disp = f"{float(ux_score):.0f}/100" if ux_score is not None else "NOT MEASURED"
     vp = getattr(cro_audit, "value_prop", None) if cro_audit else None
     if vp and getattr(vp, "clarity_grade", None):
-        comp_disp = f"Grade {vp.clarity_grade}" + (f" ({float(ux_score):.0f}/100)" if ux_score is not None else "")
+        comp_disp = f"Grade {_esc(vp.clarity_grade)}" + (f" ({float(ux_score):.0f}/100)" if ux_score is not None else "")
     align_disp = getattr(cro_audit, "h1_meta_alignment", None) if cro_audit else None
     align_disp = str(align_disp).upper() if align_disp else ("MEASURED" if vp_rows else "NOT MEASURED")
     fric_disp = getattr(cro_audit, "cognitive_friction", None) if cro_audit else None
@@ -2756,7 +2752,6 @@ def _build_ch_cro_trust(report: Any, manifest: Dict[str, Any]) -> str:
 
 
 def _build_ch_cro_visual_hierarchy(report: Any, manifest: Dict[str, Any]) -> str:
-    from app.cro.cro_chapter_visuals import cro_ten_dimension_scorecard_svg
     from app.cro.visual_inspector import VIEWPORT_PROFILES, VIEWPORT_DISCLOSURE
 
     all_findings = _report_findings(report)
@@ -2982,7 +2977,6 @@ def _build_ch_cro_checkout(report: Any, manifest: Dict[str, Any]) -> str:
 
 def _build_ch_cro_experiments(report: Any, manifest: Dict[str, Any]) -> str:
     from app.cro.cro_chapter_visuals import cro_ten_dimension_scorecard_svg
-    from app.cro.scoring import CroScoringEngine
 
     all_findings = _report_findings(report)
     findings = [
@@ -3616,7 +3610,8 @@ async def render_adaptive_audit_book_pdf(
     """
     Renders publication-grade PDF using two-pass layout and automated QA validation.
     """
-    doc = build_adaptive_publication_document(
+    doc = await asyncio.to_thread(
+        build_adaptive_publication_document,
         report,
         report_type=report_type,
         title_override=title_override,

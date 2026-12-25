@@ -5,13 +5,14 @@ Converts Dristik audit findings into:
 2. 1-Click Jira Software / Linear Issue Tickets
 """
 import os
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
+from app.core.security.safe_http import safe_client
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_permission
+from app.identity.deps import require_permission
 
 router = APIRouter(prefix="/remediation", tags=["Developer Sync Engine"])
 
@@ -81,9 +82,15 @@ class DeveloperSyncEngine:
             f"*Remediation Guidance*:\n{req.remediation_advice}\n\n"
             f"*Suggested Patch*:\n{req.suggested_patch or 'N/A'}"
         )
-        base_url = (req.jira_base_url or os.getenv("JIRA_BASE_URL") or "").strip().rstrip("/")
-        email = (req.jira_email or os.getenv("JIRA_EMAIL") or "").strip()
-        api_token = (req.jira_api_token or os.getenv("JIRA_API_TOKEN") or "").strip()
+        if req.jira_base_url:
+            # The server's own Jira login must never be sent to an address the caller chose.
+            base_url, email, api_token = req.jira_base_url, req.jira_email, req.jira_api_token
+        else:
+            base_url = os.getenv("JIRA_BASE_URL")
+            email = req.jira_email or os.getenv("JIRA_EMAIL")
+            api_token = req.jira_api_token or os.getenv("JIRA_API_TOKEN")
+        base_url = (base_url or "").strip().rstrip("/")
+        email, api_token = (email or "").strip(), (api_token or "").strip()
 
         if not (base_url and email and api_token):
             return {
@@ -117,7 +124,7 @@ class DeveloperSyncEngine:
             }
         }
         try:
-            with httpx.Client(timeout=15.0) as client:
+            with safe_client(timeout=15.0) as client:
                 resp = client.post(
                     f"{base_url}/rest/api/3/issue",
                     auth=(email, api_token),

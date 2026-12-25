@@ -19,7 +19,6 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.models import (
-    BusinessProfile,
     FindingEvidence,
     ContradictionReport,
     SemanticBusinessRepresentation,

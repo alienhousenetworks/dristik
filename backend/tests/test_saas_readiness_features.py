@@ -221,3 +221,52 @@ def test_razorpay_subscription_lifecycle_and_webhooks(client):
         assert ref_res.status_code == 200
         assert ref_res.json()["refunded"] is True
         assert get_payment_store().get_order("order_ref_1").status == "refunded"
+
+
+def _webhook(client, event_id: str, event: str, **entities):
+    raw = json.dumps({"event": event, "payload": {k: {"entity": v} for k, v in entities.items()}}).encode()
+    sig = hmac.new(b"whsec_test_xyz", raw, hashlib.sha256).hexdigest()
+    res = client.post("/api/v1/payments/webhooks/razorpay", content=raw,
+                      headers={"x-razorpay-signature": sig, "x-razorpay-event-id": event_id})
+    assert res.status_code == 200, res.text
+    return res.json()
+
+
+def _sub(org_id: str, status: str, **kw) -> SubscriptionRecord:
+    rec = SubscriptionRecord(subscription_id="sub_1", org_id=org_id, plan_id="monitoring-growth", plan_name="Growth",
+                             razorpay_plan_id="plan_1", amount_inr=100, amount_paise=10000, status=status, **kw)
+    get_payment_store().save_subscription(rec)
+    return rec
+
+
+def test_partial_refund_changes_nothing_and_a_full_one_does(client):
+    org_id = _signup(client, "ref@acme.test", "Ref Org")["user"]["org_id"]
+    store = get_payment_store()
+    store.save_order(OrderRecord(order_id="o1", plan_id="starter", plan_name="Starter", amount_inr=999, amount_paise=99900,
+                                 target_url="https://acme.test", org_id=org_id, status="paid", payment_id="pay_1"))
+    assert _webhook(client, "e1", "refund.processed", refund={"payment_id": "pay_1", "amount": 100})["partial"] is True
+    assert store.get_order("o1").status == "paid"
+    assert _webhook(client, "e2", "refund.processed", refund={"payment_id": "pay_1", "amount": 99900})["refunded"] is True
+    assert store.get_order("o1").status == "refunded"
+
+
+def test_a_late_webhook_does_not_revive_a_cancelled_subscription(client):
+    org_id = _signup(client, "late@acme.test", "Late Org")["user"]["org_id"]
+    _sub(org_id, "cancelled")
+    _webhook(client, "e1", "subscription.activated", subscription={"id": "sub_1"})
+    assert get_payment_store().get_subscription("sub_1").status == "cancelled"
+
+
+def test_a_second_subscription_is_refused_while_one_runs(client):
+    org_id = _signup(client, "two@acme.test", "Two Org")["user"]["org_id"]
+    _sub(org_id, "active", current_end=time.time() + 86400)
+    res = client.post("/api/v1/payments/subscriptions", json={"plan_id": "monitoring-growth"})
+    assert res.status_code == 409 and "SUBSCRIPTION_EXISTS" in res.text
+
+
+def test_unverified_login_is_refused_with_a_fresh_link(client, monkeypatch):
+    _signup(client, "unv@acme.test", "Unv Org")
+    client.post("/api/v1/auth/logout")
+    monkeypatch.setenv("REQUIRE_EMAIL_VERIFICATION", "1")
+    res = client.post("/api/v1/auth/login", json={"email": "unv@acme.test", "password": "Password123!"})
+    assert res.status_code in (401, 403) and "verif" in res.text.lower()

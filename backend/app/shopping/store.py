@@ -335,6 +335,12 @@ def finish_run(org: str, pid: str, rid: str, status: str, counts: Dict[str, Any]
                   (status, now(), json.dumps(counts), org, pid, rid))
 
 
+def fail_interrupted_runs(org: str, pid: str) -> None:
+    """Close runs that never finished. Call only while holding the project's run lease."""
+    with connect() as c:
+        c.execute("UPDATE shp_runs SET status='FAILED', finished_at=? WHERE org_id=? AND project_id=? AND status='RUNNING'", (now(), org, pid))
+
+
 def runs(org: str, pid: str, limit: int = 30) -> List[Dict[str, Any]]:
     with connect() as c:
         return _rows(c.execute("SELECT * FROM shp_runs WHERE org_id=? AND project_id=? ORDER BY started_at DESC LIMIT ?", (org, pid, limit)).fetchall())

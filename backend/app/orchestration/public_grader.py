@@ -7,6 +7,7 @@ measurement and is listed under checks that were not run.
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import re
@@ -186,7 +187,7 @@ def _ratio(passed: int, total: int) -> Optional[int]:
 async def _fetch(client: httpx.AsyncClient, url: str) -> _Fetch:
     current = url
     for _hop in range(4):
-        safe, reason = is_safe_url(current)
+        safe, reason = await asyncio.to_thread(is_safe_url, current)
         if not safe:
             return _Fetch(url=current, error=reason)
         try:
@@ -252,7 +253,7 @@ async def run_public_grade(raw_domain: str, client: Optional[httpx.AsyncClient] 
     domain = normalize_public_domain(raw_domain)
     observed_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     homepage = f"https://{domain}/"
-    safe, reason = is_safe_url(homepage)
+    safe, reason = await asyncio.to_thread(is_safe_url, homepage)
     if not safe:
         raise ValueError(reason)
 

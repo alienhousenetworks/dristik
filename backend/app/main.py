@@ -126,7 +126,8 @@ def verify_docs_access(
     # 2. HTTP Basic Auth dialog in browser
     if credentials:
         try:
-            user, _ = service.login(credentials.username, credentials.password)
+            user, token = service.login(credentials.username, credentials.password)
+            service.logout(token)  # the browser resends the password each time; keep no session for it
             is_staff_or_admin = (
                 user.is_system
                 or user.role in (UserRole.SYSTEM_ADMIN, UserRole.OWNER, UserRole.ADMIN)
@@ -138,6 +139,11 @@ def verify_docs_access(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access restricted to administrators and staff members.",
             )
+        except service.MfaRequired as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account uses two-factor sign-in. Sign in to Dristik in this browser, then open the docs again.",
+            ) from exc
         except ValueError:
             pass
 
@@ -150,7 +156,7 @@ def verify_docs_access(
 
 
 import json
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 @app.get("/docs", include_in_schema=False)
 def get_documentation(_user: UserIdentity = Depends(verify_docs_access)):
@@ -339,7 +345,10 @@ def _readiness_checks(state) -> dict:
         checks["storage"] = {"ok": False, "error": type(exc).__name__}
 
     if getattr(state, "run_background_workers", True):
-        checks["worker_queue"] = {"ok": bool(getattr(state, "worker_queue_ready", False))}
+        from app.workers.queue import task_queue
+
+        # Started once is not enough: a crashed worker loop must take this server out of rotation.
+        checks["worker_queue"] = {"ok": bool(getattr(state, "worker_queue_ready", False)) and task_queue.is_running}
         checks["scheduler"] = {"ok": bool(getattr(state, "scheduler_ready", False))}
     else:
         # Workers run in their own processes; this API server only needs to reach the database.

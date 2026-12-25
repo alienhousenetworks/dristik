@@ -17,30 +17,15 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.evidence.models import Evidence
-from app.evidence.store import EvidenceStore
-from app.domain.models import CrawlManifest, PageEvidence, BusinessProfile
 from app.domain.enums import VerificationStatus, Category, Severity
 from app.cognition.blackboard import CognitiveBlackboard
-from app.inference.prompt_compiler import PromptCompiler, GLOBAL_POLICY
+from app.inference.prompt_compiler import PromptCompiler
 from app.inference.schemas.shared import strip_ungrounded_numbers
 from app.inference.schemas.compat import legacy_adapt
-from app.inference.schemas.agent_schemas import (
-    BusinessExtractOutput,
-    BusinessPositionOutput,
-    GeoAuditOutput,
-    AiSearchBatchOutput,
-    CriticOutput,
-    SynthesizerOutput,
-    StrategistOutput,
-)
-from app.agents.legacy.business import BusinessIntelligenceAgent
-from app.agents.legacy.geo import GeoAgent
-from app.agents.legacy.ai_search import AiSearchSimulationAgent, commercial_queries
 from app.agents.page.intelligence import validate_and_clip_copy, SuggestedCopy
 from app.workers.critic_worker import CognitiveCriticWorker
 from app.workers.synthesizer_worker import CognitiveSynthesizerWorker
 from app.inference.model_router import ModelRouter
-from app.evidence.site_facts import extract_site_facts
 
 
 # --------------------------------------------------------------------------
@@ -109,74 +94,11 @@ def test_number_sanitizer():
 # --------------------------------------------------------------------------
 # 3. Schema escape test
 # --------------------------------------------------------------------------
-@pytest.mark.asyncio
-async def test_schema_escape():
-    # When page has no pricing, detected_answer must be "cannot answer from site"
-    blackboard = CognitiveBlackboard(run_id="test_run", website_url="https://nopricing.com")
-    blackboard.site_facts = {"pricing_signals_present": False, "business_name_candidates": ["NoPricing Inc"]}
-
-    mock_router = ModelRouter()
-    # Mock LLM returning empty/unsupported answer
-    mock_router.generate_structured = AsyncMock(return_value={
-        "evaluations": [
-            {
-                "query": "How is NoPricing Inc priced?",
-                "question_type": "pricing",
-                "evidence_quality": "none",
-                "detected_answer": "cannot answer from site",
-                "gap_analysis": "No pricing on page",
-                "citation_readiness": "low",
-                "hallucination_vulnerability": "high"
-            }
-        ],
-        "claims": []
-    })
-
-    agent = AiSearchSimulationAgent(mock_router)
-    result = await agent.run(blackboard)
-
-    assert result["evaluations_count"] == 6
-    pricing_eval = next(e for e in blackboard.ai_search_evaluations if "priced" in e.query)
-    assert pricing_eval.detected_answer == "cannot answer from site"
-    assert pricing_eval.score is None or pricing_eval.score <= 3
 
 
 # --------------------------------------------------------------------------
 # 4. JSON-LD patch test
 # --------------------------------------------------------------------------
-@pytest.mark.asyncio
-async def test_jsonld_patch_no_unobserved_urls():
-    blackboard = CognitiveBlackboard(run_id="test_run", website_url="https://example.com")
-    blackboard.site_facts = {
-        "final_url": "https://example.com",
-        "schemas_detected": ["WebSite"],
-        "sameas_urls": ["https://twitter.com/realaccount"]
-    }
-
-    mock_router = ModelRouter()
-    mock_router.generate_structured = AsyncMock(return_value={
-        "entity_clarity_band": "strong",
-        "production_jsonld_patch": {
-            "@context": "https://schema.org",
-            "@type": "Organization",
-            "name": "Example Corp",
-            "logo": "https://example.com/fake-logo.png",
-            "sameAs": [
-                "https://www.linkedin.com/company/fake-unobserved",
-                "https://twitter.com/realaccount"
-            ]
-        },
-        "claims": []
-    })
-
-    geo_agent = GeoAgent(mock_router)
-    result = await geo_agent.run(blackboard)
-
-    patch_out = result["production_jsonld_patch"]
-    # The LinkedIn URL was unobserved in site_facts, so it must be purged!
-    assert "https://www.linkedin.com/company/fake-unobserved" not in patch_out["sameAs"]
-    # Observed Twitter URL is retained
-    assert "https://twitter.com/realaccount" in patch_out["sameAs"]
 
 
 # --------------------------------------------------------------------------

@@ -9,7 +9,7 @@ vi.mock('@/api/client', async (orig) => {
   const get = vi.fn(async () => ({
     org_id: 'o', days: 30, total_credits: 4, total_cost_usd: 0.0021, cost_note: 'USD is summed only over priced calls.',
     items: [{ provider: 'dataforseo', mode: 'builtin', status: 'OK', calls: 2, units: 2, credits: 4, cost_usd: 0.0021, priced_calls: 1 }],
-    budgets: [{ budget_id: 'bud_1', provider: 'dataforseo', period: 'month', limit_calls: null, limit_credits: 5, limit_usd: null, enforcement: 'block', warn_at_pct: 80, period_start: '', in_flight_calls: 1,
+    budgets: [{ budget_id: 'bud_1', provider: 'dataforseo', period: 'month', limit_calls: null, limit_credits: 5, enforcement: 'block', warn_at_pct: 80, period_start: '', in_flight_calls: 1,
       metrics: [{ metric: 'credits', spent: 4, limit: 5, used_pct: 80, state: 'WARNING' }] }],
   }));
   return { ...actual, api: { ...actual.api, get, put, delete: vi.fn() } };

@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from urllib.parse import urlparse
-from typing import Dict, List, Optional, Set, Any, Tuple
+from typing import Dict, List, Optional, Set, Any
 import httpx
 from app.domain.models import RedirectHop, HostVariantProbeResult, RedirectAuditReport
 

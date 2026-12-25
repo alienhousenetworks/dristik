@@ -8,7 +8,7 @@ department work packages, and strict role-based verification separation.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.geo.models import (
     GEOAuditScope,

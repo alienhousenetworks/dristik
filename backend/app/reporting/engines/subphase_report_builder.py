@@ -8,7 +8,6 @@ from __future__ import annotations
 from app.remediation.hsts_policy import HSTS_RECOMMENDATION
 import logging
 from typing import Any, Dict, List, Optional
-from datetime import datetime, timezone
 
 from app.reporting.contracts.subphase_contract import (
     ConfidenceLevel,

@@ -3,10 +3,9 @@ Specialized SEO Agent:
 Evaluates industry and multi-channel SEO patterns: Local SEO & Google Business Profile,
 International Hreflang, E-Commerce product markup, and Programmatic templates.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
-from app.domain.enums import Category, Severity, ClaimType
 
 
 class SpecializedSeoAgent(BaseAgent):

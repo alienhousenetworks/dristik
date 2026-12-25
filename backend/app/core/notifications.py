@@ -24,6 +24,7 @@ def notify(
     event: str = "notice",
     reply_to: Optional[str] = None,
     sender_name: Optional[str] = None,
+    html: Optional[str] = None,
 ) -> dict:
     recipient = (to_email or settings.NOTIFY_EMAIL or "").strip()
     host = (settings.SMTP_HOST or "").strip()
@@ -46,6 +47,8 @@ def notify(
         message["Reply-To"] = reply_to
     message["To"] = recipient
     message.set_content(body)
+    if html:
+        message.add_alternative(html, subtype="html")
     try:
         port = int(settings.SMTP_PORT or 587)
         smtp_cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP

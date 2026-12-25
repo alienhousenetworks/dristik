@@ -10,10 +10,9 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, List, Optional, Tuple
 
 from app.domain.models import ExecutiveReport, Finding
-from app.domain.enums import Severity
 
 logger = logging.getLogger(__name__)
 

@@ -1,6 +1,6 @@
 # from sqlalchemy import Column, String, DateTime, ForeignKey, JSON, Boolean
 from datetime import datetime, timezone
-from app.db.base import Base, Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+from app.db.base import Base, Column, String, Boolean, DateTime, ForeignKey, JSON
 
 class Integration(Base):
     __tablename__ = "integrations"

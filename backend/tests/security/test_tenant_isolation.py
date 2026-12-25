@@ -5,7 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.identity.authorization import UserIdentity
-from app.identity.roles import UserRole
+from app.identity.authorization import UserRole
 from app.identity.tenancy.isolation import require_analysis
 import app.identity.access as access
 

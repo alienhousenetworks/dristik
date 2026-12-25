@@ -1,6 +1,5 @@
 """Dossier score, SERP copy, and Google channel status stay internally consistent."""
 from app.integrations.google_report import collect_google_performance, map_analytics, map_search_console
-from app.remediation.serp_text import fit_serp_text
 from app.scoring.displayed_score import align_story_score, displayed_composite, story_matches_composite
 
 
@@ -65,13 +64,6 @@ def test_story_match_rejects_a_headline_that_is_not_the_composite():
     assert story_matches_composite(story, 80.0) is False
     assert story_matches_composite("No score in this sentence.", 80.0) is True
     assert story_matches_composite("Enterprise Platform scores 68.0/100 (grade C).", 68.0) is True
-
-
-def test_serp_copy_does_not_invent_a_period_on_a_fragment():
-    source = "Discover pricing from Acme for teams who need a complete explanation of the rollout plan and the support model before they buy today please continue"
-    fitted = fit_serp_text(source, 160)
-    assert len(fitted) <= 160
-    assert not fitted.endswith(".") or source[: len(fitted)].rstrip().endswith(".")
 
 
 def test_disconnected_google_channels_have_no_metrics():

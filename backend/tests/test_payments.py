@@ -176,6 +176,71 @@ def test_post_analysis_voucher_entitlement_enforcement(monkeypatch):
     assert "ENTITLEMENT_VIOLATION" in resp_mismatch.json()["detail"]
 
 
+    # 4. A mismatch does not spend it. The first real use does, and only that one.
+    ok = {"website_url": "https://supabase.com", "voucher_code": voucher.voucher_code, "max_crawl_pages": 5}
+    if store.get_voucher(voucher.voucher_code).redeemed_count:
+        pytest.fail("a refused request spent the voucher")
+    monkeypatch.setattr("app.api.routes.audits.analyses._process_without_worker_loop", lambda *_: None)
+    dearer = client.post("/api/v1/analyses", json={**ok, "audit_tier": "enterprise"})
+    assert dearer.status_code == 403 and "up to the Growth Intelligence tier" in dearer.json()["detail"]
+    ok["audit_tier"] = "growth"
+    first = client.post("/api/v1/analyses", json=ok)
+    assert first.status_code in (200, 201, 202), first.text
+    again = client.post("/api/v1/analyses", json=ok)
+    assert again.status_code == 403 and "already been used" in again.json()["detail"]
+    # 5. An audit that never got to run gives it back once.
+    assert store.release_voucher(first.json()["analysis_id"]) is True
+    assert store.release_voucher(first.json()["analysis_id"]) is False
+
+
+def test_every_one_time_plan_covers_its_own_page_count_and_a_dearer_plan_never_covers_less():
+    from app.api.routes.platform.payments import AUDIT_PLANS
+    from app.domain.commercial.tiers import _VOUCHER_TIERS, get_tier_spec, tier_within, voucher_tier
+
+    assert set(_VOUCHER_TIERS) == {p["id"] for p in AUDIT_PLANS}
+    for plan in AUDIT_PLANS:
+        assert get_tier_spec(voucher_tier(plan["id"])).features.max_pages >= plan["limits"]["max_pages"]
+    assert voucher_tier("growth") == "premium"  # the plan, not the mid-level tier of the same name
+    assert tier_within("starter", "premium") and not tier_within("enterprise", "premium")
+    assert voucher_tier("monitoring-growth") == "basic"
+
+
+def test_a_voucher_used_at_the_same_moment_is_accepted_once():
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.payments.store import get_payment_store
+
+    store, uid = get_payment_store(), _uuid.uuid4().hex[:8]
+    code = store.issue_voucher(f"order_race_{uid}", "professional", "https://a.example", f"pay_{uid}", 10).voucher_code
+    with ThreadPoolExecutor(8) as pool:
+        got = list(pool.map(lambda i: store.redeem_voucher(code, "https://a.example", 5, f"run_{uid}_{i}", "growth")[0], range(8)))
+    assert got.count(True) == 1
+
+
+@pytest.mark.parametrize("rerun,left", [(None, 0), ("a:rerun:1", 1)])
+def test_a_failed_audit_gives_the_voucher_back_but_a_failed_rerun_does_not(monkeypatch, rerun, left):
+    import asyncio
+
+    from app.orchestration.orchestrator import AnalysisOrchestrator
+    from app.payments.store import get_payment_store
+
+    store, uid = get_payment_store(), _uuid.uuid4().hex[:8]
+    code = store.issue_voucher(f"order_fail_{uid}", "professional", "https://a.example", f"pay_{uid}", 10).voucher_code
+    orch = AnalysisOrchestrator()
+    run = orch.create_run("https://a.example", org_id=client.org_id, audit_tier="basic")
+    assert store.redeem_voucher(code, "https://a.example", 1, run.analysis_id, "basic")[0]
+
+    async def broken(*_a, **_k):
+        raise RuntimeError("site unreachable")
+
+    monkeypatch.setattr(orch, "_emit_event", broken)
+    try:
+        asyncio.run(orch.execute_analysis_pipeline(run.analysis_id, "https://a.example", 1, audit_tier="basic", credit_reference_id=rerun))
+    except RuntimeError:
+        pass
+    assert store.get_voucher(code).redeemed_count == left
+
+
 def _rzp_signature(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
@@ -261,3 +326,5 @@ def test_verify_payment_credits_the_ordering_org_not_the_requested_one(monkeypat
     })
     assert res.status_code == 200, res.text
     assert get_store().get_credit_balance(other.org_id) == other_before
+    assert res.json()["credits_added"] == pack["credits"]
+    assert res.json()["voucher_code"] is None and payment_store.voucher_for_order(order_id) is None

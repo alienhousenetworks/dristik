@@ -55,7 +55,7 @@ export function GeoSchedulesCard({ domain, schedules }: { domain: string | null 
           <button type="button" disabled={busy} onClick={() => create.mutate()} className="rounded-control bg-accent px-2 py-0.5 font-medium text-white hover:bg-accent-hover disabled:opacity-50">Add schedule</button>
         </div>
       ) : null}
-      <p className="text-[11px] text-ink-muted">Each run is a monitoring GEO audit on the live providers you have connected, capped by the schedule's per-run budget. Providers that aren't connected show as failed runs, never as visibility.</p>
+      <p className="text-[11px] text-ink-muted">Each run is a monitoring GEO audit on the live providers you have connected, capped by the schedule's AI call limit and your plan's monthly checks. Providers that aren't connected show as failed runs, never as visibility.</p>
       {error ? <ErrorState error={error} /> : null}
     </div>
   );

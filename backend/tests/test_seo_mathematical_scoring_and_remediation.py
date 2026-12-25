@@ -172,6 +172,8 @@ async def test_orchestrator_post_audit_synthesis(tmp_path):
         domain="synth-test.com",
         config=config,
         db_path=db_file,
+        # A crawled page with a real defect: without any page there is nothing to remediate.
+        seed_pages=[{"url": "https://synth-test.com/", "status_code": 200, "headers": {}, "title": ""}],
     )
 
     result = await orchestrator.run()

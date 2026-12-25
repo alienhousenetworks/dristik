@@ -18,7 +18,6 @@ import asyncio
 from types import SimpleNamespace
 from urllib.parse import urlparse
 
-import pytest
 
 from app.aeo.intelligence.question_page_graph import QuestionPageGraphEngine
 from app.aeo.intelligence.question_universe import QuestionUniverseGenerator
@@ -53,7 +52,6 @@ from app.domain.ecommerce_platform import (
 from app.geo.models import GEOAuditScope
 from app.geo.specialists import GEOAuditContext
 from app.geo.specialists.readiness import run_department_d
-from app.orchestration.finding_deduplicator import FindingDeduplicator
 from app.seo.intelligence.crawlability_indexability import EcommerceIndexabilityAuditor
 from app.seo.intelligence.structured_data import StructuredDataEngine
 
@@ -401,13 +399,3 @@ def test_scenario_10_hybrid_section_wise_and_b2b_zero_regression():
     b2b_urls = ["https://acme-saas.test/", "https://acme-saas.test/pricing", "https://acme-saas.test/docs", "https://acme-saas.test/about"]
     assert detect_site_composition(urls=b2b_urls) == "non_commerce"
     assert EcommerceAllocationPolicy(max_pages=25, site_composition="non_commerce").archetype_quotas() == {}
-
-    # Template-level finding deduplication preserves affected URLs & calibrates systemic severity
-    merged = FindingDeduplicator.consolidate_template_findings([
-        {"code": "ECOM_COLLECTION_SCOPED_PDP_CANONICAL", "template_id": "tpl_pdp_01", "url": "https://brand.test/collections/hw/products/a", "severity": "HIGH"},
-        {"code": "ECOM_COLLECTION_SCOPED_PDP_CANONICAL", "template_id": "tpl_pdp_01", "url": "https://brand.test/collections/hw/products/b", "severity": "HIGH"},
-    ])
-    assert len(merged) == 1
-    assert merged[0]["is_systemic_template"] is True
-    assert len(merged[0]["affected_urls"]) == 2
-    assert merged[0]["severity"] == "CRITICAL"

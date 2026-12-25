@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from html.parser import HTMLParser
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
 from app.aeo.intelligence.semantic_judge import llm_judge_json

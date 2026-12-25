@@ -3,7 +3,6 @@ Dristik AI Stateful Mission Execution Graph Engine
 Provides LangGraph-compatible stateful DAG orchestration, explicit transitions,
 conditional routing, bounded reflection cycles, event-driven streaming, and human approval gates.
 """
-import asyncio
 import inspect
 from typing import Dict, Any, Callable, List, Optional, Union, Awaitable
 from datetime import datetime
@@ -148,12 +147,6 @@ class CompiledStateGraph:
                 "node": current_node_name,
                 "timestamp": datetime.now().isoformat()
             })
-
-            # Check for early termination condition (e.g. Budget exhausted)
-            if state.budget.spent_usd > state.budget.max_budget_usd:
-                state.events.append({"event": "budget_limit_reached", "spent": state.budget.spent_usd})
-                current_node_name = END
-                break
 
             # Route to next node
             if current_node_name in self.conditional_edges:

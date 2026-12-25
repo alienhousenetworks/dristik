@@ -7,6 +7,7 @@ NOT_MEASURED or NOT_CONNECTED.
 """
 from __future__ import annotations
 
+import logging
 import json
 from collections import Counter
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from typing import Any, Dict, List, Optional
 
 from app.ask_ai.schemas import DataCoverageItem, WorkingBreakdown
 
+
+logger = logging.getLogger(__name__)
 
 def _norm_host(value: str) -> str:
     raw = (value or "").strip().lower()
@@ -60,8 +63,9 @@ def _safe_num(val: Any) -> Optional[float]:
 def discover_specialist_agents(limit: int = 120) -> List[Dict[str, Any]]:
     """Discover live specialist agents from Dristik's SPECIALIST_AGENTS_V3 registry."""
     try:
-        from app.orchestration.agent_registry import SPECIALIST_AGENTS_V3
+        from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
     except Exception:
+        logger.warning("Specialist agent registry unavailable", exc_info=True)
         return []
 
     out: List[Dict[str, Any]] = []
@@ -69,7 +73,7 @@ def discover_specialist_agents(limit: int = 120) -> List[Dict[str, Any]]:
         out.append({
             "agent_id": aid,
             "name": getattr(defn, "agent_name", aid),
-            "pillar": str(getattr(defn, "pillar", "") or ""),
+            "pillar": str(getattr(defn, "domain", "") or ""),
             "capabilities": list(getattr(defn, "capabilities", None) or []),
             "dependencies": list(getattr(defn, "dependencies", None) or []),
             "allowed_models": list(getattr(defn, "allowed_models", None) or []),

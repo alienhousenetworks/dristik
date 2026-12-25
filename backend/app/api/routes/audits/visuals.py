@@ -19,7 +19,6 @@ from typing import Optional
 from urllib.parse import urlparse
 import re
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 

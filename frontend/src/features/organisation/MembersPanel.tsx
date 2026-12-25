@@ -42,6 +42,7 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
   const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'analyst' });
   const [linkForm, setLinkForm] = useState({ full_name: '', email: '', role: 'analyst' });
   const [lastInviteUrl, setLastInviteUrl] = useState<string | null>(null);
+  const [inviteEmailed, setInviteEmailed] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   const invitationsQuery = useQuery({
@@ -56,6 +57,7 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
     onSuccess: (res) => {
       setLinkForm({ full_name: '', email: '', role: 'analyst' });
       setLastInviteUrl(res.invite_url);
+      setInviteEmailed(res.delivery_status === 'sent');
       void qc.invalidateQueries({ queryKey: ['orgs', 'invitations'] });
     },
   });
@@ -214,7 +216,8 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
             </button>
             {lastInviteUrl ? (
               <span className="truncate text-[12px] text-status-ok">
-                Invite ready: <code className="select-all text-ink-primary">{lastInviteUrl}</code>
+                {inviteEmailed ? 'Invite emailed. Link:' : 'The email was not sent. Copy this link to your teammate:'}{' '}
+                <code className="select-all text-ink-primary">{lastInviteUrl}</code>
               </span>
             ) : null}
           </div>

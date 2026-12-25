@@ -1137,6 +1137,19 @@ def pillar_thesis(d: BookData, p: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def field_vitals(crux: Any) -> Optional[Tuple[str, str]]:
+    """Text and status of the real-user vitals Google returned, or None when it has none for this site."""
+    parts, over = [], False
+    for label, key, unit, limit in (("LCP", "lcp_p75", " ms", 2500), ("INP", "inp_p75", " ms", 200), ("CLS", "cls_p75", "", 0.1)):
+        value = g(crux, key)
+        try:
+            over = float(value) > limit or over
+        except (TypeError, ValueError):
+            continue
+        parts.append(f"{label} {value}{unit}")
+    return (" · ".join(parts), "risk" if over else "pass") if parts else None
+
+
 def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
     r = d.report
     out = [
@@ -1205,14 +1218,9 @@ def ch_seo(d: BookData, num: str, for_pdf: bool, full: bool) -> str:
         v = float(g(cs, "avg_ttfb_ms"))
         R["1.3"].append(row("Server", "Average server TTFB (lab)", f"{v:.0f} ms", "pass" if v < 600 else ("risk" if v < 1000 else "broken"), "Target under 600 ms; under 300 ms is excellent"))
     if crux_val:
-        lcp, inp, cls = g(crux_val, "lcp_p75"), g(crux_val, "inp_p75"), g(crux_val, "cls_p75")
-        worst = "pass"
-        try:
-            if float(lcp) > 2500 or float(inp) > 200 or float(cls) > 0.1:
-                worst = "risk"
-        except (TypeError, ValueError):
-            pass
-        R["1.3"].append(row("Field data", "Core Web Vitals (CrUX p75)", f"LCP {lcp} ms · INP {inp} ms · CLS {cls}", worst, "Thresholds: LCP ≤2500, INP ≤200, CLS ≤0.1"))
+        field = field_vitals(crux_val)
+        if field:
+            R["1.3"].append(row("Field data", "Core Web Vitals (CrUX p75)", field[0], field[1], "Thresholds: LCP ≤2500, INP ≤200, CLS ≤0.1"))
     if g(serp, "total_urls_evaluated"):
         t = g(serp, "total_urls_evaluated")
         tt = g(serp, "titles_truncated_count", 0)
@@ -3343,7 +3351,7 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
     from app.crawl.browser import BrowserRenderService
 
     book = book.upper()
-    d = build_book_data(report)
+    d = await asyncio.to_thread(build_book_data, report)
     if workspace is not None:
         d.raw["workspace"] = workspace
     header, footer = _footer_templates(d, book)
@@ -3359,7 +3367,7 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
         return await BrowserRenderService.render_pdf(markup, timeout_ms=60000, header_template="<span></span>", footer_template="<span></span>")
 
     # Body is numbered from 1 (the contents page); the cover is unnumbered.
-    pass1 = await _render(build_html(d, book, for_pdf=True, part="body"))
+    pass1 = await _render(await asyncio.to_thread(build_html, d, book, for_pdf=True, part="body"))
     if not pass1:
         return None
     page_map: Dict[str, int] = {}
@@ -3369,10 +3377,10 @@ async def render_book_pdf(report: Any, book: str = "COMPLETE", render_fn: Option
         logger.warning("Book page resolution failed: %s", exc)
     body_pdf = pass1
     if page_map:
-        body_pdf = await _render(build_html(d, book, for_pdf=True, page_map=page_map, part="body")) or pass1
+        body_pdf = await _render(await asyncio.to_thread(build_html, d, book, for_pdf=True, page_map=page_map, part="body")) or pass1
     cover_pdf = await _render_cover(build_html(d, book, for_pdf=True, part="cover"))
     try:
-        return _assemble(cover_pdf, body_pdf, d, book, page_map)
+        return await asyncio.to_thread(_assemble, cover_pdf, body_pdf, d, book, page_map)
     except Exception as exc:
         logger.warning("Book assembly failed, returning body only: %s", exc)
         return body_pdf

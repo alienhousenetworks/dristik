@@ -10,11 +10,11 @@ Contains:
 """
 from __future__ import annotations
 
-import csv
 import io
 from typing import List
 
 from app.domain.models import ExecutiveReport, Finding
+from app.domain.csv_export import SafeCsvWriter
 
 
 def generate_aeo_remediation_csv(report: ExecutiveReport) -> str:
@@ -24,7 +24,7 @@ def generate_aeo_remediation_csv(report: ExecutiveReport) -> str:
     and verification acceptance criteria.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Finding ID",
@@ -98,7 +98,7 @@ def generate_aeo_question_dataset_csv(report: ExecutiveReport) -> str:
     evidence URLs, and recommended remedial answer blocks.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Question Key",
@@ -159,7 +159,7 @@ def generate_aeo_live_benchmark_csv(report: ExecutiveReport) -> str:
     Includes engine, question, run timestamp, brand mentions, citations, and status.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Test Case ID",
@@ -232,7 +232,7 @@ def generate_aeo_brand_facts_csv(report: ExecutiveReport) -> str:
     Maintains verified company details, offerings, pricing, and claims to prevent hallucinations.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Fact ID",
@@ -279,7 +279,7 @@ def generate_aeo_evidence_ledger_csv(report: ExecutiveReport) -> str:
     Provides auditable provenance trace for every finding and claim.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Evidence ID",

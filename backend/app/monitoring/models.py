@@ -36,7 +36,6 @@ class MonitoringScheduleConfig:
     monitoring_type: MonitoringType
     frequency: MonitoringFrequency
     rate_limit_rps: float = 2.0
-    cost_budget_usd: float = 50.0
     provider_call_limit: int = 1000
     enabled: bool = True
     last_run_at: Optional[datetime] = None
@@ -48,7 +47,6 @@ class MonitoringScheduleConfig:
             "monitoring_type": self.monitoring_type.value,
             "frequency": self.frequency.value,
             "rate_limit_rps": self.rate_limit_rps,
-            "cost_budget_usd": self.cost_budget_usd,
             "provider_call_limit": self.provider_call_limit,
             "enabled": self.enabled,
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,

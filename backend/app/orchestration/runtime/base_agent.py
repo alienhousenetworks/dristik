@@ -6,8 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.core.inference.model_router import ModelRouter
-from app.domain.evidence.retriever import EvidenceRetriever
-from app.domain.models import Claim, Observation
+from app.domain.models import Claim
 from app.domain.enums import Category, Severity, ClaimType
 
 class BaseAgent(ABC):

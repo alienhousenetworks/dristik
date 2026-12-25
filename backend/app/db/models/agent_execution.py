@@ -1,6 +1,5 @@
 # from sqlalchemy import Column, String, Float, DateTime, ForeignKey, JSON
-from datetime import datetime, timezone
-from app.db.base import Base, Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
+from app.db.base import Base, Column, String, Float, DateTime, ForeignKey, JSON
 
 class AgentExecution(Base):
     __tablename__ = "agent_executions"

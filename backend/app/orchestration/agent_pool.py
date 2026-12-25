@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import defaultdict, deque
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from app.core.config import settings
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3, AgentDefinition, get_agent_definition
@@ -28,6 +29,10 @@ from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.orchestration.agent_contracts import validate_agent_result
 
 logger = logging.getLogger("dristik.agent_pool")
+
+# Failures that say the AI service was busy or slow, not that the agent or its input is wrong.
+_TRANSIENT_FAILURE = re.compile(
+    r"timeout|timed out|circuit breaker|HTTP (?:429|5\d\d)|rate.?limit|overloaded|connection failed|round-robin", re.IGNORECASE)
 
 ProgressCb = Optional[Callable[[str, int, str, Dict[str, Any]], Awaitable[None]]]
 
@@ -229,6 +234,7 @@ class AgentPool:
         analysis_id = _analysis_id_of(blackboard)
         failed_dep_statuses = {"error", "failed", "unavailable", "skipped_dependency"}
 
+        retry_allowed = True
         for wave_index, full_wave in enumerate(self.waves):
             wave = [agent_id for agent_id in full_wave if agent_id in selected_set]
             if not wave:
@@ -261,6 +267,8 @@ class AgentPool:
                 continue
             tasks = [_bounded_run(agent_id) for agent_id in runnable_wave]
             packed = await asyncio.gather(*tasks, return_exceptions=True)
+            if retry_allowed:
+                packed, retry_allowed = await self._retry_transient(runnable_wave, packed, _bounded_run)
             for agent_id, payload in zip(runnable_wave, packed):
                 completed += 1
                 if isinstance(payload, Exception):
@@ -314,6 +322,34 @@ class AgentPool:
 
         return self._cumulative_summary(blackboard, summary)
 
+    @staticmethod
+    async def _retry_transient(wave: List[str], packed: List[Any], run: Callable[[str], Awaitable[Dict[str, Any]]]) -> Tuple[List[Any], bool]:
+        """Run agents that failed because the AI service was busy once more, before their dependents are skipped.
+
+        Returns the results and whether later waves may retry too. When the second try fails for most agents the
+        service is down, and retrying every wave would only double the wait.
+        """
+        def reason(res: Any) -> str:
+            if isinstance(res, Exception):
+                return f"{type(res).__name__}: {res}"
+            if not isinstance(res, dict) or str(res.get("status") or "").lower() not in ("unavailable", "failed", "error"):
+                return ""
+            return str(res.get("unavailable_reason") or res.get("error_code") or "")
+
+        again = [i for i, res in enumerate(packed) if _TRANSIENT_FAILURE.search(reason(res))]
+        if not again:
+            return packed, True
+        from app.core.inference.llm_client import provider_circuit_breaker
+
+        await asyncio.sleep(min(provider_circuit_breaker.longest_wait(), 30.0))
+        logger.info("[AgentPool] Retrying %d agent(s) after a temporary AI service failure", len(again))
+        second = await asyncio.gather(*[run(wave[i]) for i in again], return_exceptions=True)
+        packed = list(packed)
+        for i, res in zip(again, second):
+            packed[i] = res
+        still_failing = sum(1 for res in second if _TRANSIENT_FAILURE.search(reason(res)))
+        return packed, still_failing * 2 <= len(again)
+
     def _cumulative_summary(self, blackboard: CognitiveBlackboard, pass_summary: Dict[str, Any]) -> Dict[str, Any]:
         """Summary and coverage across every pass recorded on the blackboard."""
         all_results = {
@@ -334,7 +370,8 @@ class AgentPool:
             summary["agents_ran"] += 1
             if res.get("locked_by_tier"):
                 summary["locked_by_tier"] += 1
-            if status in ("unavailable", "failed"):
+            if status in ("unavailable", "failed", "skipped_dependency"):
+                # An agent whose input never arrived did no work: it is unavailable, not completed.
                 summary["unavailable"] += 1
             elif status == "unmeasured":
                 summary["unmeasured"] += 1
@@ -367,7 +404,7 @@ class AgentPool:
                 or str(res.get("status") or "unavailable")
             )
             for aid, res in all_results.items()
-            if str(res.get("status") or "").lower() in ("unavailable", "failed", "error")
+            if str(res.get("status") or "").lower() in ("unavailable", "failed", "error", "skipped_dependency")
         }
         not_applicable_reasons = {
             aid: (res.get("observations") or {}).get("unmeasured_reason") or "not_applicable"
@@ -526,6 +563,11 @@ class AgentPool:
             active_prov = self.model_router.client.provider or ""
         if not active_prov:
             active_prov = settings.get_active_provider()  # module-level import; a local import here would shadow it
+
+        from app.core.inference.llm_client import brain_pool_uses_nvidia
+
+        if active_prov.lower() == "openrouter" and brain_pool_uses_nvidia():
+            active_prov = "nvidia"  # the shared key pool may hand this call to a NVIDIA model, which answers slowly
 
         # Under Groq free tier (429 backoffs) or NVIDIA NIM (120B reasoning queued behind semaphore),
         # provide a generous outer buffer so agents do not time out while waiting for a slot.

@@ -20,7 +20,7 @@ import html
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from app.crawl.browser import BrowserRenderService
 from app.db.geo_schema import GEOStore, get_geo_store
@@ -1097,7 +1097,7 @@ class GEOReportBuilder:
                 f"<td><strong>{_esc(a.get('title'))}</strong>: {_esc(a.get('description'))}</td></tr>"
                 for a in alerts
             )
-            s_summary = ", ".join(f"{s.get('cadence')} (${s.get('max_budget_per_run_usd')}/run)" for s in scheds) or "No active monitoring schedules."
+            s_summary = ", ".join(f"{s.get('cadence')} (up to {s.get('max_live_calls_per_run')} AI calls/run)" for s in scheds) or "No active monitoring schedules."
             return (
                 f"<p><strong>Active Monitoring Schedules:</strong> {_esc(s_summary)}</p>"
                 f"<h4>Historical Audits ({len(hist)})</h4>"

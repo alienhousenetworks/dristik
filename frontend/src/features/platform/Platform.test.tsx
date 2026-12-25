@@ -11,7 +11,10 @@ const usage = {
   by_feature: [agg('content_studio', 0.4, { label: 'GEO Content Studio' }), agg('workflows', 0.1, { label: 'Workflows' })], by_model: [agg('openai / gpt-4o', 0.5)],
   by_workflow: [agg('wf_1', 0.1)], by_day: [{ ...agg('', 0.5), key: undefined, day: now.slice(0, 10) }], by_execution: [agg('job_1', 0.3)], budgets: [],
 };
-const budget = { budget_id: 'bud_1', scope: 'ai', feature: 'content_studio', period: 'month', limit_usd: 1, limit_calls: null, limit_jobs: null, max_concurrent: null,
+const unit = { samples: 2, p50_usd: 0.01, p90_usd: 0.02, mean_usd: 0.015, max_usd: 0.02, total_usd: 0.03 };
+const unitCosts = { days: 30, scope: 'org', calls_read: 2, truncated: false, notes: 'Measured from the ledger.', per_call: [{ ...unit, feature: 'ai_visibility', label: 'AI visibility' }],
+  per_check_by_engine: [{ ...unit, engine: 'gemini' }], per_execution: [], per_project_month: { ...unit, samples: 0, p90_usd: 0, p50_usd: 0, top: [] }, unpriced_calls: {} };
+const budget = { budget_id: 'bud_1', scope: 'ai', feature: 'content_studio', period: 'month', limit_calls: 1000, limit_jobs: null, max_concurrent: null,
   enforcement: 'block', warn_at_pct: 80, updated_by: 'o', updated_at: now, spent_usd: 0.4, spent_calls: 3, used_pct: 40, state: 'ok' };
 const execs = {
   since: now, dead_letter: 1, unavailable_sources: {}, counts: { running: 1, failed: 1, queued: 0, waiting: 0, succeeded: 0, partial: 0, cancelled: 0 },
@@ -53,6 +56,7 @@ const { get, post, put, del } = vi.hoisted(() => ({
 post.mockImplementation(async (path: string) => (path === '/platform/data-health/run' ? health.latest : { state: 'cancelling' }));
 get.mockImplementation(async (path: string, q?: unknown) => {
   if (path === '/platform/ai-usage') return usage;
+  if (path === '/platform/ai-usage/unit-costs') return unitCosts;
   if (path === '/platform/budgets') return { budgets: [budget], features: usage.features, job_features: ['reports', 'site_audit'] };
   if (path === '/platform/ai-usage/calls') return { calls: [] };
   if (path === '/platform/executions') return execs;
@@ -83,11 +87,11 @@ it('shows AI cost by feature with billed vs estimated split, and saves a budget'
   expect(await screen.findByText('$0.50')).toBeInTheDocument();
   expect(screen.getByText(/\$0\.01 billed by providers · \$0\.49 estimated/)).toBeInTheDocument();
   expect(screen.getAllByText('GEO Content Studio').length).toBeGreaterThan(0);
-  expect(screen.getByText('$1.00 / month')).toBeInTheDocument();
+  expect(screen.getByText('1,000 calls / month')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Budget feature'), { target: { value: 'workflows' } });
   fireEvent.change(screen.getByLabelText('Limit value'), { target: { value: '25' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save limit' }));
-  await waitFor(() => expect(put).toHaveBeenCalledWith('/platform/budgets', expect.objectContaining({ scope: 'ai', feature: 'workflows', limit_usd: 25, enforcement: 'block' })));
+  await waitFor(() => expect(put).toHaveBeenCalledWith('/platform/budgets', expect.objectContaining({ scope: 'ai', feature: 'workflows', limit_calls: 25, enforcement: 'block' })));
 });
 
 it('lists executions with dead letters, cost, cancel and retry', async () => {
@@ -131,4 +135,17 @@ it('runs data health checks and lists entities with live counts', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Entities' }));
   expect(await screen.findByText('42')).toBeInTheDocument();
   expect(screen.getByText('append_only')).toBeInTheDocument();
+});
+
+it('shows unmeasured unit costs as unavailable, and survives a partial answer', async () => {
+  const normal = get.getMockImplementation()!;
+  get.mockImplementation((path: string, q?: unknown) => (path === '/platform/ai-usage/unit-costs' ? { calls_read: 3 } : (normal as (p: string, q?: unknown) => unknown)(path, q)) as never);
+  try {
+    renderAt('/platform');
+    const label = await screen.findByText('One AI check (p90)');
+    expect(label.parentElement).toHaveTextContent('—');
+    expect(label.parentElement).not.toHaveTextContent('$0.0000');
+  } finally {
+    get.mockImplementation(normal);
+  }
 });

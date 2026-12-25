@@ -135,7 +135,9 @@ async def test_page_intelligence_uses_real_sections_aeo_gaps_and_no_double_body(
     agent = PageIntelligenceAgent(mock_router)
     await agent.run(bb)
 
-    assert mock_router.generate_structured.await_count == 1
+    # The page is analysed first, then its copy is written from that analysis.
+    calls = [c.kwargs["capability"] for c in mock_router.generate_structured.await_args_list]
+    assert calls == ["page_analysis", "content_intelligence"]
     # Page data appears exactly once. With prompt caching (LLM_PROMPT_CACHING) it moves to
     # additional_context so the site-wide site_facts prefix is cacheable; otherwise it stays in
     # site_facts. Either way it is never dumped twice.

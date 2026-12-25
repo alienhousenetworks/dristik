@@ -16,7 +16,7 @@ Schema says "IT Services", and Footer says "Digital Marketing Agency".
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set
 from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 

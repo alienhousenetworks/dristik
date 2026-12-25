@@ -36,17 +36,12 @@ def test_phase2_dynamic_budget_curve_1_to_200_pages():
     p50 = BudgetManager.compute_audit_budget(50)
     p200 = BudgetManager.compute_audit_budget(200)
 
-    # 1-page gets base overhead so site-level reasoning doesn't starve
-    assert p1.max_budget_usd >= 0.70
-    # 20 pages ~ ₹25–₹30/page effective
-    assert 22.0 <= p20.effective_per_page_inr <= 32.0
-    # Volume taper: effective per-page cost drops as pages increase from 1 -> 20 -> 50 -> 200
-    assert p1.effective_per_page_usd > p20.effective_per_page_usd > p50.effective_per_page_usd > p200.effective_per_page_usd
+    assert p1.max_model_calls <= p20.max_model_calls <= p50.max_model_calls <= p200.max_model_calls
     assert p200.max_model_calls >= 400
 
-    # frontier_all boosts budget by 1.45x and sets frontier_copy_page_cap = pages_count
+    # frontier_all allows more calls and sets frontier_copy_page_cap = pages_count
     p200_all = BudgetManager.compute_audit_budget(200, depth_mode="frontier_all")
-    assert p200_all.max_budget_usd > p200.max_budget_usd
+    assert p200_all.max_model_calls > p200.max_model_calls
     assert p200_all.frontier_copy_page_cap == 200
 
 

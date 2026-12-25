@@ -55,7 +55,7 @@ async def _safe_request(
     """HEAD/GET with manual, SSRF-checked redirects and a byte cap. Returns (status, headers, body, truncated)."""
     current = url
     for _ in range(6):
-        ok, reason = is_safe_url(current)
+        ok, reason = await asyncio.to_thread(is_safe_url, current)
         if not ok:
             raise ValueError(f"SSRF blocked: {reason}")
         async with client.stream(method, current, follow_redirects=False, timeout=timeout) as resp:

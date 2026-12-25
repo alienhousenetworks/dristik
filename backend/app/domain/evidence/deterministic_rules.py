@@ -8,7 +8,6 @@ from collections import defaultdict
 from app.domain.models import Finding, FindingEvidence, GroundedRecommendation, CrawlManifest
 from app.domain.enums import Category, Severity, RubricConfidence, EvidenceConfidence, FindingClassification
 from app.domain.evidence.store import EvidenceStore
-from app.domain.evidence.models import MachineObservation
 
 
 class DeterministicFindingEngine:

@@ -12,10 +12,6 @@ from app.core.inference.llm_client import (
 )
 from app.orchestration.agent_pool import topological_waves
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
-from app.verification.claim_lifecycle_guard import (
-    assert_no_blocked_claims_in_report,
-    partition_claims_for_report,
-)
 
 
 def test_all_registered_specialists_meet_enterprise_contract():
@@ -56,18 +52,3 @@ def test_correlation_id_propagates_and_resets():
     assert get_correlation_id() is None
 
 
-def test_claim_lifecycle_blocks_rejected_and_contested_claims():
-    claims = [
-        {"id": "c1", "verification_status": "VERIFIED", "statement": "H1 present"},
-        {"id": "c2", "verification_status": "REJECTED", "statement": "Fabricated traffic"},
-        {"id": "c3", "verification_status": "CONTESTED", "statement": "Conflicting schema"},
-        {"id": "c4", "verification_status": "INSUFFICIENT_EVIDENCE", "statement": "No proof"},
-        {"id": "c5", "verification_status": "PARTIALLY_VERIFIED", "statement": "Partial CWV"},
-    ]
-    verified, quarantined = partition_claims_for_report(claims)
-    assert [c["id"] for c in verified] == ["c1", "c5"]
-    assert [c["id"] for c in quarantined] == ["c2", "c3", "c4"]
-
-    assert_no_blocked_claims_in_report(verified)
-    with pytest.raises(ValueError, match="Claim lifecycle violation"):
-        assert_no_blocked_claims_in_report(claims)

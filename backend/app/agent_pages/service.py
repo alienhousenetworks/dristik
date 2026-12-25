@@ -11,6 +11,7 @@ published, that version still matches what humans see (parity), and it was confi
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import difflib
 import hashlib
@@ -23,7 +24,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
-import httpx
 
 from app.agent_pages import bots, compiler, store
 
@@ -77,13 +77,14 @@ def check_url(project: Dict[str, Any], url: str) -> str:
 
 # ------------------------------------------------------------------------------ fetching
 async def fetch(url: str, ua: str = HUMAN_UA, extra_headers: Optional[Dict[str, str]] = None) -> Tuple[int, str, str, Dict[str, str]]:
+    from app.core.security.safe_http import safe_async_client
     from app.core.security.ssrf import is_safe_url
 
     headers = {"User-Agent": ua, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", **(extra_headers or {})}
     current = url
-    async with httpx.AsyncClient(timeout=20, headers=headers, follow_redirects=False) as client:
+    async with safe_async_client(timeout=20, headers=headers, follow_redirects=False) as client:
         for _ in range(6):
-            ok, why = is_safe_url(current)
+            ok, why = await asyncio.to_thread(is_safe_url, current)
             if not ok:
                 raise ValueError(f"Refused to fetch {current}: {why}")
             async with client.stream("GET", current) as r:
@@ -469,20 +470,29 @@ async def check_page(org: str, project: Dict[str, Any], page_id: str, *, fetch_f
     return {"page_id": page_id, "result": "recompiled_pending_review", "version_id": v["version_id"]}
 
 
+MAX_CHECKS_PER_TICK = 200
+
+
 async def check_all_due() -> Dict[str, int]:
     from app.workspace.store import ProjectNotFound, get_registry
 
     done = 0
-    for page in store.all_pages_due()[:200]:
-        try:
-            project = get_registry().get_project(page["org_id"], page["project_id"])
-        except ProjectNotFound:
+    projects: Dict[Tuple[str, str], Optional[Dict[str, Any]]] = {}
+    for page in store.all_pages_due():
+        if done >= MAX_CHECKS_PER_TICK:
+            break
+        key = (page["org_id"], page["project_id"])
+        if key not in projects:
+            try:
+                projects[key] = get_registry().get_project(*key) if store.settings(*key).get("auto_update") else None
+            except ProjectNotFound:
+                projects[key] = None
+        project = projects[key]
+        if project is None:
             continue
-        if not store.settings(page["org_id"], page["project_id"]).get("auto_update"):
-            continue
         try:
-            await check_page(page["org_id"], project, page["page_id"])
             done += 1
+            await check_page(page["org_id"], project, page["page_id"])
         except Exception as exc:  # noqa: BLE001
             logger.warning("Agent Page check failed for %s: %s", page["page_id"], exc)
     return {"checked": done}
@@ -521,53 +531,53 @@ def _fresh(page: Dict[str, Any], st: Dict[str, Any]) -> bool:
 
 async def decide(org: str, pid: str, url: str, user_agent: str, ip: Optional[str], *, accept: str = "",
                  probe: Optional[str] = None, fetch_json: Optional[bots.FetchJson] = None, log: bool = True) -> Dict[str, Any]:
-    st = store.settings(org, pid)
+    st = await asyncio.to_thread(store.settings, org, pid)
     key = url_key(url)
-    page = store.page_by_key(org, pid, key)
+    page = await asyncio.to_thread(store.page_by_key, org, pid, key)
     bot = bots.identify(user_agent)
     out: Dict[str, Any] = {"decision": "origin", "bot": bot["token"] if bot else None, "operator": bot["operator"] if bot else None,
                            "verification": None, "page_id": page["page_id"] if page else None}
 
-    def done(reason: str, **kw: Any) -> Dict[str, Any]:
+    async def done(reason: str, **kw: Any) -> Dict[str, Any]:
         out.update(kw, reason=reason)
         if log and page:
-            store.log_delivery(org, pid, page["page_id"], out["bot"] or "-", out["verification"] or "-", out["decision"], reason)
+            await asyncio.to_thread(store.log_delivery, org, pid, page["page_id"], out["bot"] or "-", out["verification"] or "-", out["decision"], reason)
         return out
 
     if not page:
-        return done("no_agent_page")
+        return await done("no_agent_page")
     is_probe = bool(probe) and probe_ok(org, pid, probe)
     if not st.get("enabled") and not is_probe:
-        return done("delivery_disabled")
+        return await done("delivery_disabled")
     if page["status"] != "active":
-        return done("page_paused")
+        return await done("page_paused")
     if not page.get("deployed_version_id"):
-        return done("not_published")
+        return await done("not_published")
     if is_probe:
         out["verification"] = bots.PROBE
     else:
         if not bot:
-            return done("not_an_ai_crawler")
+            return await done("not_an_ai_crawler")
         if bot["token"] in (st.get("blocked_bots") or []):
-            return done("bot_blocked")
+            return await done("bot_blocked")
         if bot["operator"] not in (st.get("allowed_operators") or []):
-            return done("operator_not_allowed")
+            return await done("operator_not_allowed")
         ver = await bots.verify(bot, ip, (st.get("custom_ranges") or {}).get(bot["token"]), fetch_json)
         out["verification"] = ver["status"]
         out["verification_detail"] = ver["detail"]
         if ver["status"] == bots.UNVERIFIABLE and not st.get("allow_unverifiable"):
-            return done("unverifiable")
+            return await done("unverifiable")
         if ver["status"] in (bots.FAILED, bots.ERROR):
-            return done("verification_failed" if ver["status"] == bots.FAILED else "verification_error")
-    v = store.get_version(org, pid, page["deployed_version_id"])
+            return await done("verification_failed" if ver["status"] == bots.FAILED else "verification_error")
+    v = await asyncio.to_thread(store.get_version, org, pid, page["deployed_version_id"])
     if not v:
-        return done("version_missing")
+        return await done("version_missing")
     if v["content_hash"] != page.get("source_hash"):
-        return done("parity_drift")
+        return await done("parity_drift")
     if not _fresh(page, st):
-        return done("stale")
+        return await done("stale")
     fmt = "markdown" if st.get("serve_markdown_on_accept") and "text/markdown" in (accept or "").lower() else "html"
-    return done("served", decision="serve", version_id=v["version_id"], version_no=v["version_no"], format=fmt,
+    return await done("served", decision="serve", version_id=v["version_id"], version_no=v["version_no"], format=fmt,
                 canonical=v["metadata"].get("canonical"), artifact_hash=v["artifact_hash"])
 
 

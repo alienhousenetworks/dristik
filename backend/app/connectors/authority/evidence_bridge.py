@@ -1,7 +1,7 @@
 """Map external findings into the existing evidence store and Finding model."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.domain.enums import Category, EvidenceClass, EvidenceState, FindingClassification, Severity
 from app.domain.models import Finding, FindingEvidence

@@ -20,7 +20,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from app.workspace.connections import audits_for_hosts, provider_connection
 from app.workspace.measurement import (
-    EvidenceClass,
     MeasurementStatus,
     MetricEnvelope,
     MetricSample,

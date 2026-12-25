@@ -4,10 +4,10 @@ Simulates AI answer engine citation behaviors (ChatGPT, Perplexity, Gemini, Clau
 and evaluates 'What-if' strategic scenarios across Conservative, Balanced, and Aggressive postures.
 All simulated results are strictly labeled as SIMULATED.
 """
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from app.workers.base_worker import BaseCognitiveWorker
 from app.cognition.blackboard import CognitiveBlackboard
-from app.domain.models import AiSearchQueryEvaluation, CommercialQueryEvaluation, DynamicSandboxQuestionEvaluation
+from app.domain.models import AiSearchQueryEvaluation, CommercialQueryEvaluation
 from app.intelligence.business.entity_resolver import UniversalEntityResolver
 from app.intelligence.citations.answer_change import settle_patch_scores
 from app.intelligence.geo.dynamic_sandbox import DynamicQuestionSandboxEngine

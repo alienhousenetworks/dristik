@@ -3,15 +3,12 @@ Deck Architecture & Slide Sequencing Agent (deck.architect.v1)
 Blueprints a master 70+ slide executive presentation partitioned across 11 strategic modules
 with strict zero-repetition guarantees and distinct analytical contracts.
 """
-from typing import List, Dict, Any, Set
+from typing import List, Set
 import hashlib
 from app.reports.deck.models import (
     DeckBlueprint,
     SlideBlueprint,
-    SlideLayoutType,
-    DeckChartType,
-    ChartDataSpec,
-    CardSpec
+    SlideLayoutType
 )
 
 

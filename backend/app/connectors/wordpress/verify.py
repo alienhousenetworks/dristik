@@ -4,7 +4,6 @@ Verifies that applied changes are properly rendering in public DOM.
 """
 from typing import Dict, Any
 from app.domain.models import RemediationPatch
-from app.domain.enums import VerificationStatus
 
 class WordPressVerifier:
     def __init__(self, site_url: str):

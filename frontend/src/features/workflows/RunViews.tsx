@@ -89,7 +89,7 @@ export function InspectorView({ pid, focus, goTo }: WViewProps) {
         <Tile label="Retries" value={r.progress.retries} sub={r.resume_count ? `resumed ${r.resume_count}×` : undefined} />
         <Tile label="Model calls · tokens" value={`${r.model_calls} · ${num(r.input_tokens + r.output_tokens)}`} />
         <Tile label="API calls" value={r.api_calls} sub={r.external_api_calls ? `${r.external_api_calls} paid` : undefined} />
-        <Tile label="Cost (actual / max est.)" value={usd(r.cost_usd)} sub={`${r.estimated_max_cost_usd !== null ? `max ${usd(r.estimated_max_cost_usd)}` : ''}${r.unpriced_calls ? ` · ${r.unpriced_calls} unpriced` : ''}`} />
+        <Tile label="Cost" value={usd(r.cost_usd)} sub={r.unpriced_calls ? `${r.unpriced_calls} unpriced` : undefined} />
       </div>
       <RunCanvas meta={meta.data} nodes={r.graph.nodes} edges={r.graph.edges} states={r.nodes} selected={node} onSelect={setNode} />
       <div className="grid gap-3 lg:grid-cols-2">
@@ -270,9 +270,8 @@ export function CostsView({ pid }: WViewProps) {
           {[7, 30, 90, 365].map((d) => <option key={d} value={d}>last {d} days</option>)}
         </select>
       </div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
         <Tile label="Actual cost" value={usd(t.cost_usd)} sub={t.unpriced_calls ? `${t.unpriced_calls} unpriced calls not included` : undefined} />
-        <Tile label="Estimated max" value={usd(t.estimated_max_cost_usd)} sub="sum of per-run limits" />
         <Tile label="Runs" value={t.runs} />
         <Tile label="Tokens" value={num(t.input_tokens + t.output_tokens)} sub={`${num(t.input_tokens)} in · ${num(t.output_tokens)} out`} />
         <Tile label="Model calls" value={num(t.model_calls)} />
@@ -293,11 +292,11 @@ export function CostsView({ pid }: WViewProps) {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="By workflow">
           <table className="w-full text-[12px]">
-            <thead><tr><Th>Workflow</Th><Th>Runs</Th><Th>Tokens</Th><Th>Cost</Th><Th>Max est.</Th></tr></thead>
+            <thead><tr><Th>Workflow</Th><Th>Runs</Th><Th>Tokens</Th><Th>Cost</Th></tr></thead>
             <tbody>{q.data.by_workflow.map((w) => (
               <tr key={w.workflow_id} className="border-t border-line-subtle">
                 <Td>{w.name ?? wfs.data?.workflows.find((x) => x.workflow_id === w.workflow_id)?.name ?? w.workflow_id}</Td>
-                <Td>{w.runs}</Td><Td>{num(w.tokens)}</Td><Td>{usd(w.cost_usd)}</Td><Td>{usd(w.estimated_max_cost_usd)}</Td>
+                <Td>{w.runs}</Td><Td>{num(w.tokens)}</Td><Td>{usd(w.cost_usd)}</Td>
               </tr>
             ))}</tbody>
           </table>

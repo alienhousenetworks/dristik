@@ -6,7 +6,7 @@ when no AI model is available.
 """
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -399,7 +399,7 @@ async def handle_chat(
     ))
 
     t1 = time.monotonic()
-    snapshot = ctx_mod.build_project_context(org_id, project_id)
+    snapshot = await asyncio.to_thread(ctx_mod.build_project_context, org_id, project_id)
     steps.append(ExecutionStep(
         stage="Retrieve verified project context",
         status="completed",
@@ -511,7 +511,7 @@ async def handle_chat(
         finding_id=req.finding_id,
     )
     user_obj = getattr(agent, "user", None) if agent is not None else None
-    cap_eval = caps_mod.evaluate_capabilities(org_id, project_id, user_obj)
+    cap_eval = await asyncio.to_thread(caps_mod.evaluate_capabilities, org_id, project_id, user_obj)
     execution_plan = planner_mod.build_execution_plan(
         intent_ir,
         cap_eval,
@@ -521,7 +521,7 @@ async def handle_chat(
     )
     comparison = None
     if intent_ir.get("intent") == "COMPARISON":
-        comparison = ctx_mod.compare_latest_audits(org_id, project_id)
+        comparison = await asyncio.to_thread(ctx_mod.compare_latest_audits, org_id, project_id)
 
     blocks = planner_mod.build_response_blocks(
         answer_markdown=answer_md,

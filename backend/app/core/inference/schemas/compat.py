@@ -3,14 +3,13 @@ Dristik AI Legacy Adaptation Layer
 Maps 70B-hardened qualitative bands and structured outputs into legacy keys
 to prevent breaking downstream API consumers, blackboard states, or UI components.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 """
 Dristik AI Legacy Adaptation Layer
 Maps 70B-hardened qualitative bands and structured outputs into legacy keys
 without fabricating synthetic precision numbers.
 """
-from typing import Dict, Any, List, Optional
 
 
 def legacy_adapt(agent_name: str, new_obj: Dict[str, Any]) -> Dict[str, Any]:

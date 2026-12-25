@@ -20,13 +20,10 @@ import re
 from typing import Any, List, Optional
 
 from app.crawl.knowledge.primitives import (
-    AtomicClaim,
     ClaimGroundingResult,
     FiveDimensionAiVisibility,
     GroundedAnswerSimulation,
     KieAnswerRisk,
-    KieEvidenceState,
-    KieEvidenceStrength,
 )
 from app.crawl.knowledge.website_knowledge_graph import WebsiteKnowledgeGraph
 from app.crawl.retrieval.hybrid_retriever import (

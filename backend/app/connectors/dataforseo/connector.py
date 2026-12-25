@@ -6,7 +6,7 @@ Integrates with DataForSEO APIs to pull:
 - Backlink graphs and referring domains
 """
 import os
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from datetime import datetime, timezone
 import base64
 import httpx
@@ -14,7 +14,6 @@ import httpx
 from app.core.config import settings
 from app.connectors.base.interface import BaseConnector
 from app.connectors.base.models import (
-    ConnectorCredentials,
     ConnectorHealth,
     PatchApplicationResult,
     RollbackResult,

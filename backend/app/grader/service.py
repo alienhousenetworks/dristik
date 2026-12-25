@@ -120,10 +120,9 @@ def _plan_ai(domain: str, technical: Dict[str, Any], topic_in: Optional[str], vi
         return ("BUDGET_EXCEEDED", f"The free live AI check is limited to {s.PUBLIC_GRADER_AI_PER_CLIENT_DAILY} "
                 "domains per day from one network. Sign up to run it without this limit.", topic, source, payload, 0, None)
     probes = len(prompts) * len(engines)
-    if not store.reserve_probes(probes, max_probes=s.PUBLIC_GRADER_AI_DAILY_PROBES,
-                                max_usd=s.PUBLIC_GRADER_AI_DAILY_BUDGET_USD):
+    if not store.reserve_probes(probes, max_probes=s.PUBLIC_GRADER_AI_DAILY_PROBES):
         store.give_back_client(visitor, kind="ai_grades")
-        return ("BUDGET_EXCEEDED", "Today's budget for free live AI checks is used up. It resets at 00:00 UTC.",
+        return ("BUDGET_EXCEEDED", "Today's allowance of free live AI checks is used up. It resets at 00:00 UTC.",
                 topic, source, payload, 0, None)
     return "QUEUED", None, topic, source, payload, probes, None
 
@@ -181,8 +180,7 @@ def run_ai(grade_id: str, *, evaluate=None) -> None:
     store.mark_ai(grade_id, "RUNNING")
     used, spent = 0, 0.0
     try:
-        run = live_ai.run_probes(grade["domain"], prompts, engines,
-                                 budget_usd=s.PUBLIC_GRADER_AI_PER_GRADE_BUDGET_USD, evaluate=evaluate)
+        run = live_ai.run_probes(grade["domain"], prompts, engines, evaluate=evaluate)
         used, spent = run["dispatched"], run["spent_usd"]
         result = live_ai.summarise(grade["domain"], run, engines)
         status = result["status"]

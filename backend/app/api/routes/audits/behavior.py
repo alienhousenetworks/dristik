@@ -82,7 +82,7 @@ async def refresh_behavior(analysis_id: str, user: UserIdentity = Depends(requir
     try:
         from app.domain.scoring.canonical_scorecard import CanonicalScorecardEngine
         from app.domain.scoring.canonical_view import reconcile_report_scores
-        CanonicalScorecardEngine.evaluate_from_report(report)
+        CanonicalScorecardEngine.evaluate_from_report(report, force_recompute=True)
         reconcile_report_scores(report)
     except Exception as exc:
         logger.warning("scorecard refresh after behaviour fetch failed: %s", exc)
@@ -90,19 +90,19 @@ async def refresh_behavior(analysis_id: str, user: UserIdentity = Depends(requir
     try:
         from app.orchestration.orchestrator import orchestrator
         orchestrator.runs[run.analysis_id] = run
-        orchestrator.repository.save_run(run, findings=report.findings)
+        await asyncio.to_thread(orchestrator.repository.save_run, run, findings=report.findings)
     except Exception as exc:
-        logger.warning("could not persist behaviour data for %s: %s", analysis_id, exc)
+        logger.exception("could not persist behaviour data for %s", analysis_id)
+        raise HTTPException(status_code=503, detail="The behaviour data could not be saved. Try again.") from exc
 
     # Cached books no longer reflect this data.
-    try:
-        from app.reports.pdf_generator import _book_cache_path
-        for key in ("master", "cro"):
-            path = _book_cache_path(analysis_id, key)
-            if path.is_file():
-                path.unlink()
-    except Exception:
-        pass
+    from app.reports.pdf_generator import _versioned_books
+    for key in ("master", "cro"):
+        for path in _versioned_books(analysis_id, key):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not remove the outdated report file %s: %s", path, exc)
 
     return {
         "analysis_id": analysis_id,

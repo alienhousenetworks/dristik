@@ -17,6 +17,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+import anyio.from_thread
+
 from app.agency_pitch import policy, store
 from app.agency_pitch.policy import QuotaError
 from app.agency_pitch.store import j, new_id, now
@@ -154,7 +156,7 @@ def list_pitches(org: str, status: Optional[str] = None) -> List[Dict[str, Any]]
     rows = store.select(q + " ORDER BY created_at DESC", a)
     for r in rows:
         u = policy.usage(r)
-        r["usage_summary"] = {"cost_usd": u["used"]["max_cost_usd"], "pages": u["used"]["crawl_budget"], "reports": u["used"]["max_reports"],
+        r["usage_summary"] = {"cost_usd": u["used"]["cost_usd"], "pages": u["used"]["crawl_budget"], "reports": u["used"]["max_reports"],
                               "running_jobs": u["used"]["max_concurrent_jobs"]}
         r["days_left"] = max(0, (datetime.fromisoformat(r["expires_at"]) - datetime.now(timezone.utc)).days) if r["status"] == "ACTIVE" else 0
     return rows
@@ -263,6 +265,40 @@ def runnable(p: Dict[str, Any]) -> List[str]:
 
 def start_job(org: str, pitch_id: str, user: Any, kind: str, *, pages: Optional[int] = None) -> Dict[str, Any]:
     """Check quotas, reserve the estimated usage, and start the job in the background."""
+    from app.workspace import run_lease
+
+    lease = run_lease.acquire(f"pitch_start:{pitch_id}")  # quota check and reservation are one step per pitch
+    if lease is None:
+        raise Invalid("Another analysis is being started in this pitch workspace; try again in a moment.")
+    try:
+        job_id = _reserve_job(org, pitch_id, user, kind, pages)
+    finally:
+        lease.release()
+    _start(job_id, user)
+    return store.one("SELECT * FROM ap_jobs WHERE job_id=?", (job_id,)) or {}
+
+
+def _start(job_id: str, user: Any) -> None:
+    from app.agency_pitch import runner
+
+    if SPAWN is not None:
+        SPAWN(runner.run(job_id, user))
+        return
+
+    def spawn() -> None:
+        task = asyncio.get_running_loop().create_task(runner.run(job_id, user))
+        _TASKS[job_id] = task
+        task.add_done_callback(lambda _t: _TASKS.pop(job_id, None))
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:  # the route is synchronous, so it runs in a worker thread without a loop
+        anyio.from_thread.run_sync(spawn)
+    else:
+        spawn()
+
+
+def _reserve_job(org: str, pitch_id: str, user: Any, kind: str, pages: Optional[int]) -> str:
     from app.agency_pitch import runner
 
     p = _pitch(org, pitch_id)
@@ -285,18 +321,11 @@ def start_job(org: str, pitch_id: str, user: Any, kind: str, *, pages: Optional[
     actor = getattr(user, "email", None) or getattr(user, "user_id", "user")
     store.insert("ap_jobs", {"job_id": job_id, "pitch_id": pitch_id, "org_id": org, "capability": kind, "status": "queued", "params_json": j(plan),
                              "est_cost_usd": cost, "pages": plan.get("pages", 0), "created_by": actor, "created_at": now()})
-    # reserve now so parallel requests cannot overrun the quota; settled when the job ends
+    # settled when the job ends
     policy.record(p, "pages", plan.get("pages", 0), plan.get("pages", 0) * policy.cost_per_page(), job_id)
     policy.record(p, "ai_answers", plan.get("answers", 0), plan.get("answers", 0) * policy.cost_per_answer(), job_id)
     store.event(org, pitch_id, actor, "job.started", {"job_id": job_id, "kind": kind, "plan": plan, "est_cost_usd": cost})
-    coro = runner.run(job_id, user)
-    if SPAWN is not None:
-        SPAWN(coro)
-    else:
-        task = asyncio.get_running_loop().create_task(coro)
-        _TASKS[job_id] = task
-        task.add_done_callback(lambda _t, k=job_id: _TASKS.pop(k, None))
-    return store.one("SELECT * FROM ap_jobs WHERE job_id=?", (job_id,)) or {}
+    return job_id
 
 
 def settle(job: Dict[str, Any], *, pages: int, answers: int) -> None:

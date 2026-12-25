@@ -6,7 +6,7 @@ A competitor can belong to multiple categories.
 """
 from __future__ import annotations
 
-from typing import List, Set, Optional, Dict, Any
+from typing import List, Set, Dict, Any
 from app.seo.competitive.models import CompetitorType
 
 

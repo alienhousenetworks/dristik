@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from typing import List, Optional, Dict, Any, Set
-from urllib.parse import urlparse, urljoin
+from urllib.parse import urlparse
 
 from app.domain.models import Finding, CodePatch, BusinessProfile, PageEvidence
 from app.domain.enums import Category, ReleaseStatus

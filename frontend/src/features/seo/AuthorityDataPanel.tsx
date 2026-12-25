@@ -201,6 +201,7 @@ function useProfile<T>(kind: string) {
 }
 
 function BrandForm() {
+  const qc = useQueryClient();
   const q = useProfile<{ name?: string; aliases?: string[] }>('brand');
   const [name, setName] = useState('');
   const [aliases, setAliases] = useState('');
@@ -212,6 +213,7 @@ function BrandForm() {
   }, [q.data]);
   const save = useMutation({
     mutationFn: () => api.put('/external-authority/brand', { name: name.trim(), aliases: aliases.split(',').map((a) => a.trim()).filter(Boolean) }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
   });
   return (
     <ProfileCard title="Brand" help="Used to find unlinked mentions and to tell branded from non-branded links." onSubmit={() => save.mutate()} pending={save.isPending} saved={save.isSuccess} error={save.error ?? q.error}>
@@ -228,6 +230,7 @@ function BrandForm() {
 }
 
 function CompetitorsForm() {
+  const qc = useQueryClient();
   const q = useProfile<{ competitors?: { name?: string | null; domain: string }[] }>('competitors');
   const [text, setText] = useState('');
   useEffect(() => {
@@ -238,6 +241,7 @@ function CompetitorsForm() {
       api.put('/external-authority/competitors', {
         competitors: text.split(/\s+/).map((d) => d.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')).filter(Boolean).map((domain) => ({ domain })),
       }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
   });
   return (
     <ProfileCard title="Competitors" help="Domains to compare referring domains and link gaps against." onSubmit={() => save.mutate()} pending={save.isPending} saved={save.isSuccess} error={save.error ?? q.error}>
@@ -250,12 +254,16 @@ function CompetitorsForm() {
 }
 
 function LocalBusinessForm() {
+  const qc = useQueryClient();
   const q = useProfile<{ applicability?: string; name?: string; address?: string; phone?: string; category?: string }>('local-business');
   const [f, setF] = useState({ applicability: 'UNKNOWN', name: '', address: '', phone: '', category: '' });
   useEffect(() => {
     if (q.data) setF((v) => ({ ...v, ...Object.fromEntries(Object.entries(q.data ?? {}).filter(([, x]) => typeof x === 'string')) }));
   }, [q.data]);
-  const save = useMutation({ mutationFn: () => api.put('/external-authority/local-business', f) });
+  const save = useMutation({
+    mutationFn: () => api.put('/external-authority/local-business', f),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
+  });
   const local = f.applicability === 'LOCAL_BUSINESS';
   return (
     <ProfileCard title="Local business" help="Checks directory listings and the Google Business Profile only for businesses that serve a location." onSubmit={() => save.mutate()} pending={save.isPending} saved={save.isSuccess} error={save.error ?? q.error}>

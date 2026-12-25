@@ -13,13 +13,12 @@ Guarantees every factual statement carries:
 Provides deterministic auditing that detects and rejects UNSUPPORTED claims from
 appearing as current website facts, establishing technical 'CERTIFIED ZERO-FAKE' integrity.
 """
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Optional, Tuple
 from datetime import datetime, timezone
 import re
 
 from app.domain.models import (
     ExecutiveReport,
-    Finding,
     ClaimLedger,
     ClaimLedgerEntry,
     DerivedMetric,

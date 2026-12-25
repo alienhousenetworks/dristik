@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from app.workspace.db_schema import ensure_schema
 from app.workspace.store import get_registry
 
 _SCHEMA = """
@@ -71,10 +72,11 @@ def token_hash(token: str) -> str:
 
 class _Conn:
     def __enter__(self) -> sqlite3.Connection:
-        self.c = db_connect(get_registry().db_path, timeout=20, isolation_level=None)
+        path = get_registry().db_path
+        self.c = db_connect(path, timeout=20, isolation_level=None)
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA busy_timeout=20000")
-        self.c.executescript(_SCHEMA)
+        ensure_schema(self.c, path, "agency_pitch", _SCHEMA)
         return self.c
 
     def __exit__(self, *exc: Any) -> None:

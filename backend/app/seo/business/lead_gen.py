@@ -3,11 +3,10 @@ Dristik AI Commercial Lead-Generation Opportunity Engine
 Detects real commercial search voids from crawled website evidence,
 and generates ready-to-publish landing page specifications and copy blueprints tailored to the audited site.
 """
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
+from typing import List, Dict, Optional
+from pydantic import BaseModel
 
 from app.orchestration.orchestrator import orchestrator
-from app.inference.llm_client import LLMClient
 
 class GeneratedLandingPageSpec(BaseModel):
     page_slug: str

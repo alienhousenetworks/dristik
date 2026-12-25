@@ -19,7 +19,7 @@ from __future__ import annotations
 import abc
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.aeo.scoring import EvidenceState
 from app.aeo.source_attribution import SourceAttributionEvaluator

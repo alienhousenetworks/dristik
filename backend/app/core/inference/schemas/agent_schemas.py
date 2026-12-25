@@ -2,11 +2,10 @@
 Dristik AI Specialized Agent Schemas
 Strict typed Pydantic output contracts for 70B-hardened workers and agents.
 """
-from typing import Optional, List, Dict, Any, Literal, get_origin, get_args
+from typing import Optional, List, Dict, Any, Literal, get_origin
 from pydantic import BaseModel, Field, model_validator
 from app.core.inference.schemas.shared import (
     Claim,
-    CopyRewrite,
     EvidenceStatus,
     Severity,
     ImpactBand,

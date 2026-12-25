@@ -3,7 +3,7 @@ Per-Engine Evaluator Agent:
 Breaks down citation propensity and answers across Perplexity, ChatGPT Search,
 Google AI Overviews, and Claude Artifacts.
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 

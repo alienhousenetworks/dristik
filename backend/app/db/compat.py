@@ -31,8 +31,10 @@ import hashlib
 import logging
 import os
 import re
+import select
 import sqlite3
 import threading
+from functools import lru_cache
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 logger = logging.getLogger("dristik.db.compat")
@@ -62,6 +64,34 @@ def connect(database: Any, timeout: float = 5.0, **kwargs: Any):
     if str(database) == ":memory:" or not postgres_enabled():
         return _sqlite_connect(database, timeout=timeout, **kwargs)
     return PgConnection(schema_for_path(str(database)), isolation_level=kwargs.get("isolation_level", ""))
+
+
+def tables_ready(conn: Any, key: Any, ready: set, table: str) -> bool:
+    """True when this process already created a store's tables (``key`` in ``ready``), so the DDL can be skipped.
+
+    A SQLite file can be deleted and recreated under the same path (restores, tests), hence the cheap look for ``table``.
+    """
+    if key not in ready:
+        return False
+    return postgres_enabled() or conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
+
+
+_scripts_run: set = set()
+
+
+def ensure_schema(conn: Any, path: Any, script: str) -> bool:
+    """Run a CREATE ... IF NOT EXISTS script once per process and database. True when it ran just now.
+
+    Running it on every connection costs one round trip per statement on PostgreSQL, for every query of the caller.
+    """
+    key = (postgres_enabled(), str(path), hash(script))
+    last_table = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", script)[-1]
+    if tables_ready(conn, key, _scripts_run, last_table):
+        return False
+    conn.executescript(script)
+    _scripts_run.add(key)
+    return True
 
 
 def connect_sqlite_file(path: str, **kwargs: Any) -> sqlite3.Connection:
@@ -115,7 +145,7 @@ class _Pool:
                 raw = self._idle.pop() if self._idle else None
             if raw is None:
                 break
-            if not raw.closed and raw.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
+            if _is_alive(raw) and raw.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
                 return raw
             _close_quietly(raw)
         raw = psycopg.connect(self.dsn, autocommit=True, cursor_factory=psycopg.ClientCursor)
@@ -154,6 +184,24 @@ def _close_quietly(raw) -> None:
         raw.close()
     except Exception:
         pass
+
+
+def _is_alive(raw) -> bool:
+    """False when the server dropped this idle connection (PostgreSQL restart, failover, idle timeout).
+
+    An idle connection has nothing to read; readable means the server closed it or sent a notice. Only then
+    is a query spent on finding out, so the usual cost is one ``poll`` call.
+    """
+    if raw.closed:
+        return False
+    try:
+        poller = select.poll()
+        poller.register(raw.fileno(), select.POLLIN)
+        if poller.poll(0):
+            raw.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
 
 
 _POOLS: Dict[str, _Pool] = {}
@@ -239,6 +287,11 @@ def _install_dumpers(raw) -> None:
 # Rows
 # --------------------------------------------------------------------------------------------
 
+@lru_cache(maxsize=2048)
+def _name_index(keys: Tuple[str, ...]) -> Dict[str, int]:
+    return {k.lower(): i for i, k in reversed(list(enumerate(keys)))}
+
+
 class Row(Sequence):
     """Behaves like ``sqlite3.Row``: index or case-insensitive name access, ``keys()``."""
 
@@ -247,7 +300,7 @@ class Row(Sequence):
     def __init__(self, keys: Tuple[str, ...], values: Tuple[Any, ...]) -> None:
         self._keys = keys
         self._values = values
-        self._index = {k.lower(): i for i, k in reversed(list(enumerate(keys)))}
+        self._index = _name_index(keys)  # shared by every row of a result
 
     def keys(self) -> List[str]:
         return list(self._keys)
@@ -862,11 +915,30 @@ class PgConnection:
         if immediate:
             # SQLite's BEGIN IMMEDIATE takes the database write lock; this takes the same lock for
             # this schema across every server until the transaction ends.
-            self._raw.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.schema,))
+            import psycopg
+
+            try:
+                self._raw.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.schema,))
+            except psycopg.Error as exc:  # lock_timeout: what SQLite reports as "database is locked"
+                try:
+                    self.rollback()
+                except psycopg.Error:
+                    pass
+                raise _translate_error(exc) from exc
+
+    def _ensure_live(self) -> None:
+        """Replace a connection the server dropped. Only between transactions: some stores keep one
+        connection for the life of the process, and must survive a database restart."""
+        if not self._in_txn and not _is_alive(self._raw):
+            _close_quietly(self._raw)
+            self._raw = self._pool.get()
+            self._forget_catalog()
+            self._prepare_schema()
 
     def _run(self, cursor: "PgCursor", sql: str, params: Any) -> None:
         if self._closed:
             raise sqlite3.ProgrammingError("Cannot operate on a closed database.")
+        self._ensure_live()
         named = isinstance(params, Mapping)
         has_params = bool(params)
         t = translate(sql, self, has_params=has_params, named=named)
@@ -1076,9 +1148,19 @@ class PgCursor:
         return self
 
     def executemany(self, sql: str, seq_of_parameters: Iterable[Any]) -> "PgCursor":
-        total = 0
+        conn, total, translated = self.connection, 0, None
         for params in seq_of_parameters:
-            self.connection._run(self, sql, params)
+            if translated is None or not params:
+                conn._run(self, sql, params)
+                # The first row opened the transaction; the rest reuse its translated statement.
+                if params and conn._in_txn:
+                    translated = translate(sql, conn, has_params=True, named=isinstance(params, Mapping))
+                    if translated.kind != "sql":
+                        translated = None
+            else:
+                self._reset()
+                bind = dict(params) if isinstance(params, Mapping) else tuple(params)
+                conn._execute_raw(self, translated.sql, bind, _first_word(translated.sql))
             total += max(self.rowcount, 0)
         self.rowcount = total
         return self

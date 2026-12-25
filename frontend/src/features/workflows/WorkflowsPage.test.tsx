@@ -16,7 +16,7 @@ const meta = {
       { key: 'objective', label: 'Objective', type: 'textarea', required: true },
       { key: 'model', label: 'Model', type: 'model', default: 'platform' },
       { key: 'allowed_tools', label: 'Allowed tools', type: 'tools', default: [] },
-      { key: 'max_cost_usd', label: 'Maximum cost (USD)', type: 'number', default: 0.5 }] },
+      { key: 'max_tokens', label: 'Maximum tokens', type: 'number', default: 8000 }] },
     condition: { label: 'Condition', category: 'logic', summary: 'Branch.', ports: ['true', 'false'], fields: [{ key: 'rules', label: 'Rules', type: 'condition', default: [] }] },
     notification: { label: 'Notification', category: 'output', summary: 'Send an alert.', ports: ['out'], fields: [
       { key: 'subject', label: 'Subject', type: 'template', required: true }] },
@@ -40,7 +40,7 @@ const wf = { workflow_id: 'wf_1', name: 'Weekly brief', description: '', status:
 const progress = { current: ['Analyst'], completed: 1, failed: [], skipped: 0, total: 2, retries: 1, duration_s: 12 };
 const run = { run_id: 'run_1', workflow_id: 'wf_1', workflow_name: 'Weekly brief', version: 2, status: 'running', trigger_type: 'manual', trigger: { inputs: {} },
   created_by: 'a@x.io', created_at: now, started_at: now, finished_at: null, error: null, input_tokens: 100, output_tokens: 50, cost_usd: 0.002,
-  unpriced_calls: 0, model_calls: 1, api_calls: 2, external_api_calls: 0, resume_count: 0, estimated_max_cost_usd: 1.5, is_test: 0, progress,
+  unpriced_calls: 0, model_calls: 1, api_calls: 2, external_api_calls: 0, resume_count: 0, is_test: 0, progress,
   cancel_requested: 0, pause_requested: 0 };
 const nodeRun = (id: string, status: string, extra = {}) => ({ node_id: id, node_type: id === 'start' ? 'trigger' : 'ai_agent', status, attempt: 1, port: 'out',
   started_at: now, finished_at: null, next_attempt_at: null, input: { config: {} }, output: null, error: null, input_tokens: 0, output_tokens: 0, cost_usd: 0,
@@ -63,8 +63,8 @@ const responses: Record<string, unknown> = {
     audit: [{ audit_id: 'a1', workflow_id: 'wf_1', run_id: 'run_1', actor: 'engine', action: 'node.retry_scheduled', at: now, detail: { node_id: 'agent' } }] },
   '-approvals': { approvals: [approval] },
   '-costs': { days: 30, note: 'Costs are provider-billed when reported.', totals: { runs: 3, cost_usd: 0.0123, input_tokens: 1000, output_tokens: 500,
-    model_calls: 4, api_calls: 9, external_api_calls: 1, unpriced_calls: 2, estimated_max_cost_usd: 4.5 },
-    by_workflow: [{ workflow_id: 'wf_1', name: 'Weekly brief', runs: 3, cost_usd: 0.0123, tokens: 1500, model_calls: 4, api_calls: 9, estimated_max_cost_usd: 4.5, unpriced_calls: 2 }],
+    model_calls: 4, api_calls: 9, external_api_calls: 1, unpriced_calls: 2 },
+    by_workflow: [{ workflow_id: 'wf_1', name: 'Weekly brief', runs: 3, cost_usd: 0.0123, tokens: 1500, model_calls: 4, api_calls: 9, unpriced_calls: 2 }],
     by_day: [{ day: now.slice(0, 10), runs: 3, cost_usd: 0.0123, tokens: 1500 }],
     by_model: [{ model: 'test/m', calls: 4, input_tokens: 1000, output_tokens: 500, cost_usd: 0.0123, unpriced_calls: 2 }] },
   '-events': { events: [], detectors: { citation_lost: { label: 'Citation is lost', source: 'AI Visibility', listening: true, detector: null } } },
@@ -78,7 +78,7 @@ const { get, post, put } = vi.hoisted(() => ({
 get.mockImplementation(async (path: string) => responses[path.replace(B, '')] ?? {});
 post.mockImplementation(async (path: string) => (path === `${B}/validate`
   ? { valid: false, errors: [{ node_id: 'agent', field: 'objective', message: '“Objective” is required.' }], warnings: [], order: [], parallel_groups: [['start'], ['agent']],
-    estimated_max_cost_usd: 1.5, permissions_needed: ['audit:read'] }
+    estimated_max_tokens: 12000, plan_run_tokens: 500000, permissions_needed: ['audit:read'] }
   : {}));
 vi.mock('@/stores/projectStore', () => ({ useActiveProject: () => ({ project, isLoading: false }) }));
 vi.mock('@/api/client', async (orig) => {
@@ -158,10 +158,10 @@ test('approval inbox requires a reason to reject', async () => {
   await waitFor(() => expect(post).toHaveBeenCalledWith(`${B}-approvals/apr_1`, { decision: 'rejected', note: 'Off-brand' }));
 });
 
-test('cost dashboard separates actual, estimated and unpriced', async () => {
+test('cost dashboard shows actual cost and unpriced calls, and no dollar limit', async () => {
   renderAt('view=costs');
   expect(await screen.findByText('2 unpriced calls not included')).toBeInTheDocument();
-  expect(screen.getAllByText('$4.50').length).toBe(2); // total and per-workflow estimate
+  expect(screen.queryByText(/estimated max/i)).not.toBeInTheDocument();
   expect(screen.getAllByText('$0.01').length).toBeGreaterThan(0);
 });
 

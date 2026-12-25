@@ -6,9 +6,8 @@ essential headings, required semantic entities (TF-IDF/BM25), and FAQ structures
 from __future__ import annotations
 
 import collections
-import math
 import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 STOP_WORDS = {

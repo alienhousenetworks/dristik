@@ -259,7 +259,7 @@ def check_job_quota(org: str, job_type: str, queue: Any = None) -> None:
                 raise QuotaExceeded(f"The {b['period']} job quota ({b['limit_jobs']}) is used up.")
 
 
-BUDGET_FIELDS = ("limit_usd", "limit_calls", "limit_jobs", "max_concurrent")
+BUDGET_FIELDS = ("limit_calls", "limit_jobs", "max_concurrent")
 
 
 def set_budget(org: str, actor: str, *, scope: str, feature: str = "*", period: str = "month", enforcement: str = "block",
@@ -281,8 +281,8 @@ def set_budget(org: str, actor: str, *, scope: str, feature: str = "*", period: 
         if v is not None and (not isinstance(v, (int, float)) or v < 0):
             raise ExecutionError(f"{k} must be a non-negative number.")
         vals[k] = v
-    if scope == "ai" and vals["limit_usd"] is None and vals["limit_calls"] is None:
-        raise ExecutionError("An AI budget needs limit_usd or limit_calls.")
+    if scope == "ai" and vals["limit_calls"] is None:
+        raise ExecutionError("An AI limit needs limit_calls.")
     if scope == "jobs" and vals["limit_jobs"] is None and vals["max_concurrent"] is None:
         raise ExecutionError("A job quota needs limit_jobs or max_concurrent.")
     if not 1 <= int(warn_at_pct) <= 100:
@@ -290,9 +290,9 @@ def set_budget(org: str, actor: str, *, scope: str, feature: str = "*", period: 
     with store.conn() as c:
         c.execute("DELETE FROM dp_budgets WHERE org_id=? AND scope=? AND feature=? AND period=?", (org, scope, feature, period))
         bid = store.new_id("bud")
-        c.execute("INSERT INTO dp_budgets (budget_id, org_id, scope, feature, period, limit_usd, limit_calls, limit_jobs, max_concurrent, enforcement, "
-                  "warn_at_pct, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (bid, org, scope, feature, period, vals["limit_usd"], vals["limit_calls"], vals["limit_jobs"], vals["max_concurrent"], enforcement,
+        c.execute("INSERT INTO dp_budgets (budget_id, org_id, scope, feature, period, limit_calls, limit_jobs, max_concurrent, enforcement, "
+                  "warn_at_pct, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (bid, org, scope, feature, period, vals["limit_calls"], vals["limit_jobs"], vals["max_concurrent"], enforcement,
                    int(warn_at_pct), actor, store.now()))
     store.event(org, "budget.set", actor, bid, scope=scope, feature=feature, period=period, **vals)
     return store.one("SELECT * FROM dp_budgets WHERE budget_id=?", (bid,)) or {}

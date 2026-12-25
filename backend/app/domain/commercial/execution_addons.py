@@ -8,7 +8,7 @@ the existing atomic org credit wallet in `identity_store`.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from app.domain.commercial.tiers import CREDIT_LIST_PRICE_INR, CREDIT_LIST_PRICE_USD
 from app.domain.models import RemediationPatch

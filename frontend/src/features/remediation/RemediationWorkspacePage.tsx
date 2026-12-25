@@ -135,8 +135,10 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
     const seg = pathname.split('/')[2] as RemTab | undefined;
     if (seg && ['roadmap', 'sprints', 'growth', 'content', 'experiments', 'authority', 'agency', 'kanban', 'patches', 'approvals', 'verification', 'ship'].includes(seg)) {
       setTab(seg);
+    } else {
+      setTab(initialTab);
     }
-  }, [pathname]);
+  }, [pathname, initialTab]);
 
   const [selectedPatch, setSelectedPatch] = useState<RemediationPatch | null>(null);
   const [selectedIntegrationId, setSelectedIntegrationId] = useState<string>('');
@@ -148,6 +150,15 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
   const queryClient = useQueryClient();
 
   const { auditId: selectedAuditId, analysesQuery } = useActiveAudit(null, 50);
+
+  // Patch choices belong to one audit: never act on the previous audit's patches after switching.
+  useEffect(() => {
+    setSelectedPatch(null);
+    setSelectedSprintPatchIds([]);
+    setPendingAction(null);
+    setPreviewData(null);
+    setActionBanner(null);
+  }, [selectedAuditId]);
 
   const patchesQuery = useQuery({
     queryKey: ['remediation', 'patches', selectedAuditId],
@@ -177,8 +188,9 @@ export function RemediationWorkspacePage({ initialTab = 'overview' }: { initialT
   }, [deployableConnections, selectedIntegrationId]);
 
   const invalidateAll = () => {
-    void queryClient.invalidateQueries({ queryKey: ['remediation', 'patches', selectedAuditId] });
-    void queryClient.invalidateQueries({ queryKey: ['remediation', 'sprints', selectedAuditId] });
+    // Patches also feed the growth board, the roadmap and (deploys) the credit balance.
+    void queryClient.invalidateQueries({ queryKey: ['remediation'] });
+    void queryClient.invalidateQueries({ queryKey: ['billing'] });
   };
 
   const patchActionMutation = useMutation({

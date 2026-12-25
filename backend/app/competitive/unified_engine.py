@@ -30,7 +30,6 @@ from app.competitive.models import (
     CompetitiveGeoComparison,
     CompetitiveScorecard,
     CompetitiveSeoComparison,
-    CompetitorCandidate,
     CompetitorIngestionArtifact,
     OpportunityGapReport,
 )

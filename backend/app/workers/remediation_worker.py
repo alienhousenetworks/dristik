@@ -2,7 +2,7 @@
 Dristik AI Remediation Worker
 Generates validated code patches, schema injections, robots.txt rules, and 7/30/90-day roadmaps.
 """
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 from app.workers.base_worker import BaseCognitiveWorker
 from app.cognition.blackboard import CognitiveBlackboard
 from app.remediation.patch_generator import RemediationPatcher

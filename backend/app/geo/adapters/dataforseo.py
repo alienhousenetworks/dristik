@@ -17,7 +17,6 @@ import base64
 import os
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
 
 import httpx
 

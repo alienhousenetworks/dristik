@@ -2,7 +2,6 @@
 Dristik AI Consensus & Confidence Engine
 Computes mathematically sound confidence scores based on evidence depth, agent agreement, and verification.
 """
-from typing import List
 from app.domain.models import Claim
 from app.evidence.store import EvidenceStore
 

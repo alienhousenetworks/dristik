@@ -17,10 +17,8 @@ For every patch, stores all 9 mandatory fields including an atomic inverted roll
 """
 from __future__ import annotations
 
-import difflib
 import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from app.remediation.models import (
     PatchType,

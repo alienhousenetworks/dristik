@@ -189,12 +189,15 @@ export function useTrace(
   const [events, setEvents] = useState<TraceEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const cursorRef = useRef(0);
+  /** False until the first window is in: polling from cursor 0 would fetch the oldest events. */
+  const readyRef = useRef(false);
   const key = `${auditId}|${scope.nodeId ?? ''}|${scope.agentId ?? ''}`;
 
   useEffect(() => {
     if (!auditId) return;
     let cancelled = false;
     cursorRef.current = 0;
+    readyRef.current = false;
     setEvents([]);
     setLoading(true);
     api
@@ -210,7 +213,11 @@ export function useTrace(
         setEvents(res.events);
       })
       .catch(() => undefined)
-      .finally(() => !cancelled && setLoading(false));
+      .finally(() => {
+        if (cancelled) return;
+        readyRef.current = true;
+        setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -220,7 +227,11 @@ export function useTrace(
   useEffect(() => {
     if (!auditId || !live) return;
     let cancelled = false;
+    let inFlight = false;
     const tick = async () => {
+      // On a slow connection wait for the last answer instead of stacking requests.
+      if (inFlight || !readyRef.current) return;
+      inFlight = true;
       try {
         const res = await api.get<{ events: TraceEvent[]; cursor: number }>(`/analyses/${auditId}/trace`, {
           node_id: scope.nodeId ?? undefined,
@@ -237,6 +248,8 @@ export function useTrace(
         });
       } catch {
         /* transient; next tick retries */
+      } finally {
+        inFlight = false;
       }
     };
     const handle = window.setInterval(tick, 1500);

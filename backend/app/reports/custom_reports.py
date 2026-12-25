@@ -293,12 +293,20 @@ def _send_email_via_configured_transport(recipients: List[str], subject: str, ht
         except Exception as exc:
             return False, f"Resend error: {type(exc).__name__}"
 
-    try:
-        from app.core.notifications import send_email
-        ok = send_email(recipients, subject, html_body)
-        return (bool(ok), "smtp" if ok else "smtp_not_configured")
-    except Exception as exc:
-        return False, f"SMTP unavailable: {type(exc).__name__}"
+    from app.core.notifications import notify
+
+    # One message each, so recipients do not see each other's addresses.
+    failed = {}
+    for recipient in recipients:
+        result = notify(subject=subject, body="This message is best viewed as HTML.", html=html_body,
+                        to_email=recipient, event="report_email")
+        if result["delivery_status"] == "not_configured":
+            return False, "smtp_not_configured"
+        if result["delivery_status"] != "sent":
+            failed[recipient] = result["detail"]
+    if failed:
+        return False, f"SMTP failed for {len(failed)} of {len(recipients)} recipient(s): {next(iter(failed.values()))}"
+    return True, "smtp"
 
 
 def run_and_deliver(org_id: str, project: Dict[str, Any], report_id: str, recipients: Optional[List[str]] = None) -> Dict[str, Any]:

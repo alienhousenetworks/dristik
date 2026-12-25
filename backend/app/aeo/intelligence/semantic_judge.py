@@ -26,6 +26,7 @@ from app.aeo.semantic_quality import compute_question_embeddings
 _WORD_RE = re.compile(r"[a-z0-9]+")
 # Content-hash embedding cache: sha256(text) -> (vector, provider_label)
 _EMBEDDING_CACHE: Dict[str, Tuple[List[float], str]] = {}
+_EMBEDDING_CACHE_MAX = 5000
 
 
 class IntelligenceProvider(Protocol):
@@ -40,24 +41,22 @@ def cached_compute_embeddings(texts: List[str]) -> Tuple[Optional[List[List[floa
     if not texts:
         return None, None
     hashes = [hashlib.sha256((t or "").strip()[:512].encode("utf-8")).hexdigest() for t in texts]
-    missing_indices = [i for i, h in enumerate(hashes) if h not in _EMBEDDING_CACHE]
-    provider: Optional[str] = None
-
-    if missing_indices:
-        missing_texts = [texts[i] for i in missing_indices]
-        new_vecs, new_provider = compute_question_embeddings(missing_texts)
-        if not new_vecs or not new_provider or len(new_vecs) != len(missing_indices):
+    # Work on a local copy: another thread may trim the shared cache at any time.
+    known = {h: entry for h in hashes if (entry := _EMBEDDING_CACHE.get(h)) is not None}
+    missing = [i for i, h in enumerate(hashes) if h not in known]
+    if missing:
+        vecs, provider = compute_question_embeddings([texts[i] for i in missing])
+        if vecs and provider and any(p != provider for _, p in known.values()):
+            # Vectors from different models cannot be compared, so the older ones are computed again.
+            known, missing = {}, list(range(len(texts)))
+            vecs, provider = compute_question_embeddings(list(texts))
+        if not vecs or not provider or len(vecs) != len(missing):
             return None, None
-        provider = new_provider
-        for idx, vec in zip(missing_indices, new_vecs):
-            _EMBEDDING_CACHE[hashes[idx]] = (vec, new_provider)
-
-    result_vecs: List[List[float]] = []
-    for h in hashes:
-        vec, prov = _EMBEDDING_CACHE[h]
-        result_vecs.append(vec)
-        provider = provider or prov
-    return result_vecs, provider
+        if len(_EMBEDDING_CACHE) > _EMBEDDING_CACHE_MAX:
+            _EMBEDDING_CACHE.clear()
+        for idx, vec in zip(missing, vecs, strict=True):
+            known[hashes[idx]] = _EMBEDDING_CACHE[hashes[idx]] = (vec, provider)
+    return [known[h][0] for h in hashes], known[hashes[0]][1]
 
 
 def hybrid_retrieve_passages(

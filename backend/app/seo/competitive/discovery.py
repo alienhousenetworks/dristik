@@ -5,14 +5,13 @@ Discovers product-level rivals from the audited business identity.
 Never treats category giants (Cloudflare, HubSpot, Salesforce, Shopify) as
 default competitors. Never invents TAM/SAM/SOM or live rival scores.
 """
-import json
 import logging
 import re
 from typing import List, Dict, Any, Optional
 from pydantic import BaseModel, Field
 from app.domain.models import BusinessProfile
 from app.seo.competitive.intent_extractor import intent_extractor
-from app.seo.competitive.verification.liveness import candidate_verifier, is_aggregator_or_directory
+from app.seo.competitive.verification.liveness import is_aggregator_or_directory
 from app.seo.competitive.scoring.similarity_scorer import similarity_scorer
 
 logger = logging.getLogger("dristik.competitor_discovery")

@@ -2,14 +2,13 @@
 Dristik AI Google Search Console Connector
 Manages authentication, property verification, and search telemetry queries.
 """
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from datetime import datetime, timezone
 import json
 
 from app.connectors.base.interface import BaseConnector
 from app.connectors.base.telemetry_interface import ExternalTelemetryConnector, ExternalTelemetryResult
 from app.connectors.base.models import (
-    ConnectorCredentials,
     ConnectorHealth,
     PatchApplicationResult,
     RollbackResult,

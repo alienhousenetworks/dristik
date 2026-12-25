@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.authority_growth.campaign_engine import authority_campaign_engine
@@ -185,16 +186,6 @@ class AgencyDeskStore:
             ).fetchone()
         return self._row_to_dict(row) if row else None
 
-    def revoke_packet(self, packet_id: str, org_id: str) -> bool:
-        now_s = _iso(_now())
-        with self._connect() as db:
-            cur = db.execute(
-                "UPDATE agency_approval_packets SET revoked_at = ?, updated_at = ? "
-                "WHERE packet_id = ? AND org_id = ? AND revoked_at IS NULL",
-                (now_s, now_s, packet_id, org_id),
-            )
-            return cur.rowcount > 0
-
 
 agency_desk_store = AgencyDeskStore()
 
@@ -296,6 +287,11 @@ def view_client_approval_portal(share_token: str):
 @router.post("/portal/{share_token}/decide")
 async def decide_client_approval_packet(share_token: str, req: ClientDecisionRequest):
     """Record client sign-off (APPROVE or REQUEST_REVISION) and cascade approval to included pending patches/content."""
+    # Many blocking database writes: keep them off the event loop.
+    return await run_in_threadpool(_decide_packet, share_token, req)
+
+
+def _decide_packet(share_token: str, req: ClientDecisionRequest) -> Dict[str, Any]:
     packet = _assert_portal_token_valid(agency_desk_store.get_by_token(share_token))
     decision = req.decision.strip().upper()
     if decision not in {"APPROVE", "REQUEST_REVISION"}:

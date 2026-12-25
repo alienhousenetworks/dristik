@@ -124,6 +124,14 @@ def evaluate_proactive_insights(org_id: str, project_id: str) -> Dict[str, Any]:
         "ai_readiness": latest.get("score_ai_readiness") if latest else None,
         "critical_high_findings": float(crit_high) if latest else None,
     }
+    last_two = (snapshot.get("trend_series") or [])[-2:]
+    trend_key = {"overall_score": "overall", "google_score": "google", "human_score": "human", "ai_readiness": "ai_readiness"}
+
+    def dropped_by(metric: str) -> Optional[float]:
+        """Points lost since the previous completed audit, or None when it cannot be measured."""
+        pair = [p.get(trend_key.get(metric, "")) for p in last_two]
+        return round(pair[0] - pair[1], 1) if len(pair) == 2 and None not in pair else None
+
     for rule in rules:
         if not rule.get("enabled"):
             continue
@@ -133,7 +141,7 @@ def evaluate_proactive_insights(org_id: str, project_id: str) -> Dict[str, Any]:
         op = rule["operator"]
         thr = float(rule["threshold"])
         triggered = (op == "lt" and val < thr) or (op == "gt" and val > thr) or (
-            op == "drop_by" and latest and (latest.get("overall_delta") or 0) <= -thr
+            op == "drop_by" and (dropped_by(rule["metric"]) or 0) >= thr > 0
         )
         if triggered:
             alerts.append({

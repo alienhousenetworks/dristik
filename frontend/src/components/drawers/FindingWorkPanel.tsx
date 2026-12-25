@@ -65,8 +65,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function FindingWorkPanel({ finding }: { finding: ForensicFinding }) {
-  const { auditId } = useActiveAudit(null, 50);
+export function FindingWorkPanel({ finding, auditId: findingAuditId }: { finding: ForensicFinding; auditId?: string | null }) {
+  const { auditId: activeAuditId } = useActiveAudit(null, 50);
+  const auditId = findingAuditId ?? activeAuditId;
   const fid = finding.finding_id ?? finding.id ?? '';
   if (!auditId || !fid) return null;
   return <PanelBody finding={finding} fid={fid} auditId={auditId} />;
@@ -94,7 +95,7 @@ function PanelBody({ finding, fid, auditId }: { finding: ForensicFinding; fid: s
         </p>
       </div>
       {history.error ? <ErrorState error={history.error} /> : null}
-      <AssignForm auditId={auditId} fid={fid} current={h ?? null} onDone={() => void qc.invalidateQueries({ queryKey: histKey })} />
+      <AssignForm key={h ? 'loaded' : 'loading'} auditId={auditId} fid={fid} current={h ?? null} onDone={() => void qc.invalidateQueries({ queryKey: histKey })} />
       <VerifyForm auditId={auditId} finding={finding} fid={fid} onDone={() => void qc.invalidateQueries({ queryKey: histKey })} />
       {h && h.retest_history.length ? <History items={h.retest_history} /> : null}
       <TicketForm finding={finding} fid={fid} />

@@ -4,14 +4,12 @@ Integrates with real LLM search APIs (Perplexity, OpenAI, Anthropic, Google Gemi
 to test real citations, compute Share of Voice, and extract grounded quotes.
 """
 import os
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 from datetime import datetime, timezone
-import httpx
 
 from app.core.config import settings
 from app.connectors.base.interface import BaseConnector
 from app.connectors.base.models import (
-    ConnectorCredentials,
     ConnectorHealth,
     PatchApplicationResult,
     RollbackResult,

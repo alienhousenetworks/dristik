@@ -3,7 +3,7 @@ Product Perspective Understanding Agent:
 Analyzes the core product/service offerings, feature catalog, solution hierarchy,
 and primary product value propositions from observed content and navigation headers.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.enums import Category, Severity, ClaimType

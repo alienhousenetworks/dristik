@@ -29,7 +29,6 @@ from app.geo.models import (
     GEOPlatform,
     GEOPromptRun,
     GEOResponse,
-    GEOSourceOwnership,
     GEOTestPrompt,
     GEO_METHODOLOGY_VERSION,
 )

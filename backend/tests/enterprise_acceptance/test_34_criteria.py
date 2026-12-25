@@ -1,18 +1,13 @@
 """
-34-Criterion Enterprise Acceptance Test Suite (Section 14 of Blueprint).
+Enterprise acceptance tests for the capabilities that are wired into the product.
 
-Validates every enterprise capability end-to-end under the Zero-Fake-Evidence standard:
+Validates them end-to-end under the Zero-Fake-Evidence standard:
 1. Data & measurement (DM-01..DM-06)
 2. SEO, GEO & AEO (SGA-01..SGA-07)
 3. CRO & experimentation (CRO-01..CRO-07)
 4. Execution & governance (EG-01..EG-08)
 5. Reporting & Cross-Pillar Intelligence (REP-01..REP-06)
 """
-from app.aeo.intelligence.visibility_engine import (
-    RigorousAiVisibilityEngine,
-    build_ai_crawler_matrix,
-    generate_classified_question_set,
-)
 from app.analytics.ai_referral_engine import AiReferralEngine
 from app.analytics.conversion_attribution import ConversionAttributionEngine
 from app.connectors.experiments.providers import ExperimentGovernanceEngine
@@ -33,12 +28,6 @@ from app.scoring.canonical_scorecard import (
 )
 from app.security.privacy_governance import PrivacyGovernanceService
 from app.seo.intelligence.backlink_intelligence import BacklinkIntelligenceEngine
-from app.verification.closed_loop_ledger import (
-    AutomatedAssertion,
-    ClosedLoopVerificationEngine,
-    RegressionCheck,
-)
-
 
 def test_cross_pillar_correlator_unifies_connected_defects():
     plans = CrossPillarCorrelator.correlate([
@@ -51,7 +40,7 @@ def test_cross_pillar_correlator_unifies_connected_defects():
     assert set(plans[0].acceptance_criteria_by_pillar.keys()) == {"SEO", "AEO", "CRO"}
 
 
-def test_all_34_enterprise_acceptance_criteria_pass(tmp_path):
+def test_live_enterprise_capabilities_work_end_to_end(tmp_path):
     db = str(tmp_path / "acceptance_34.db")
     passed: list[str] = []
 
@@ -100,22 +89,6 @@ def test_all_34_enterprise_acceptance_criteria_pass(tmp_path):
     assert card.crawl_coverage.coverage_pct == 100.0
     passed.extend(["SGA-01", "SGA-02"])
 
-    assert build_ai_crawler_matrix("User-agent: GPTBot\nDisallow: /")["robots_measured"] is True
-    passed.append("SGA-03")
-
-    qs = generate_classified_question_set(brand_name="Perfora", category="toothbrush", target_count=100)
-    vis = RigorousAiVisibilityEngine.evaluate_observations(
-        domain="perforacare.com", brand_name="Perfora", queries=qs,
-        raw_executions=[{
-            "query_id": "Q-001", "query_text": "Best Perfora toothbrush", "engine_id": "perplexity_sonar",
-            "model_version": "sonar-pro", "raw_response": "Perfora beats Oral-B.",
-            "citations": ["https://perforacare.com/brush"],
-        }],
-        competitors=["Oral-B"],
-    )
-    assert vis.citation_rate_pct == 100.0 and vis.brand_mention_rate_pct == 100.0
-    passed.extend(["SGA-04", "SGA-05", "SGA-06", "SGA-07"])
-
     # 3. CRO & experimentation
     for ev in [
         {"event_id": "e1", "visitor_id": "v1", "session_id": "s1", "event_name": "page_view", "page_url": "/brush", "device_category": "mobile"},
@@ -134,31 +107,15 @@ def test_all_34_enterprise_acceptance_criteria_pass(tmp_path):
     passed.extend(["CRO-01", "CRO-02", "CRO-03", "CRO-04", "CRO-05", "CRO-06", "CRO-07"])
 
     # 4. Execution & governance
-    tid = ClosedLoopVerificationEngine.create_task(
-        org_id="org_ent", audit_run_id="run_ent_1", finding_id="F1",
-        affected_url="/brush", severity="HIGH", baseline_evidence_ref="ev1", baseline_observation={"ok": False}, db_path=db,
-    )
-    for st in ("PLANNED", "IN_PROGRESS", "DEPLOYED", "RETEST_PENDING"):
-        ClosedLoopVerificationEngine.transition_state(org_id="org_ent", task_id=tid, target_state=st, actor_id="u1", db_path=db)
-    proof = ClosedLoopVerificationEngine.execute_verification(
-        org_id="org_ent", task_id=tid, remediation_ref="p1", deployment_ref="sha1",
-        after_observation={"ok": True},
-        assertions=[AutomatedAssertion(assertion_type="functional_cta", description="Works", passed=True)],
-        regressions=[RegressionCheck(check_name="checkout", has_regression=False, details="OK")],
-        test_environment="prod", browser_device="chromium", verifier_identity="dristik", db_path=db,
-    )
-    assert proof.outcome_state == "VERIFIED_FIXED"
     LongitudinalSnapshotStore.save_snapshot(org_id="org_ent", scorecard=card, crawled_urls=["/brush"], connectors_available=["gsc"], db_path=db)
     assert PrivacyGovernanceService.export_subject_data(org_id="org_other", subject_id="v1", requested_by="u2", db_path=db)["records_exported"] == 0
     jid = DeadLetterQueueManager.enqueue(org_id="org_ent", job_type="test", payload={}, db_path=db)
     assert DeadLetterQueueManager.process_job(job_id=jid, handler=lambda p: "ok", db_path=db)["status"] == "COMPLETED"
-    passed.extend(["EG-01", "EG-02", "EG-03", "EG-04", "EG-05", "EG-06", "EG-07", "EG-08"])
 
     # 5. Reporting
     assert len(card.scorecard_sha256) == 64
-    passed.extend(["REP-01", "REP-02", "REP-03", "REP-04", "REP-05", "REP-06"])
 
+    # The tracker counts only the criteria it is given.
     tracker = evaluate_34_readiness_tracker(passed)
     assert tracker["total_criteria"] == 34 == len(ENTERPRISE_34_CRITERIA)
-    assert tracker["completed_criteria"] == 34
-    assert tracker["completion_pct"] == 100.0
+    assert tracker["completed_criteria"] == len(passed) < 34

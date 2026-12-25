@@ -5,6 +5,7 @@ Mounted on the `/analyses` router.
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, HTTPException, Query
 
+from app.domain.change_intelligence import page_changes
 from app.api.routes.audits.analyses import router
 from app.crawl.audit.inventory_helper import get_canonical_crawl_inventory
 from app.crawl.audit.regression_engine import AuditRegressionEngine, get_regression_engine
@@ -252,10 +253,7 @@ def query_evidence_ledger(
 def _report_to_regression_dict(report: Any, audit_id: str) -> Dict[str, Any]:
     scores_obj = _extract_attr(report, "scores")
     overall_score = displayed_composite(report)
-    if overall_score is None and scores_obj is not None:
-        overall_score = _extract_attr(scores_obj, "overall_score")
-    if overall_score is None:
-        overall_score = _extract_attr(report, "overall_score") or 0
+    # overall_score stays None when the audit measured nothing to score.
 
     cat_scores_raw = _extract_attr(scores_obj, "category_scores") if scores_obj else (_extract_attr(report, "category_scores") or {})
     cat_scores: Dict[str, int] = {}
@@ -300,15 +298,20 @@ def _report_to_regression_dict(report: Any, audit_id: str) -> Dict[str, Any]:
 
     return {
         "audit_id": audit_id,
-        "overall_score": int(round(float(overall_score or 0))),
-        "overall_score_float": float(overall_score or 0.0),
+        "overall_score": None if overall_score is None else int(round(float(overall_score))),
+        "overall_score_float": None if overall_score is None else float(overall_score),
         "category_scores": cat_scores,
         "pages": pages_list,
         "schema_types": sorted(schema_types_set),
     }
 
 
-def _extract_ttfb_median(report: Any, reg_dict: Dict[str, Any]) -> float:
+def _delta(target: Optional[float], base: Optional[float]) -> Optional[float]:
+    """The change between two audits, or None when either one did not measure the value."""
+    return None if target is None or base is None else round(target - base, 1)
+
+
+def _extract_ttfb_median(report: Any, reg_dict: Dict[str, Any]) -> Optional[float]:
     ttfb_stats = _extract_attr(report, "ttfb_stats")
     if ttfb_stats is not None:
         med = _extract_attr(ttfb_stats, "median_ms")
@@ -321,11 +324,12 @@ def _extract_ttfb_median(report: Any, reg_dict: Dict[str, Any]) -> float:
     ]
     if samples:
         summary = compute_ttfb_summary(samples)
-        return float(summary.get("median_ms") or 0.0)
+        median = summary.get("median_ms")
+        return None if median is None else float(median)
     crawl_summary = _extract_attr(report, "crawl_summary") or {}
-    if isinstance(crawl_summary, dict) and isinstance(crawl_summary.get("avg_ttfb_ms"), (int, float)):
+    if isinstance(crawl_summary, dict) and isinstance(crawl_summary.get("avg_ttfb_ms"), (int, float)) and crawl_summary["avg_ttfb_ms"] > 0:
         return round(float(crawl_summary["avg_ttfb_ms"]), 1)
-    return 0.0
+    return None
 
 
 def _finding_identity_key(f: Any) -> str:
@@ -405,12 +409,12 @@ def compare_audit_reports(
     # Coverage delta
     base_inv = get_canonical_crawl_inventory(_extract_attr(base_report, "crawl_manifest"), base_report)
     target_inv = get_canonical_crawl_inventory(_extract_attr(target_report, "crawl_manifest"), target_report)
-    base_cov = float(base_inv.url_coverage_pct or 0.0)
-    target_cov = float(target_inv.url_coverage_pct or 0.0)
+    base_cov = base_inv.url_coverage_pct
+    target_cov = target_inv.url_coverage_pct
     coverage_delta = {
         "base_coverage_pct": base_cov,
         "target_coverage_pct": target_cov,
-        "coverage_pct_delta": round(target_cov - base_cov, 1),
+        "coverage_pct_delta": _delta(target_cov, base_cov),
         "base_tested_pages": base_inv.tested_pages,
         "target_tested_pages": target_inv.tested_pages,
         "tested_pages_delta": target_inv.tested_pages - base_inv.tested_pages,
@@ -421,10 +425,10 @@ def compare_audit_reports(
     # TTFB median delta
     base_ttfb_median = _extract_ttfb_median(base_report, base_dict)
     target_ttfb_median = _extract_ttfb_median(target_report, target_dict)
-    ttfb_median_delta = round(target_ttfb_median - base_ttfb_median, 1)
+    ttfb_median_delta = _delta(target_ttfb_median, base_ttfb_median)
 
     # Score deltas
-    overall_delta = round(target_dict["overall_score_float"] - base_dict["overall_score_float"], 1)
+    overall_delta = _delta(target_dict["overall_score_float"], base_dict["overall_score_float"])
     score_deltas = {
         "base_overall_score": base_dict["overall_score_float"],
         "target_overall_score": target_dict["overall_score_float"],
@@ -435,6 +439,13 @@ def compare_audit_reports(
     return {
         "base_analysis_id": base_analysis_id,
         "target_analysis_id": target_analysis_id,
+        "page_changes": page_changes(base_report, target_report),
+        # Names the SEO workspace reads (AuditComparePayload).
+        "score_delta": overall_delta,
+        "ttfb_median_delta_ms": ttfb_median_delta,
+        "new_findings_count": len(new_findings),
+        "resolved_findings_count": len(resolved_findings),
+        "persistent_findings_count": len(persisting_findings),
         "overall_score_delta": reg_result.overall_score_delta,
         "score_deltas": score_deltas,
         "coverage_delta": coverage_delta,

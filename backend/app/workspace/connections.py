@@ -6,6 +6,7 @@ been verified is CONNECTED, not OPERATIONAL. Credentials are never read here.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,19 @@ def _authority_connection(org_id: str, provider_key: str) -> Optional[Dict[str, 
     }
 
 
+def _iso_utc(value: Any) -> Any:
+    """PostgreSQL returns audit times as datetimes, SQLite as text ("2026-12-01 10:00:00" when set by the
+    database). Everything downstream slices, compares and serialises them as ISO text."""
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+    if isinstance(value, str) and value[10:11] == " ":
+        try:
+            return _iso_utc(datetime.fromisoformat(value))
+        except ValueError:
+            return value
+    return value
+
+
 def audits_for_hosts(
     org_id: str, hostnames: List[str], limit: int = 20, *, project_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
@@ -95,9 +109,10 @@ def audits_for_hosts(
     if not hostnames and not project_id:
         return []
     try:
-        return orchestrator.repository.list_run_summaries(
+        rows = orchestrator.repository.list_run_summaries(
             org_id, domains=hostnames, limit=limit, project_id=project_id
         )
+        return [{**r, **{k: _iso_utc(r.get(k)) for k in ("started_at", "completed_at", "created_at")}} for r in rows]
     except Exception:
         logger.warning("Audit lookup failed for %s", org_id, exc_info=True)
         return []

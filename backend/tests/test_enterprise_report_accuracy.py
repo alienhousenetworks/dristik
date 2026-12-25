@@ -443,20 +443,16 @@ def test_enterprise_contract_api_endpoints():
         assert r_assign.status_code == 200
         assert r_assign.json()["status"] == "READY_FOR_RETEST"
 
-        # 9. Finding Retest: Fail -> RETEST_FAILED, Pass -> VERIFIED_FIXED
-        r_retest_fail = client.post(
-            "/api/v1/findings/FIND-ENT-001/retest",
-            json={"passed": False, "observed_after": "Header still missing"},
-        )
-        assert r_retest_fail.status_code == 200
-        assert r_retest_fail.json()["status"] == "RETEST_FAILED"
-
-        r_retest_pass = client.post(
-            "/api/v1/findings/FIND-ENT-001/retest",
-            json={"passed": True, "observed_after": "strict-transport-security: max-age=31536000"},
-        )
-        assert r_retest_pass.status_code == 200
-        assert r_retest_pass.json()["status"] == "VERIFIED_FIXED"
+        # 9. Finding Retest: the client's claim is not proof. A missing HSTS header has no automated
+        # check, so the finding stays unverified whichever result the client reports.
+        for claimed in (False, True):
+            r_retest = client.post(
+                "/api/v1/findings/FIND-ENT-001/retest",
+                json={"passed": claimed, "observed_after": "strict-transport-security: max-age=31536000"},
+            )
+            assert r_retest.status_code == 409
+        r_state = client.post("/api/v1/findings/FIND-ENT-001/assign", json={"owner": "qa@example.com"})
+        assert r_state.json()["status"] == "READY_FOR_RETEST"
 
         # 10. 3-Stage Pre-Publication Validation Gate
         r_val = client.get("/api/v1/reports/ana_ent_001/validation")

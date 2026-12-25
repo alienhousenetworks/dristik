@@ -23,7 +23,7 @@ Performs comprehensive page-level diagnostics across 17 vectors:
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, List, Optional
 from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 

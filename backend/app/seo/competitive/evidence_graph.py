@@ -6,8 +6,7 @@ explaining WHY competitors are winning answer engine citations over the target b
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.domain.models import BusinessProfile, CommercialQueryEvaluation

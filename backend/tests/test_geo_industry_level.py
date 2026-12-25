@@ -13,25 +13,16 @@ import pytest
 from app.domain.models import BusinessProfile
 from app.intelligence.geo.sentiment_engine import (
     geo_sentiment_engine,
-    BrandPerceptionScore,
-    HallucinationAuditReport,
-)
-from app.intelligence.geo.rag_simulator import (
-    rag_retrieval_simulator,
-    RagSimulationReport,
 )
 from app.intelligence.geo.semantic_retrieval import (
     semantic_retrieval_analyzer,
-    SemanticRetrievalAnalyzer,
     RetrievalAnalysisConfig,
     RetrievalMethodology,
     ControlledRetrievalReport,
-    AnalyzedChunk,
 )
 from app.intelligence.geo.adapters.perplexity import PerplexityAdapter
 from app.intelligence.geo.offpage_network import (
     offpage_network_analyzer,
-    AuthorityCategory,
     OffPageCitationReport,
 )
 from app.intelligence.geo.displacement_sentinel import (
@@ -45,7 +36,6 @@ from app.intelligence.geo.attribution_engine import (
 from app.intelligence.geo.benchmark_runner import (
     benchmark_runner,
     EvaluatedQueryRun,
-    ShareOfModelMetric,
 )
 
 
@@ -84,28 +74,6 @@ def test_sentiment_engine_hallucination_detection():
     assert res.hallucination_detected is True
     assert res.hallucination_details is not None
     assert "business model" in res.hallucination_details.lower() or "on-premise" in res.hallucination_details.lower()
-
-
-def test_rag_chunking_and_retrieval_simulation():
-    body_text = (
-        "Welcome to SecureFlow. SecureFlow provides automated SOC2 and ISO27001 compliance for enterprise SaaS. "
-        "Our platform connects with AWS, GitHub, and Okta in under 5 minutes. "
-        "Pricing starts transparently at $499 per month for seed startups and scales to $1,499 per month for growth teams. "
-        "We guarantee continuous audit readiness with 24/7 automated evidence collection and auditor collaboration dashboards. "
-        "Trusted by over 500 security leaders globally."
-    )
-    report = rag_retrieval_simulator.simulate_page_retrieval(
-        page_text=body_text,
-        query="What is the pricing and compliance coverage for SecureFlow?",
-        target_chunk_words=100,
-        similarity_threshold=0.25,  # Lexical threshold
-    )
-    assert isinstance(report, RagSimulationReport)
-    assert report.total_chunks >= 1
-    assert report.retrieved_chunks >= 1
-    assert report.top_chunk_similarity > 0.0
-    assert len(report.chunks) == report.total_chunks
-    assert report.chunks[0].chunk_id.startswith("CHUNK-")
 
 
 def test_offpage_citation_network_analysis():
@@ -497,8 +465,6 @@ def test_geo_api_endpoints_schema_and_execution(authed_client):
     Test 9: Verify FastAPI endpoints for sentiment-audit, offpage-network,
     detect-displacements, and verify-attribution accept their schemas and execute.
     """
-    from fastapi.testclient import TestClient
-    from app.main import app
 
     client = authed_client
 

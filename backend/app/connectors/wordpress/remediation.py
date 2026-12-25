@@ -5,8 +5,6 @@ surgical content updates, JSON-LD injection), safe draft creation, and verified 
 """
 from __future__ import annotations
 
-import html as html_lib
-import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse

@@ -209,7 +209,8 @@ def _read_request_cookie(value: Optional[str]) -> Optional[Dict[str, Any]]:
 def _safe_relay(value: Optional[str]) -> str:
     """Only same-site relative paths, so RelayState can never become an open redirect."""
     v = (value or "").strip()
-    if v.startswith("/") and not v.startswith("//") and "\\" not in v and len(v) <= 500:
+    if (v.startswith("/") and not v.startswith("//") and "\\" not in v and len(v) <= 500
+            and not any(ord(ch) < 32 for ch in v)):
         return v
     return "/"
 

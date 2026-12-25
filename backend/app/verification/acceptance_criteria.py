@@ -14,7 +14,7 @@ Maps any audit finding to an explicit, machine-readable acceptance condition:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from app.verification.models import (
     MachineAcceptanceCriterion,

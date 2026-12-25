@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 import re
-import time
-from typing import Optional, Tuple
+import secrets
+import sqlite3
+from typing import Any, Dict, Optional, Tuple
 
 from app.core.config import settings
 from app.domain.enums import UserRole
@@ -16,14 +17,10 @@ from app.identity.store import get_store
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _LOGIN_WINDOW_SECONDS = 15 * 60
 _LOGIN_MAX_FAILURES = 5
-_login_failures: dict[str, list[float]] = {}
 
 
 def reset_login_failures() -> None:
-    try:
-        get_store().clear_all_login_failures()
-    except Exception:  # noqa: BLE001
-        pass
+    get_store().clear_auth_failures()
 
 
 def public_user(user: UserIdentity) -> dict:
@@ -63,6 +60,36 @@ def _mfa_flags(user: UserIdentity) -> dict:
 def _slugify(name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return slug or "org"
+
+
+def _require_free_email(store, mail: str) -> None:
+    if store.get_user_by_email(mail):
+        raise ValueError("An account already exists for this email.")
+    if store.email_taken(mail):
+        raise ValueError("This email belongs to a deactivated account. Contact your administrator or Dristik support to restore it.")
+
+
+def _create_organization(store, name: str) -> Dict[str, Any]:
+    """Create an organization with a free slug, also when two sign-ups pick the same name at once."""
+    base = _slugify(name)
+    slug = base
+    for n in range(2, 8):
+        if not store.slug_taken(slug):
+            try:
+                return store.create_organization(name, slug)
+            except sqlite3.IntegrityError:
+                pass  # another server took it between the check and the insert
+        slug = f"{base}-{n}"
+    return store.create_organization(name, f"{base}-{secrets.token_hex(4)}")
+
+
+def _create_owner(store, org: Dict[str, Any], create) -> UserIdentity:
+    """Run ``create`` for the first member; a concurrent sign-up with the same email leaves no empty organization."""
+    try:
+        return create()
+    except sqlite3.IntegrityError as exc:
+        store.purge_organization(org["org_id"])
+        raise ValueError("An account already exists for this email.") from exc
 
 
 def oauth_login_or_signup(
@@ -107,16 +134,9 @@ def oauth_login_or_signup(
             return user, token
 
     # 3. Auto-provision organization and user
-    org_name = f"{name}'s Team"
-    slug = _slugify(org_name)
-    base = slug
-    n = 1
-    while store.slug_taken(slug):
-        n += 1
-        slug = f"{base}-{n}"
-
-    org = store.create_organization(org_name, slug)
-    user = store.create_oauth_user(
+    _require_free_email(store, mail)
+    org = _create_organization(store, f"{name}'s Team")
+    user = _create_owner(store, org, lambda: store.create_oauth_user(
         org_id=org["org_id"],
         email=mail,
         full_name=name,
@@ -124,7 +144,7 @@ def oauth_login_or_signup(
         oauth_id=oauth_id,
         role=UserRole.OWNER,
         avatar_url=avatar_url,
-    )
+    ))
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token
@@ -164,18 +184,10 @@ def signup(full_name: str, email: str, password: str, organization_name: str) ->
     err = password_errors(password)
     if err:
         raise ValueError(err)
-    if store.email_taken(mail):
-        raise ValueError("An account already exists for this email.")
-
-    slug = _slugify(org_name)
-    base = slug
-    n = 1
-    while store.slug_taken(slug):
-        n += 1
-        slug = f"{base}-{n}"
-
-    org = store.create_organization(org_name, slug)
-    user = store.create_user(org["org_id"], mail, name, password, UserRole.OWNER, email_verified=False)
+    _require_free_email(store, mail)
+    org = _create_organization(store, org_name)
+    user = _create_owner(store, org, lambda: store.create_user(org["org_id"], mail, name, password, UserRole.OWNER,
+                                                                email_verified=False))
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token
@@ -206,24 +218,36 @@ class MfaRequired(Exception):
         self.challenge = challenge
 
 
+class EmailNotVerified(ValueError):
+    """The password was right but the address is unconfirmed. The route sends a fresh link."""
+
+    def __init__(self, user: UserIdentity):
+        super().__init__("Verify your email address before signing in. We sent you a new link.")
+        self.user = user
+
+
 def login(email: str, password: str) -> Tuple[UserIdentity, str]:
     store = get_store()
     mail = (email or "").strip().lower()
-    now = time.time()
-    if store.count_recent_login_failures(mail, _LOGIN_WINDOW_SECONDS, now=now) >= _LOGIN_MAX_FAILURES:
+    subject = f"login:{mail}"
+    if store.auth_failures(subject, _LOGIN_WINDOW_SECONDS) >= _LOGIN_MAX_FAILURES:
         raise ValueError("Too many attempts. Try again in 15 minutes.")
     user = store.authenticate(mail, password)
     if not user:
-        store.record_login_failure(mail, now=now)
+        store.record_auth_failure(subject, _LOGIN_WINDOW_SECONDS)
         raise ValueError("Incorrect email or password.")
-    store.clear_login_failures(mail)
+    store.clear_auth_failures(subject)
     require_verified = os.getenv("REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
     if require_verified and not getattr(user, "email_verified", True) and not Authorizer.is_system(user):
-        raise ValueError("Verify your email address before signing in.")
+        raise EmailNotVerified(user)
     from app.identity import mfa
 
     if mfa.is_enabled(user.user_id):
         raise MfaRequired(mfa.start_challenge(user.user_id))
+    provider = (getattr(user, "auth_provider", None) or "local").lower()
+    if provider != "local" and mfa.org_requires(user.org_id):
+        # Two-factor for a linked account is the provider's job, so its old password must not skip it.
+        raise ValueError(f"Your organisation requires two-factor sign-in. Sign in with {provider.title()} instead.")
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token
@@ -284,17 +308,22 @@ def purge_organization_customer_data(org_id: str) -> None:
     from app.connectors.store import connector_store
     from app.orchestration.orchestrator import orchestrator
 
-    runs = orchestrator.repository.list_runs(org_id=org_id, limit=1000)
-    analysis_ids = {row["analysis_id"] for row in runs}
-    for analysis_id, run in list(orchestrator.runs.items()):
-        if getattr(run, "org_id", None) == org_id:
-            analysis_ids.add(analysis_id)
-    for analysis_id in analysis_ids:
-        orchestrator.repository.delete_run(analysis_id, org_id=org_id)
-        orchestrator.runs.pop(analysis_id, None)
-        snapshot_root = SnapshotStore(analysis_id).root
-        if snapshot_root.exists():
-            shutil.rmtree(snapshot_root, ignore_errors=True)
+    done: set[str] = set()
+    while True:
+        analysis_ids = {row["analysis_id"] for row in orchestrator.repository.list_run_summaries(org_id=org_id, limit=500)}
+        for analysis_id, run in list(orchestrator.runs.items()):
+            if getattr(run, "org_id", None) == org_id:
+                analysis_ids.add(analysis_id)
+        analysis_ids -= done
+        if not analysis_ids:
+            break
+        for analysis_id in analysis_ids:
+            orchestrator.repository.delete_run(analysis_id, org_id=org_id)
+            orchestrator.runs.pop(analysis_id, None)
+            snapshot_root = SnapshotStore(analysis_id).root
+            if snapshot_root.exists():
+                shutil.rmtree(snapshot_root, ignore_errors=True)
+        done |= analysis_ids
     for integration in list(connector_store.list_integrations(org_id)):
         connector_store.delete_integration(integration.integration_id)
 
@@ -384,14 +413,17 @@ def accept_staff_invitation(token: str, full_name: str, password: str) -> Tuple[
         raise ValueError(err)
     if store.email_taken(inv["email"]):
         raise ValueError("An account already exists for this email.")
-    user = store.create_user(
-        inv["org_id"],
-        inv["email"],
-        name,
-        password,
-        UserRole(inv["role"]),
-        email_verified=True,
-    )
+    try:
+        user = store.create_user(
+            inv["org_id"],
+            inv["email"],
+            name,
+            password,
+            UserRole(inv["role"]),
+            email_verified=True,
+        )
+    except sqlite3.IntegrityError as exc:  # the link was opened twice at once
+        raise ValueError("An account already exists for this email.") from exc
     store.mark_invitation_accepted(inv["invite_id"])
     session_token = new_token()
     store.create_session(user.user_id, session_token, settings.SESSION_DAYS)
@@ -417,10 +449,11 @@ def invite_staff(actor: UserIdentity, full_name: str, email: str, password: str,
     if err:
         raise ValueError(err)
     store = get_store()
-    if store.email_taken(mail):
-        raise ValueError("An account already exists for this email.")
-    org_id = actor.org_id if not Authorizer.is_system(actor) else actor.org_id
-    return store.create_user(org_id, mail, name, password, staff_role)
+    _require_free_email(store, mail)
+    try:
+        return store.create_user(actor.org_id, mail, name, password, staff_role)
+    except sqlite3.IntegrityError as exc:
+        raise ValueError("An account already exists for this email.") from exc
 
 
 def remove_staff(actor: UserIdentity, user_id: str) -> None:
@@ -456,6 +489,11 @@ def change_staff_role(actor: UserIdentity, user_id: str, role: str) -> UserIdent
         raise ValueError("The Dristik system role cannot be changed.")
     if staff_role == UserRole.OWNER and not Authorizer.is_system(actor) and actor.role != UserRole.OWNER:
         raise ValueError("Only an owner can transfer ownership.")
+    if target.role == UserRole.OWNER and staff_role != UserRole.OWNER:
+        if not Authorizer.is_system(actor) and actor.role != UserRole.OWNER:
+            raise ValueError("Only an owner can change another owner's role.")
+        if store.owner_count(target.org_id) <= 1:
+            raise ValueError("Make someone else an owner first. An organization needs at least one owner.")
     store.update_role(user_id, staff_role)
     updated = store.get_user(user_id)
     assert updated is not None

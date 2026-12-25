@@ -3,10 +3,13 @@ Dristik AI Remediation API Routes
 Manages Universal Remediation Patches, HITL approvals, multi-platform deployments,
 closed-loop verification, and ROI estimation.
 """
+import asyncio
+import logging
+import uuid
 from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
+from typing import Callable, List, Optional, Dict, Any
 from urllib.parse import urlparse
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.domain.models import RemediationPatch, RoiInput, RoiEstimate, VerificationResult, RemediationVerificationReport
@@ -19,8 +22,8 @@ from app.remediation.diff_engine import diff_engine
 from app.remediation.approval import approval_manager
 from app.connectors.store import connector_store
 from app.remediation.verifier import verification_engine
-from app.remediation.verification_loop import verification_loop_service
-from app.remediation.store import remediation_store
+from app.remediation.verification_loop import finding_page_urls, verification_loop_service
+from app.remediation.store import remediation_store, scoped_patch_id
 from app.monitoring.outcome_scheduler import outcome_scheduler
 from app.domain.commercial.execution_addons import (
     credits_for_patch,
@@ -32,8 +35,12 @@ from app.orchestration.orchestrator import orchestrator
 
 router = APIRouter(prefix="/remediation", tags=["Remediation & Universal Patches"])
 
-# Write-through cache backed by durable remediation_store
+logger = logging.getLogger(__name__)
+
+# Patches live in remediation_store, which every API process shares. Nothing in the app writes here;
+# it is only read for patches that were never stored.
 _PATCH_REGISTRY: Dict[str, RemediationPatch] = {}
+_VERIFY_CONCURRENCY = 6
 
 class PatchesResponse(BaseModel):
     analysis_id: str
@@ -82,8 +89,9 @@ def _persist_run_safely(run: Any) -> None:
     try:
         orchestrator.runs[run.analysis_id] = run
         orchestrator.repository.save_run(run, findings=run.report.findings if run.report else None)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.exception("Could not save audit %s", run.analysis_id)
+        raise HTTPException(status_code=503, detail="The change could not be saved. Try again.") from exc
 
 
 def _persist_patch(patch: RemediationPatch) -> RemediationPatch:
@@ -92,20 +100,70 @@ def _persist_patch(patch: RemediationPatch) -> RemediationPatch:
     org_id = str(meta.get("org_id") or "")
     if analysis_id and org_id:
         remediation_store.upsert_patch(patch, analysis_id=analysis_id, org_id=org_id)
-    _PATCH_REGISTRY[patch.patch_id] = patch
     return patch
 
 
 def _owned_patch(patch_id: str, user: UserIdentity) -> RemediationPatch:
-    patch = _PATCH_REGISTRY.get(patch_id) or remediation_store.get_patch(patch_id)
+    patch = remediation_store.get_patch(patch_id) or _PATCH_REGISTRY.get(patch_id)
     org_id = (patch.metadata_payload or {}).get("org_id") if patch else None
     if not patch or not org_id or not Authorizer.can_access_org(user, org_id):
         raise HTTPException(status_code=404, detail="Patch not found")
-    _PATCH_REGISTRY[patch.patch_id] = patch
     return patch
 
 
+def _run_patches(run: Any) -> List[RemediationPatch]:
+    """Every patch of an audit, from the shared store."""
+    stored = remediation_store.list_patches(analysis_id=run.analysis_id, org_id=run.org_id)
+    known = {p.patch_id for p in stored}
+    return stored + [
+        p for p in list(_PATCH_REGISTRY.values())
+        if p.patch_id not in known
+        and (p.metadata_payload or {}).get("org_id") == run.org_id
+        and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
+    ]
+
+
+def _update_finding_patches(
+    run: Any, finding_id: str, patches: List[RemediationPatch], change: Callable[[RemediationPatch], None]
+) -> None:
+    """Apply a change to a finding's stored patches and to their copies inside the report."""
+    done = set()
+    for p in patches:
+        if p.finding_id == finding_id:
+            change(p)
+            done.add(id(p))
+            _persist_patch(p)
+    for p in (run.report.remediation_patches or []) if run.report else []:
+        if p.finding_id == finding_id and id(p) not in done:
+            change(p)
+
+
+def _append_retest(entry: Dict[str, Any]) -> Callable[[RemediationPatch], None]:
+    def change(p: RemediationPatch) -> None:
+        p.retest_history = [*(p.retest_history or []), entry]
+    return change
+
+
+def _record_finding_verification(finding: Any, report: RemediationVerificationReport) -> None:
+    finding.remediation_verification = report
+    finding.retest_history = [*(finding.retest_history or []), report]
+    if report.status == "RESOLVED":
+        finding.status = FindingStatus.VERIFIED
+        finding.resolution_status = "RESOLVED"
+        finding.verification_status = VerificationStatus.VERIFIED
+    elif report.status == "PARTIALLY_RESOLVED":
+        finding.status = FindingStatus.IN_PROGRESS
+        finding.resolution_status = "PARTIALLY_RESOLVED"
+    elif report.status in ("FAILED_RECHECK", "REGRESSED"):
+        # FAILED_RECRAWL is not here: a site that could not be reached says nothing about the fix.
+        finding.status = FindingStatus.OPEN
+        finding.resolution_status = "REGRESSED"
+
+
 def _stamp_patch(patch: RemediationPatch, analysis_id: str, org_id: str) -> None:
+    patch.patch_id = scoped_patch_id(analysis_id, patch.patch_id)
+    if patch.metadata_payload.get("change_of"):
+        patch.metadata_payload["change_of"] = scoped_patch_id(analysis_id, patch.metadata_payload["change_of"])
     patch.metadata_payload["analysis_id"] = analysis_id
     patch.metadata_payload["org_id"] = org_id
     patch.metadata_payload["execution_credits"] = credits_for_patch(patch)
@@ -117,14 +175,9 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
     if persisted:
         for p in persisted:
             p.metadata_payload["execution_credits"] = credits_for_patch(p)
-            _PATCH_REGISTRY[p.patch_id] = p
         return persisted
 
-    cached = [
-        p for p in _PATCH_REGISTRY.values()
-        if p.metadata_payload.get("analysis_id") == run.analysis_id
-        and p.metadata_payload.get("org_id") == run.org_id
-    ]
+    cached = _run_patches(run)
     if cached:
         for p in cached:
             _stamp_patch(p, run.analysis_id, run.org_id)
@@ -141,6 +194,7 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
         for patch in run.report.remediation_patches:
             _stamp_patch(patch, run.analysis_id, run.org_id)
             _persist_patch(patch)
+        _persist_run_safely(run)  # the report's copies must carry the same ids
         return run.report.remediation_patches
 
     patches = patch_engine.generate_patches(
@@ -157,6 +211,7 @@ def _get_or_generate_patches(analysis_id: str, user: UserIdentity) -> List[Remed
         _persist_patch(patch)
 
     run.report.remediation_patches = patches
+    _persist_run_safely(run)
     return patches
 
 @router.get("/patches/{analysis_id}", response_model=PatchesResponse)
@@ -364,18 +419,13 @@ async def assign_finding(
     )
 
     # Sync assignment onto any linked patches
-    scoped_registry_patches = [
-        p for p in _PATCH_REGISTRY.values()
-        if (p.metadata_payload or {}).get("org_id") == run.org_id
-        and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
-    ]
-    for p in scoped_registry_patches + list(run.report.remediation_patches or []):
-        if p.finding_id == finding_id:
-            p.assignee_id = target_finding.assignee_id
-            p.assigned_by = target_finding.assigned_by
-            p.assigned_at = target_finding.assigned_at
-            p.due_date = target_finding.due_date
-            _persist_patch(p)
+    def assign(p: RemediationPatch) -> None:
+        p.assignee_id = target_finding.assignee_id
+        p.assigned_by = target_finding.assigned_by
+        p.assigned_at = target_finding.assigned_at
+        p.due_date = target_finding.due_date
+
+    _update_finding_patches(run, finding_id, _run_patches(run), assign)
 
     _persist_run_safely(run)
     return {
@@ -429,9 +479,14 @@ async def get_finding_retest_history(
         "retest_history": history,
     }
 
-def _owned_connector(integration_id: str, user: UserIdentity):
+def _owned_connector(integration_id: str, user: UserIdentity, org_id: Optional[str] = None):
+    """The caller's connector; with ``org_id``, only one that belongs to the organisation whose fix is deployed."""
     integration = connector_store.get_integration(integration_id)
-    if not integration or not Authorizer.can_access_org(user, integration.org_id):
+    if (
+        not integration
+        or not Authorizer.can_access_org(user, integration.org_id)
+        or (org_id and integration.org_id != org_id)
+    ):
         raise HTTPException(status_code=404, detail="Integration not found")
     connector = connector_store.get_connector(integration_id)
     if not connector:
@@ -456,7 +511,7 @@ async def preview_patch_deployment(
 ):
     """Run a dry-run connector preview and return exact execution credit cost before deploying."""
     patch = _owned_patch(patch_id, user)
-    connector = _owned_connector(req.integration_id, user)
+    connector = _owned_connector(req.integration_id, user, (patch.metadata_payload or {}).get("org_id"))
     preview = await connector.preview_patch(patch)
     return {
         "patch_id": patch.patch_id,
@@ -477,20 +532,28 @@ async def apply_patch(
     patch = _owned_patch(patch_id, user)
     if patch.approval_status != PatchApprovalStatus.APPROVED:
         raise HTTPException(status_code=403, detail="Approve the patch before deploying it.")
-    connector = _owned_connector(req.integration_id, user)
-
     org_id = str((patch.metadata_payload or {}).get("org_id") or user.org_id)
+    connector = _owned_connector(req.integration_id, user, org_id)
+
     analysis_id = str((patch.metadata_payload or {}).get("analysis_id") or "")
     cost = credits_for_patch(patch)
+    # One charge reference per attempt: refunds are deduplicated by reference, so a second failed
+    # attempt under the same one would keep the customer's credits.
+    billing_ref = f"patch:{patch.patch_id}:{uuid.uuid4().hex[:10]}"
+    if analysis_id and remediation_store.get_patch(patch.patch_id) is None:
+        _persist_patch(patch)
+    if analysis_id and not remediation_store.claim_patch_deployment(patch.patch_id):
+        raise HTTPException(status_code=409, detail="This fix is already being deployed.")
 
     debited, balance_after = execution_billing.authorize_and_debit(
         org_id=org_id,
         credits=cost,
-        reference_id=f"patch:{patch.patch_id}",
+        reference_id=billing_ref,
         note=f"Deploy remediation patch {patch.patch_id} ({patch.title[:60]})",
         patch_count=1,
     )
     if not debited:
+        _persist_patch(patch)  # still approved: ends the reservation
         raise HTTPException(
             status_code=402,
             detail={
@@ -507,16 +570,17 @@ async def apply_patch(
         execution_billing.refund(
             org_id=org_id,
             credits=cost,
-            reference_id=f"patch:{patch.patch_id}",
+            reference_id=billing_ref,
             reason=f"Connector apply raised exception: {exc}",
         )
+        _persist_patch(patch)
         raise HTTPException(status_code=502, detail=f"Connector failed to apply patch: {exc}") from exc
     credits_charged = cost
     if not result.success:
         balance_after = execution_billing.refund(
             org_id=org_id,
             credits=cost,
-            reference_id=f"patch:{patch.patch_id}",
+            reference_id=billing_ref,
             reason=result.message or "Connector apply returned success=False",
         )
         credits_charged = 0
@@ -574,7 +638,7 @@ async def rollback_patch(
 ):
     """Rollback an applied patch through its connected platform and persist verified revert state."""
     patch = _owned_patch(patch_id, user)
-    connector = _owned_connector(req.integration_id, user)
+    connector = _owned_connector(req.integration_id, user, (patch.metadata_payload or {}).get("org_id"))
 
     result = await connector.rollback_patch(patch)
     _persist_patch(patch)
@@ -600,7 +664,9 @@ def create_remediation_sprint(
 ):
     """Create a durable Remediation Sprint from selected patches with bundled credit quote."""
     run = require_analysis(req.analysis_id, user)
-    patches = [_owned_patch(pid, user) for pid in req.patch_ids]
+    patches = [_owned_patch(pid, user) for pid in dict.fromkeys(req.patch_ids)]
+    if any((p.metadata_payload or {}).get("analysis_id") != run.analysis_id for p in patches):
+        raise HTTPException(status_code=404, detail="Patch not found")
     quote = quote_sprint_credits(patches)
     sprint = remediation_store.create_sprint(
         analysis_id=run.analysis_id,
@@ -648,18 +714,22 @@ async def deploy_remediation_sprint(
             detail=f"Approve all sprint patches before deploying ({len(unapproved)} unapproved).",
         )
 
-    connector = _owned_connector(req.integration_id, user)
     org_id = sprint["org_id"]
+    connector = _owned_connector(req.integration_id, user, org_id)
     cost = int(sprint["credit_cost"] or quote_sprint_credits(patches)["final_credits"])
 
+    if not remediation_store.claim_sprint_deployment(sprint_id):
+        raise HTTPException(status_code=409, detail="This sprint is already deployed or being deployed.")
+    billing_ref = f"sprint:{sprint_id}:{uuid.uuid4().hex[:10]}"
     debited, balance_after = execution_billing.authorize_and_debit(
         org_id=org_id,
         credits=cost,
-        reference_id=f"sprint:{sprint_id}",
+        reference_id=billing_ref,
         note=f"Deploy remediation sprint {sprint['name']} ({len(patches)} fixes)",
         patch_count=len(patches),
     )
     if not debited:
+        remediation_store.update_sprint_status(sprint_id, status="READY")
         raise HTTPException(
             status_code=402,
             detail={
@@ -678,8 +748,11 @@ async def deploy_remediation_sprint(
             execution_billing.refund(
                 org_id=org_id,
                 credits=cost,
-                reference_id=f"sprint:{sprint_id}",
+                reference_id=billing_ref,
                 reason=f"Connector apply_sprint raised exception: {exc}",
+            )
+            remediation_store.update_sprint_status(
+                sprint_id, status="FAILED", deployment_summary={"success": False, "message": str(exc)[:300]}
             )
             raise HTTPException(status_code=502, detail=f"Connector failed to deploy sprint: {exc}") from exc
         success = bool(summary.get("success"))
@@ -719,13 +792,10 @@ async def deploy_remediation_sprint(
             try:
                 res = await connector.apply_patch(p)
             except Exception as exc:
-                execution_billing.refund(
-                    org_id=org_id,
-                    credits=cost,
-                    reference_id=f"sprint:{sprint_id}",
-                    reason=f"Connector apply_patch raised exception during sprint: {exc}",
-                )
-                raise HTTPException(status_code=502, detail=f"Connector failed during sprint deployment: {exc}") from exc
+                # Earlier fixes of this sprint are already live: report this one as failed and go on.
+                logger.warning("Sprint %s: patch %s failed: %s", sprint_id, p.patch_id, exc)
+                failed_list.append({"patch_id": p.patch_id, "error": f"{type(exc).__name__}: {exc}"[:300]})
+                continue
             _persist_patch(p)
             dep = remediation_store.record_deployment(
                 patch_id=p.patch_id,
@@ -770,7 +840,7 @@ async def deploy_remediation_sprint(
         balance_after = execution_billing.refund(
             org_id=org_id,
             credits=cost,
-            reference_id=f"sprint:{sprint_id}",
+            reference_id=billing_ref,
             reason=str(summary.get("message") or "Sprint deploy failed"),
         )
         credits_charged = 0
@@ -872,10 +942,7 @@ async def verify_finding_remediation(
                 if f.finding_id == req.finding_id or f.id == req.finding_id:
                     finding = f
                     # If finding has a specific target URL in its evidence, prefer that for page-level recrawl
-                    for ev in (f.evidence or []):
-                        if ev.url and ev.url.startswith("http"):
-                            target_url = req.target_url or ev.url
-                            break
+                    target_url = req.target_url or finding_page_urls(f, target_url)[0]
                     break
         if target_url:
             target_host = (urlparse(target_url).hostname or "").lower().removeprefix("www.")
@@ -906,55 +973,19 @@ async def verify_finding_remediation(
             recommendation=req.finding_recommendation or ""
         )
 
+    if not target_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Give the URL of the page to verify.")
+
     report = await verification_loop_service.verify_finding(
         finding=finding,
-        website_url=target_url or "https://example.com",
+        website_url=target_url,
         analysis_id=req.analysis_id,
     )
-    if finding:
-        finding.remediation_verification = report
-        if finding.retest_history is None:
-            finding.retest_history = []
-        finding.retest_history.append(report)
-
-        if report.status == "RESOLVED":
-            finding.status = FindingStatus.VERIFIED
-            finding.resolution_status = "RESOLVED"
-            finding.verification_status = VerificationStatus.VERIFIED
-        elif report.status == "PARTIALLY_RESOLVED":
-            finding.status = FindingStatus.IN_PROGRESS
-            finding.resolution_status = "PARTIALLY_RESOLVED"
-        elif report.status in ("FAILED_RECHECK", "FAILED_RECRAWL", "REGRESSED"):
-            finding.status = FindingStatus.OPEN
-            finding.resolution_status = "REGRESSED"
-
-        report_dict = report.model_dump() if hasattr(report, "model_dump") else dict(report)
-        seen_patches = set()
-        if run:
-            candidate_patches = [
-                p for p in _PATCH_REGISTRY.values()
-                if (p.metadata_payload or {}).get("org_id") == run.org_id
-                and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
-            ]
-        else:
-            candidate_patches = [
-                p for p in _PATCH_REGISTRY.values()
-                if (p.metadata_payload or {}).get("org_id") == user.org_id
-            ]
-        if run and run.report and run.report.remediation_patches:
-            candidate_patches.extend(run.report.remediation_patches)
-        for p in candidate_patches:
-            if id(p) in seen_patches:
-                continue
-            seen_patches.add(id(p))
-            if p.finding_id == finding.finding_id:
-                if p.retest_history is None:
-                    p.retest_history = []
-                p.retest_history.append(report_dict)
-                _persist_patch(p)
-
-        if run:
-            _persist_run_safely(run)
+    _record_finding_verification(finding, report)
+    if run:
+        # Finding ids repeat between audits, so patches are only touched when the audit is known.
+        _update_finding_patches(run, finding.finding_id, _run_patches(run), _append_retest(report.model_dump()))
+        _persist_run_safely(run)
 
     return report
 
@@ -971,52 +1002,19 @@ async def verify_all_findings_remediation(
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis run or report not found")
 
-    results: List[RemediationVerificationReport] = []
-    for f in (run.report.findings or []):
-        f_url = run.website_url
-        for ev in (f.evidence or []):
-            if ev.url and ev.url.startswith("http"):
-                f_url = ev.url
-                break
-        rep = await verification_loop_service.verify_finding(
-            finding=f,
-            website_url=f_url,
-            analysis_id=analysis_id,
-        )
-        f.remediation_verification = rep
-        if f.retest_history is None:
-            f.retest_history = []
-        f.retest_history.append(rep)
+    findings = list(run.report.findings or [])
+    limit = asyncio.Semaphore(_VERIFY_CONCURRENCY)
 
-        if rep.status == "RESOLVED":
-            f.status = FindingStatus.VERIFIED
-            f.resolution_status = "RESOLVED"
-            f.verification_status = VerificationStatus.VERIFIED
-        elif rep.status == "PARTIALLY_RESOLVED":
-            f.status = FindingStatus.IN_PROGRESS
-            f.resolution_status = "PARTIALLY_RESOLVED"
-        elif rep.status in ("FAILED_RECHECK", "FAILED_RECRAWL", "REGRESSED"):
-            f.status = FindingStatus.OPEN
-            f.resolution_status = "REGRESSED"
+    async def verify(f: Any) -> RemediationVerificationReport:
+        url = finding_page_urls(f, run.website_url)[0]
+        async with limit:
+            return await verification_loop_service.verify_finding(finding=f, website_url=url, analysis_id=analysis_id)
 
-        rep_dict = rep.model_dump() if hasattr(rep, "model_dump") else dict(rep)
-        seen_patches = set()
-        scoped_registry_patches = [
-            p for p in _PATCH_REGISTRY.values()
-            if (p.metadata_payload or {}).get("org_id") == run.org_id
-            and (p.metadata_payload or {}).get("analysis_id") == run.analysis_id
-        ]
-        for p in scoped_registry_patches + list(run.report.remediation_patches or []):
-            if id(p) in seen_patches:
-                continue
-            seen_patches.add(id(p))
-            if p.finding_id == f.finding_id:
-                if p.retest_history is None:
-                    p.retest_history = []
-                p.retest_history.append(rep_dict)
-                _persist_patch(p)
-
-        results.append(rep)
+    results = list(await asyncio.gather(*(verify(f) for f in findings)))
+    patches = _run_patches(run)
+    for f, rep in zip(findings, results):
+        _record_finding_verification(f, rep)
+        _update_finding_patches(run, f.finding_id, patches, _append_retest(rep.model_dump()))
 
     _persist_run_safely(run)
     return results

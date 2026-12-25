@@ -58,7 +58,6 @@ interface AiResult {
   per_engine: { engine: string; label: string; measured: number; attempted: number; cited: number; visibility_pct: number | null; status: string }[];
   cited_instead: { domain: string; answers: number }[];
   probes: Probe[];
-  budget_stopped: boolean;
   method: string;
 }
 

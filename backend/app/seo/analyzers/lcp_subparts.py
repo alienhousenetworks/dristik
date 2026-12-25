@@ -56,3 +56,42 @@ def decompose_crux_lcp_subparts(crux_record: Dict[str, Any]) -> Dict[str, Any]:
         "dominant_bottlenecks": dominant,
         "status": "MEASURED" if overall_lcp is not None else "UNMEASURED",
     }
+
+
+_LCP_ADVICE = {
+    "ttfb_ms": "Cut server response time: cache HTML at the edge and speed up slow backend work.",
+    "resource_load_delay_ms": "Let the browser find the LCP image sooner: preload it, set fetchpriority=high and do not lazy-load it.",
+    "resource_load_duration_ms": "Make the LCP image smaller: compress and resize it, use AVIF or WebP, and serve it from a CDN.",
+    "element_render_delay_ms": "Remove what delays rendering: defer blocking scripts and inline critical CSS.",
+}
+
+
+def analyze_lcp_subparts(
+    *,
+    lcp_ms: float,
+    ttfb_ms: Optional[float] = None,
+    resource_load_delay_ms: Optional[float] = None,
+    resource_load_duration_ms: Optional[float] = None,
+    element_render_delay_ms: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Rate a field LCP (Google's 2.5 s and 4 s limits) and name its largest subpart.
+
+    A bottleneck is named only when all four subparts were measured: with some missing, the largest
+    known one may not be the largest.
+    """
+    subparts = {
+        "ttfb_ms": ttfb_ms,
+        "resource_load_delay_ms": resource_load_delay_ms,
+        "resource_load_duration_ms": resource_load_duration_ms,
+        "element_render_delay_ms": element_render_delay_ms,
+    }
+    status = "good" if lcp_ms <= 2500 else "needs_improvement" if lcp_ms <= 4000 else "poor"
+    labels = {field: label for _, field, label in LCP_SUBPART_METRICS}
+    main = max(subparts, key=lambda k: float(subparts[k])) if all(v is not None for v in subparts.values()) else None
+    return {
+        "lcp_ms": lcp_ms,
+        "status": status,
+        "subparts": subparts,
+        "primary_bottleneck": labels[main] if main else "not measured",
+        "recommendation": _LCP_ADVICE[main] if main else None,
+    }

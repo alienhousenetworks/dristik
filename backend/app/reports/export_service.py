@@ -6,12 +6,16 @@ Generates machine-readable CSV exports for:
 """
 from __future__ import annotations
 
-import csv
+from app.aeo.reporting.exports import generate_aeo_remediation_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_question_dataset_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_live_benchmark_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_brand_facts_csv  # noqa: F401 - used by other modules
+from app.aeo.reporting.exports import generate_aeo_evidence_ledger_csv  # noqa: F401 - used by other modules
 import io
-from typing import Any, List, Optional
-from urllib.parse import urlparse
+from typing import List
 
-from app.domain.models import ExecutiveReport, Finding, PageReport
+from app.domain.models import ExecutiveReport, Finding
+from app.domain.csv_export import SafeCsvWriter
 
 
 def generate_urls_csv(report: ExecutiveReport) -> str:
@@ -21,7 +25,7 @@ def generate_urls_csv(report: ExecutiveReport) -> str:
     word count, depth, and schema types.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "URL",
@@ -136,7 +140,7 @@ def generate_remediation_tracker_csv(report: ExecutiveReport) -> str:
     14 professional fields, ownership, priority, and 'Fixed vs Verified' lifecycle states.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Finding ID",
@@ -204,7 +208,7 @@ def generate_geo_remediation_csv(report: ExecutiveReport) -> str:
     Generative Engine Optimization issue schema.
     """
     output = io.StringIO()
-    writer = csv.writer(output, quoting=csv.QUOTE_MINIMAL)
+    writer = SafeCsvWriter(output)
 
     headers = [
         "Finding ID",
@@ -271,12 +275,5 @@ def generate_geo_remediation_csv(report: ExecutiveReport) -> str:
 
 
 # --- Answer Engine Optimization (AEO) CSV Exports (Delegated to app.aeo.reporting) ---
-from app.aeo.reporting.exports import (
-    generate_aeo_remediation_csv,
-    generate_aeo_question_dataset_csv,
-    generate_aeo_live_benchmark_csv,
-    generate_aeo_brand_facts_csv,
-    generate_aeo_evidence_ledger_csv,
-)
 
 

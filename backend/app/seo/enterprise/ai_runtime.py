@@ -51,13 +51,14 @@ def build_model_router_runner(
 ) -> Runner:
     """Build a live Runner backed by ModelRouter.generate_structured (fails closed with ModelNotRun when unavailable)."""
     import asyncio
+    import contextvars
     from concurrent.futures import ThreadPoolExecutor
 
     def _run_coro(coro):
         try:
             asyncio.get_running_loop()
             with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(asyncio.run, coro).result()
+                return pool.submit(contextvars.copy_context().run, asyncio.run, coro).result()
         except RuntimeError:
             return asyncio.run(coro)
 
@@ -91,14 +92,11 @@ def resolve_live_ai_runner(
     capability: str = "seo_verification",
     model_tier: str = "reasoning_model",
 ) -> Runner:
-    """Resolve a live ModelRouter-backed runner unless deterministic_only mode is forced."""
+    """ModelRouter-backed runner when the caller passes a router, else the deterministic one (no paid AI calls)."""
     try:
         from app.core.config import settings
         if str(getattr(settings, "AI_DEPTH_MODE", "") or "").lower() == "deterministic_only":
             return default_ai_runner
-        if model_router is None:
-            from app.core.inference.router import ModelRouter
-            model_router = ModelRouter()
         if model_router is not None and hasattr(model_router, "generate_structured"):
             return build_model_router_runner(
                 model_router,

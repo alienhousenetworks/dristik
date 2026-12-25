@@ -46,16 +46,16 @@ function AggTable({ rows, keyLabel, labels }: { rows: Agg[]; keyLabel: string; l
 
 function BudgetForm({ features, jobFeatures }: { features: Record<string, string>; jobFeatures: string[] }) {
   const [b, setB] = useState<{ scope: 'ai' | 'jobs'; feature: string; period: 'day' | 'month'; enforcement: 'block' | 'warn'; limit: string; kind: string }>(
-    { scope: 'ai', feature: '*', period: 'month', enforcement: 'block', limit: '', kind: 'limit_usd' });
+    { scope: 'ai', feature: '*', period: 'month', enforcement: 'block', limit: '', kind: 'limit_calls' });
   const save = useAct(actions.putBudget);
   const opts = b.scope === 'ai' ? Object.entries(features) : jobFeatures.map((f) => [f, f] as [string, string]);
-  const kinds = b.scope === 'ai' ? [['limit_usd', 'Spend (USD)'], ['limit_calls', 'Model calls']] : [['limit_jobs', 'Jobs per period'], ['max_concurrent', 'Concurrent jobs']];
+  const kinds = b.scope === 'ai' ? [['limit_calls', 'AI calls']] : [['limit_jobs', 'Jobs per period'], ['max_concurrent', 'Concurrent jobs']];
   const submit = () => save.mutate({ scope: b.scope, feature: b.feature, period: b.period, enforcement: b.enforcement, [b.kind]: Number(b.limit) });
   return (
     <div className="flex flex-wrap items-end gap-2 text-[12px]">
       <label>Scope <select aria-label="Budget scope" className={sel} value={b.scope}
-        onChange={(e) => { const scope = e.target.value as 'ai' | 'jobs'; setB({ ...b, scope, feature: '*', kind: scope === 'ai' ? 'limit_usd' : 'max_concurrent' }); }}>
-        <option value="ai">AI spend</option><option value="jobs">Background jobs</option></select></label>
+        onChange={(e) => { const scope = e.target.value as 'ai' | 'jobs'; setB({ ...b, scope, feature: '*', kind: scope === 'ai' ? 'limit_calls' : 'max_concurrent' }); }}>
+        <option value="ai">AI calls</option><option value="jobs">Background jobs</option></select></label>
       <label>Feature <select aria-label="Budget feature" className={sel} value={b.feature} onChange={(e) => setB({ ...b, feature: e.target.value })}>
         <option value="*">All features</option>{opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
       <label>Limit <select aria-label="Limit kind" className={sel} value={b.kind} onChange={(e) => setB({ ...b, kind: e.target.value })}>
@@ -72,7 +72,6 @@ function BudgetForm({ features, jobFeatures }: { features: Record<string, string
 }
 
 function limitText(b: Budget) {
-  if (b.limit_usd !== null) return `${usd(b.limit_usd, 2)} / ${b.period}`;
   if (b.limit_calls !== null) return `${num(b.limit_calls)} calls / ${b.period}`;
   if (b.limit_jobs !== null) return `${num(b.limit_jobs)} jobs / ${b.period}`;
   return `${num(b.max_concurrent)} at once`;
@@ -95,7 +94,10 @@ export function UnitCostsCard({ days, staff }: { days: number; staff: boolean })
   const [allOrgs, setAllOrgs] = useState(false);
   const q = useUnitCosts(days, allOrgs);
   const d = q.data;
-  const unpriced = d ? Object.values(d.unpriced_calls).reduce((a, b) => a + b, 0) : 0;
+  const unpriced = d ? Object.values(d.unpriced_calls ?? {}).reduce((a, b) => a + b, 0) : 0;
+  const check = d?.per_call?.find((r) => r.feature === 'ai_visibility');
+  const audit = d?.per_execution?.find((r) => r.feature === 'site_audit');
+  const month = d?.per_project_month;
   return (
     <Card title="Cost per unit" actions={staff ? (
       <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={allOrgs} onChange={(e) => setAllOrgs(e.target.checked)} /> All organisations</label>
@@ -104,14 +106,13 @@ export function UnitCostsCard({ days, staff }: { days: number; staff: boolean })
       {d && <div className="space-y-3">
         <p className="text-[11px] text-ink-muted">{d.notes}{unpriced ? ` ${num(unpriced)} unpriced call(s) are not included.` : ''}{d.truncated ? ' Only the most recent calls were read.' : ''}</p>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          <Tile label="One AI check (p90)" value={usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p90_usd ?? 0, 4)}
-            sub={`p50 ${usd(d.per_call.find((r) => r.feature === 'ai_visibility')?.p50_usd ?? 0, 4)} · one prompt on one engine`} />
-          <Tile label="One audit (p90)" value={usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p90_usd ?? 0, 3)}
-            sub={`p50 ${usd(d.per_execution.find((r) => r.feature === 'site_audit')?.p50_usd ?? 0, 3)} · per audit run`} />
-          <Tile label="One project-month (p90)" value={usd(d.per_project_month.p90_usd, 2)} sub={`p50 ${usd(d.per_project_month.p50_usd, 2)} · ${num(d.per_project_month.samples)} project(s)`} />
+          <Tile label="One AI check (p90)" value={usd(check?.p90_usd, 4)} sub={`p50 ${usd(check?.p50_usd, 4)} · one prompt on one engine`} />
+          <Tile label="One audit (p90)" value={usd(audit?.p90_usd, 3)} sub={`p50 ${usd(audit?.p50_usd, 3)} · per audit run`} />
+          <Tile label="One project-month (p90)" value={usd(month?.samples ? month.p90_usd : null, 2)}
+            sub={`p50 ${usd(month?.samples ? month.p50_usd : null, 2)} · ${num(month?.samples)} project(s)`} />
         </div>
-        <UnitRows rows={d.per_check_by_engine.map((r) => ({ ...r, name: `Check · ${r.engine}` }))} />
-        <UnitRows rows={d.per_execution.map((r) => ({ ...r, name: `Run · ${r.label}` }))} />
+        <UnitRows rows={(d.per_check_by_engine ?? []).map((r) => ({ ...r, name: `Check · ${r.engine}` }))} />
+        <UnitRows rows={(d.per_execution ?? []).map((r) => ({ ...r, name: `Run · ${r.label}` }))} />
       </div>}
       <Err e={q.error} />
     </Card>
@@ -151,7 +152,7 @@ export function UsageView() {
         <Card title="Most expensive executions"><AggTable rows={d.by_execution} keyLabel="Execution" /></Card>
         <Card title="Daily"><AggTable rows={d.by_day} keyLabel="Day" /></Card>
       </>}
-      <Card title="Budgets and quotas" actions={<span className="text-[11px] text-ink-muted">Checked before each model call or job is started.</span>}>
+      <Card title="Usage limits" actions={<span className="text-[11px] text-ink-muted">Checked before each model call or job is started.</span>}>
         <Loading q={budgets} />
         {budgets.data && <>
           {budgets.data.budgets.length ? (
@@ -159,9 +160,9 @@ export function UsageView() {
               <thead><tr><Th>Scope</Th><Th>Feature</Th><Th>Limit</Th><Th>Used</Th><Th>When reached</Th><Th>State</Th><Th /></tr></thead>
               <tbody>{budgets.data.budgets.map((b) => (
                 <tr key={b.budget_id}>
-                  <Td>{b.scope === 'ai' ? 'AI spend' : 'Jobs'}</Td><Td>{b.feature === '*' ? 'All features' : budgets.data.features[b.feature] ?? b.feature}</Td>
+                  <Td>{b.scope === 'ai' ? 'AI calls' : 'Jobs'}</Td><Td>{b.feature === '*' ? 'All features' : budgets.data.features[b.feature] ?? b.feature}</Td>
                   <Td>{limitText(b)}</Td>
-                  <Td>{b.scope === 'ai' ? `${b.limit_usd !== null ? usd(b.spent_usd, 2) : num(b.spent_calls)} (${b.used_pct ?? 0}%)` : '—'}</Td>
+                  <Td>{b.scope === 'ai' ? `${num(b.spent_calls)} (${b.used_pct ?? 0}%)` : '—'}</Td>
                   <Td>{b.enforcement === 'block' ? 'Block' : 'Warn'}</Td><Td>{b.state ? <Pill v={b.state} /> : '—'}</Td>
                   <Td><button type="button" className={btn} onClick={() => del.mutate(b.budget_id)}>Remove</button></Td>
                 </tr>))}</tbody>

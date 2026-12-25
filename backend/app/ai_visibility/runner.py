@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -25,8 +24,6 @@ FREQUENCY = {"daily": timedelta(days=1), "weekly": timedelta(days=7), "monthly":
 DUE_SLACK = timedelta(minutes=30)
 CONCURRENCY = 4
 PRIORITY_ORDER = {"high": 0, "medium": 1, "low": 2}
-_running: set = set()
-_lock = threading.Lock()
 
 
 def default_engines(settings: Dict[str, Any]) -> List[str]:
@@ -169,14 +166,20 @@ def record_result(org_id: str, project: Dict[str, Any], run_id: Optional[str], p
 
 async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", force: bool = False,
                       prompt_ids: Optional[List[str]] = None, engine_keys: Optional[List[str]] = None) -> Dict[str, Any]:
+    from app.domain.commercial import plan_limits
+    from app.workspace import run_lease
     from app.workspace.store import get_registry
 
-    key = (org_id, project_id)
-    with _lock:
-        if key in _running:
-            return {"status": "ALREADY_RUNNING", "planned": 0}
-        _running.add(key)
+    gate = plan_limits.citation_allowance(org_id, 1)
+    if gate["allowed"] <= 0:
+        return {"status": "LIMIT_REACHED", "planned": 0, "detail": gate["reason"]}
+    lease = run_lease.acquire(f"ai_visibility:{org_id}:{project_id}")
+    if lease is None:
+        return {"status": "ALREADY_RUNNING", "planned": 0}
+    run_id = None
+    counts: Counter = Counter()
     try:
+        store.fail_interrupted_runs(org_id, project_id)
         project = get_registry().get_project(org_id, project_id)
         if project.get("status") != "ACTIVE":
             return {"status": "SKIPPED", "planned": 0, "detail": "Project is not active."}
@@ -186,9 +189,7 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
         slots = plan(org_id, project, force=force, prompt_ids=prompt_ids, engine_keys=engine_keys)
         if not slots:
             return {"status": "NOTHING_DUE", "planned": 0, "detail": "No prompt is due on any engine."}
-        # Pre-flight: reserve prompts x engines against the plan's monthly checks and AI budget before any call.
-        from app.domain.commercial import plan_limits
-
+        # Pre-flight: reserve prompts x engines against the plan's monthly checks before any call.
         gate = plan_limits.citation_allowance(org_id, len(slots))
         if gate["allowed"] <= 0:
             return {"status": "LIMIT_REACHED", "planned": 0, "detail": gate["reason"]}
@@ -200,9 +201,9 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
         ctx = source_service.project_context(org_id, project)
         inputs = brand_inputs(project, ctx)
         run_id = store.start_run(org_id, project_id, trigger, len(slots))
-        counts: Counter = Counter()
         blocked: Dict[str, str] = {}
         sem = asyncio.Semaphore(CONCURRENCY)
+        writing = asyncio.Lock()
 
         async def one(s: Dict[str, Any]) -> None:
             async with sem:
@@ -218,10 +219,15 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
                     result.setdefault("sent_prompt", asked["text"])
                     if result.get("blocked"):
                         blocked[s["engine_key"]] = result["error"]
-                record_result(org_id, project, run_id, s["prompt"], s["location"], result, inputs, ctx)
+                async with writing:  # extraction and storage are synchronous: off the event loop, one at a time
+                    await asyncio.to_thread(record_result, org_id, project, run_id, s["prompt"], s["location"], result, inputs, ctx)
+                    await asyncio.to_thread(lease.renew)
                 counts[result["status"]] += 1
 
-        await asyncio.gather(*(one(s) for s in slots))
+        outcomes = await asyncio.gather(*(one(s) for s in slots), return_exceptions=True)
+        for exc in (o for o in outcomes if isinstance(o, Exception)):  # one slot must not abandon the others
+            counts[eng.FAILED] += 1
+            logger.error("AI visibility observation was not recorded for %s", project_id, exc_info=exc)
         touched = {s["prompt"]["prompt_id"] for s in slots}
         with store.connect() as conn:
             conn.executemany("UPDATE project_prompts SET last_run_at = ? WHERE org_id = ? AND project_id = ? AND prompt_id = ?",
@@ -235,16 +241,18 @@ async def run_project(org_id: str, project_id: str, *, trigger: str = "manual", 
         if limited_note:
             detail += f" {limited_note}"
         store.finish_run(run_id, dict(counts), status, detail)
+        finished, run_id = run_id, None
         if cfg.get("enrich_sources", True) and ok:
             try:
-                with ai_context(org_id, feature="source_intelligence", project_id=project_id, execution_id=run_id):
+                with ai_context(org_id, feature="source_intelligence", project_id=project_id, execution_id=finished):
                     await enrich_sources(org_id, project)
             except Exception:  # enrichment is best-effort; the run itself succeeded
                 logger.warning("Source enrichment failed for %s", project_id, exc_info=True)
-        return {"status": status, "run_id": run_id, "planned": len(slots), "counts": dict(counts), "detail": detail}
+        return {"status": status, "run_id": finished, "planned": len(slots), "counts": dict(counts), "detail": detail}
     finally:
-        with _lock:
-            _running.discard(key)
+        if run_id is not None:  # an error or a shutdown stopped the run
+            store.finish_run(run_id, dict(counts), "FAILED", "The run was interrupted before it finished.")
+        lease.release()
 
 
 async def run_all_due() -> int:

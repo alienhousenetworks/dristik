@@ -358,12 +358,14 @@ def load_search_demand(
     connected_without_rows: List[str] = []
     host = _domain(domain)
     if host:
-        try:
-            from app.connectors.authority.store import ExternalStore
-            serp_rows = ExternalStore().list_measured_keywords_for_domain(host)
-        except Exception as exc:
-            logger.info("SERP demand was not loaded: %s", exc)
-            serp_rows = []
+        # Two organisations can track the same domain, so without an organisation there is nothing to read.
+        if org_id:
+            try:
+                from app.connectors.authority.store import ExternalStore
+                serp_rows = ExternalStore().list_measured_keywords_for_domain(host, org_id=org_id)
+            except Exception as exc:
+                logger.info("SERP demand was not loaded: %s", exc)
+                serp_rows = []
 
         try:
             from app.connectors.dataforseo.dataforseo_provider import KeywordAndBacklinkProvider

@@ -20,7 +20,7 @@ from app.db.compat import connect as db_connect
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -39,7 +39,7 @@ class OrderRecord(BaseModel):
     company_name: Optional[str] = None
     gstin: Optional[str] = None
     created_at: float = Field(default_factory=time.time)
-    status: str = "created"  # created | paid | failed
+    status: str = "created"  # created | paid | failed | refunded
     payment_id: Optional[str] = None
     signature: Optional[str] = None
 
@@ -74,6 +74,9 @@ class SubscriptionRecord(BaseModel):
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
 
+
+# Time for Razorpay to retry a renewal charge before the plan stops.
+SUBSCRIPTION_GRACE_SECONDS = 3 * 86400
 
 _ORDER_FIELDS = list(OrderRecord.model_fields.keys())
 _VOUCHER_FIELDS = list(VoucherRecord.model_fields.keys())
@@ -119,6 +122,10 @@ class PaymentStore:
             )
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_payment_vouchers_order ON payment_vouchers(order_id)")
             conn.execute(
+                """CREATE TABLE IF NOT EXISTS payment_voucher_uses (
+                    analysis_id TEXT PRIMARY KEY, voucher_code TEXT NOT NULL, used_at REAL NOT NULL)"""
+            )
+            conn.execute(
                 """CREATE TABLE IF NOT EXISTS payment_webhook_events (
                     provider TEXT NOT NULL, event_id TEXT NOT NULL, event_type TEXT NOT NULL,
                     received_at REAL NOT NULL, PRIMARY KEY (provider, event_id))"""
@@ -155,13 +162,13 @@ class PaymentStore:
             row = conn.execute("SELECT * FROM payment_orders WHERE order_id = ?", (order_id,)).fetchone()
         return OrderRecord(**{k: row[k] for k in _ORDER_FIELDS}) if row else None
 
-    def list_orders(self, org_id: Optional[str], limit: int = 50) -> List[OrderRecord]:
+    def list_orders(self, org_id: Optional[str], limit: int = 50, status: Optional[str] = None) -> List[OrderRecord]:
         if not org_id:
             return []
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM payment_orders WHERE org_id = ? ORDER BY created_at DESC LIMIT ?",
-                (org_id, limit),
+                f"SELECT * FROM payment_orders WHERE org_id = ?{' AND status = ?' if status else ''} ORDER BY created_at DESC LIMIT ?",
+                (org_id, status, limit) if status else (org_id, limit),
             ).fetchall()
         return [OrderRecord(**{k: r[k] for k in _ORDER_FIELDS}) for r in rows]
 
@@ -173,7 +180,7 @@ class PaymentStore:
         """Mark paid atomically. Returns (order, newly_paid)."""
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "UPDATE payment_orders SET status = 'paid', payment_id = ?, signature = ? WHERE order_id = ? AND status != 'paid'",
+                "UPDATE payment_orders SET status = 'paid', payment_id = ?, signature = ? WHERE order_id = ? AND status NOT IN ('paid', 'refunded')",
                 (payment_id, signature, order_id),
             )
             conn.commit()
@@ -212,8 +219,10 @@ class PaymentStore:
                                (voucher_code.strip().upper(),)).fetchone()
         return VoucherRecord(**{k: row[k] for k in _VOUCHER_FIELDS}) if row else None
 
-    def validate_entitlement(self, voucher_code: Optional[str], target_url: str, requested_pages: int) -> tuple[bool, str, int]:
-        """Validate a voucher for a target and crawl depth. Returns (is_valid, reason, allowed_pages)."""
+    def redeem_voucher(
+        self, voucher_code: Optional[str], target_url: str, requested_pages: int, analysis_id: str, audit_tier: str
+    ) -> tuple[bool, str, int]:
+        """Spend a voucher on one audit. It works once. Returns (accepted, reason, allowed_pages)."""
         if not voucher_code:
             return False, "No voucher code provided.", 1
         voucher = self.get_voucher(voucher_code)
@@ -223,21 +232,54 @@ class PaymentStore:
         t_domain = target_url.replace("https://", "").replace("http://", "").split("/")[0].lower()
         if v_domain and t_domain and v_domain != t_domain:
             return False, f"Voucher is issued for '{voucher.target_url}', not '{target_url}'.", 1
+        from app.domain.commercial.tiers import get_tier_spec, tier_within, voucher_tier
+
+        highest = voucher_tier(voucher.plan_id)
+        if not tier_within(audit_tier, highest):
+            return False, (
+                f"It covers audits up to the {get_tier_spec(highest).name} tier, not {get_tier_spec(audit_tier).name}."
+            ), 0
         if requested_pages > voucher.max_pages:
             return False, f"Voucher allows up to {voucher.max_pages} pages, but {requested_pages} were requested.", voucher.max_pages
         with self._lock, self._connect() as conn:
-            conn.execute("UPDATE payment_vouchers SET redeemed_count = redeemed_count + 1 WHERE voucher_code = ?",
-                         (voucher.voucher_code,))
+            claimed = conn.execute(
+                "UPDATE payment_vouchers SET redeemed_count = 1 WHERE voucher_code = ? AND redeemed_count = 0",
+                (voucher.voucher_code,),
+            )
+            if claimed.rowcount == 1:
+                conn.execute("INSERT INTO payment_voucher_uses (analysis_id, voucher_code, used_at) VALUES (?, ?, ?)",
+                             (analysis_id, voucher.voucher_code, time.time()))
             conn.commit()
+        if claimed.rowcount != 1:
+            return False, "This voucher has already been used. Each voucher covers one audit.", 0
         return True, "Valid entitlement", voucher.max_pages
 
+    def release_voucher(self, analysis_id: str) -> bool:
+        """Give back the voucher spent on an audit that never got to run. Safe to call for any audit, any number of times."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT voucher_code FROM payment_voucher_uses WHERE analysis_id = ?", (analysis_id,)).fetchone()
+            if not row:
+                return False
+            removed = conn.execute("DELETE FROM payment_voucher_uses WHERE analysis_id = ?", (analysis_id,)).rowcount == 1
+            if removed:
+                conn.execute("UPDATE payment_vouchers SET redeemed_count = 0 WHERE voucher_code = ?", (row["voucher_code"],))
+            conn.commit()
+        return removed
+
     # -- refunds & subscriptions ------------------------------------------------
+    def order_for_payment(self, payment_id: str) -> Optional[OrderRecord]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT order_id FROM payment_orders WHERE payment_id = ?", (payment_id,)).fetchone()
+        return self.get_order(row["order_id"]) if row else None
+
     def mark_order_refunded(self, payment_id: str) -> Optional[OrderRecord]:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT order_id FROM payment_orders WHERE payment_id = ?", (payment_id,)).fetchone()
             if not row:
                 return None
             conn.execute("UPDATE payment_orders SET status = 'refunded' WHERE order_id = ?", (row["order_id"],))
+            # An unused voucher is spent here, so it cannot start an audit after the money went back.
+            conn.execute("UPDATE payment_vouchers SET redeemed_count = 1 WHERE order_id = ?", (row["order_id"],))
             conn.commit()
         return self.get_order(row["order_id"])
 
@@ -290,6 +332,9 @@ class PaymentStore:
         now = time.time()
         for sub in self.list_subscriptions(org_id, limit=20):
             if sub.status in ("active", "authenticated"):
+                # Without this, one missed "cancelled" webhook would leave the plan on for ever.
+                if sub.current_end and float(sub.current_end) + SUBSCRIPTION_GRACE_SECONDS < now:
+                    continue
                 return sub
             if sub.status == "cancelled" and sub.current_end and float(sub.current_end) > now:
                 return sub
@@ -321,6 +366,12 @@ class PaymentStore:
         return self.save_subscription(updated)
 
     # -- webhooks ---------------------------------------------------------------
+    def webhook_event_seen(self, provider: str, event_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1 FROM payment_webhook_events WHERE provider = ? AND event_id = ?",
+                               (provider, event_id)).fetchone()
+        return row is not None
+
     def record_webhook_event(self, provider: str, event_id: str, event_type: str) -> bool:
         """Record a provider webhook event once. False means it was already processed."""
         with self._lock, self._connect() as conn:

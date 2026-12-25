@@ -3,10 +3,9 @@ AI Search Citation Agent:
 Monitors domain mentions, source citations, and competitor displacement across
 leading AI engines (Perplexity, ChatGPT Search, Gemini, Claude).
 """
-from typing import Dict, Any, List
+from typing import Dict, Any
 from app.agents.runtime.base import BaseAgent
 from app.cognition.blackboard import CognitiveBlackboard
-from app.domain.enums import Category, Severity, ClaimType
 
 
 class AiSearchCitationAgent(BaseAgent):

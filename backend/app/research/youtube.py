@@ -13,7 +13,7 @@ import sqlite3
 from app.db.compat import connect as db_connect
 from datetime import datetime, timezone
 from statistics import median
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from app.research import client
 

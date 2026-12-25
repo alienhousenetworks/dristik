@@ -1,5 +1,4 @@
-import asyncio
-from typing import List, Set
+from typing import Set
 from app.seo.audit.orchestration.dag import AuditDAG
 
 class DAGScheduler:

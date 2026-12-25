@@ -4,9 +4,8 @@ Executes strict Python math algorithms over empirical report telemetry and crawl
 Enforces the 'Honest Math' rule: zero LLM hallucinations in quantitative calculations.
 """
 from typing import Dict, Any, List, Optional
-import statistics
 from pydantic import BaseModel, Field
-from app.domain.models import ExecutiveReport, Category
+from app.domain.models import ExecutiveReport
 
 
 class CalculatedMetric(BaseModel):

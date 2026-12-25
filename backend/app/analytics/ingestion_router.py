@@ -5,9 +5,10 @@ them to the enterprise conversion attribution engine.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -52,7 +53,7 @@ async def collect_events(request: Request):
     or the ``X-Dristik-Site-Key`` header. Any ``org_id`` in the body is ignored: the key decides the
     organization and project, and every event must come from one of that project's hostnames.
     """
-    from app.workspace.ingest import IngestRejected, ingest, resolve
+    from app.core.security.client_ip import client_ip  # the visitor, not the proxy every visitor comes through
 
     raw_bytes = await request.body()
     if len(raw_bytes) > MAX_BODY_BYTES:
@@ -65,8 +66,7 @@ async def collect_events(request: Request):
         raise HTTPException(status_code=400, detail="Body must be a JSON object.")
 
     site_key = str(body.get("site_key") or request.headers.get("x-dristik-site-key") or "").strip()
-    client_ip = request.client.host if request.client else "unknown"
-    allowed, reason = _rate_limiter.allow(f"{site_key[-12:] or 'nokey'}:{client_ip}", payload_bytes=len(raw_bytes))
+    allowed, reason = _rate_limiter.allow(f"{site_key[-12:] or 'nokey'}:{client_ip(request)}", payload_bytes=len(raw_bytes))
     if not allowed:
         raise HTTPException(status_code=429, detail=reason)
     if not site_key:
@@ -82,6 +82,12 @@ async def collect_events(request: Request):
         raise HTTPException(status_code=400, detail="'events' must be a list.")
     if len(items) > MAX_BATCH_EVENTS:
         raise HTTPException(status_code=413, detail=f"At most {MAX_BATCH_EVENTS} events per request.")
+    # Several database writes per event: on the event loop they would stall every other request.
+    return await asyncio.to_thread(_store_events, items, site_key, body.get("domain"))
+
+
+def _store_events(items: List[Any], site_key: str, domain: Optional[str]) -> Dict[str, Any]:
+    from app.workspace.ingest import IngestRejected, ingest, resolve
 
     try:
         project = resolve(site_key)
@@ -95,7 +101,7 @@ async def collect_events(request: Request):
             rejected.append("Each event must be an object.")
             continue
         try:
-            result = ingest(project, _sdk_event(item, site_key, body.get("domain")))
+            result = ingest(project, _sdk_event(item, site_key, domain))
         except IngestRejected as exc:
             if len(items) == 1:
                 raise HTTPException(status_code=exc.status, detail=exc.reason) from exc

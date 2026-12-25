@@ -1,56 +1,46 @@
 """
 Dristik AI Inference Budget Manager & Unit Economics Accounting
-Manages per-stage, per-sub-step cost ledgers, enforces spend limits,
+Manages per-stage, per-sub-step cost ledgers, page-scaled call limits,
 and generates granular zero-fake-data cost breakdowns.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple
 
-from app.domain.models import TelemetryData, StageCostRecord, SubStepCostRecord
+from app.domain.models import TelemetryData
 from app.core.inference.pricing import _LIST_USD_PER_MILLION, canonical_provider
 
 logger = logging.getLogger(__name__)
 
 
+# AI tokens for one page (input + output, retries included). Long pages get this once per page credit.
+# Analysis reads the whole page: up to 8,000 words fit every tier in one try, and higher tiers have room to retry.
+PAGE_ANALYSIS_TOKENS = {"starter": 40_000, "growth": 50_000, "premium": 60_000, "enterprise": 80_000}
+# Copywriting takes about 10,000 tokens in English, and about 23,000 for the longest prompt in a script like Hindi.
+PAGE_COPY_TOKENS = {"starter": 25_000, "growth": 30_000, "premium": 35_000, "enterprise": 50_000}
+
+
 @dataclass
 class AuditBudgetPlan:
-    """Dynamic per-audit budget and token envelope scaled from pages_crawled (₹20–₹30/page target)."""
+    """Per-audit AI call, copy and token limits scaled from pages_crawled."""
     pages_count: int
     depth_mode: str
-    max_budget_usd: float
-    max_budget_inr: float
-    effective_per_page_usd: float
-    effective_per_page_inr: float
-    max_model_calls: int
+    max_model_calls: int  # planned calls for this size and tier
+    call_limit: int  # where the audit stops: planned calls with headroom, 0 = no AI in this tier
     frontier_copy_page_cap: int
-    per_page_token_cap: int
+    page_analysis_token_cap: int
+    page_copy_token_cap: int
     template_copy_slots: int = 0
     frontier_full_rewrite_cap: int = 0  # 0 = every frontier copy page is a full rewrite
-
-
-@dataclass
-class BudgetStatus:
-    max_budget_usd: float
-    current_spent_usd: float
-    actual_spent_usd: float
-    calculated_spent_usd: float
-    is_exceeded: bool
-    utilization_pct: float
-    remaining_usd: float
 
 
 class BudgetManager:
     """
     Central manager for inference cost accounting, stage/sub-step ledger aggregation,
-    and budget enforcement across autonomous audit runs and live GEO benchmarks.
+    and the page-scaled limits of autonomous audit runs.
     """
-
-    def __init__(self, max_budget_usd: float = 2.50, warning_threshold_pct: float = 85.0):
-        self.max_budget_usd = max_budget_usd
-        self.warning_threshold_pct = warning_threshold_pct
 
     @staticmethod
     def compute_audit_budget(
@@ -59,30 +49,27 @@ class BudgetManager:
         tier_id: Optional[str] = None,
     ) -> AuditBudgetPlan:
         """
-        Computes a dynamic per-audit USD/INR budget & call envelope scaled from pages_crawled
-        and the selected 5-tier audit depth:
-          - basic      -> $0.00, 0 model calls (deterministic-only)
-          - starter    -> fast-tier budget (~₹5/pg), max(25, 15 + n) calls
-          - growth     -> mid-tier budget (~₹13/pg), max(70, 45 + 2n) calls
-          - premium    -> full ₹20–₹30/page frontier budget, max(140, 85 + 3n) calls
-          - enterprise -> frontier_all budget (~₹35/pg), max(180, 110 + 4n) calls
+        AI call, copy and token limits for one audit, from its page count and tier:
+          - basic      -> no AI calls (deterministic only)
+          - starter    -> max(25, 15 + 2n) planned calls
+          - growth     -> max(70, 45 + 3n)
+          - premium    -> max(ANALYSIS_MAX_MODEL_CALLS, 140 + 5n)
+          - enterprise -> max(650, 360 + 7n)
+        ``call_limit`` is the enforced number; cost is measured in the ledger and never stops an audit.
         """
         from app.core.config import settings
         n = max(1, int(pages_count or 1))
-        fx = float(getattr(settings, "USD_TO_INR_RATE", 85.0))
         norm_tier = (tier_id or "").strip().lower()
 
         if norm_tier == "basic":
             return AuditBudgetPlan(
                 pages_count=n,
                 depth_mode="deterministic_only",
-                max_budget_usd=0.0,
-                max_budget_inr=0.0,
-                effective_per_page_usd=0.0,
-                effective_per_page_inr=0.0,
                 max_model_calls=0,
+                call_limit=0,
                 frontier_copy_page_cap=0,
-                per_page_token_cap=0,
+                page_analysis_token_cap=0,
+                page_copy_token_cap=0,
             )
 
         template_slots = 0
@@ -94,92 +81,44 @@ class BudgetManager:
         elif norm_tier == "starter" and not depth_mode:
             mode = "fast_tier"
 
-        base_usd = float(getattr(settings, "AUDIT_BASE_BUDGET_USD", 0.45))
-        r1 = float(getattr(settings, "AUDIT_PER_PAGE_USD_TIER1", 0.30))
-        r2 = float(getattr(settings, "AUDIT_PER_PAGE_USD_TIER2", 0.24))
-        r3 = float(getattr(settings, "AUDIT_PER_PAGE_USD_TIER3", 0.18))
-
-        t1 = min(n, 20)
-        t2 = min(max(n - 20, 0), 30)
-        t3 = max(n - 50, 0)
-        total_usd = base_usd + (t1 * r1) + (t2 * r2) + (t3 * r3)
-
         if norm_tier == "starter":
-            total_usd = round(0.18 + (n * 0.05), 4)
-            max_calls = max(25, min(120, 15 + n))
+            max_calls = max(25, min(300, 15 + n * 2))
             frontier_copy_cap = 0
         elif norm_tier == "growth":
-            total_usd = round(0.35 + (n * 0.15), 4)
-            max_calls = max(70, min(260, 45 + (n * 2)))
+            max_calls = max(70, min(400, 45 + (n * 3)))
             frontier_copy_cap = min(n, 5)
         elif norm_tier == "enterprise":
             from app.domain.commercial.enterprise_packs import resolve_pack_pricing
 
             pricing = resolve_pack_pricing(n)
             pack = pricing["pack"]
-            floor_usd = float(getattr(settings, "AUDIT_ENTERPRISE_MIN_BUDGET_USD", 12.0)) + n * float(
-                getattr(settings, "AUDIT_ENTERPRISE_MIN_PER_PAGE_USD", 0.20)
-            )
-            # Hard ceiling: the AI may spend at most `ai_budget_share` of what the customer paid.
-            cap_usd = (pricing["price_inr"] * pack.ai_budget_share) / max(fx, 1.0)
-            total_usd = round(max(floor_usd, min(total_usd * 1.45, cap_usd)), 4)
             # Site-level work (~520 calls) + per-page analysis + Sonnet copy quota, with retry headroom.
-            max_calls = max(650, min(4000, 360 + (n * 6)))
+            max_calls = max(650, min(4000, 360 + (n * 7)))
             frontier_copy_cap = n if mode == "frontier_all" else min(n, pack.sonnet_copy_pages)
             template_slots = pack.template_copy_slots
             if mode != "frontier_all":
                 full_rewrite_cap = min(n, pack.sonnet_full_rewrites)
         elif mode == "frontier_all":
-            # A full enterprise run has ~$8-10 of fixed AI work (103 specialists, AEO 100-Q, critic,
-            # 10 report narratives, 44 book chapters) before any per-page copywriting. The page-scaled
-            # budget alone ($5.00 at 10 pages) stopped small audits part-way, so apply a floor.
-            floor_usd = float(getattr(settings, "AUDIT_ENTERPRISE_MIN_BUDGET_USD", 12.0)) + n * float(
-                getattr(settings, "AUDIT_ENTERPRISE_MIN_PER_PAGE_USD", 0.20)
-            )
-            total_usd = round(max(total_usd * 1.45, floor_usd), 4)
             # 4-pillar enterprise runs need ~520 calls at 10p and ~1,330 at 500p, plus retry headroom.
-            max_calls = max(650, min(1600, 360 + (n * 10)))
+            max_calls = max(650, min(1800, 360 + (n * 11)))
             frontier_copy_cap = n
         else:
             # Default / premium tiered_frontier (₹20–₹30/page target, with headroom for every registered specialist + AEO + reporting)
-            total_usd = round(total_usd, 4)
             base_floor = int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150) or 150)
-            max_calls = max(base_floor, min(600, 140 + (n * 4)))
+            max_calls = max(base_floor, min(900, 140 + (n * 5)))
             frontier_copy_cap = min(n, 40)
-
-        per_page_usd = round(total_usd / n, 4)
-        per_page_tokens = 12000 if n <= 20 else (8000 if n <= 50 else 5000)
-        if norm_tier == "enterprise":
-            # One page credit covers 8,000 words (~12k tokens); Luna keeps this cheap at any pack size.
-            per_page_tokens = 12000
 
         return AuditBudgetPlan(
             pages_count=n,
             depth_mode=mode,
-            max_budget_usd=total_usd,
-            max_budget_inr=round(total_usd * fx, 2),
-            effective_per_page_usd=per_page_usd,
-            effective_per_page_inr=round(per_page_usd * fx, 2),
             max_model_calls=max_calls,
+            # One-page audits already make about 70 calls, so every plan has a floor.
+            call_limit=max(int(settings.AUDIT_MIN_CALL_LIMIT), int(max_calls * settings.AUDIT_CALL_LIMIT_HEADROOM)),
             frontier_copy_page_cap=frontier_copy_cap,
-            per_page_token_cap=per_page_tokens,
+            page_analysis_token_cap=PAGE_ANALYSIS_TOKENS.get(norm_tier, PAGE_ANALYSIS_TOKENS["premium"]),
+            page_copy_token_cap=PAGE_COPY_TOKENS.get(norm_tier, PAGE_COPY_TOKENS["premium"]),
             template_copy_slots=template_slots,
             frontier_full_rewrite_cap=full_rewrite_cap,
-        )
-
-    def check_budget(self, telemetry: TelemetryData) -> BudgetStatus:
-        spent = telemetry.estimated_cost_usd or 0.0
-        util_pct = (spent / self.max_budget_usd * 100.0) if self.max_budget_usd > 0 else 0.0
-        is_exceeded = spent >= self.max_budget_usd
-        remaining = max(0.0, self.max_budget_usd - spent)
-        return BudgetStatus(
-            max_budget_usd=self.max_budget_usd,
-            current_spent_usd=round(spent, 6),
-            actual_spent_usd=round(telemetry.actual_cost_usd or 0.0, 6),
-            calculated_spent_usd=round(telemetry.calculated_cost_usd or 0.0, 6),
-            is_exceeded=is_exceeded,
-            utilization_pct=round(util_pct, 2),
-            remaining_usd=round(remaining, 6),
         )
 
     @staticmethod

@@ -4,6 +4,7 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 """
 import asyncio
 import json
+import logging
 import re
 import math
 import shutil
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Response, status
 from fastapi.responses import JSONResponse
 from app.core.config import settings, data_path
+from app.data_platform.executions import QuotaExceeded
 from app.domain.models import (
     AnalysisRequest,
     AnalysisRun,
@@ -38,6 +40,7 @@ from app.remediation.patch_pack import (
 )
 
 router = APIRouter(prefix="/analyses", tags=["Analyses"])
+logger = logging.getLogger(__name__)
 
 
 def _listed_score(report: Any, fallback: Any) -> Any:
@@ -94,6 +97,12 @@ def _listed_cro_score(report: Any) -> Optional[float]:
     from app.domain.scoring.canonical_view import canonical_scores
 
     return canonical_scores(report)["pillars"]["CRO"]
+
+
+def _pages_read(report: Any) -> int:
+    """Pages the crawl actually read, 0 when there is no report yet."""
+    pages = _read_report_path(report, "crawl_manifest", "pages")
+    return len(pages) if isinstance(pages, (list, tuple)) else 0
 
 
 def _listed_cro_metrics(report: Any) -> List[Dict[str, Any]]:
@@ -250,6 +259,7 @@ def list_analyses(
     from app.workers.audit_status import ACTIVE_AUDIT_STATUSES, reconcile_finished_audits
     reconcile_finished_audits()
     org_id = user.org_id
+    limit = max(1, min(limit, 500))
     repo = orchestrator.repository
     filtered = bool(project_id or domain or status)
     # Filters apply after the fetch, so read a wider window to still return `limit` matches.
@@ -257,7 +267,7 @@ def list_analyses(
     seen_ids = set()
     summaries = []
 
-    for r in orchestrator.runs.values():
+    for r in list(orchestrator.runs.values()):
         if Authorizer.can_access_org(user, r.org_id):
             seen_ids.add(r.analysis_id)
             run_status = r.status.value if hasattr(r.status, "value") else str(r.status)
@@ -286,7 +296,7 @@ def list_analyses(
                 "cro_metrics": _listed_cro_metrics(r.report),
                 "started_at": r.created_at.isoformat() if hasattr(r.created_at, "isoformat") else str(r.created_at),
                 "completed_at": r.completed_at.isoformat() if getattr(r, "completed_at", None) and hasattr(r.completed_at, "isoformat") else None,
-                "page_count": getattr(r, "max_pages", 1),
+                "page_count": _pages_read(r.report) or getattr(r, "max_pages", 1),
             })
 
     # DB stored runs. A terminal database row wins over a stale in-memory active status.
@@ -320,7 +330,7 @@ def list_analyses(
             "cro_metrics": _listed_cro_metrics(raw_rep),
             "started_at": r.get("started_at") or r.get("created_at"),
             "completed_at": r.get("completed_at"),
-            "page_count": r.get("max_pages", 1),
+            "page_count": r.get("page_count") or r.get("max_pages") or 1,
         }
         previous = by_id.get(aid)
         previous_status = str(previous.get("status") or "").lower() if previous else ""
@@ -481,16 +491,8 @@ async def start_analysis(
 
     # Commercial Entitlement & Credit Check:
     # 1. Legacy voucher path (still supported for direct one-off vouchers)
-    if request.voucher_code and request.voucher_code.strip():
-        store = get_payment_store()
-        is_valid, reason, v_pages = store.validate_entitlement(request.voucher_code.strip(), url, requested_pages)
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"ENTITLEMENT_VIOLATION: Voucher '{request.voucher_code}' is invalid for this target domain: {reason}"
-            )
-        allowed_pages = min(requested_pages, v_pages)
-    elif settings.ENFORCE_CREDITS and not is_admin:
+    voucher_code = (request.voucher_code or "").strip()  # spent below, once the audit exists to spend it on
+    if not voucher_code and settings.ENFORCE_CREDITS and not is_admin:
         # 2. Credit Wallet Pre-Flight Check & Atomic Debit
         id_store = get_store()
         available = id_store.get_credit_balance(user.org_id)
@@ -526,7 +528,19 @@ async def start_analysis(
         audit_tier=tier_id,
         credits_charged=credits_charged,
         project_id=linked_project_id,
+        max_pages=requested_pages,
     )
+    if voucher_code:
+        accepted, reason, v_pages = get_payment_store().redeem_voucher(
+            voucher_code, url, requested_pages, run.analysis_id, tier_id
+        )
+        if not accepted:
+            _discard_unstarted_run(run)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"ENTITLEMENT_VIOLATION: Voucher '{voucher_code}' was not accepted: {reason}",
+            )
+        allowed_pages = min(requested_pages, v_pages)
     if credits_charged > 0:
         ok, _bal = get_store().debit_credits(
             user.org_id,
@@ -537,7 +551,7 @@ async def start_analysis(
             note=f"{tier_spec.name} {audit_depth.title()} audit ({allowed_pages} pages) — {url}",
         )
         if not ok:
-            orchestrator.runs.pop(run.analysis_id, None)
+            _discard_unstarted_run(run)
             available = get_store().get_credit_balance(user.org_id)
             shortfall = max(1, credits_charged - available)
             raise HTTPException(
@@ -554,6 +568,7 @@ async def start_analysis(
             )
 
     max_pages = allowed_pages
+    run.max_pages = max_pages
     get_store().record_audit(
         analysis_id=run.analysis_id,
         org_id=user.org_id,
@@ -565,7 +580,7 @@ async def start_analysis(
     # Enqueue onto the durable background job queue so server restarts recover in-flight audits.
     # When the background worker loop is not running (e.g., isolated unit TestClient without lifespan),
     # process the queued job via FastAPI BackgroundTasks so existing API tests execute seamlessly.
-    import app.workers.audit_tasks  # ensure 'audit.execute' handler is registered
+    import app.workers.audit_tasks  # ensure 'audit.execute' handler is registered  # noqa: F401 - registers handlers on import
     from app.workers.queue import task_queue
 
     site_type = request.site_type or request.industry
@@ -590,15 +605,52 @@ async def start_analysis(
         "competitors": [c.strip() for c in (request.competitors or []) if c and c.strip()][:10],
         "audit_depth": audit_depth,
     }
-    task_queue.enqueue_job(
-        "audit.execute",
-        job_payload,
-        org_id=user.org_id,
-        analysis_id=run.analysis_id,
-    )
-    if not task_queue.is_running:
-        background_tasks.add_task(task_queue.process_one)
+    try:
+        task_queue.enqueue_job(
+            "audit.execute",
+            job_payload,
+            org_id=user.org_id,
+            analysis_id=run.analysis_id,
+        )
+    except Exception as exc:
+        if voucher_code:
+            get_payment_store().release_voucher(run.analysis_id)
+        if credits_charged > 0:
+            get_store().add_credits(
+                user.org_id,
+                credits_charged,
+                entry_type="AUDIT_REFUND",
+                reference_id=run.analysis_id,
+                note=f"Refund: audit could not be queued ({type(exc).__name__})",
+            )
+        _discard_unstarted_run(run)
+        if isinstance(exc, QuotaExceeded):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+        raise
+    _process_without_worker_loop(background_tasks)
     return run
+
+
+def _discard_unstarted_run(run: AnalysisRun) -> None:
+    """Remove an audit that was recorded but will never run, so it does not stay listed as queued."""
+    orchestrator.runs.pop(run.analysis_id, None)
+    try:
+        orchestrator.repository.delete_run(run.analysis_id, org_id=run.org_id)
+    except Exception:
+        logger.warning("Could not remove unstarted audit %s", run.analysis_id, exc_info=True)
+
+
+def _process_without_worker_loop(background_tasks: BackgroundTasks) -> None:
+    """Run the queued job from this request when this process should run jobs but its loop is not up.
+
+    With RUN_BACKGROUND_WORKERS=false a separate worker owns the queue: an API process must not
+    start a crawl of its own.
+    """
+    from app.main import background_workers_enabled
+    from app.workers.queue import task_queue
+
+    if background_workers_enabled() and not task_queue.is_running:
+        background_tasks.add_task(task_queue.process_one)
 
 
 def _attach_live_search_console(run: Any) -> None:
@@ -633,7 +685,7 @@ def get_agent_calibration(limit: int = 200, user: UserIdentity = Depends(get_cur
 
     reports: List[Any] = []
     seen = set()
-    for r in orchestrator.runs.values():
+    for r in list(orchestrator.runs.values()):
         if Authorizer.can_access_org(user, r.org_id) and r.report is not None:
             seen.add(r.analysis_id)
             reports.append(r.report)
@@ -745,7 +797,7 @@ def get_analysis_digital_twin(analysis_id: str, user: UserIdentity = Depends(get
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
     domain = run.report.domain
-    twin = orchestrator.digital_twins.get(domain)
+    twin = orchestrator.digital_twins.get(orchestrator.domain_key(run.org_id, domain))
     if not twin:
         raise HTTPException(status_code=404, detail="Digital Twin not available for this domain.")
     return twin.model_dump()
@@ -799,7 +851,7 @@ def get_analysis_timeline(analysis_id: str, user: UserIdentity = Depends(get_cur
     if not run.report:
         raise HTTPException(status_code=404, detail="Analysis report not found.")
     domain = run.report.domain
-    timeline = orchestrator.timelines.get(domain)
+    timeline = orchestrator.timelines.get(orchestrator.domain_key(run.org_id, domain))
     if not timeline:
         raise HTTPException(status_code=404, detail="Timeline not found for this domain.")
     return {
@@ -1018,7 +1070,6 @@ async def generate_audit_dynamic_sandbox(
 
         # Build simulations from the evaluations we just produced
         from app.crawl.knowledge.primitives import GroundedAnswerSimulation, KieAnswerRisk
-        from app.crawl.knowledge.primitives import ClaimGroundingResult
         sim_list = []
         for ev in evaluations:
             grounding = ev.grounding_ratio or 0.0
@@ -1028,7 +1079,6 @@ async def generate_audit_dynamic_sandbox(
                     risk = KieAnswerRisk(risk)
                 except Exception:
                     risk = KieAnswerRisk.LOW
-            from app.crawl.knowledge.primitives import GroundedAnswerSimulation
             sim_obj = GroundedAnswerSimulation(
                 question_id=ev.question_id,
                 candidate_answer=ev.crawled_answer or "",
@@ -1086,7 +1136,7 @@ def get_ki_graph(
     """
     from app.crawl.knowledge.website_knowledge_graph import WebsiteKnowledgeGraph
     from app.crawl.knowledge.grounded_simulator import (
-        GroundedAnswerSimulator, AiVisibilityIndexCalculator
+        AiVisibilityIndexCalculator
     )
     from app.crawl.knowledge.primitives import GroundedAnswerSimulation, KieAnswerRisk
 
@@ -1318,6 +1368,8 @@ async def run_patch_requery(
             updated_evals.append(updated_eval)
 
         run.report.commercial_evaluations = updated_evals
+        # The API runs as several processes: a result kept only in memory is gone on the next request.
+        await asyncio.to_thread(orchestrator.repository.save_run, run)
         
         avg_before = round(sum(e.before_score for e in updated_evals) / max(1, len(updated_evals)), 1)
         avg_after = round(sum(e.after_score for e in updated_evals) / max(1, len(updated_evals)), 1)
@@ -1381,7 +1433,7 @@ async def run_competitor_bakeoff(
     comp_host = _norm_host(req.competitor_url)
     comp_run = None
     if comp_host:
-        for cand in orchestrator.runs.values():
+        for cand in list(orchestrator.runs.values()):
             if (
                 cand.org_id == user.org_id
                 and cand.analysis_id != run.analysis_id
@@ -1397,7 +1449,7 @@ async def run_competitor_bakeoff(
                     if not rid or rid == run.analysis_id:
                         continue
                     if _norm_host(row.get("website_url")) == comp_host or _norm_host(row.get("domain")) == comp_host:
-                        loaded = orchestrator.repository.get_run(rid)
+                        loaded = orchestrator.get_run(rid)
                         if loaded and loaded.org_id == user.org_id and loaded.report is not None:
                             comp_run = loaded
                             break
@@ -1532,6 +1584,7 @@ async def get_publication_gate(analysis_id: str, user: UserIdentity = Depends(ge
     if run.report is None:
         raise HTTPException(status_code=409, detail="Audit has no report yet.")
     from app.reports.books.publication_gate import evaluate_report_book, override_for
+    from app.reports.pdf_generator import book_pdf_warnings
 
     out = {}
     for book in ("COMPLETE", "SEO", "GEO", "AEO", "CRO"):
@@ -1540,6 +1593,7 @@ async def get_publication_gate(analysis_id: str, user: UserIdentity = Depends(ge
         out[book] = {
             "state": "READY" if not res.blocked else ("OVERRIDDEN" if ov else "BLOCKED"),
             "blockers": res.blockers, "warnings": res.warnings, "fingerprint": res.fingerprint, "override": ov,
+            "pdf_warnings": await asyncio.to_thread(book_pdf_warnings, analysis_id, run.report, book),
         }
     return {"analysis_id": analysis_id, "books": out}
 
@@ -1646,8 +1700,9 @@ def pause_analysis(analysis_id: str, user: UserIdentity = Depends(require_permis
     Cooperatively pauses a running analysis run.
     """
     _get_org_run(analysis_id, user)
-    success = orchestrator.pause_analysis_pipeline(analysis_id)
-    return {"status": "paused" if success else "failed", "analysis_id": analysis_id}
+    if not orchestrator.pause_analysis_pipeline(analysis_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This audit has already finished.")
+    return {"status": "paused", "analysis_id": analysis_id}
 
 
 @router.post("/{analysis_id}/stop")
@@ -1656,19 +1711,24 @@ def stop_analysis(analysis_id: str, user: UserIdentity = Depends(require_permiss
     Cooperatively stops a running or paused analysis run.
     """
     _get_org_run(analysis_id, user)
-    success = orchestrator.stop_analysis_pipeline(analysis_id)
-    return {"status": "stopped" if success else "failed", "analysis_id": analysis_id}
+    if not orchestrator.stop_analysis_pipeline(analysis_id):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This audit has already finished.")
+    return {"status": "stopped", "analysis_id": analysis_id}
 
 
 @router.post("/{analysis_id}/resume")
-async def resume_analysis(analysis_id: str, user: UserIdentity = Depends(require_permission("mission:create"))):
+async def resume_analysis(analysis_id: str, background_tasks: BackgroundTasks, user: UserIdentity = Depends(require_permission("mission:create"))):
     """
     Resumes an interrupted or failed analysis run from its latest stage checkpoint.
     """
     run = _get_org_run(analysis_id, user)
-    success = await orchestrator.resume_analysis_pipeline(analysis_id)
+    try:
+        success = await orchestrator.resume_analysis_pipeline(analysis_id)
+    except QuotaExceeded as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     if not success:
         raise HTTPException(status_code=400, detail=f"Analysis '{analysis_id}' could not be resumed.")
+    _process_without_worker_loop(background_tasks)
     return {"status": "resumed", "analysis_id": analysis_id}
 
 
@@ -1774,15 +1834,15 @@ def run_full_pipeline_again(
                 reference_id=credit_reference_id,
                 note=f"Refund: audit re-run could not be queued ({type(exc).__name__})",
             )
+        if isinstance(exc, QuotaExceeded):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
         if isinstance(exc, RuntimeError):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
         if isinstance(exc, (LookupError, ValueError)):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         raise
 
-    from app.workers.queue import task_queue
-    if not task_queue.is_running:
-        background_tasks.add_task(task_queue.process_one)
+    _process_without_worker_loop(background_tasks)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
         content={

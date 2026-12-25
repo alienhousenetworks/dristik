@@ -120,6 +120,9 @@ export function AskAiChat({
     void readFiles(e.dataTransfer.files);
   };
 
+  // Closing the chat must release the microphone.
+  useEffect(() => () => speechRef.current?.stop(), []);
+
   const toggleVoice = () => {
     if (!speechCtor) return;
     if (listening) {

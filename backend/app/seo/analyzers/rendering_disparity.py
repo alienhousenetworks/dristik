@@ -53,8 +53,8 @@ except ImportError:
         except Exception:
             return None
 
-from app.domain.models import Finding, FindingClassification, FindingEvidence, GroundedRecommendation
-from app.domain.enums import Category, Severity, RubricConfidence, EvidenceConfidence, EvidenceClass
+from app.domain.models import Finding, FindingClassification, GroundedRecommendation
+from app.domain.enums import Category, Severity, RubricConfidence, EvidenceConfidence
 
 
 def _extract_text_tokens(soup) -> List[str]:

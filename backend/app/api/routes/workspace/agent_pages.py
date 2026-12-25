@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from urllib.parse import urljoin, urlsplit
 
+import asyncio
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response
@@ -479,7 +480,7 @@ class ResolveIn(BaseModel):
 
 @edge_router.post("/resolve")
 async def edge_resolve(body: ResolveIn, x_axp_key: Optional[str] = Header(default=None)) -> Response:
-    k = _edge(x_axp_key)
+    k = await asyncio.to_thread(_edge, x_axp_key)
     d = await service.decide(k["org_id"], k["project_id"], body.url, body.ua, body.ip, accept=body.accept, probe=body.probe)
     out = {"decision": d["decision"], "reason": d["reason"]}
     if d["decision"] == "serve":
@@ -502,15 +503,16 @@ def edge_page(version_id: str, format: str = Query("html", pattern="^(html|markd
 async def _proxy_origin(origin_url: Optional[str], original: str, ua: str, accept: str) -> Response:
     if not origin_url:
         return Response("Agent Pages: no Origin URL is set for this project.", status_code=502, media_type="text/plain")
+    from app.core.security.safe_http import safe_async_client
     from app.core.security.ssrf import is_safe_url
 
     p = urlsplit(original)
     target = urljoin(origin_url.rstrip("/") + "/", (p.path or "/").lstrip("/")) + (f"?{p.query}" if p.query else "")
-    ok, why = is_safe_url(target)
+    ok, why = await asyncio.to_thread(is_safe_url, target)
     if not ok:
         return Response(f"Agent Pages: origin refused ({why}).", status_code=502, media_type="text/plain")
     try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=False) as c:
+        async with safe_async_client(timeout=20, follow_redirects=False) as c:
             r = await c.get(target, headers={"User-Agent": ua, "Accept": accept or "*/*", "X-AXP-Bypass": "1", "Host": p.hostname or ""})
     except httpx.HTTPError as exc:
         return Response(f"Agent Pages: origin unreachable ({exc.__class__.__name__}).", status_code=502, media_type="text/plain")
@@ -521,7 +523,7 @@ async def _proxy_origin(origin_url: Optional[str], original: str, ua: str, accep
 @edge_router.get("/serve")
 async def edge_serve(request: Request, x_axp_key: Optional[str] = Header(default=None)) -> Response:
     """Fastly (mode=signal: 204 means 'use your origin') and CloudFront (mode=proxy: Dristik fetches the origin)."""
-    k = _edge(x_axp_key)
+    k = await asyncio.to_thread(_edge, x_axp_key)
     h = request.headers
     original = h.get("x-axp-original-url") or ""
     ua, accept, mode = h.get("user-agent") or "", h.get("accept") or "", (h.get("x-axp-mode") or "signal").lower()
@@ -529,11 +531,12 @@ async def edge_serve(request: Request, x_axp_key: Optional[str] = Header(default
         raise HTTPException(status_code=400, detail="X-AXP-Original-Url is required.")
     d = await service.decide(k["org_id"], k["project_id"], original, ua, h.get("x-axp-client-ip"), accept=accept, probe=h.get("x-axp-probe"))
     if d["decision"] == "serve":
-        text, ctype, v = service.body(k["org_id"], k["project_id"], d["version_id"], d["format"])
+        text, ctype, _ = await asyncio.to_thread(service.body, k["org_id"], k["project_id"], d["version_id"], d["format"])
         headers = {"X-Agent-Page": d["version_id"], "Vary": "User-Agent, Accept", "Cache-Control": "private, no-store"}
         if d.get("canonical"):
             headers["Link"] = f'<{d["canonical"]}>; rel="canonical"'
         return Response(text if request.method != "HEAD" else b"", media_type=ctype, headers=headers)
     if mode == "proxy":
-        return await _proxy_origin(store.settings(k["org_id"], k["project_id"]).get("origin_url"), original, ua, accept)
+        settings = await asyncio.to_thread(store.settings, k["org_id"], k["project_id"])
+        return await _proxy_origin(settings.get("origin_url"), original, ua, accept)
     return Response(status_code=204, headers={"Cache-Control": "no-store", "X-AXP-Reason": d["reason"]})

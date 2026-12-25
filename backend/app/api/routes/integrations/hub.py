@@ -622,7 +622,6 @@ class BudgetBody(BaseModel):
     period: str = Field("month")
     limit_calls: Optional[int] = Field(None, ge=0)
     limit_credits: Optional[int] = Field(None, ge=0)
-    limit_usd: Optional[float] = Field(None, ge=0)
     enforcement: str = Field("block")
     warn_at_pct: int = Field(80, ge=1, le=100)
 
@@ -642,7 +641,7 @@ def put_budget(body: BudgetBody, user: UserIdentity = Depends(_billing_admin)) -
     org_id = require_org_context(user)
     try:
         gateway.set_budget(org_id, provider=body.provider, period=body.period, limit_calls=body.limit_calls,
-                           limit_credits=body.limit_credits, limit_usd=body.limit_usd, enforcement=body.enforcement,
+                           limit_credits=body.limit_credits, enforcement=body.enforcement,
                            warn_at_pct=body.warn_at_pct, actor=user.user_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

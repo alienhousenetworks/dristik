@@ -16,7 +16,7 @@ import re
 import inspect
 import time
 from typing import Dict, Any, List, Optional, Tuple
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
@@ -163,7 +163,6 @@ def _sqlite_cache_path() -> str:
 
 def _sqlite_conn():
     import os
-    import sqlite3
     path = _sqlite_cache_path()
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     conn = db_connect(path, timeout=2.0)
@@ -466,7 +465,6 @@ class LiveAICitationEngine:
         competitors: Optional[List[str]] = None,
         *,
         tenant_id: str = "default",
-        budget_usd: Optional[float] = None,
         max_live_calls: Optional[int] = None,
         use_cache: bool = True,
     ) -> Dict[str, Any]:
@@ -475,11 +473,6 @@ class LiveAICitationEngine:
         total_citations = 0
         live_dispatched = 0
         total_cost_usd = 0.0
-        budget_cap = float(
-            getattr(settings, "GEO_AUDIT_DEFAULT_BUDGET_USD", 1.0)
-            if budget_usd is None
-            else budget_usd
-        )
         calls_cap = int(
             getattr(settings, "GEO_AUDIT_MAX_LIVE_CALLS", 40)
             if max_live_calls is None

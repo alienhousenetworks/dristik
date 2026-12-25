@@ -4,7 +4,6 @@ Lightweight SQLite-backed vector storage and cosine similarity search.
 Stores normalized chunk embeddings directly in SQLite with zero external dependencies.
 """
 import os
-import json
 import math
 import struct
 import sqlite3

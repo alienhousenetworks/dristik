@@ -1,6 +1,6 @@
 """Tenant-facing API for continuous website intelligence."""
 from __future__ import annotations
-from typing import Any, List, Optional
+from typing import List
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from app.identity.authorizer import UserIdentity

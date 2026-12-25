@@ -154,7 +154,7 @@ export function ResearchView(props: SViewProps) {
   const { pid } = props;
   const meta = useStudioMeta(pid);
   const [paid, setPaid] = useState(false);
-  const [gen, setGen] = useState({ model: 'platform', instructions: '', max_cost_usd: 1 });
+  const [gen, setGen] = useState({ model: 'platform', instructions: '' });
   const run = useGMutation<{ id: string }>(pid, 'post', (b) => `/studio/content/${b.id}/research`, () => ({ use_paid_data: paid }));
   const write = useGMutation<{ id: string }>(pid, 'post', (b) => `/studio/content/${b.id}/generate`, () => gen);
   return (
@@ -178,7 +178,6 @@ export function ResearchView(props: SViewProps) {
                     {meta.data?.models.map((m) => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.available ? '' : ' (not configured)'}</option>)}
                   </select>
                 </label>
-                <label className="text-[11px] text-ink-secondary">Cost limit (USD)<input type="number" min={0.01} step={0.1} className={input} value={gen.max_cost_usd} onChange={(e) => setGen({ ...gen, max_cost_usd: Number(e.target.value) })} /></label>
                 <label className="text-[11px] text-ink-secondary md:col-span-3">Extra instructions<textarea className={input} rows={2} value={gen.instructions} onChange={(e) => setGen({ ...gen, instructions: e.target.value })} /></label>
               </div>
               <div className="mt-2 flex items-center gap-2">

@@ -4,7 +4,6 @@ Coordinates the 4-level cognitive architecture, dynamic cognitive teams, Evidenc
 hypothesis formulation, causal bottleneck discovery, AI search simulation, and validated remediation.
 """
 import asyncio
-import json
 import logging
 import os
 import time
@@ -87,12 +86,10 @@ def _prior_audit_snapshots(repository: Any, org_id: Any, domain: str, analysis_i
 from app.core.config import settings
 from app.core.constants import FORBIDDEN_TENANT_IDENTIFIERS
 
-from app.aeo.analytics_history import aeo_analytics_history_store
 from app.aeo.scoring import AeoMetricsCalculator
 from app.domain.models import AnalysisRun, ExecutiveReport, CrawlManifest, Finding, FindingEvidence
 from app.db.models import StageCheckpoint
 from app.domain.enums import AnalysisStage, Category, Severity
-from app.domain.capability import CAPABILITY_REGISTRY
 from app.orchestration.cognition.blackboard import CognitiveBlackboard
 from app.orchestration.cognition.decision_engine import DecisionEngine
 from app.orchestration.cognition.hypotheses import HypothesisEngine
@@ -119,14 +116,12 @@ from app.crawl.page_intelligence import PageIntelligenceAgent
 from app.domain.evidence.site_facts import extract_site_facts
 from app.remediation.patch_pack import generate_character_safe_copy, generate_whatsapp_summary
 from app.seo.competitive.bakeoff import CommercialBakeoffEngine
-from app.seo.competitive.benchmark import build_competitor_seo_parity_matrix
 from app.seo.business.understanding import BusinessUnderstandingOrchestrator
 from app.orchestration.integrity_gate import integrity_gate
 from app.orchestration.pipeline_trace import start_worker as _wspan, spans_guard as _spans_guard
 from app.orchestration.pipeline_dag import (
     get_pipeline_controller,
     GraphNodeStatus,
-    ActivityEvent,
     NODES_REGISTRY,
     SECTIONS_REGISTRY,
     PILLAR_TO_SECTION,
@@ -139,13 +134,17 @@ from app.orchestration.agent_pool import topological_waves
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
 from app.reporting.contracts.subphase_contract import (
     ConfidenceLevel,
-    EvidenceTokenReference,
     ExecutionStatus,
-    ReportFinding,
     SubPhaseReportContract,
 )
 from app.reporting.engines.report_registry import get_report_registry
 from app.reporting.engines.subphase_report_builder import SubPhaseReportBuilder
+
+_TERMINAL_STAGES = frozenset({AnalysisStage.COMPLETED, AnalysisStage.FAILED, AnalysisStage.STOPPED})
+# Finished audits are reloaded from the database when asked for, so only a bounded number stays in memory.
+_MAX_CACHED_RUNS = 100
+_MAX_CACHED_BLACKBOARDS = 16
+
 
 class AnalysisOrchestrator:
     def __init__(self):
@@ -183,6 +182,11 @@ class AnalysisOrchestrator:
         self._pipeline_last_result: Dict[str, Dict[str, Any]] = {}
         self.digital_twins: Dict[str, WebsiteDigitalTwin] = {}
         self.timelines: Dict[str, WebsiteIntelligenceTimeline] = {}
+        # Audits whose pipeline runs in this process: their in-memory run is the newest copy.
+        self._local_executions: Dict[str, int] = {}
+        # Stored version (status, updated_at) each cached run was last in step with.
+        self._run_versions: Dict[str, tuple] = {}
+        self._background_tasks: Set[asyncio.Task] = set()
         from app.db.repository import get_audit_repository
         self.repository = get_audit_repository()
 
@@ -196,6 +200,7 @@ class AnalysisOrchestrator:
         audit_tier: str = "basic",
         credits_charged: int = 0,
         project_id: Optional[str] = None,
+        max_pages: Optional[int] = None,
     ) -> AnalysisRun:
         if not org_id or not isinstance(org_id, str) or not org_id.strip():
             raise ValueError("Tenant org_id is required and cannot be empty.")
@@ -231,6 +236,7 @@ class AnalysisOrchestrator:
             target_pillars=norm_pillars,
             audit_tier=audit_tier,
             credits_charged=int(credits_charged or 0),
+            max_pages=max(1, int(max_pages or 1)),
         )
         self.runs[analysis_id] = run
         self.event_queues[analysis_id] = asyncio.Queue()
@@ -238,13 +244,151 @@ class AnalysisOrchestrator:
             self.repository.save_run(run)
         except Exception as e:
             logger.warning(f"Failed to persist initial audit run {analysis_id}: {e}")
+        self._remember_version(analysis_id)
+        self._trim_caches(keep=analysis_id)
         return run
+
+    @staticmethod
+    def domain_key(org_id: str, domain: str) -> str:
+        """Key of the per-domain caches. Two organisations may audit the same domain."""
+        return f"{org_id}:{domain}"
+
+    def _spawn(self, coro: Any, *, name: Optional[str] = None) -> asyncio.Task:
+        """Start a task on the server's event loop and keep a reference until it ends.
+
+        Sync endpoints run in a worker thread with no loop of their own; the task is started on the
+        loop that dispatched the thread.
+        """
+        def start() -> asyncio.Task:
+            task = asyncio.create_task(coro, name=name)
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+            return task
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            import anyio.from_thread
+            try:
+                return anyio.from_thread.run_sync(start)
+            except RuntimeError:
+                coro.close()
+                raise
+        return start()
+
+    def _emit_soon(self, *args: Any, **kwargs: Any) -> None:
+        """Publish an event without waiting for it. Without an event loop there is no live viewer to tell."""
+        try:
+            self._spawn(self._emit_event(*args, **kwargs))
+        except RuntimeError:
+            logger.debug("No event loop for a live event of %s", args[0] if args else "?")
+
+    @contextlib.contextmanager
+    def _executing_locally(self, analysis_id: str):
+        self._local_executions[analysis_id] = self._local_executions.get(analysis_id, 0) + 1
+        try:
+            yield
+        finally:
+            left = self._local_executions[analysis_id] - 1
+            if left:
+                self._local_executions[analysis_id] = left
+            else:
+                self._local_executions.pop(analysis_id, None)
+                self._remember_version(analysis_id)
+
+    def _runs_here(self, analysis_id: str) -> bool:
+        return analysis_id in self._local_executions or analysis_id in self._pipeline_active
+
+    def _stored_state(self, analysis_id: str) -> Optional[Dict[str, Any]]:
+        """The audit's live columns, without its (large) report."""
+        sql = "SELECT status, progress, stage, error_message, updated_at FROM audits WHERE analysis_id = ?"
+        try:
+            with self.repository._lock, contextlib.closing(self.repository._get_conn()) as conn:
+                row = conn.execute(sql, (analysis_id,)).fetchone()
+                return dict(row) if row else None
+        except Exception:
+            logger.debug("Stored state lookup failed for %s", analysis_id, exc_info=True)
+            return None
+
+    @staticmethod
+    def _version_of(stored: Dict[str, Any]) -> tuple:
+        return (str(stored.get("status")), str(stored.get("updated_at")))
+
+    def _remember_version(self, analysis_id: str) -> None:
+        stored = self._stored_state(analysis_id)
+        if stored:
+            self._run_versions[analysis_id] = self._version_of(stored)
+
+    def _current_cached_run(self, analysis_id: str) -> Optional[AnalysisRun]:
+        """The cached run, or None when another process has written a newer result.
+
+        The API and the worker are separate processes: without this check the API would show the
+        copy it cached when the audit was queued for as long as it lives.
+        """
+        run = self.runs.get(analysis_id)
+        if run is None or self._runs_here(analysis_id):
+            return run
+        stored = self._stored_state(analysis_id)
+        if stored is None:
+            return run  # never persisted: memory is the only copy
+        version = self._version_of(stored)
+        known = self._run_versions.setdefault(analysis_id, version)
+        if version == known:
+            return run
+        try:
+            stage = AnalysisStage(str(stored["status"]))
+        except ValueError:
+            return None
+        if stage in _TERMINAL_STAGES:
+            return None  # finished elsewhere: reload with the report
+        run.status = stage
+        run.progress_percentage = int(stored.get("progress") or 0)
+        run.current_step = stored.get("stage") or run.current_step
+        run.error = stored.get("error_message")
+        run.updated_at = str(stored.get("updated_at") or run.updated_at)
+        self._run_versions[analysis_id] = version
+        return run
+
+    def _trim_caches(self, keep: str) -> None:
+        """Drop the oldest finished audits from memory; the database still has them."""
+        def drop(cache: Dict[str, Any], limit: int, also: tuple = ()) -> None:
+            for aid in list(cache):
+                if len(cache) <= limit:
+                    return
+                run = self.runs.get(aid)
+                if aid == keep or self._runs_here(aid) or (run is not None and run.status not in _TERMINAL_STAGES):
+                    continue
+                if cache is self.runs and aid not in self._run_versions:
+                    continue  # not known to be stored
+                cache.pop(aid, None)
+                for other in also:
+                    other.pop(aid, None)
+
+        drop(self.runs, _MAX_CACHED_RUNS, (
+            self.blackboards, self.event_queues, self.event_snapshots, self._run_versions,
+            self._progress_persist_at, self._progress_persist_status, self._pipeline_last_result,
+        ))
+        drop(self.blackboards, _MAX_CACHED_BLACKBOARDS)
+
+    def _original_job_payload(self, analysis_id: str) -> Dict[str, Any]:
+        """Settings the audit was ordered with; the audits table does not store all of them."""
+        try:
+            from app.workers.queue import task_queue
+            job = task_queue.get_latest_job_for_analysis(analysis_id)
+            return dict((job or {}).get("payload") or {})
+        except Exception as exc:
+            logger.debug("Original job payload unavailable for %s: %s", analysis_id, exc)
+            return {}
 
     def get_run(self, analysis_id: str) -> Optional[AnalysisRun]:
         # Support lookup by run ID or report ID
-        if analysis_id in self.runs:
-            return self.runs[analysis_id]
-        for r in self.runs.values():
+        previous = self.runs.get(analysis_id)
+        cached = self._current_cached_run(analysis_id)
+        if cached is not None:
+            return cached
+        for r in list(self.runs.values()):
+            if r is previous:
+                continue
             if r.report and (r.report.report_id == analysis_id or getattr(r.report, "analysis_id", None) == analysis_id):
                 return r
         # Durable DB fallback
@@ -273,10 +417,30 @@ class AnalysisOrchestrator:
                         stage_enum = s
                         break
 
+                if report_obj is None and previous is not None:
+                    report_obj = previous.report  # finished here, but the report could not be stored
+                if previous is not None:
+                    kept = {
+                        "audit_tier": previous.audit_tier,
+                        "target_pillars": previous.target_pillars,
+                        "credits_charged": previous.credits_charged,
+                        "telemetry": previous.telemetry,
+                    }
+                else:
+                    payload = self._original_job_payload(analysis_id)
+                    kept = {
+                        "target_pillars": payload.get("target_pillars"),
+                        "credits_charged": int(payload.get("credits_charged") or 0),
+                    }
+                    if payload.get("audit_tier"):
+                        kept["audit_tier"] = str(payload["audit_tier"])
                 run = AnalysisRun(
+                    **kept,
+                    max_pages=max(1, int(stored.get("max_pages") or 1)),
                     analysis_id=stored["analysis_id"],
                     org_id=stored["org_id"],
                     workspace_id=stored.get("workspace_id"),
+                    project_id=stored.get("project_id"),
                     website_url=stored["website_url"],
                     status=stage_enum,
                     progress_percentage=stored.get("progress", 100 if report_obj else 0),
@@ -290,16 +454,25 @@ class AnalysisOrchestrator:
                     report=report_obj
                 )
                 self.runs[analysis_id] = run
+                self._run_versions[analysis_id] = self._version_of(stored)
+                self._trim_caches(keep=analysis_id)
                 return run
         except Exception as err:
             logger.warning(f"Error loading stored run {analysis_id}: {err}")
-        return None
+        return previous
 
     def _status_snapshot(self, analysis_id: str) -> Dict[str, Any]:
         cached = self.event_snapshots.get(analysis_id)
+        run = self.runs.get(analysis_id)
+        if run is not None and not self._runs_here(analysis_id):
+            # Running in another process: the last event seen here can be old, the stored state is not.
+            run = self.get_run(analysis_id) or run
+            if cached and run.status in _TERMINAL_STAGES and cached.get("stage") != run.status.value:
+                cached = None
+            elif cached and int(run.progress_percentage or 0) > int(cached.get("progress") or 0):
+                cached = None
         if cached:
             return cached
-        run = self.runs.get(analysis_id)
         if not run:
             # The audit may be running in another worker; read the progress it persists.
             stored = None
@@ -616,6 +789,10 @@ class AnalysisOrchestrator:
                     event = await asyncio.wait_for(queue.get(), timeout=heartbeat_s)
                 except asyncio.TimeoutError:
                     snap = self._status_snapshot(analysis_id)
+                    if snap.get("stage") in terminal:
+                        # Finished in a process whose events do not reach this one.
+                        yield snap
+                        break
                     yield {
                         "stage": "heartbeat",
                         "progress": snap.get("progress", 0),
@@ -636,6 +813,8 @@ class AnalysisOrchestrator:
             subscribers = self.event_subscribers.get(analysis_id, [])
             if queue in subscribers:
                 subscribers.remove(queue)
+            if not subscribers:
+                self.event_subscribers.pop(analysis_id, None)
 
     async def execute_analysis_pipeline(
         self,
@@ -661,11 +840,7 @@ class AnalysisOrchestrator:
         """
         Cognitive OS mission execution across all 4 cognitive levels.
         """
-        run = self.runs.get(analysis_id)
-        if not run:
-            stored = self.repository.get_run(analysis_id)
-            if stored:
-                run = self.get_run(analysis_id)
+        run = self.get_run(analysis_id)
 
         clean_org = run.org_id.strip() if (run and isinstance(run.org_id, str)) else ""
         if not run or not clean_org or clean_org.lower() in FORBIDDEN_TENANT_IDENTIFIERS:
@@ -685,13 +860,14 @@ class AnalysisOrchestrator:
             prov_label = payload.get("provider") or "unknown"
             msg = f"[{prov_label}/{model_label}] {evt_type}"
             enriched = {**payload, "phase_id": eff_stage, "event_type": evt_type}
-            try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(self._emit_event(analysis_id, eff_stage, eff_progress, msg, data=enriched))
-            except RuntimeError:
-                pass
+            self._emit_soon(analysis_id, eff_stage, eff_progress, msg, data=enriched)
 
-        with use_tenant_context(clean_org), use_correlation_id(analysis_id), ai_context(clean_org, feature="site_audit", execution_id=analysis_id), use_live_llm_sink(_live_llm_sink), _spans_guard(analysis_id):
+        run.audit_tier = resolved_tier
+        run.credits_charged = resolved_credits
+        if target_pillars:
+            run.target_pillars = target_pillars
+
+        with self._executing_locally(analysis_id), use_tenant_context(clean_org), use_correlation_id(analysis_id), ai_context(clean_org, feature="site_audit", execution_id=analysis_id), use_live_llm_sink(_live_llm_sink), _spans_guard(analysis_id):
             return await self._execute_analysis_pipeline_scoped(
                 run=run,
                 analysis_id=analysis_id,
@@ -1411,7 +1587,8 @@ class AnalysisOrchestrator:
         if run:
             run.telemetry = telemetry_tracker.telemetry
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
+        # The step states may have been reset by the API process since this process last saw them.
+        controller.reload_from_store()
 
         # Mark unselected pillar nodes as SKIPPED right away
         all_pillars = {"seo", "geo", "aeo", "cro"}
@@ -1425,11 +1602,13 @@ class AnalysisOrchestrator:
                         controller.mark_node_status(nid, GraphNodeStatus.SKIPPED)
                         controller.log_activity(nid, "info", f"{sp}.skipped", f"{sp.upper()} pillar skipped in selective execution")
 
-        if analysis_id in self.blackboards:
-            blackboard = self.blackboards[analysis_id]
-        else:
+        blackboard = self.blackboards.get(analysis_id)
+        if blackboard is not None and blackboard.pages and controller.get_node_status("node_crawl") != GraphNodeStatus.COMPLETED:
+            blackboard = None  # left from an earlier execution: this one crawls afresh
+        if blackboard is None:
             blackboard = CognitiveBlackboard(run_id=analysis_id, website_url=website_url)
             self.blackboards[analysis_id] = blackboard
+            self._trim_caches(keep=analysis_id)
 
         blackboard.user_declared_site_type = site_type
         blackboard.user_declared_site_type_notes = declared_site_type_notes
@@ -1447,9 +1626,17 @@ class AnalysisOrchestrator:
         team_orchestrator = TeamOrchestrator(model_router)
 
         crawl_limit = max_pages or settings.MAX_CRAWL_PAGES
+        if run is not None:
+            run.max_pages = int(crawl_limit)
 
         async def _check_pause() -> bool:
             if controller.is_pause_requested():
+                if controller.is_stop_requested():
+                    if run:
+                        run.status = AnalysisStage.STOPPED
+                        run.current_step = "Audit stopped by user"
+                    await self._emit_event(analysis_id, "stopped", run.progress_percentage if run else 0, "Audit stopped by user")
+                    return True
                 if run:
                     run.status = AnalysisStage.PAUSED
                     run.current_step = "Audit paused by user"
@@ -1494,7 +1681,7 @@ class AnalysisOrchestrator:
 
                 def on_crawl_progress(msg: str, progress_pct: int):
                     controller.log_activity("node_crawl", "info", "crawl.progress", msg)
-                    asyncio.create_task(self._emit_event(analysis_id, "ingesting", progress_pct, msg))
+                    self._emit_soon(analysis_id, "ingesting", progress_pct, msg)
 
                 async def on_page_visual_captured(visual_manifest: Dict[str, Any]):
                     v_url = visual_manifest.get("url") or website_url
@@ -1572,12 +1759,11 @@ class AnalysisOrchestrator:
             blackboard.blackboard_state["audit_tier"] = tier_id
             blackboard.blackboard_state["tier_features"] = _asdict(tier_features)
             logger.info(
-                "Applied %s-tier audit budget for %d page(s): $%.2f (~₹%.0f, %d calls, mode=%s)",
+                "Applied %s-tier AI limits for %d page(s): %d planned calls, stops at %d, mode=%s",
                 tier_id,
                 budget_plan.pages_count,
-                budget_plan.max_budget_usd,
-                budget_plan.max_budget_inr,
                 budget_plan.max_model_calls,
+                budget_plan.call_limit,
                 budget_plan.depth_mode,
             )
 
@@ -2312,7 +2498,9 @@ class AnalysisOrchestrator:
             agent_readiness = None
             geo_bench_report = None
             ai_citation_dash = None
-            should_run_geo_live = effective_pillars is None or bool(effective_pillars.intersection({"geo", "aeo"}))
+            geo_in_scope = effective_pillars is None or bool(effective_pillars.intersection({"geo", "aeo"}))
+            # Live engine questions are sold with the plans that carry this flag; others are not billed for them.
+            should_run_geo_live = geo_in_scope and tier_features.enable_live_geo_probes
             # §5.2/§5.5: preliminary buyer-question pass. It selects the questions to ask live
             # engines verbatim and raises AEO-01 deterministically from the crawled headings.
             aeo_live_questions = None
@@ -2401,7 +2589,10 @@ class AnalysisOrchestrator:
                     logger.warning("ai_citation_tracker runtime execution note: %s", cit_e)
                     ai_citation_dash = None
             else:
-                visibility_detail = "Live AI visibility benchmark skipped in selective non-GEO execution."
+                visibility_detail = (
+                    f"Live AI visibility checks are not part of the {tier_spec.name} plan." if geo_in_scope
+                    else "Live AI visibility benchmark skipped in selective non-GEO execution."
+                )
 
             blackboard.blackboard_state["geo_benchmark_report"] = geo_bench_report
             blackboard.blackboard_state["ai_citation_dashboard"] = ai_citation_dash
@@ -3125,13 +3316,14 @@ class AnalysisOrchestrator:
             # (Unified Remediation Pack is deferred to Step 25b post-4-pillars & post-competitor analysis)
             # -----------------------------------------------------------------
             # Digital Twin & Temporal Timeline Update
-            if domain not in self.digital_twins:
-                self.digital_twins[domain] = WebsiteDigitalTwin(
+            twin_key = self.domain_key(run.org_id, domain)
+            if twin_key not in self.digital_twins:
+                self.digital_twins[twin_key] = WebsiteDigitalTwin(
                     twin_id=f"twin_{domain.replace('.', '_')}",
                     domain=domain,
                     base_url=website_url
                 )
-            twin = self.digital_twins[domain]
+            twin = self.digital_twins[twin_key]
             if not twin.historical_snapshots:
                 twin.historical_snapshots = _prior_audit_snapshots(
                     self.repository,
@@ -3140,9 +3332,9 @@ class AnalysisOrchestrator:
                     analysis_id,
                 )
 
-            if domain not in self.timelines:
-                self.timelines[domain] = WebsiteIntelligenceTimeline(domain)
-            timeline = self.timelines[domain]
+            if twin_key not in self.timelines:
+                self.timelines[twin_key] = WebsiteIntelligenceTimeline(domain)
+            timeline = self.timelines[twin_key]
             timeline.record_audit(analysis_id, overall_scores, final_findings)
 
             # Narrative Synthesis
@@ -3434,7 +3626,7 @@ class AnalysisOrchestrator:
                     try:
                         from app.core.config import data_path
                         from app.cro.conversion_intelligence import build_conversion_intelligence
-                        from app.cro.conversion_lab import discover, merge_static, run_lab, static_page_result
+                        from app.cro.conversion_lab import merge_static, run_lab, static_page_result
 
                         raw_map = getattr(blackboard, "raw_html_map", None) or {}
                         status_by_url = {
@@ -3628,6 +3820,7 @@ class AnalysisOrchestrator:
                             findings=ch_findings,
                             is_geo=False,
                             client=getattr(model_router, "client", None),
+                            tier_id=tier_id,
                         )
                     return ch["id"], ch_num, narr
 
@@ -3680,14 +3873,16 @@ class AnalysisOrchestrator:
             controller.mark_node_status("node_ai_remediation", GraphNodeStatus.RUNNING)
             _ws = _wspan(analysis_id, "node_ai_remediation", "ai_remediation", {"findings": len(all_strategic_findings), "pages": len(eval_pages or []), "competitors": competitor_ctx.get("domains")})
             ai_remediator = AiRemediationSynthesizer(model_router)
-            ai_code_patches, ai_rem_patches = await ai_remediator.synthesize_patches(
-                findings=all_strategic_findings,
-                business_profile=blackboard.business_profile,
-                website_url=website_url,
-                pages=eval_pages,
-                page_reports=getattr(blackboard, "page_reports", None),
-                competitor_context=competitor_ctx,
-            )
+            ai_code_patches, ai_rem_patches = [], []
+            if tier_features.remediation_mode in ("ai_patch_pack", "ai_pr_sync"):
+                ai_code_patches, ai_rem_patches = await ai_remediator.synthesize_patches(
+                    findings=all_strategic_findings,
+                    business_profile=blackboard.business_profile,
+                    website_url=website_url,
+                    pages=eval_pages,
+                    page_reports=getattr(blackboard, "page_reports", None),
+                    competitor_context=competitor_ctx,
+                )
 
             _ws.done(summary=f"{len(ai_code_patches)} AI code patches, {len(ai_rem_patches)} AI remediation patches", result={"code_patches": [p.title for p in ai_code_patches[:20]], "remediation_patches": len(ai_rem_patches)})
             _ws = _wspan(analysis_id, "node_ai_remediation", "remediation_planner", {"findings": len(all_strategic_findings)})
@@ -3883,7 +4078,7 @@ class AnalysisOrchestrator:
                 lifecycle_revenue=lifecycle_rep,
                 website_url=website_url,
                 domain=domain,
-                generated_at=datetime.now().strftime("%B %d, %Y - %H:%M UTC"),
+                generated_at=datetime.now(timezone.utc).strftime("%B %d, %Y - %H:%M UTC"),
                 business_profile=blackboard.business_profile,
                 resolved_entity=blackboard.resolved_entity,
                 scores=overall_scores,
@@ -4118,7 +4313,6 @@ class AnalysisOrchestrator:
                         report=report,
                         model_router=model_router,
                         active_pillars=effective_pillars,
-                        audit_budget_usd=getattr(budget_plan, "max_budget_usd", None) if "budget_plan" in locals() else None,
                     )
                     report.document_narratives = doc_narrs
                     report.narrative_mode = overall_narr_mode
@@ -4134,7 +4328,8 @@ class AnalysisOrchestrator:
                     logger.warning("Stage 7b AI report narrative synthesis note: %s", narr7b_err)
                     _ws.fail(narr7b_err)
             else:
-                report.narrative_mode = "deterministic_fallback"
+                # Not a failure: this plan has no AI-written summaries. The page says so instead of "unavailable".
+                report.narrative_mode = "excluded"
                 report.narrative_tier = tier_id
             controller.mark_node_status("node_report_documents", GraphNodeStatus.COMPLETED, output_summary=str(report.narrative_mode))
 
@@ -4146,29 +4341,9 @@ class AnalysisOrchestrator:
             report, gate_result = ValidationGate.enforce_gate(report, manifest=manifest)
             _ws.done(summary="Validation gate passed" if gate_result.is_valid else f"Validation gate failed: {', '.join(gate_result.failed_checks)}", status="completed" if gate_result.is_valid else "failed", result={"failed_checks": getattr(gate_result, "failed_checks", None)})
             if not gate_result.is_valid:
-                logger.error(f"VALIDATION GATE FAILED for run {analysis_id}:\n{gate_result.summary()}")
-                run.status = AnalysisStage.FAILED
-                run.current_step = f"Report validation gate failure: {', '.join(gate_result.failed_checks)}"
-                reasons = getattr(gate_result, "failure_reasons", None)
-                if isinstance(reasons, dict):
-                    reason_items = [f"[{k}]: {v}" for k, v in list(reasons.items())[:5]]
-                elif isinstance(reasons, (list, tuple)):
-                    reason_items = [str(r) for r in reasons[:5]]
-                else:
-                    reason_items = []
-                run.error = "; ".join(reason_items) if reason_items else "VALIDATION_GATE_FAILED"
-                try:
-                    self.repository.save_run(run)
-                except Exception:
-                    logger.exception("Failed to persist validation gate failure for %s", analysis_id)
-                await self._emit_event(
-                    analysis_id,
-                    "failed",
-                    100,
-                    f"Report validation gate failed: {', '.join(gate_result.failed_checks)}",
-                    {"failure_reasons": gate_result.failure_reasons}
-                )
-                return
+                # The report is kept with its reasons and marked QA_FAILED, so the publication gate blocks the PDFs
+                # while the customer still sees the audit they paid for. Dropping it lost completed work.
+                logger.error("Validation gate failed for run %s:\n%s", analysis_id, gate_result.summary())
 
             # Re-reconcile after ValidationGate.enforce_gate so finding totals, severity counts,
             # url_registry, root_cause_links, and scoring_methodology_appendix never drift.
@@ -4182,6 +4357,8 @@ class AnalysisOrchestrator:
                 report.scoring_methodology_appendix = scoring_methodology_appendix
                 report.url_registry = build_canonical_url_registry(report)
                 report.root_cause_links = build_root_cause_links(report.findings)
+                from app.reports.narrative import refresh_headline_finding
+                refresh_headline_finding(report)
             except Exception as post_gate_err:
                 logger.warning("Post-gate consistency & registry synchronization note: %s", post_gate_err)
 
@@ -4750,6 +4927,15 @@ class AnalysisOrchestrator:
             run.status = AnalysisStage.FAILED
             run.error = str(e)
 
+            if not crawl_completed and not credit_reference_id:  # a re-run is paid separately; its voucher was already used
+                try:
+                    from app.domain.commercial.payments.store import get_payment_store
+
+                    if get_payment_store().release_voucher(analysis_id):
+                        logger.info("Gave back the voucher used for failed run %s", analysis_id)
+                except Exception as voucher_err:
+                    logger.warning("Could not give back the voucher for %s: %s", analysis_id, voucher_err)
+
             # Automatic credit refund if fatal failure occurred before crawl/Stage 1 completed
             if credits_charged > 0 and not crawl_completed:
                 try:
@@ -4801,101 +4987,76 @@ class AnalysisOrchestrator:
             )
 
     async def resume_analysis_pipeline(self, analysis_id: str) -> bool:
+        """Continue a paused, stopped or failed audit with the settings it was ordered with.
+
+        The audit goes back on the durable queue, so it runs in a worker and survives a restart.
+        The crawl is reused when that worker still holds it; otherwise the site is crawled again.
         """
-        Resumes an incomplete or failed analysis from its latest checkpoint.
-        Rehydrates blackboard memory and avoids redundant crawling when page data is already persisted.
-        """
-        stored = self.repository.get_run(analysis_id)
-        if not stored:
+        run = self.get_run(analysis_id)
+        if run is None:
             logger.warning(f"Cannot resume analysis {analysis_id}: not found in repository.")
             return False
-
-        latest_chk = self.repository.get_latest_checkpoint(analysis_id)
-        if latest_chk and latest_chk.stage == AnalysisStage.COMPLETED:
+        if run.status == AnalysisStage.COMPLETED:
             logger.info(f"Analysis {analysis_id} is already completed.")
             return True
 
-        logger.info(f"Resuming analysis {analysis_id} (last stage: {latest_chk.stage if latest_chk else 'unknown'})")
-        url = stored["website_url"]
-        max_pages = stored.get("max_pages", 1)
-
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
         controller.clear_pause()
+        if self._full_run_active(analysis_id):
+            # The pipeline had not reached a pause point yet; lifting the pause is all it needs.
+            controller.log_activity("node_crawl", "info", "pipeline.resume", "Pause lifted; the audit continues")
+            return True
 
-        # Rehydrate blackboard if missing
-        blackboard = self.blackboards.get(analysis_id)
-        if not blackboard:
-            blackboard = CognitiveBlackboard(run_id=analysis_id, website_url=url)
-            self.blackboards[analysis_id] = blackboard
-            persisted_pages = self.repository.get_persisted_crawl_pages(analysis_id)
-            if persisted_pages:
-                blackboard.pages = persisted_pages
-                domain = urlparse(url).netloc.replace("www.", "")
-                blackboard.crawl_manifest = CrawlManifest(
-                    domain=domain,
-                    pages=persisted_pages,
-                    total_pages=len(persisted_pages),
-                )
-                controller.mark_node_status("node_crawl", GraphNodeStatus.COMPLETED, evidence_count=len(persisted_pages))
+        ctx = self._run_context(analysis_id)
+        payload = {
+            **ctx["payload"],
+            "analysis_id": analysis_id,
+            "website_url": ctx["website_url"],
+            "org_id": ctx["org_id"],
+            "max_pages": ctx["max_pages"],
+            "target_pillars": ctx["target_pillars"],
+            "audit_tier": ctx["audit_tier"],
+            "credits_charged": ctx["credits_charged"],
+        }
+        import app.workers.audit_tasks  # noqa: F401  ensure 'audit.execute' handler is registered
+        from app.workers.queue import task_queue
+        task_queue.enqueue_job("audit.execute", payload, org_id=ctx["org_id"], analysis_id=analysis_id)
 
-            persisted_ev = self.repository.get_persisted_evidence_items(analysis_id)
-            if persisted_ev:
-                for ev in persisted_ev:
-                    blackboard.evidence_store.add_observation(ev.analyzer, ev.text or ev.value, source=ev.source_type, url=ev.url, selector=ev.selector)
-                controller.mark_node_status("node_dom_extraction", GraphNodeStatus.COMPLETED, evidence_count=len(persisted_ev))
-
-            persisted_claims = self.repository.get_persisted_claims(analysis_id)
-            if persisted_claims:
-                for c in persisted_claims:
-                    blackboard.claim_registry.add_claim(c)
-
-        run = self.runs.get(analysis_id)
-        if not run:
-            run = AnalysisRun(
-                analysis_id=analysis_id,
-                org_id=stored["org_id"],
-                workspace_id=stored.get("workspace_id"),
-                website_url=url,
-                status=AnalysisStage.INGESTING,
-                progress_percentage=int(stored.get("progress") or 0),
-            )
-            self.runs[analysis_id] = run
-            self.event_queues.setdefault(analysis_id, asyncio.Queue())
-        run.status = AnalysisStage.INGESTING
-        run.current_step = f"Resuming analysis for {url}..."
-
-        controller.log_activity("node_crawl", "info", "pipeline.resume", f"Resuming pipeline from last checkpoint for {url}")
-        await self._emit_event(analysis_id, "ingesting", run.progress_percentage, "Resuming analysis pipeline from checkpoint...")
-
-        # Launch resumption task
-        asyncio.create_task(self.execute_analysis_pipeline(analysis_id, url, max_pages=max_pages))
+        run.status = AnalysisStage.QUEUED
+        run.error = None
+        run.current_step = "Resuming the audit"
+        controller.log_activity("node_crawl", "info", "pipeline.resume", f"Audit of {ctx['website_url']} queued to resume")
+        await self._emit_event(analysis_id, "queued", run.progress_percentage, "Resuming the audit")
         return True
 
     def pause_analysis_pipeline(self, analysis_id: str) -> bool:
-        """Cooperatively pauses a running analysis."""
+        """Cooperatively pauses a running analysis. False when it has already finished."""
+        run = self.get_run(analysis_id)
+        if run is not None and run.status in _TERMINAL_STAGES:
+            return False
         controller = get_pipeline_controller(analysis_id)
-        pipeline_t0 = time.perf_counter()
         controller.request_pause()
-        run = self.runs.get(analysis_id)
         if run:
             run.status = AnalysisStage.PAUSED
             run.current_step = "Audit paused by user"
+            self._maybe_persist_progress(run, force=True)
         controller.log_activity("node_crawl", "warning", "pipeline.pause", "Audit paused by user")
-        asyncio.create_task(self._emit_event(analysis_id, "paused", run.progress_percentage if run else 0, "Audit paused by user", {"event_type": "audit.paused", "stream": "SYSTEM"}))
+        self._emit_soon(analysis_id, "paused", run.progress_percentage if run else 0, "Audit paused by user", {"event_type": "audit.paused", "stream": "SYSTEM"})
         return True
 
     def stop_analysis_pipeline(self, analysis_id: str) -> bool:
-        """Cooperatively stops a running or paused analysis."""
+        """Cooperatively stops a running or paused analysis. False when it has already finished."""
+        run = self.get_run(analysis_id)
+        if run is not None and run.status in _TERMINAL_STAGES:
+            return run.status == AnalysisStage.STOPPED
         controller = get_pipeline_controller(analysis_id)
         controller.request_stop()
-        run = self.runs.get(analysis_id)
         if run:
             run.status = AnalysisStage.STOPPED
             run.current_step = "Audit stopped by user"
             self._maybe_persist_progress(run, force=True)
         controller.log_activity("node_crawl", "warning", "pipeline.stop", "Audit stopped by user")
-        asyncio.create_task(self._emit_event(analysis_id, "stopped", run.progress_percentage if run else 0, "Audit stopped by user", {"event_type": "audit.stopped", "stream": "SYSTEM"}))
+        self._emit_soon(analysis_id, "stopped", run.progress_percentage if run else 0, "Audit stopped by user", {"event_type": "audit.stopped", "stream": "SYSTEM"})
         return True
 
     def get_pipeline_graph(self, analysis_id: str) -> Dict[str, Any]:
@@ -4933,13 +5094,7 @@ class AnalysisOrchestrator:
         stored = self.repository.get_run(analysis_id) or {}
         if run is None and stored:
             run = self.get_run(analysis_id)
-        payload: Dict[str, Any] = {}
-        try:
-            from app.workers.queue import task_queue
-            job = task_queue.get_latest_job_for_analysis(analysis_id)
-            payload = dict((job or {}).get("payload") or {})
-        except Exception as exc:
-            logger.debug("Original job payload unavailable for %s: %s", analysis_id, exc)
+        payload = self._original_job_payload(analysis_id)
 
         target_pillars = payload.get("target_pillars") or getattr(run, "target_pillars", None)
         active_pillars = (
@@ -5138,7 +5293,10 @@ class AnalysisOrchestrator:
         tier_features = get_tier_spec(tier_id).features
         model_router = ModelRouter(telemetry_tracker=TelemetryTracker())
         if blackboard.pages:
-            model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
+            from dataclasses import asdict
+
+            plan = model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
+            blackboard.blackboard_state["budget_plan"] = asdict(plan)
         return {"tier_id": tier_id, "tier_features": tier_features, "model_router": model_router}
 
     async def _execute_node(
@@ -5503,7 +5661,7 @@ class AnalysisOrchestrator:
         current = self._pipeline_worker.get(analysis_id)
         if current is not None and not current.done():
             return
-        self._pipeline_worker[analysis_id] = asyncio.create_task(
+        self._pipeline_worker[analysis_id] = self._spawn(
             self._drain_pipeline_queue(analysis_id),
             name=f"pipeline-queue:{analysis_id}",
         )
@@ -5612,6 +5770,7 @@ class AnalysisOrchestrator:
                 "error": f"'{NODES_REGISTRY[node_id].title}' only runs inside a full pipeline execution. Use Run All.",
             }
         controller = get_pipeline_controller(analysis_id)
+        controller.refresh_from_store()  # a worker process may have completed the prerequisites
         if not controller.are_dependencies_met(node_id):
             missing = controller.get_missing_dependencies(node_id)
             return {
@@ -5927,7 +6086,7 @@ class AnalysisOrchestrator:
         self._pipeline_last_result.pop(analysis_id, None)
         get_pipeline_controller(analysis_id).reset_all("Full pipeline re-run queued with the original audit settings.")
 
-        run = self.runs.get(analysis_id) or self.get_run(analysis_id)
+        run = self.get_run(analysis_id)
         if run is not None:
             run.status = AnalysisStage.QUEUED
             run.progress_percentage = 0

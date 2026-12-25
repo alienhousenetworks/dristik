@@ -14,17 +14,15 @@ Business Outcomes (commercial attribution) are strictly separated. Zero fabricat
 from __future__ import annotations
 
 import html
-from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from typing import Any, Dict, List
 
-from app.domain.models import ExecutiveReport, Finding, FindingStatus
+from app.domain.models import ExecutiveReport
 from app.aeo.scoring import AeoMetricsCalculator
 from app.aeo.specialists import AeoSpecialistRegistry
 from app.aeo.taxonomy import (
     AEO_APPENDICES_15,
     AEO_PARTS,
     AEO_SECTIONS_55,
-    DISCIPLINE_TAXONOMY,
 )
 
 

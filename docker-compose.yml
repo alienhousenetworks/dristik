@@ -94,6 +94,8 @@ services:
 
   postgres:
     image: postgres:16-alpine
+    # Every API and worker process holds its own connections; the default of 100 runs out with a few servers.
+    command: ["postgres", "-c", "max_connections=300"]
     profiles: ["enterprise"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-dristik}

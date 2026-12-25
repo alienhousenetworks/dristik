@@ -6,7 +6,6 @@ import hashlib
 import pytest
 
 from app.crawl_orchestration import DeepCrawlStore, is_public_http_target, is_same_origin, normalize_url
-from app.report_quality import validate_report_payload
 
 
 def evidence(url="https://example.com/", evidence_id="ev_001", scope="PAGE_VERIFIED"):
@@ -46,39 +45,6 @@ def test_origin_guard_rejects_external_hosts_and_ports():
     assert not is_same_origin("https://example.com:8443/a", "https://example.com/")
 
 
-def test_report_gate_accepts_traceable_finding():
-    result = validate_report_payload([finding()], [evidence()])
-    assert result["valid"] is True
-    assert result["finding_count"] == 1
-
-
-def test_report_gate_rejects_dangling_evidence():
-    with pytest.raises(ValueError, match="missing evidence"):
-        validate_report_payload([finding(evidence_refs=["ev_missing"])], [evidence()])
-
-
-def test_report_gate_rejects_verified_claim_from_inferred_scope():
-    with pytest.raises(ValueError, match="outside verified scope"):
-        validate_report_payload([finding()], [evidence(scope="SITE_INFERRED")])
-
-
-def test_report_gate_rejects_duplicate_findings():
-    duplicate = finding(finding_id="f_002")
-    with pytest.raises(ValueError, match="duplicate finding"):
-        validate_report_payload([finding(), duplicate], [evidence()])
-
-
-def test_score_gate_reconciles_composite_and_weights():
-    score = {"composite": 80, "components": {"seo": 70, "technical": 90}, "weights": {"seo": 0.5, "technical": 0.5}}
-    assert validate_report_payload([], [], score)["score"]["composite"] == 80
-
-
-def test_score_gate_rejects_inconsistent_composite():
-    score = {"composite": 95, "components": {"seo": 70, "technical": 90}, "weights": {"seo": 0.5, "technical": 0.5}}
-    with pytest.raises(ValueError, match="does not reconcile"):
-        validate_report_payload([], [], score)
-
-
 def test_deep_crawl_is_resumable_and_tenant_scoped(tmp_path):
     store = DeepCrawlStore(str(tmp_path / "crawl.sqlite"))
     store.create_job("job_1", "org_a", "https://example.com/", max_pages=10, max_depth=2)
@@ -102,7 +68,6 @@ def test_deep_crawl_reports_partial_coverage_and_failed_urls(tmp_path):
 
 def test_deep_crawl_rejects_loopback_targets():
     assert not is_public_http_target("http://127.0.0.1/")
-
 
 
 def test_report_assembly_deduplicates_canonical_finding_ids():

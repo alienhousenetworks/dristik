@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from app.domain.enums import Category, Severity
 from app.domain.evidence.rule_catalog import is_non_html_utility_url

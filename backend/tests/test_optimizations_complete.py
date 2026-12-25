@@ -234,7 +234,7 @@ async def test_template_plan_writes_representatives_then_adapts_the_rest(monkeyp
     monkeypatch.setattr(settings, "COPY_TEMPLATE_ADAPT", True)
     sec = [SimpleNamespace(section_role="hero"), SimpleNamespace(section_role="specs")]
     pages = [SimpleNamespace(url=f"https://shop.io/product/item-{i}", page_type="product", sections=sec,
-                             body_text=f"item {i}", title=f"Item {i}", h1=[f"Item {i}"]) for i in range(10)]
+                             body_text=f"item {i}", title=f"Item {i}", h1=[f"Item {i}"], page_credits=1) for i in range(10)]
     seen: Dict[str, Any] = {}
 
     async def fake_analyze(self, page, profile, blackboard=None, enable_llm_copy=True, model_tier="reasoning_model", adapt_from=None, **_kw):

@@ -114,14 +114,15 @@ def test_budget_routes_permissions_validation_and_csv():
     c, org, _ = _org()
     assert c.put("/api/v1/integrations/usage/budgets", json={"provider": "nope", "limit_calls": 1}).status_code == 400
     assert c.put("/api/v1/integrations/usage/budgets", json={"provider": "*"}).status_code == 400
-    r = c.put("/api/v1/integrations/usage/budgets", json={"provider": "dataforseo", "period": "month", "limit_usd": 5})
-    assert r.status_code == 200 and r.json()["budgets"][0]["metrics"][0]["metric"] == "usd"
+    assert c.put("/api/v1/integrations/usage/budgets", json={"provider": "*", "limit_usd": 5}).status_code == 400  # units only
+    r = c.put("/api/v1/integrations/usage/budgets", json={"provider": "dataforseo", "period": "month", "limit_calls": 5})
+    assert r.status_code == 200 and r.json()["budgets"][0]["metrics"][0]["metric"] == "calls"
     gateway.record_usage(org, "dataforseo", "=HYPERLINK(\"x\")", gateway.BYOK, cost_usd=0.5, cost_source="provider_reported")
     csv = c.get("/api/v1/integrations/usage/ledger?format=csv")
     assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
     assert "'=HYPERLINK" in csv.text
     usage = c.get("/api/v1/integrations/usage").json()
-    assert usage["budgets"][0]["metrics"][0]["spent"] == 0.5
+    assert usage["budgets"][0]["metrics"][0]["spent"] == 1
     bid = usage["budgets"][0]["budget_id"]
     other, _, _ = _org()
     assert other.delete(f"/api/v1/integrations/usage/budgets/{bid}").status_code == 404

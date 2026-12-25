@@ -103,6 +103,9 @@ class PipelineStateStore:
                 self._disabled = True
         return self._ready
 
+    def available(self) -> bool:
+        return self._ensure()
+
     def _run(self, sql: str, params: Dict[str, Any]) -> bool:
         if not self._ensure():
             return False

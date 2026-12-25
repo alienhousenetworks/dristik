@@ -5,7 +5,7 @@ chapters are published (zero blank or filler chapters).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Tuple
 
 # (number, part, key, title, category_filter, applicability)
 CRO_BOOK_SECTIONS: Tuple[Dict[str, Any], ...] = (

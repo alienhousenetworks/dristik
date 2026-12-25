@@ -14,7 +14,7 @@ from app.domain.models import (
     Finding,
 )
 from app.domain.enums import Category, Severity, EvidenceClass
-from app.cro.visual_inspector import VisualInspector, VIEWPORT_PROFILES, VIEWPORT_DISCLOSURE
+from app.cro.visual_inspector import VisualInspector, VIEWPORT_DISCLOSURE
 
 
 class VisualUxTester:

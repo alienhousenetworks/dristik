@@ -3,7 +3,6 @@ Dristik AI Model Router & Multi-Provider Inference Gateway
 Provides capability-based routing, 70B-hardened prompt compilation, two-pass reason-then-json execution,
 JSON auto-repair, adaptive backoff, and number hallucination sanitization.
 """
-import asyncio
 import json
 import logging
 import time
@@ -48,11 +47,23 @@ def use_provider_override(provider_id: str, org_id: str):
         finally:
             _ACTIVE_PROVIDER_OVERRIDE.reset(token)
 
+MIN_ANSWER_TOKENS = 1500  # below this a structured answer is cut off and wasted
+
+
+def estimate_tokens(*parts: str) -> int:
+    """Rough token count: 4 characters a token in English, about 1.5 in Hindi, Bengali, Chinese and other scripts."""
+    size = 0.0
+    for part in parts:
+        text = part or ""
+        ascii_chars = len(text.encode("ascii", "ignore"))
+        size += ascii_chars / 4 + (len(text) - ascii_chars) / 1.5
+    return int(size) + 1
+
+
 class ModelRouter:
     def __init__(
         self,
         telemetry_tracker: Optional[TelemetryTracker] = None,
-        max_budget_usd: Optional[float] = None,
         max_model_calls: Optional[int] = None,
     ):
         self.client = LLMClient()
@@ -60,21 +71,13 @@ class ModelRouter:
         self.prompt_compiler = PromptCompiler()
         self.telemetry = telemetry_tracker or TelemetryTracker()
         self.fallback_engine = DeterministicFallbackEngine()
-        self._explicit_budget_override = (max_budget_usd is not None) or (max_model_calls is not None)
+        self._explicit_call_limit = max_model_calls is not None
         # Per-audit depth mode resolved from the purchased tier (set by apply_page_budget).
         self._audit_depth_mode: Optional[str] = None
-        # Only page-derived caps apply: the audit-wide USD budget scaled from page count
-        # (set by apply_page_budget) and the per-page token/copy caps. No flat default
-        # cost cap and no model-call-count cap.
-        self._page_budget_applied = False
+        # Calls this router may make: None outside an audit (features have their own limits), otherwise the
+        # page-scaled limit set by apply_page_budget. Cost never stops a call.
+        self.max_model_calls: Optional[int] = None if max_model_calls is None else int(max_model_calls)
         self._ai_disabled_by_tier = False
-        resolved_budget = 0.0 if max_budget_usd is None else float(max_budget_usd)
-        self.budget_manager = BudgetManager(max_budget_usd=resolved_budget)
-        self.max_model_calls = (
-            int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150))
-            if max_model_calls is None
-            else int(max_model_calls)
-        )
         self._event_emitter: Optional[Any] = None
 
     def set_event_emitter(self, emitter: Any) -> None:
@@ -84,23 +87,11 @@ class ModelRouter:
     def _budget_snapshot(self) -> Dict[str, Any]:
         td = getattr(self.telemetry, "telemetry", None)
         calls_used = int(getattr(td, "model_calls_count", 0) or 0) if td is not None else 0
-        if td is not None and self.budget_manager.max_budget_usd > 0:
-            st = self.budget_manager.check_budget(td)
-            return {
-                "spent_usd": round(st.current_spent_usd, 4),
-                "remaining_usd": round(st.remaining_usd, 4),
-                "max_budget_usd": round(st.max_budget_usd, 4),
-                "calls_used": calls_used,
-                "max_calls": self.max_model_calls,
-                "is_exhausted": bool(st.is_exceeded),
-            }
         return {
-            "spent_usd": 0.0,
-            "remaining_usd": round(self.budget_manager.max_budget_usd, 4),
-            "max_budget_usd": round(self.budget_manager.max_budget_usd, 4),
+            "spent_usd": round(float(getattr(td, "estimated_cost_usd", 0.0) or 0.0), 4),
             "calls_used": calls_used,
             "max_calls": self.max_model_calls,
-            "is_exhausted": bool(self._ai_disabled_by_tier),
+            "is_exhausted": self._is_budget_exhausted() is not None,
         }
 
     async def _emit(self, event_type: str, message: str, data: Optional[Dict[str, Any]] = None) -> None:
@@ -123,22 +114,15 @@ class ModelRouter:
     })
 
     def _is_budget_exhausted(self, capability: str = "") -> Optional[str]:
-        """
-        Enforce only page-derived caps: the audit-wide USD budget computed from the crawled
-        page count (apply_page_budget). There is no model-call-count cap and no reserved
-        share for "critical" stages. Per-page token/copy caps are enforced where pages are processed.
-        """
+        """Why no further AI call may be made, or None: the tier has no AI, or the page-scaled call limit is used up."""
         if self._ai_disabled_by_tier:
             return "tier_has_no_ai_budget (basic tier is deterministic-only)"
-        if not self._explicit_budget_override and not getattr(settings, "ENFORCE_HARD_BUDGET_CAP", True):
-            return None
         td = getattr(self.telemetry, "telemetry", None)
         if td is None:
             return None
-        if self.budget_manager.max_budget_usd > 0 and (self._page_budget_applied or self._explicit_budget_override):
-            status = self.budget_manager.check_budget(td)
-            if status.is_exceeded:
-                return f"max_cost_usd_reached (${status.current_spent_usd:.4f}/${status.max_budget_usd:.4f})"
+        used = int(td.model_calls_count or 0)
+        if self.max_model_calls is not None and used >= self.max_model_calls:
+            return f"max_model_calls_reached ({used}/{self.max_model_calls})"
         return None
 
     async def _generate_chat_completion(self, **kwargs: Any) -> Dict[str, Any]:
@@ -298,15 +282,13 @@ class ModelRouter:
         depth_mode: Optional[str] = None,
         tier_id: Optional[str] = None,
     ):
-        """Scale audit budget and call limits dynamically from crawled page count and selected tier."""
+        """Set this audit's call, copy and token limits from its crawled page count and tier."""
         plan = BudgetManager.compute_audit_budget(pages_count, depth_mode=depth_mode, tier_id=tier_id)
         # Routing must follow the tier the customer bought, not only the global default.
         self._audit_depth_mode = (plan.depth_mode or "").strip().lower() or None
-        if not self._explicit_budget_override:
-            self.budget_manager.max_budget_usd = plan.max_budget_usd
-            self.max_model_calls = plan.max_model_calls  # informational only; not enforced
-            self._page_budget_applied = True
-            self._ai_disabled_by_tier = plan.max_budget_usd <= 0 and plan.max_model_calls == 0
+        if not self._explicit_call_limit:
+            self.max_model_calls = plan.call_limit
+            self._ai_disabled_by_tier = plan.call_limit == 0
         return plan
 
     def effective_depth_mode(self) -> str:
@@ -485,8 +467,13 @@ class ModelRouter:
         json_schema: Optional[Dict[str, Any]] = None,
         cache_evidence: bool = False,
         grounding_text: Optional[str] = None,
+        total_token_cap: Optional[int] = None,
+        usage: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         """
+        total_token_cap: most input + output tokens this request may use, retries included. Evidence is
+        shortened to fit first, then the answer; if it still does not fit, no call is made.
+        usage: filled with {"tokens": n}, the tokens this request really used.
         grounding_text: extra source text (e.g. evidence embedded in task_contract) that numbers in
         the output may be grounded against; it is not added to the prompt.
         output_schema / json_schema: optional strict output contract, enforced by the provider when
@@ -535,18 +522,21 @@ class ModelRouter:
         evidence_budget = int(evidence_max_tokens) if evidence_max_tokens is not None else default_ev_budget
 
         # 1. Compile structured prompt with 70B envelope
-        prompts = self.prompt_compiler.compile(
-            agent_role=agent_role,
-            task_contract=task_contract,
-            evidence_list=evidence_list,
-            rubric=rubric,
-            output_schema_desc=output_schema_desc,
-            additional_context=additional_context,
-            site_facts=site_facts,
-            task_card=task_card,
-            max_claims=max_claims,
-            evidence_max_tokens=evidence_budget,
-        )
+        def _compile(evidence_tokens: int) -> Dict[str, Any]:
+            return self.prompt_compiler.compile(
+                agent_role=agent_role,
+                task_contract=task_contract,
+                evidence_list=evidence_list,
+                rubric=rubric,
+                output_schema_desc=output_schema_desc,
+                additional_context=additional_context,
+                site_facts=site_facts,
+                task_card=task_card,
+                max_claims=max_claims,
+                evidence_max_tokens=evidence_tokens,
+            )
+
+        prompts = _compile(evidence_budget)
         strict_schema: Optional[Dict[str, Any]] = json_schema
         if strict_schema is None and output_schema is not None and hasattr(output_schema, "model_json_schema"):
             strict_schema = output_schema.model_json_schema()
@@ -565,6 +555,22 @@ class ModelRouter:
         max_tokens = int(max_tokens or settings.LLM_MAX_TOKENS)
         if capability in ("content_intelligence", "synthesizer", "geo_analysis") and max_tokens < 4096:
             max_tokens = 4096
+        tokens_used = 0
+        if total_token_cap is not None:
+            size = estimate_tokens(prompts["system"], user_prompt)
+            for share in (0.5, 0.25, 0.1):
+                if size + max_tokens <= total_token_cap:
+                    break
+                prompts = _compile(max(400, int(evidence_budget * share)))
+                if strict_schema is not None and "observations_json" in json.dumps(strict_schema):
+                    prompts["user"] = f"{prompts['user']}\n\n{STRICT_OUTPUT_NOTE}"
+                user_prompt = prompts["user"]
+                size = estimate_tokens(prompts["system"], user_prompt)
+            max_tokens = min(max_tokens, total_token_cap - size)
+            if max_tokens < MIN_ANSWER_TOKENS:
+                reason = f"max_page_tokens_reached (needs about {size + MIN_ANSWER_TOKENS:,} of {total_token_cap:,})"
+                logger.warning("[ModelRouter][%s] Not sent: %s", capability, reason)
+                return {"status": "budget_exceeded", "unavailable_reason": reason, "claims": []}
         call_timeout = int(timeout_sec) if timeout_sec else None
         if call_timeout and str(getattr(self.client, "provider", "") or "").lower() in ("nvidia", "nvidiaapi", "nim"):
             # Agent timeouts (15-30s) are tuned for fast providers; NVIDIA evidence calls need longer.
@@ -584,6 +590,12 @@ class ModelRouter:
             try:
                 if current_model in tried_missing:
                     break
+                if total_token_cap is not None and tokens_used:
+                    room = total_token_cap - tokens_used - estimate_tokens(prompts["system"], user_prompt)
+                    if room < MIN_ANSWER_TOKENS:
+                        last_error = ValueError(f"max_page_tokens_reached ({tokens_used:,} of {total_token_cap:,} used, no room to retry)")
+                        break
+                    max_tokens = min(max_tokens, room)
 
                 call_kwargs = dict(
                     model=current_model,
@@ -615,6 +627,10 @@ class ModelRouter:
                     is_reasoning=is_reasoning,
                 )
 
+                if not (response.get("cache_hit") or response.get("cached")):
+                    tokens_used += int(response.get("input_tokens") or 0) + int(response.get("output_tokens") or 0)
+                    if usage is not None:
+                        usage["tokens"] = tokens_used
                 parsed = repair_and_parse_json(response["content"])
                 if parsed and strict_schema is not None:
                     from app.core.inference.schemas.strict_outputs import normalize_strict_output

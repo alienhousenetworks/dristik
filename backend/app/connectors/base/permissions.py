@@ -4,7 +4,7 @@ Enforces strict least-privilege capability boundaries for all connectors.
 """
 from typing import Set, Tuple
 from app.domain.models import RemediationPatch
-from app.domain.enums import PatchOperation, PatchRiskLevel
+from app.domain.enums import PatchRiskLevel
 
 # Explicit Whitelists
 ALLOWED_READ_CAPABILITIES: Set[str] = {

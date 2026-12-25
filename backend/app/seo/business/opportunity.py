@@ -3,8 +3,7 @@ Dristik AI Opportunity Detection Engine
 Discovers high-conviction growth opportunities, content expansion vectors,
 and competitive whitespace alongside defect remediation.
 """
-from typing import List, Dict, Any
-from pydantic import BaseModel, Field
+from typing import List
 from app.orchestration.mission.state import Opportunity
 from app.domain.models import BusinessProfile, PageEvidence, Claim
 

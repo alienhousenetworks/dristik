@@ -96,7 +96,6 @@ class EnterprisePack:
     deep_pdfs: int
     template_sampling: bool
     samples_per_template: int
-    ai_budget_share: float  # share of the pack price the AI budget may use
 
     @property
     def credits(self) -> int:
@@ -113,12 +112,12 @@ class EnterprisePack:
 
 
 ENTERPRISE_PACKS: List[EnterprisePack] = [
-    EnterprisePack(10, 2500, "Enterprise 10", 2, 5, 0, 10, 1, 5, 100, 5_000, 2, False, 0, 0.45),
-    EnterprisePack(20, 4000, "Enterprise 20", 3, 10, 0, 10, 1, 5, 200, 5_000, 2, False, 0, 0.40),
-    EnterprisePack(50, 7000, "Enterprise 50", 5, 25, 2, 10, 3, 10, 500, 5_000, 5, False, 0, 0.40),
-    EnterprisePack(100, 12000, "Enterprise 100", 10, 50, 3, 20, 3, 10, 1_000, 5_000, 10, False, 0, 0.40),
-    EnterprisePack(500, 30000, "Enterprise 500", 20, 150, 10, 30, 3, 10, 10_000, 50_000, 25, True, 20, 0.40),
-    EnterprisePack(1000, 55000, "Enterprise 1000", 50, 500, 30, 40, 5, 10, 30_000, 100_000, 100, True, 50, 0.40),
+    EnterprisePack(10, 2500, "Enterprise 10", 2, 5, 0, 10, 1, 5, 100, 5_000, 2, False, 0),
+    EnterprisePack(20, 4000, "Enterprise 20", 3, 10, 0, 10, 1, 5, 200, 5_000, 2, False, 0),
+    EnterprisePack(50, 7000, "Enterprise 50", 5, 25, 2, 10, 3, 10, 500, 5_000, 5, False, 0),
+    EnterprisePack(100, 12000, "Enterprise 100", 10, 50, 3, 20, 3, 10, 1_000, 5_000, 10, False, 0),
+    EnterprisePack(500, 30000, "Enterprise 500", 20, 150, 10, 30, 3, 10, 10_000, 50_000, 25, True, 20),
+    EnterprisePack(1000, 55000, "Enterprise 1000", 50, 500, 30, 40, 5, 10, 30_000, 100_000, 100, True, 50),
 ]
 
 PAGE_CAP_POLICY = PageCapPolicy()
@@ -339,7 +338,6 @@ def resolve_pack_allowances(pages: int) -> Dict[str, Any]:
         "deep_pdfs": pack.deep_pdfs,
         "template_sampling": pack.template_sampling,
         "samples_per_template": pack.samples_per_template,
-        "ai_budget_share": pack.ai_budget_share,
         "page_caps": asdict(PAGE_CAP_POLICY),
         "commerce_caps": asdict(COMMERCE_PAGE_CAPS),
     }

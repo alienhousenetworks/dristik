@@ -12,9 +12,8 @@ Implements the 8 foundational tables from docs/ENTERPRISE_SAAS_UPGRADE_ROADMAP.m
 """
 from app.core.config import data_path
 import os
-import sqlite3
-from app.db.compat import connect as db_connect
-from typing import Optional, Dict, Any, List
+import threading
+from app.db.compat import connect as db_connect, tables_ready
 
 ENTERPRISE_POSTGRES_SCHEMA = """
 -- 1. Organizations & Tenancy
@@ -319,13 +318,33 @@ CREATE INDEX IF NOT EXISTS idx_evidence_nodes_run ON evidence_nodes(audit_run_id
 CREATE INDEX IF NOT EXISTS idx_findings_run ON findings(audit_run_id);
 CREATE INDEX IF NOT EXISTS idx_ai_citations_domain ON ai_citations(domain_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_org ON enterprise_audit_logs(org_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_created ON enterprise_audit_logs(org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_scim_users_org ON enterprise_scim_users(org_id);
 CREATE INDEX IF NOT EXISTS idx_scim_groups_org ON enterprise_scim_groups(org_id);
 """
 
 
+_ready: set = set()
+_ready_lock = threading.Lock()
+
+
 def init_enterprise_schema(db_path: str = data_path("dristik_enterprise.db")):
-    """Initializes the enterprise SQLite database schema if not present."""
+    """Creates the enterprise tables, once per process and database (callers run this before every query)."""
+    key = os.path.realpath(db_path)
+    os.makedirs(os.path.dirname(key), exist_ok=True)
+    with _ready_lock:
+        if key in _ready:
+            conn = db_connect(db_path)
+            try:
+                if tables_ready(conn, key, _ready, "enterprise_scim_groups"):
+                    return
+            finally:
+                conn.close()
+        _create_enterprise_schema(db_path)
+        _ready.add(key)
+
+
+def _create_enterprise_schema(db_path: str) -> None:
     os.makedirs(os.path.dirname(db_path) if os.path.dirname(db_path) else ".", exist_ok=True)
     conn = db_connect(db_path)
     try:

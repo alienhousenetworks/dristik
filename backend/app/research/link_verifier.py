@@ -86,7 +86,7 @@ class _Fetcher:
         async with self._robots_lock:
             if origin not in self._robots:
                 txt: Optional[str] = ""
-                ok, _ = is_safe_url(origin + "/robots.txt")
+                ok, _ = await asyncio.to_thread(is_safe_url, origin + "/robots.txt")
                 if ok:
                     try:
                         await self.limiter.wait()
@@ -97,11 +97,12 @@ class _Fetcher:
                 self._robots[origin] = txt
         return evaluate_robots(self._robots[origin] or "", url, ROBOTS_AGENT).allowed
 
-    async def get(self, url: str) -> Tuple[Optional[int], str, str]:
-        """(status, final_url, html). Follows redirects manually so each hop is SSRF-checked."""
+    async def get(self, url: str, *, html_only: bool = True, max_bytes: int = MAX_BYTES) -> Tuple[Optional[int], str, str]:
+        """(status, final_url, text). Follows redirects manually so each hop is SSRF-checked. Other content
+        types than HTML give an empty text unless ``html_only`` is off."""
         current = url
         for _ in range(MAX_REDIRECTS + 1):
-            ok, why = is_safe_url(current)
+            ok, why = await asyncio.to_thread(is_safe_url, current)
             if not ok:
                 raise PermissionError(why)
             await self.limiter.wait()
@@ -112,12 +113,12 @@ class _Fetcher:
                     current = urljoin(current, r.headers["location"])
                     continue
                 ctype = r.headers.get("content-type", "")
-                if r.status_code >= 400 or "html" not in ctype.lower():
+                if r.status_code >= 400 or (html_only and "html" not in ctype.lower()):
                     return r.status_code, current, ""
                 body = bytearray()
                 async for chunk in r.aiter_bytes():
                     body.extend(chunk)
-                    if len(body) >= MAX_BYTES:
+                    if len(body) >= max_bytes:
                         break
                 return r.status_code, current, body.decode(r.encoding or "utf-8", errors="replace")
         return None, current, ""
@@ -135,7 +136,7 @@ async def verify_edges(edges: Sequence[Dict[str, Any]], *, transport: Optional[h
         async def one(edge: Dict[str, Any]) -> Dict[str, Any]:
             src, dst, tdom = edge["source_url"], edge["target_url"], edge["target_domain"]
             async with sem:
-                ok, why = is_safe_url(src)
+                ok, why = await asyncio.to_thread(is_safe_url, src)
                 if not ok:
                     return {**edge, "state": "unsafe", "reason": why}
                 try:

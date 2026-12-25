@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Play, Radio, Trash2 } from 'lucide-react';
 import { DeepCrawlsPanel } from './DeepCrawlsPanel';
@@ -75,12 +75,13 @@ function formatWhen(iso: string | null | undefined): string {
 
 export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initialTab?: IntelTab }) {
   const [tab, setTab] = useState<IntelTab>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]);
   const [domainInput, setDomainInput] = useState('');
   const [cadence, setCadence] = useState('weekly');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [openDiff, setOpenDiff] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const { auditId: activeAuditId, audit: activeAudit } = useActiveAudit(null, 20);
+  const { auditId: activeAuditId, audit: activeAudit } = useActiveAudit(null, 50);
 
   const schedulesQuery = useQuery({
     queryKey: ['intelligence', 'recurring-audits'],
@@ -190,23 +191,23 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-card border border-line-subtle bg-surface p-4">
               <div className="text-xs text-ink-secondary">Recurring Audit Schedules</div>
-              <div className="text-2xl font-semibold text-ink-primary mt-1">{schedules.length}</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{schedulesQuery.data ? schedules.length : '—'}</div>
             </div>
             <div className="rounded-card border border-line-subtle bg-surface p-4">
               <div className="text-xs text-ink-secondary">Active Radar Subscriptions</div>
-              <div className="text-2xl font-semibold text-ink-primary mt-1">{radarSubs.length}</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{radarQuery.data ? radarSubs.length : '—'}</div>
             </div>
             <div className="rounded-card border border-line-subtle bg-surface p-4">
               <div className="text-xs text-ink-secondary">Continuous Crawl Profiles</div>
-              <div className="text-2xl font-semibold text-ink-primary mt-1">{profiles.length}</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{profilesQuery.data ? profiles.length : '—'}</div>
             </div>
             <div className="rounded-card border border-line-subtle bg-surface p-4">
               <div className="text-xs text-ink-secondary">Continuous Runs Recorded</div>
-              <div className="text-2xl font-semibold text-ink-primary mt-1">{runs.length}</div>
+              <div className="text-2xl font-semibold text-ink-primary mt-1">{runsQuery.data ? runs.length : '—'}</div>
             </div>
           </div>
 
-          {runs.length === 0 && schedules.length === 0 && radarSubs.length === 0 ? (
+          {runsQuery.data && schedulesQuery.data && radarQuery.data && runs.length === 0 && schedules.length === 0 && radarSubs.length === 0 ? (
             <EmptyState
               title="No continuous intelligence runs recorded yet"
               description="Create a recurring audit schedule, radar subscription, or continuous crawl profile in the tabs above to start longitudinal monitoring."
@@ -215,7 +216,7 @@ export function IntelligenceWorkspacePage({ initialTab = 'overview' }: { initial
             <div className="rounded-card border border-line-subtle bg-surface p-4">
               <h3 className="text-sm font-medium text-ink-primary mb-2">Recent Continuous Runs</h3>
               {runs.length === 0 ? (
-                <div className="text-xs text-ink-secondary">No continuous runs executed yet.</div>
+                <div className="text-xs text-ink-secondary">{runsQuery.data ? 'No continuous runs executed yet.' : runsQuery.error ? 'Runs could not be loaded.' : 'Loading…'}</div>
               ) : (
                 <div className="divide-y divide-line-subtle text-xs">
                   {runs.slice(0, 10).map((r) => (

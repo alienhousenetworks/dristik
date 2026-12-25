@@ -5,7 +5,7 @@ Enforces strict zero-trust IP filtering to prevent SSRF and crawler exploits.
 import ipaddress
 import socket
 from urllib.parse import urlparse
-from typing import Tuple, Optional, List
+from typing import Tuple, Optional
 
 BLOCKED_IP_NETWORKS = [
     ipaddress.ip_network("127.0.0.0/8"),       # Loopback
@@ -20,6 +20,8 @@ BLOCKED_IP_NETWORKS = [
     ipaddress.ip_network("fc00::/7"),          # IPv6 Unique Local
     ipaddress.ip_network("fe80::/10"),         # IPv6 Link-Local
 ]
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 BLOCKED_HOSTNAMES = {
     "localhost",
@@ -42,10 +44,9 @@ def _resolve_hostname_ips(hostname: str) -> Tuple[str, ...]:
     cached = _DNS_CACHE.get(hostname)
     if cached and (now - cached[0]) < _DNS_CACHE_TTL_SECONDS:
         return cached[1]
-    try:
-        infos = socket.getaddrinfo(hostname, None, socket.AF_INET, socket.SOCK_STREAM)
-    except socket.gaierror:
-        infos = socket.getaddrinfo(hostname, None, 0, socket.SOCK_STREAM)
+    # Both families: a host with a public A record and an internal AAAA record would otherwise pass, and
+    # the HTTP client may connect over IPv6.
+    infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
     ips = tuple({item[4][0] for item in infos})
     if len(_DNS_CACHE) >= _DNS_CACHE_MAX_SIZE:
         _DNS_CACHE.clear()
@@ -58,6 +59,9 @@ _resolve_hostname_ips.cache_clear = _DNS_CACHE.clear  # type: ignore[attr-define
 
 def _ip_blocked(ip_obj) -> Optional[str]:
     """Why an address is off limits, or None. Unwraps IPv4-mapped/6to4 IPv6 so ::ffff:127.0.0.1 is caught."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj in _NAT64:
+        # DNS64 networks return every IPv4 host inside this prefix: judge the address it stands for.
+        ip_obj = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
     candidates = [ip_obj]
     if isinstance(ip_obj, ipaddress.IPv6Address):
         if ip_obj.ipv4_mapped is not None:

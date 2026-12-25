@@ -278,10 +278,11 @@ class Ctx:
         if not self._host_ok(url):
             raise ProviderError("invalid", f"Refusing to call {urlparse(url).hostname}: not a {self.p.label} API host.")
         attempt = 0
+        extra_headers = kw.pop("headers", None) or {}
         while True:
             attempt += 1
             self.calls += 1
-            headers = {"Accept": "application/json", **self.p.headers(self.creds), **(kw.pop("headers", None) or {})}
+            headers = {"Accept": "application/json", **self.p.headers(self.creds), **extra_headers}
             try:
                 async with self.client() as c:
                     r = await c.request(method, url, headers=headers, **kw)
@@ -321,15 +322,35 @@ class Ctx:
                 raise ProviderError("invalid", f"{self.p.label} returned a non-JSON response.")
 
     async def do_refresh(self) -> None:
+        """Refresh once across all servers: a provider that rotates refresh tokens rejects the second of two
+        simultaneous refreshes, which would mark a healthy connection as needing a new sign-in."""
+        from app.data_platform.executions import acquire_lock, release_lock
+
         self.refreshed = True
-        new = await self.p.refresh(self)
-        if new is None:
-            raise ProviderError("auth", f"{self.p.label} credentials were rejected and cannot be refreshed; reconnect.")
-        self.creds = new
-        exp = new.get("_expires_in")
-        store.update("ig_connections", "connection_id", self.conn["connection_id"],
-                     {"credentials_enc": store.seal(new), "token_expires_at": store.later(seconds=int(exp)) if exp else None,
-                      "updated_at": store.now()})
+        cid = self.conn["connection_id"]
+        lock, owner = f"ig_refresh:{cid}", store.new_id("own")
+        for _ in range(60):  # longer than the token request timeout
+            if acquire_lock(lock, owner, 60):
+                break
+            await asyncio.sleep(0.5)
+        else:
+            raise ProviderError("unavailable", f"{self.p.label} credentials are being refreshed by another task.")
+        try:
+            stored = store.one("SELECT credentials_enc FROM ig_connections WHERE connection_id=?", (cid,)) or {}
+            current = store.unseal(stored.get("credentials_enc"))
+            if current.get("access_token") and current["access_token"] != self.creds.get("access_token"):
+                self.creds = current  # another task refreshed while this one waited
+                return
+            new = await self.p.refresh(self)
+            if new is None:
+                raise ProviderError("auth", f"{self.p.label} credentials were rejected and cannot be refreshed; reconnect.")
+            self.creds = new
+            exp = new.get("_expires_in")
+            store.update("ig_connections", "connection_id", cid,
+                         {"credentials_enc": store.seal(new), "token_expires_at": store.later(seconds=int(exp)) if exp else None,
+                          "updated_at": store.now()}, "credentials_enc IS NOT NULL")  # not after a disconnect
+        finally:
+            release_lock(lock, owner)
         store.audit(self.conn["org_id"], "credential", "oauth.refreshed", "system", subject=self.conn["connection_id"], provider=self.p.key)
 
 
@@ -589,8 +610,6 @@ async def sync(org: str, cid: str, *, trigger: str = "manual", actor: str = "sys
     c = get(org, cid)
     if c["status"] in (Status.DISCONNECTED.value, Status.NOT_CONFIGURED.value, Status.AUTHENTICATING.value) or not c.get("credentials_enc"):
         raise Invalid("Connect and verify this integration before syncing.")
-    if store.one("SELECT 1 x FROM ig_sync_runs WHERE connection_id=? AND status='running' AND started_at>?", (cid, store.later(minutes=-30))):
-        raise Invalid("A synchronisation is already running for this connection.")
     p = provider(c["provider"])
     prev = store.one("SELECT attempt FROM ig_sync_runs WHERE connection_id=? ORDER BY started_at DESC LIMIT 1", (cid,))
     attempt = (int(prev["attempt"]) + 1) if (prev and trigger == "retry") else 1
@@ -600,9 +619,16 @@ async def sync(org: str, cid: str, *, trigger: str = "manual", actor: str = "sys
         since = store.later(days=-p.history_days)
     until = store.now()
     rid = store.new_id("igr")
-    store.insert("ig_sync_runs", {"run_id": rid, "connection_id": cid, "org_id": org, "kind": "full" if full or not cursor.get("since") else "incremental",
-                                  "trigger": trigger, "status": "running", "stage": "SYNC", "attempt": attempt, "started_at": store.now(),
-                                  "window_json": store.j({"since": since, "until": until})})
+    with store.conn() as db:  # check and start under one lock: two servers must not sync the same connection
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE ig_sync_runs SET status='failed', finished_at=?, error='The worker stopped before the synchronisation finished.' "
+                   "WHERE connection_id=? AND status='running' AND started_at<=?", (store.now(), cid, store.later(minutes=-30)))
+        if db.execute("SELECT 1 FROM ig_sync_runs WHERE connection_id=? AND status='running'", (cid,)).fetchone():
+            raise Invalid("A synchronisation is already running for this connection.")
+        db.execute("INSERT INTO ig_sync_runs (run_id, connection_id, org_id, kind, trigger, status, stage, attempt, started_at, window_json) "
+                   "VALUES (?,?,?,?,?,'running','SYNC',?,?,?)",
+                   (rid, cid, org, "full" if full or not cursor.get("since") else "incremental", trigger, attempt, store.now(),
+                    store.j({"since": since, "until": until})))
     _set(cid, stage="SYNC", last_sync_at=store.now())
     ctx = Ctx(p, c)
     try:

@@ -124,6 +124,8 @@ export function AuditReportWorkspacePage() {
 
       {report?.narrative_mode === 'deterministic_fallback' ? (
         <AiStatusBanner mode="deterministic_fallback" />
+      ) : report?.narrative_mode === 'excluded' ? (
+        <AiStatusBanner mode="excluded" />
       ) : null}
 
       <div className="flex flex-wrap gap-1 border-b border-line-subtle pb-2" role="tablist">

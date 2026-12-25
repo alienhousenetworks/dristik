@@ -44,7 +44,7 @@ export function AiStatusBanner({
     mode === 'deterministic_fallback'
       ? 'Deterministic text — AI narrative unavailable'
       : mode === 'excluded'
-        ? 'AI narrative excluded by configuration'
+        ? 'Rule-based report. AI-written analysis is not part of this plan.'
         : 'AI narrative unavailable';
 
   return (

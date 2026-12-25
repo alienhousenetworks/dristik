@@ -13,8 +13,7 @@ Builds a directed network graph of all crawled internal links:
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set, Tuple
-from urllib.parse import urlparse
+from typing import Any, Dict, List, Set
 from pydantic import BaseModel, Field
 
 

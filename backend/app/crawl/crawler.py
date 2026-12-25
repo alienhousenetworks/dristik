@@ -56,11 +56,11 @@ from app.crawl.response_limits import (
     read_response_limited,
     read_response_prefix,
 )
-from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, PriorityCrawlQueue, coerce_crawl_profile
-from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer, DiscoveredUrl
+from app.crawl.orchestration import CrawlProfile, CrawlBudgetConfig, CrawlScheduler, coerce_crawl_profile
+from app.crawl.url_discovery import UrlDiscoveryEngine, UrlNormalizer
 from app.crawl.analyzers.duplicate_canonical import DuplicateCanonicalAuditor
 from app.crawl.coverage_reporter import CrawlCoverageReporter
-from app.crawl.url_frontier import UrlFrontier, UrlCrawlState
+from app.crawl.url_frontier import UrlFrontier
 from app.crawl.template_discovery import build_page_template_intelligence, expansion_cap
 
 
@@ -141,6 +141,28 @@ def compute_ttfb_stats(pages: List[Any]) -> TtfbStats:
         page_measurements=measurements,
     )
 
+_FILE_EXTENSIONS = (
+    ".xml", ".xml.gz", ".rss", ".atom", ".json", ".txt", ".csv", ".pdf", ".zip", ".gz", ".jpg", ".jpeg", ".png", ".gif",
+    ".webp", ".avif", ".svg", ".ico", ".css", ".js", ".mjs", ".map", ".woff", ".woff2", ".ttf", ".mp3", ".mp4", ".webm",
+    ".mov", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".dmg", ".exe", ".apk",
+)
+
+
+def is_file_url(url: str) -> bool:
+    """An address that serves a file (sitemap, feed, image, document), which page checks must not judge."""
+    return (urlparse(url).path or "").lower().endswith(_FILE_EXTENSIONS)
+
+
+def is_xml_document(body: str, headers: Optional[Dict[str, str]]) -> bool:
+    content_type = next((str(v).lower() for k, v in (headers or {}).items() if str(k).lower() == "content-type"), "")
+    if "html" in content_type:  # includes application/xhtml+xml
+        return False
+    start = body.lstrip("\ufeff \t\r\n")[:2000].lower()
+    if "<html" in start:
+        return False
+    return "xml" in content_type or start.startswith(("<?xml", "<urlset", "<sitemapindex", "<rss", "<feed"))
+
+
 class CrawlerService:
     def __init__(self):
         self.headers = {
@@ -183,10 +205,10 @@ class CrawlerService:
         Absence is only ever reported from an explicit 404/410, never from a failed fetch.
         """
         try:
-            resp = await client.get(url, headers=self.headers, timeout=3.0)
-            if 200 <= resp.status_code < 300:
+            status_code, _headers, _body = await self._safe_get_limited(client, url, 5.0, 64_000)
+            if status_code is not None and 200 <= status_code < 300:
                 return "PRESENT"
-            if resp.status_code in (404, 410):
+            if status_code in (404, 410):
                 return "MISSING"
         except Exception as exc:
             logger.info("Status probe failed for %s: %s", url, type(exc).__name__)
@@ -204,7 +226,7 @@ class CrawlerService:
         current = url
         for _ in range(max_redirects + 1):
             if settings.SSRF_PROTECTION_ENABLED:
-                safe, reason = is_safe_url(current)
+                safe, reason = await asyncio.to_thread(is_safe_url, current)
                 if not safe:
                     logger.warning("Blocked unsafe URL %s: %s", current, reason)
                     return None, {}, b""
@@ -266,6 +288,7 @@ class CrawlerService:
             f"{base_origin}/wp-sitemap.xml",
         ]))
         discovered_urls: List[str] = []
+        known_urls: Set[str] = set()  # inventories reach 100k URLs; searching the list is quadratic
         found_sitemap_url: Optional[str] = None
         visited_xml_sitemaps: Set[str] = set()
         truncated = False
@@ -285,7 +308,8 @@ class CrawlerService:
             if at_cap():
                 return
             norm = self._normalize_url(raw, base_domain, base_origin)
-            if norm and norm not in discovered_urls:
+            if norm and norm not in known_urls:
+                known_urls.add(norm)
                 discovered_urls.append(norm)
 
         async def read_sitemap(sitemap_url: str, timeout: float) -> Optional[str]:
@@ -885,6 +909,13 @@ class CrawlerService:
                     elif 200 <= status_code < 300:
                         scheduler.recover_rate()
 
+                    if html_content and is_xml_document(html_content, resp_headers):
+                        # A sitemap or feed served without an .xml address: not a page, so no page checks apply.
+                        frontier.record_exclusion(page_url, "NON_HTML_MIME")
+                        scheduler.excluded_urls.add(page_url)
+                        last_fetch_error = "The address returned an XML file, not a web page"
+                        return None
+
                     if not html_content:
                         last_fetch_error = err or "Connection failed"
                         broken_links.append({"url": page_url, "error": last_fetch_error})
@@ -944,7 +975,8 @@ class CrawlerService:
                         and settings.JS_RENDER_THIN_PAGES
                         and render_mode == "static"
                         and is_thin_shell
-                        and embedded.get("word_count", 0) < 80
+                        # Embedded CMS data gives the text but not the menu: without links the crawl stops at this page.
+                        and (embedded.get("word_count", 0) < 80 or len(soup.find_all("a", href=True)) < 3)
                     ):
                         js_fallback_start = time.time()
                         js_html, js_status, js_ttfb, js_headers, js_bytes, js_err, js_md, js_chain, js_final, js_timing = await self._fetch_page_with_fallbacks(
@@ -1437,6 +1469,10 @@ class CrawlerService:
                 for u in batch:
                     norm_b = self._normalize_url(u, base_domain, base_origin) or u
                     visited_urls.add(norm_b)
+                    if is_file_url(norm_b) and not (pack_mode and is_pdf_url(norm_b)):
+                        frontier.record_exclusion(norm_b, "NON_HTML_MIME")
+                        scheduler.excluded_urls.add(norm_b)
+                        continue
                     if pack_mode:
                         pack_reason = "PDF_AUDITED_SEPARATELY" if is_pdf_url(norm_b) else (
                             deep_crawl_exclusion_reason(norm_b) if site_composition != "non_commerce" else None

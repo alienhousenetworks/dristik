@@ -23,7 +23,6 @@ class TenantManager:
         plan: str = "enterprise",
         allowed_domains: Optional[List[str]] = None,
         data_residency: DataResidency = DataResidency.GLOBAL,
-        budget_limit_usd: float = 500.0
     ) -> Organization:
         org = Organization(
             name=name,
@@ -31,7 +30,6 @@ class TenantManager:
             plan=plan,
             allowed_domains=allowed_domains or ["*"],
             data_residency=data_residency,
-            budget_limit_usd=budget_limit_usd
         )
         self._orgs[org.org_id] = org
         return org
@@ -43,12 +41,9 @@ class TenantManager:
         return None
 
     def validate_tenant_access(self, org_id: str, target_domain: str) -> bool:
-        """Validates that the organization exists, is active, within budget, and allows target domain."""
+        """Validates that the organization exists, is active, and allows target domain."""
         org = self.get_organization(org_id)
         if not org:
-            return False
-
-        if org.budget_used_usd >= org.budget_limit_usd:
             return False
 
         if "*" in org.allowed_domains:
@@ -59,11 +54,6 @@ class TenantManager:
             normalized_domain == allowed or normalized_domain.endswith("." + allowed)
             for allowed in org.allowed_domains
         )
-
-    def record_cost(self, org_id: str, cost_usd: float):
-        org = self._orgs.get(org_id)
-        if org:
-            org.budget_used_usd += cost_usd
 
     def soft_delete_organization(self, org_id: str) -> bool:
         org = self._orgs.get(org_id)

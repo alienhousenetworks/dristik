@@ -4,7 +4,7 @@ Maintains typed agent contracts, capabilities, allowed models, token budgets, ri
 and worker pool mappings. Runtime execution is SPECIALIST_AGENTS_V3.
 AGENT_REGISTRY also holds aliases and specialists that the pool does not instantiate.
 """
-from typing import Dict, Any, List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 class AgentDefinition(BaseModel):

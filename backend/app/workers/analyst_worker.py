@@ -6,7 +6,7 @@ from typing import Dict, Any, Optional
 from app.workers.base_worker import BaseCognitiveWorker
 from app.cognition.blackboard import CognitiveBlackboard
 from app.domain.models import BusinessProfile
-from app.domain.enums import Category, Severity, BusinessIntent
+from app.domain.enums import Category, Severity
 
 class CognitiveAnalystWorker(BaseCognitiveWorker):
     def __init__(self, worker_id: str, model_router):

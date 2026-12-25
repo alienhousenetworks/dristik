@@ -84,7 +84,6 @@ def _llms(report: Any, finding: Any) -> Measurement:
 
 
 def _sitemap(report: Any, finding: Any) -> Measurement:
-    from app.crawl.probe_status import sitemap_status
 
     m = _g(report, "crawl_manifest")
     if m is not None and (_g(m, "sitemap_found") or _g(m, "sitemap_urls")):

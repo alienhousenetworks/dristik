@@ -5,7 +5,6 @@ so every live AI Answer Engine (ChatGPT, Perplexity, Gemini, Claude) receives th
 """
 from __future__ import annotations
 
-import re
 import uuid
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field

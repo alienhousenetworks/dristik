@@ -47,11 +47,13 @@ def _now() -> str:
 
 
 def _conn() -> sqlite3.Connection:
+    from app.workspace.db_schema import ensure_schema
     from app.workspace.store import get_registry
 
-    conn = db_connect(get_registry().db_path, timeout=15)
+    path = get_registry().db_path
+    conn = db_connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
+    ensure_schema(conn, path, "media", SCHEMA)
     return conn
 
 

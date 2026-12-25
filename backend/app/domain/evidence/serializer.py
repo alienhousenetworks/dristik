@@ -10,7 +10,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 _PY_REPR_PATTERNS: tuple[re.Pattern[str], ...] = (

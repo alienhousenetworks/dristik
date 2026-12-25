@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import json
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from app.geo_studio import evidence, formats, research, store
 from app.geo_studio.store import j, lj, new_id, now, sha
 
+logger = logging.getLogger(__name__)
 STATUSES = ("DRAFT", "IN_REVIEW", "CHANGES_REQUESTED", "APPROVED", "REJECTED", "PUBLISHED", "PUBLISH_FAILED", "ARCHIVED")
 EDITABLE = ("DRAFT", "CHANGES_REQUESTED", "APPROVED", "PUBLISHED", "PUBLISH_FAILED", "REJECTED")
 GATES = [("research", "Research", True), ("generation", "Content generation", True), ("seo", "SEO validation", False),
@@ -238,8 +240,7 @@ def _schema(c: Dict[str, Any], markdown: str, profile: Optional[Dict[str, Any]])
     return json.dumps({"@context": "https://schema.org", "@graph": graph}, indent=2) if graph else ""
 
 
-async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, model: str = "platform", instructions: str = "",
-                   max_cost_usd: float = 1.0) -> Dict[str, Any]:
+async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, model: str = "platform", instructions: str = "") -> Dict[str, Any]:
     from app.brand_vault.knowledge import prompt_block
     from app.workflows import llm
 
@@ -260,9 +261,6 @@ async def generate(org: str, project: Dict[str, Any], cid: str, actor: str, *, m
         f"TITLE: {c['title']}", research.digest(res),
         f"EXISTING PAGE TO REFRESH (keep what is accurate, cite it as the customer page source):\n{existing[:8000]}" if existing else "",
         f"EXTRA INSTRUCTIONS: {instructions[:2000]}" if instructions.strip() else "", "Write the piece now."] if x)
-    est = llm.estimate_cost(model, org, (len(system) + len(user)) // 4, min(8000, spec["words"] * 3))
-    if est is not None and est > max_cost_usd:
-        raise Invalid(f"This generation could cost ${est:.3f}, above the ${max_cost_usd:.2f} limit.")
     try:
         from app.data_platform.ai_ledger import ai_context
 
@@ -612,8 +610,16 @@ async def publish(org: str, project: Dict[str, Any], cid: str, actor: str, integ
             store.insert("gs_publishes", {**base, "status": "scheduled", "scheduled_for": now(at), "message": f"Scheduled by {actor}."})
             store.audit(org, pid, actor, "content.publish_scheduled", cid, {"publish_id": pub_id, "at": now(at)})
             return get(org, pid, cid)
-    store.insert("gs_publishes", {**base, "status": "running"})
-    await execute_publish(org, project, pub_id, actor)
+    from app.workspace import run_lease
+
+    lease = run_lease.acquire(f"publish:{cid}")  # a second click must not post and charge twice
+    if lease is None:
+        raise Invalid("This piece is already being published.")
+    try:
+        store.insert("gs_publishes", {**base, "status": "running"})
+        await execute_publish(org, project, pub_id, actor)
+    finally:
+        lease.release()
     return get(org, pid, cid)
 
 
@@ -661,6 +667,9 @@ async def execute_publish(org: str, project: Dict[str, Any], pub_id: str, actor:
         result = await publishers.publish(integ, conn, _publish_request(c, v, res, pub_id))
     except KeyError:
         result = {"status": "failed", "message": "The integration no longer exists.", "rollback_supported": False}
+    except Exception as exc:  # noqa: BLE001 - recorded and refunded below, never left "running"
+        logger.warning("Publish %s failed", pub_id, exc_info=True)
+        result = {"status": "failed", "message": f"Publishing failed ({type(exc).__name__}).", "rollback_supported": False}
     if result["status"] == "failed":
         execution_billing.refund(org_id=org, credits=PUBLISH_CREDITS, reference_id=f"gs:{pub_id}", reason=result["message"][:200])
         out = finish("failed", result["message"], result_json=j(result))

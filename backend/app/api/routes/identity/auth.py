@@ -147,6 +147,12 @@ def login(body: LoginBody, response: Response):
     except service.MfaRequired as req:
         # No session yet: the browser finishes with POST /auth/login/2fa and this challenge.
         return {"user": None, "mfa_required": True, "challenge": req.challenge}
+    except service.EmailNotVerified as exc:
+        # There is no session to resend the link from, so signing in is what sends it.
+        sent = _send_verification_email(exc.user, service.create_email_verification_token(exc.user.user_id))
+        detail = str(exc) if sent.get("delivery_status") == "sent" else (
+            "Verify your email address before signing in. We could not send the link; contact Dristik support.")
+        raise HTTPException(status_code=401, detail=detail) from exc
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     _set_session_cookie(response, token)
@@ -345,9 +351,9 @@ def delete_account(
 
 def _same_tab_return(path: str) -> str:
     """Stay on this site. A finished Google sign-in should not land back on the signup form."""
-    raw = (path or "/").strip()
-    if not raw.startswith("/") or raw.startswith("//") or "\\" in raw:
-        return "/"
+    from app.identity.oauth_service import safe_redirect_path
+
+    raw = safe_redirect_path(path)
     lowered = raw.lower()
     if any(part in lowered for part in ("#signup", "#login", "#forgot", "#reset")):
         return "/"
@@ -466,6 +472,10 @@ async def oauth_sso_callback(
     from fastapi.responses import HTMLResponse
     from app.identity import oauth_service
 
+    def _js(value: str) -> str:
+        """A JavaScript string literal that cannot close the <script> element it is written into."""
+        return json.dumps(value).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
     def _page(title: str, message: str, success: bool = True, redirect_url: str = "/") -> HTMLResponse:
         safe_title = html.escape(title)
         safe_msg = html.escape(message)
@@ -476,8 +486,8 @@ async def oauth_sso_callback(
             script = f"""
             <script>
               (function() {{
-                var payload = {{ type: 'AUTH_SUCCESS', provider: {json.dumps(provider)}, timestamp: Date.now() }};
-                var next = {json.dumps(redirect_url)};
+                var payload = {{ type: 'AUTH_SUCCESS', provider: {_js(provider)}, timestamp: Date.now() }};
+                var next = {_js(redirect_url)};
                 function finish() {{
                   window.location.replace(next);
                 }}

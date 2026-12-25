@@ -20,12 +20,12 @@ import logging
 import re
 import sqlite3
 from app.db.compat import connect as db_connect
-import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.research import client
+from app.workspace import run_lease
 
 logger = logging.getLogger(__name__)
 SERP_PATH = "/v3/serp/google/organic/live/advanced"
@@ -41,8 +41,6 @@ FEATURE_TYPES = {"featured_snippet", "people_also_ask", "local_pack", "ai_overvi
 MAX_DIGEST_RECIPIENTS = 10
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[a-z]{2,}$", re.I)
 NOT_RANKING = 101  # stand-in position for "not in the top 100" when computing a change
-_running: set = set()
-_run_lock = threading.Lock()
 
 
 def _ctr(pos: Optional[int]) -> float:
@@ -174,10 +172,10 @@ class RankStore:
             return conn.execute("SELECT * FROM project_rank_checks WHERE org_id = ? AND project_id = ? AND checked_at >= ? "
                                 "ORDER BY checked_at", (org_id, project_id, since)).fetchall()
 
-    def last_checked(self, org_id: str, project_id: str) -> Dict[Tuple[str, str], str]:
+    def last_checked(self, org_id: str, project_id: str, device: str) -> Dict[Tuple[str, str], str]:
         with self._conn() as conn:
             rows = conn.execute("SELECT keyword, country, MAX(checked_at) AS at FROM project_rank_checks WHERE org_id = ? "
-                                "AND project_id = ? GROUP BY keyword, country", (org_id, project_id)).fetchall()
+                                "AND project_id = ? AND device = ? GROUP BY keyword, country", (org_id, project_id, device)).fetchall()
         return {(r["keyword"], r["country"]): r["at"] for r in rows}
 
     def projects_with_tracking(self) -> List[Tuple[str, str]]:
@@ -292,27 +290,25 @@ def due_keywords(org_id: str, project_id: str, *, force: bool = False) -> List[D
     from app.workspace.store import get_registry
 
     store = get_store()
-    every = FREQUENCIES[store.settings(org_id, project_id)["frequency"]]
-    last = store.last_checked(org_id, project_id)
+    settings = store.settings(org_id, project_id)
+    every = FREQUENCIES[settings["frequency"]]
+    last = store.last_checked(org_id, project_id, settings["device"])
     cutoff = (datetime.now(timezone.utc) - every + timedelta(minutes=30)).isoformat()
     tracked = get_registry().list_keywords(org_id, project_id, tracked_only=True)
     return [k for k in tracked if force or (last.get((k["keyword"], k["country"])) or "") < cutoff]
 
 
 def run_in_progress(org_id: str, project_id: str) -> bool:
-    with _run_lock:
-        return (org_id, project_id) in _running
+    return run_lease.held(f"rank_tracking:{org_id}:{project_id}")
 
 
 def run_project(org_id: str, project_id: str, *, force: bool = False, limit: int = MAX_CHECKS_PER_RUN) -> Dict[str, Any]:
     """Check due tracked keywords. Stops at the first budget/connection block, recording why."""
     from app.workspace.store import get_registry
 
-    key = (org_id, project_id)
-    with _run_lock:
-        if key in _running:
-            return {"status": "ALREADY_RUNNING", "checked": 0}
-        _running.add(key)
+    lease = run_lease.acquire(f"rank_tracking:{org_id}:{project_id}")
+    if lease is None:
+        return {"status": "ALREADY_RUNNING", "checked": 0}
     try:
         project = get_registry().get_project(org_id, project_id)
         if project.get("status") != "ACTIVE":
@@ -323,6 +319,7 @@ def run_project(org_id: str, project_id: str, *, force: bool = False, limit: int
         checked = failed = 0
         blocked: Optional[Dict[str, Any]] = None
         for k in due:
+            lease.renew()
             out = check_keyword(org_id, project, k["keyword"], k["country"], device)
             if out["status"] == "OBSERVED":
                 checked += 1
@@ -337,8 +334,7 @@ def run_project(org_id: str, project_id: str, *, force: bool = False, limit: int
             store.mark_run(org_id, project_id, status, detail)
         return {"status": status, "checked": checked, "failed": failed, "due": len(due), "detail": detail}
     finally:
-        with _run_lock:
-            _running.discard(key)
+        lease.release()
 
 
 def moves(org_id: str, project_id: str, *, days: int = 60) -> List[Dict[str, Any]]:
@@ -398,8 +394,10 @@ def report(org_id: str, project: Dict[str, Any], *, days: int = 30) -> Dict[str,
     tracked = get_registry().list_keywords(org_id, pid, tracked_only=True)
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     by_kw: Dict[Tuple[str, str], List[sqlite3.Row]] = {}
+    settings = store.settings(org_id, pid)
     for row in store.history(org_id, pid, since):
-        by_kw.setdefault((row["keyword"], row["country"]), []).append(row)
+        if row["device"] == settings["device"]:  # desktop and mobile positions are not comparable
+            by_kw.setdefault((row["keyword"], row["country"]), []).append(row)
     rivals = [c["hostname"] for c in project.get("competitors") or []]
     rows = []
     for k in tracked:
@@ -428,7 +426,6 @@ def report(org_id: str, project: Dict[str, Any], *, days: int = 30) -> Dict[str,
             "competing_urls": distinct_urls if cannibalized else [],
         })
     checked = [r for r in rows if r["checked"]]
-    settings = store.settings(org_id, pid)
     if not tracked:
         status, reason = "NOT_CONFIGURED", "Track keywords from Keyword Research to start position tracking."
     elif not checked:

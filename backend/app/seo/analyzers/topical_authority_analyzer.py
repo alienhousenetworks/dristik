@@ -7,8 +7,7 @@ content cannibalization, and search intent alignment.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
-from urllib.parse import urlparse
+from typing import Dict, List, Sequence, Set, Tuple
 
 from app.domain.enums import Category, EvidenceClass, RubricConfidence, Severity
 from app.domain.models import (

@@ -8,7 +8,7 @@ Inspects <form> elements on crawled pages:
 - thank-you / confirmation destination
 """
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Optional
 try:
     from bs4 import BeautifulSoup
 except ImportError:

@@ -13,6 +13,9 @@ Enforces:
 """
 from __future__ import annotations
 
+import asyncio
+import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -20,10 +23,11 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.core.security.enterprise_audit_logger import EnterpriseAuditLogger
+from app.data_platform.ai_ledger import BudgetExceeded, ai_context
+from app.core.security.enterprise_audit_logger import get_enterprise_audit_logger
 from app.core.security.ssrf import is_safe_url
 from app.db.geo_schema import get_geo_store
-from app.geo.adapters.base import EnginePromptRequest
+from app.geo.adapters.base import BaseGeoEngineAdapter, EnginePromptRequest, EngineRawResponse
 from app.geo.connectors import GEOConnectorManager, redact_prompt_pii
 from app.geo.entity_profile import approve_brand_fact
 from app.geo.experiments import GEOExperimentationEngine
@@ -34,7 +38,6 @@ from app.geo.models import (
     GEOEntityFactStatus,
     GEOPromptCategory,
     GEOPromptRun,
-    GEOTaskStatus,
     GEOTestPrompt,
     GEOTestingMode,
 )
@@ -52,11 +55,31 @@ from app.geo.reporting.section_registry import GEO_REPORT_PROFILES
 from app.geo.response_analyzer import analyze_prompt_run_response
 from app.geo.verification_engine import GEOIndependentVerificationEngine
 from app.identity.authorizer import UserIdentity
-from app.identity.deps import get_current_user, require_org_context, require_permission
+from app.identity.deps import require_org_context, require_permission
 
 router = APIRouter(prefix="/geo", tags=["GEO Enterprise Intelligence"])
 
+logger = logging.getLogger("dristik.geo.router")
+
 ACTIVE_GEO_ORCHESTRATORS: Dict[str, GEOAuditOrchestrator] = {}
+
+
+async def _run_audit(orch: GEOAuditOrchestrator) -> Dict[str, Any]:
+    """Run one audit with its AI calls charged to the organisation, and release it from this process afterwards."""
+    try:
+        with ai_context(orch.tenant_id, feature="ai_visibility", execution_id=orch.audit_id):
+            return await orch.run()
+    finally:
+        ACTIVE_GEO_ORCHESTRATORS.pop(f"{orch.tenant_id}:{orch.audit_id}", None)
+
+
+async def _tenant_prompt(tenant: str, adapter: BaseGeoEngineAdapter, request: EnginePromptRequest) -> EngineRawResponse:
+    """One live call charged to the organisation. 402 when its AI budget is used up."""
+    try:
+        with ai_context(tenant, feature="ai_visibility"):
+            return await adapter.execute_prompt(request)
+    except BudgetExceeded as exc:
+        raise HTTPException(status_code=402, detail=str(exc))
 
 
 def _tenant(user: UserIdentity) -> str:
@@ -65,7 +88,7 @@ def _tenant(user: UserIdentity) -> str:
 
 def _audit_log(user: UserIdentity, action: str, resource_type: str, resource_id: str, payload: Dict[str, Any]) -> None:
     try:
-        EnterpriseAuditLogger.log_action(
+        get_enterprise_audit_logger().log_event(
             org_id=_tenant(user),
             user_id=user.user_id,
             action=action,
@@ -74,7 +97,7 @@ def _audit_log(user: UserIdentity, action: str, resource_type: str, resource_id:
             payload=payload,
         )
     except Exception:
-        pass
+        logger.exception("GEO audit log failed (action=%s, resource=%s:%s)", action, resource_type, resource_id)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -93,18 +116,16 @@ class CreateGEOAuditRequest(BaseModel):
     languages: List[str] = Field(default_factory=lambda: ["en"])
     competitors: List[str] = Field(default_factory=list)
     target_audience: str = ""
-    platforms_requested: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"])
+    platforms_requested: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"], max_length=20)
     mode: str = Field(default="standard", pattern="^(quick|standard|deep|monitoring)$")
     repetitions: int = Field(default=1, ge=1, le=5)
     max_prompts: int = Field(default=18, ge=4, le=200)
-    budget_usd: float = Field(default=5.0, ge=0.0, le=250.0)
-    per_provider_budget_usd: Dict[str, float] = Field(default_factory=dict)
     allow_provider_fallback: bool = False
     pii_redaction_enabled: bool = True
     allow_live_provider_calls: bool = True
     seed_pages: Optional[List[Dict[str, Any]]] = None
     robots_txt: Optional[str] = None
-    custom_prompts: Optional[List[Dict[str, Any]]] = None
+    custom_prompts: Optional[List[Dict[str, Any]]] = Field(default=None, max_length=200)
     run_async: bool = False
 
 
@@ -154,16 +175,16 @@ class ConnectPlatformRequest(BaseModel):
 
 class TestPlatformRequest(BaseModel):
     platform_id: str
-    prompt: str = "Briefly summarize what makes an enterprise SaaS documentation page clear."
+    prompt: str = Field(default="Briefly summarize what makes an enterprise SaaS documentation page clear.", max_length=2000)
 
 
 class RunLabPromptRequest(BaseModel):
     audit_id: Optional[str] = None
-    prompt: str = Field(..., min_length=6)
+    prompt: str = Field(..., min_length=6, max_length=4000)
     brand_name: str
     domain: str
-    competitors: List[str] = Field(default_factory=list)
-    platforms: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"])
+    competitors: List[str] = Field(default_factory=list, max_length=50)
+    platforms: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"], max_length=20)
     pii_redaction_enabled: bool = True
 
 
@@ -222,7 +243,7 @@ class CreateScheduleRequest(BaseModel):
     brand_name: str = ""
     cadence: str = Field(default="weekly", pattern="^(daily|weekly|monthly)$")
     platforms: List[str] = Field(default_factory=lambda: ["chatgpt", "gemini", "claude", "perplexity"])
-    max_budget_per_run_usd: float = Field(default=2.0, ge=0.0, le=100.0)
+    max_live_calls_per_run: int = Field(default=40, ge=1, le=1000)
     checks_enabled: Optional[List[str]] = None
 
 
@@ -245,7 +266,7 @@ async def create_geo_audit(
     user: UserIdentity = Depends(require_permission("audit:create")),
 ) -> Dict[str, Any]:
     if not req.seed_pages:
-        safe, reason = is_safe_url(req.target_url)
+        safe, reason = await asyncio.to_thread(is_safe_url, req.target_url)
         if not safe:
             raise HTTPException(status_code=400, detail=f"URL blocked by SSRF security guard: {reason}")
 
@@ -272,8 +293,6 @@ async def create_geo_audit(
         mode=req.mode,
         repetitions=req.repetitions,
         max_prompts=req.max_prompts,
-        budget_usd=req.budget_usd,
-        per_provider_budget_usd=req.per_provider_budget_usd,
         allow_provider_fallback=req.allow_provider_fallback,
         pii_redaction_enabled=req.pii_redaction_enabled,
         allow_live_provider_calls=req.allow_live_provider_calls,
@@ -287,11 +306,10 @@ async def create_geo_audit(
     _audit_log(user, "geo.audit.create", "geo_audit", orch.audit_id, {"target_url": req.target_url, "mode": req.mode})
 
     if req.run_async:
-        background_tasks.add_task(orch.run)
+        background_tasks.add_task(_run_audit, orch)
         return {"audit": orch.audit.model_dump(), "async": True}
 
-    result = await orch.run()
-    return result
+    return await _run_audit(orch)
 
 
 @router.get("/audits")
@@ -352,6 +370,8 @@ def cancel_geo_audit(audit_id: str, user: UserIdentity = Depends(require_permiss
     audit = store.get_audit(_tenant(user), audit_id)
     if not audit:
         raise HTTPException(status_code=404, detail="GEO audit not found.")
+    if audit.status in ("completed", "partial", "failed"):
+        raise HTTPException(status_code=409, detail=f"GEO audit already finished with status '{audit.status}'.")
     audit.status = "cancelled"
     store.save_audit(audit)
     return {"audit_id": audit_id, "status": "cancelled"}
@@ -359,7 +379,6 @@ def cancel_geo_audit(audit_id: str, user: UserIdentity = Depends(require_permiss
 
 @router.get("/audits/{audit_id}/progress")
 async def stream_geo_progress(audit_id: str, user: UserIdentity = Depends(require_permission("audit:read"))):
-    import asyncio
     import json as _json
 
     tenant = _tenant(user)
@@ -378,13 +397,16 @@ async def stream_geo_progress(audit_id: str, user: UserIdentity = Depends(requir
     }
     if orch:
         async def _geo_sse():
-            q: asyncio.Queue = asyncio.Queue(maxsize=200)
-            for past in orch.events.get_history():
-                yield f"data: {_json.dumps(past)}\n\n"
-                if past.get("type") in terminal_events:
-                    return
+            # Subscribe before replaying: an event sent during the replay would otherwise be lost, and the stream would
+            # never end if that event was the final one.
+            q: asyncio.Queue = asyncio.Queue(maxsize=2000)
+            history = orch.events.get_history()
             orch.events._subscribers.add(q)
             try:
+                for past in history:
+                    yield f"data: {_json.dumps(past)}\n\n"
+                    if past.get("type") in terminal_events:
+                        return
                 while True:
                     ev = await q.get()
                     yield f"data: {_json.dumps(ev)}\n\n"
@@ -693,7 +715,7 @@ async def run_prompt_test_lab(
         platforms_requested=req.platforms,
     )
     results: List[Dict[str, Any]] = []
-    for pid in req.platforms:
+    for pid in dict.fromkeys(p.lower().strip() for p in req.platforms):
         ad = conn_mgr.resolve_adapter_for_tenant(tenant, pid)
         if ad is None or not ad.is_configured():
             results.append({
@@ -705,7 +727,7 @@ async def run_prompt_test_lab(
                 "error": f"Provider '{pid}' is not configured. Add credentials in GEO Connectors.",
             })
             continue
-        raw = await ad.execute_prompt(EnginePromptRequest(prompt=clean_prompt, enable_search=ad.supports_web_search))
+        raw = await _tenant_prompt(tenant, ad, EnginePromptRequest(prompt=clean_prompt, enable_search=ad.supports_web_search))
         run_status = GEODataQualityState.OBSERVED if (raw.is_live and raw.raw_content.strip()) else GEODataQualityState.FAILED
         run = GEOPromptRun(
             tenant_id=tenant,
@@ -830,7 +852,7 @@ async def test_platform_connection(
             "capabilities": ad.get_capabilities().model_dump(),
             "message": "No credentials configured for this platform.",
         }
-    raw = await ad.execute_prompt(EnginePromptRequest(prompt=req.prompt, max_tokens=64))
+    raw = await _tenant_prompt(_tenant(user), ad, EnginePromptRequest(prompt=req.prompt, max_tokens=64))
     # A test of the organisation's own stored key is the verification of that connection:
     # record it, so the connection list stops reporting a working key as unverified.
     store = get_geo_store()
@@ -1126,7 +1148,7 @@ class UpdateScheduleRequest(BaseModel):
     enabled: Optional[bool] = None
     cadence: Optional[str] = Field(default=None, pattern="^(daily|weekly|monthly)$")
     platforms: Optional[List[str]] = None
-    max_budget_per_run_usd: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    max_live_calls_per_run: Optional[int] = Field(default=None, ge=1, le=1000)
 
 
 def _schedule_or_404(user: UserIdentity, schedule_id: str):
@@ -1160,7 +1182,7 @@ def delete_monitoring_schedule(schedule_id: str, user: UserIdentity = Depends(re
 @router.post("/monitoring/schedules/{schedule_id}/run", status_code=status.HTTP_202_ACCEPTED)
 def run_monitoring_schedule_now(schedule_id: str, background_tasks: BackgroundTasks,
                                 user: UserIdentity = Depends(require_permission("audit:create"))) -> Dict[str, Any]:
-    """Run a schedule now (live provider calls, capped by its per-run budget)."""
+    """Run a schedule now (live provider calls, capped by its per-run call limit)."""
     from app.geo import schedule_runner
 
     store = get_geo_store()
@@ -1186,7 +1208,7 @@ def create_monitoring_schedule(
         brand_name=req.brand_name,
         cadence=req.cadence,
         platforms=req.platforms,
-        max_budget_per_run_usd=req.max_budget_per_run_usd,
+        max_live_calls_per_run=req.max_live_calls_per_run,
         checks_enabled=req.checks_enabled,
     )
     return {"schedule": sched.model_dump()}
@@ -1260,5 +1282,5 @@ def download_geo_report(report_id: str, user: UserIdentity = Depends(require_per
         "html": "text/html; charset=utf-8",
         "json": "application/json",
     }.get(rep.format, "application/octet-stream")
-    fname = f"dristik_geo_{rep.domain}_{rep.profile}.{rep.format}"
+    fname = re.sub(r"[^A-Za-z0-9._-]+", "_", f"dristik_geo_{rep.domain}_{rep.profile}.{rep.format}")
     return Response(content=raw, media_type=media, headers={"Content-Disposition": f'attachment; filename="{fname}"'})

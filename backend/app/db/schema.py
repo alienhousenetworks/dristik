@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS audits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audits_org ON audits(org_id);
+CREATE INDEX IF NOT EXISTS idx_audits_org_created ON audits(org_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audits_domain ON audits(domain);
 CREATE INDEX IF NOT EXISTS idx_audits_status ON audits(status);
 CREATE INDEX IF NOT EXISTS idx_audits_workspace ON audits(workspace_id);
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS audit_pages (
 CREATE INDEX IF NOT EXISTS idx_pages_analysis ON audit_pages(analysis_id);
 
 CREATE TABLE IF NOT EXISTS audit_evidence (
-    evidence_id TEXT PRIMARY KEY,
+    evidence_id TEXT NOT NULL,
     analysis_id TEXT NOT NULL,
     evidence_class TEXT NOT NULL,
     source_type TEXT NOT NULL,
@@ -99,6 +100,7 @@ CREATE TABLE IF NOT EXISTS audit_evidence (
     provenance_state TEXT NOT NULL,
     metadata_json TEXT,
     created_at TEXT NOT NULL,
+    PRIMARY KEY(analysis_id, evidence_id),
     FOREIGN KEY(analysis_id) REFERENCES audits(analysis_id) ON DELETE CASCADE
 );
 
@@ -106,7 +108,7 @@ CREATE INDEX IF NOT EXISTS idx_evidence_analysis ON audit_evidence(analysis_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_hash ON audit_evidence(evidence_hash);
 
 CREATE TABLE IF NOT EXISTS audit_claims (
-    claim_id TEXT PRIMARY KEY,
+    claim_id TEXT NOT NULL,
     analysis_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
     category TEXT NOT NULL,
@@ -119,13 +121,14 @@ CREATE TABLE IF NOT EXISTS audit_claims (
     verification_status TEXT,
     evidence_refs_json TEXT,
     created_at TEXT NOT NULL,
+    PRIMARY KEY(analysis_id, claim_id),
     FOREIGN KEY(analysis_id) REFERENCES audits(analysis_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_claims_analysis ON audit_claims(analysis_id);
 
 CREATE TABLE IF NOT EXISTS audit_findings (
-    finding_id TEXT PRIMARY KEY,
+    finding_id TEXT NOT NULL,
     analysis_id TEXT NOT NULL,
     category TEXT NOT NULL,
     severity TEXT NOT NULL,
@@ -136,7 +139,12 @@ CREATE TABLE IF NOT EXISTS audit_findings (
     evidence_refs_json TEXT,
     claim_refs_json TEXT,
     verification_status TEXT,
+    affected_urls_json TEXT,
+    affected_url_count INTEGER,
+    root_cause_id TEXT,
+    evidence_json TEXT,
     created_at TEXT NOT NULL,
+    PRIMARY KEY(analysis_id, finding_id),
     FOREIGN KEY(analysis_id) REFERENCES audits(analysis_id) ON DELETE CASCADE
 );
 

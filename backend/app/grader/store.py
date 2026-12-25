@@ -209,15 +209,15 @@ class GraderStore:
                          (client_hash, today()))
 
     # ------------------------------------------------------------------ platform AI budget
-    def reserve_probes(self, probes: int, *, max_probes: int, max_usd: float) -> bool:
-        """Reserve ``probes`` AI calls from today's budget. False when either cap would be passed."""
+    def reserve_probes(self, probes: int, *, max_probes: int) -> bool:
+        """Reserve ``probes`` AI calls from today's allowance. False when it would be passed."""
         day = today()
         with self._lock, self._conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 conn.execute("INSERT OR IGNORE INTO ai_budget (day) VALUES (?)", (day,))
-                row = conn.execute("SELECT reserved_probes, spent_usd FROM ai_budget WHERE day = ?", (day,)).fetchone()
-                if row["reserved_probes"] + probes > max_probes or row["spent_usd"] >= max_usd:
+                row = conn.execute("SELECT reserved_probes FROM ai_budget WHERE day = ?", (day,)).fetchone()
+                if row["reserved_probes"] + probes > max_probes:
                     conn.execute("COMMIT")
                     return False
                 conn.execute("UPDATE ai_budget SET reserved_probes = reserved_probes + ? WHERE day = ?", (probes, day))

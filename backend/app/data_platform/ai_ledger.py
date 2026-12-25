@@ -36,12 +36,10 @@ FEATURES = {
 
 
 class BudgetExceeded(RuntimeError):
-    def __init__(self, budget: Dict[str, Any], spent: float, metric: str):
-        self.budget, self.spent, self.metric = budget, spent, metric
-        lim = budget.get("limit_usd") if metric == "usd" else budget.get("limit_calls")
+    def __init__(self, budget: Dict[str, Any], used: float):
+        self.budget, self.used = budget, used
         scope = FEATURES.get(budget["feature"], budget["feature"]) if budget["feature"] != "*" else "all AI features"
-        super().__init__(f"The {budget['period']} AI budget for {scope} is used up ({'$' if metric == 'usd' else ''}{spent:,.4g} of "
-                         f"{'$' if metric == 'usd' else ''}{lim:,.4g}{'' if metric == 'usd' else ' calls'}).")
+        super().__init__(f"The {budget['period']} AI call limit for {scope} is used up ({used:,.0f} of {budget['limit_calls']:,.0f} calls).")
 
 
 @contextmanager
@@ -134,7 +132,7 @@ def record_engine_response(adapter: Any, response: Any) -> None:
            status="error" if err else "ok", error=str(err) if err else None, capability="ai_visibility_query")
 
 
-# ------------------------------------------------------------------------------ budgets (AI spend and call caps)
+# ------------------------------------------------------------------------------ limits (AI calls)
 PERIODS = {"day": 1, "month": 30}
 
 
@@ -171,18 +169,19 @@ def check_budget() -> None:
         if b["enforcement"] != "block":
             continue
         s = spent(org, b["feature"], b["period"])
-        if b.get("limit_usd") is not None and s["usd"] >= float(b["limit_usd"]):
-            raise BudgetExceeded(b, s["usd"], "usd")
         if b.get("limit_calls") is not None and s["calls"] >= float(b["limit_calls"]):
-            raise BudgetExceeded(b, s["calls"], "calls")
+            raise BudgetExceeded(b, s["calls"])
 
 
 def budget_status(org: str) -> List[Dict[str, Any]]:
     out = []
     for b in store.select("SELECT * FROM dp_budgets WHERE org_id=? ORDER BY scope, feature, period", (org,)):
+        b.pop("limit_usd", None)
         if b["scope"] == "ai":
+            if b["limit_calls"] is None:  # an old dollar-only budget: no longer applied
+                continue
             s = spent(org, b["feature"], b["period"])
-            pct = max((s["usd"] / b["limit_usd"] * 100) if b.get("limit_usd") else 0, (s["calls"] / b["limit_calls"] * 100) if b.get("limit_calls") else 0)
+            pct = s["calls"] / b["limit_calls"] * 100 if b["limit_calls"] else 100.0
             out.append({**b, "spent_usd": round(s["usd"], 6), "spent_calls": int(s["calls"]), "used_pct": round(pct, 1),
                         "state": "exceeded" if pct >= 100 else "warning" if pct >= b["warn_at_pct"] else "ok"})
         else:

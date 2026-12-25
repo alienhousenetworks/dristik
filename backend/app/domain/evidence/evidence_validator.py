@@ -3,8 +3,8 @@ Dristik AI Evidence Gap Detector & Provenance Validator
 Identifies unverified or unsupported marketing claims that lack backing technical documentation,
 compliance certifications, or DOM evidence.
 """
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field
+from typing import List
+from pydantic import BaseModel
 from app.domain.models import Claim, PageEvidence
 from app.domain.evidence.store import EvidenceStore
 

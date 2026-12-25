@@ -31,6 +31,8 @@ ISSUER = "Dristik"
 STEP, DIGITS, WINDOW = 30, 6, 1
 CHALLENGE_TTL_S, CHALLENGE_MAX_ATTEMPTS = 300, 5
 RECOVERY_CODES = 10
+# Wrong codes allowed per account across every challenge, session and API server.
+FAILURE_LIMIT, FAILURE_WINDOW_S = 10, 15 * 60
 _POLICY_TTL_S = 30.0
 
 _SCHEMA = (
@@ -159,6 +161,18 @@ def _accept_code(user_id: str, code: str) -> bool:
     return cur.rowcount == 1
 
 
+def _guarded(user_id: str, check) -> bool:
+    """Run a code check unless the account has too many recent wrong codes; count a wrong one."""
+    st, subject = _store(), f"mfa:{user_id}"
+    if st.auth_failures(subject, FAILURE_WINDOW_S) >= FAILURE_LIMIT:
+        raise MfaError("Too many wrong codes for this account. Try again in 15 minutes.")
+    if not check():
+        st.record_auth_failure(subject, FAILURE_WINDOW_S)
+        return False
+    st.clear_auth_failures(subject)
+    return True
+
+
 def confirm_setup(user_id: str, code: str) -> List[str]:
     row = _row(user_id)
     if not row:
@@ -190,13 +204,12 @@ def _use_recovery(user_id: str, code: str) -> bool:
 def verify(user_id: str, code: Optional[str] = None, recovery_code: Optional[str] = None) -> bool:
     if not is_enabled(user_id):
         return False
-    if code and _accept_code(user_id, code):
-        return True
-    return bool(recovery_code and _use_recovery(user_id, recovery_code))
+    return _guarded(user_id, lambda: bool(
+        (code and _accept_code(user_id, code)) or (recovery_code and _use_recovery(user_id, recovery_code))))
 
 
 def regenerate_recovery_codes(user_id: str, code: str) -> List[str]:
-    if not is_enabled(user_id) or not _accept_code(user_id, code):
+    if not is_enabled(user_id) or not _guarded(user_id, lambda: _accept_code(user_id, code)):
         raise MfaError("Enter a current code from your authenticator app.")
     codes, hashes = _new_recovery_codes()
     _store()._execute("UPDATE user_mfa SET recovery_hashes = ? WHERE user_id = ?", (json.dumps(hashes), user_id))
@@ -230,14 +243,17 @@ def complete_challenge(challenge: str, code: Optional[str], recovery_code: Optio
     """Returns the user id when the code is right. The challenge dies after success, expiry or 5 wrong tries."""
     st = _store()
     h = token_hash("mfa-challenge:" + (challenge or ""))
-    row = st._one("SELECT user_id, expires_at, attempts FROM mfa_challenges WHERE challenge_hash = ?", (h,))
+    # Use up an attempt before checking the code, so parallel requests cannot get extra guesses.
+    claimed = st._execute(
+        "UPDATE mfa_challenges SET attempts = attempts + 1 WHERE challenge_hash = ? AND expires_at >= ? AND attempts < ?",
+        (h, time.time(), CHALLENGE_MAX_ATTEMPTS))
+    row = st._one("SELECT user_id, expires_at FROM mfa_challenges WHERE challenge_hash = ?", (h,))
     if not row or row["expires_at"] < time.time():
         raise MfaError("This sign-in expired. Enter your email and password again.")
-    if row["attempts"] >= CHALLENGE_MAX_ATTEMPTS:
+    if claimed.rowcount != 1:
         st._execute("DELETE FROM mfa_challenges WHERE challenge_hash = ?", (h,))
         raise MfaError("Too many wrong codes. Enter your email and password again.")
     if not verify(row["user_id"], code, recovery_code):
-        st._execute("UPDATE mfa_challenges SET attempts = attempts + 1 WHERE challenge_hash = ?", (h,))
         raise MfaError("That code is not right.")
     st._execute("DELETE FROM mfa_challenges WHERE challenge_hash = ?", (h,))
     return row["user_id"]

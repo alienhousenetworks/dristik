@@ -5,7 +5,7 @@ for every metric across all Dristik audits. Strictly prevents ad-hoc metric fabr
 """
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Optional
 
 from app.governance.models import (
     MetricDefinition,

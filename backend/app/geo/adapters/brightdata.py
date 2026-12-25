@@ -65,6 +65,7 @@ _ASSET_EXT_RE = re.compile(r"\.(?:js|css|map|png|jpe?g|gif|svg|webp|ico|woff2?|t
 _JUNK_PATHS = ("/signals/", "/pixel", "/tracking", "/beacon", "/analytics", "/wp-includes/")
 
 _RESPONSE_CACHE: Dict[Tuple[str, str, str], Tuple[float, EngineRawResponse]] = {}
+_RESPONSE_CACHE_MAX = 500
 
 
 def filter_third_party_citations(urls: List[str]) -> List[str]:
@@ -278,6 +279,8 @@ class BrightDataConsumerAdapter(BaseGeoEngineAdapter):
                     ],
                 )
                 if resp.is_live:
+                    if len(_RESPONSE_CACHE) >= _RESPONSE_CACHE_MAX:
+                        _RESPONSE_CACHE.pop(next(iter(_RESPONSE_CACHE)), None)
                     _RESPONSE_CACHE[cache_key] = (time.monotonic(), resp)
                 return resp
             except Exception as exc:

@@ -30,11 +30,12 @@ def test_every_monitoring_plan_has_structured_limits():
     from app.api.routes.platform.payments import MONITORING_PLANS
 
     keys = {"max_projects", "max_tracked_prompts", "max_engines_per_prompt", "max_checks_per_month", "fastest_cadence",
-            "included_audits_per_month", "max_pages_per_audit", "hard_llm_budget_usd_per_month"}
+            "included_audits_per_month", "max_pages_per_audit",
+            "max_workflow_tokens_per_run", "max_workflow_tokens_per_month"}
     for p in MONITORING_PLANS:
         assert set(p["limits"]) == keys, p["id"]
-        # a plan's AI budget stays below 40% of its price
-        assert p["limits"]["hard_llm_budget_usd_per_month"] <= 0.4 * p["price_usd"], p["id"]
+        # the checks a plan includes cost less than 40% of its price at the default cost per check
+        assert p["limits"]["max_checks_per_month"] * plan_limits.DEFAULT_COST_PER_CHECK_USD <= 0.4 * p["price_usd"], p["id"]
 
 
 def test_account_plan_is_the_fallback_and_a_paid_monitoring_order_wins():
@@ -52,22 +53,30 @@ def test_account_plan_is_the_fallback_and_a_paid_monitoring_order_wins():
     assert plan["plan_id"] == "monitoring-growth" and plan["limits"]["max_tracked_prompts"] == 100
 
 
-def test_checks_are_capped_before_any_call_by_allowance_and_budget(monkeypatch):
-    org = _org("starter")  # 200 checks, $5 a month
+def test_checks_are_capped_before_any_call_by_allowance_never_by_spend():
+    org = _org("starter")  # 200 checks a month
     assert plan_limits.citation_allowance(org, 50)["allowed"] == 50
     _spend(org, feature="ai_visibility", n=190, usd=0.0)
     gate = plan_limits.citation_allowance(org, 50)
     assert gate["allowed"] == 10 and "200 AI checks" in gate["reason"]
 
     org2 = _org("starter")
-    _spend(org2, feature="ai_visibility", n=1, usd=4.95)  # $0.05 of budget left = 2 checks at $0.02
-    monkeypatch.setattr(plan_limits, "cost_per_check", lambda: {"usd": 0.02, "basis": "default", "samples": 0})
-    gate = plan_limits.citation_allowance(org2, 50)
-    assert gate["allowed"] == 2 and "budget" in gate["reason"]
-    # audits are paid with credits and do not use the monitoring budget
-    org3 = _org("starter")
-    _spend(org3, feature="site_audit", n=1, usd=50.0)
-    assert plan_limits.citation_allowance(org3, 5)["allowed"] == 5
+    _spend(org2, feature="ai_visibility", n=1, usd=900.0)  # cost is reported, it never limits
+    assert plan_limits.citation_allowance(org2, 50) == {"allowed": 50, "reason": None}
+    # audits are paid with credits and do not use the monthly checks
+    _spend(org2, feature="site_audit", n=300, usd=0.0)
+    assert plan_limits.citation_allowance(org2, 5)["allowed"] == 5
+
+
+def test_scheduled_geo_runs_use_the_same_monthly_checks():
+    from app.data_platform import ai_ledger
+
+    org = _org("starter")
+    with ai_ledger.ai_context(org, feature="geo_monitoring"):
+        for _ in range(195):
+            ai_ledger.record(source="ai_engine", provider="openai", model="gpt-test")
+        ai_ledger.record(source="model_router", provider="openai", model="gpt-test")  # analysis, not a check
+    assert plan_limits.citation_allowance(org, 40)["allowed"] == 5
 
 
 def test_enforcement_can_be_switched_to_reporting_only(monkeypatch):
@@ -116,7 +125,8 @@ def test_tracked_prompt_cap_and_usage_endpoint():
                                                "organization_name": f"Lim {uuid.uuid4().hex[:6]}"}).status_code == 200
     usage = c.get("/api/v1/payments/usage").json()
     assert usage["plan"]["source"] == "account_plan" and usage["enforced"] is True
-    assert {m["key"] for m in usage["meters"]} >= {"tracked_prompts", "checks", "llm_budget"}
+    assert {m["key"] for m in usage["meters"]} >= {"tracked_prompts", "checks"}
+    assert not any("USD" in m["label"] for m in usage["meters"])
     me = c.get("/api/v1/auth/me").json()["user"]
     org = me.get("org_id") or me.get("organization_id")
     with pytest.raises(plan_limits.PlanLimitReached):
@@ -132,3 +142,28 @@ def test_unit_cost_report_percentiles():
     rep = unit_costs.report(org, days=30)
     row = next(r for r in rep["per_call"] if r["feature"] == "ai_visibility")
     assert row["samples"] == 5 and row["p50_usd"] == 0.03 and row["max_usd"] == 0.1
+
+
+def test_workflow_tokens_are_limited_per_run_and_per_month_by_plan(monkeypatch):
+    from app.data_platform import ai_ledger
+    from app.workflows.validate import validate
+
+    small, big = _org("starter"), _org("enterprise")
+    assert plan_limits.workflow_run_tokens(small) == 300_000 and plan_limits.workflow_run_tokens(big) == 5_000_000
+    for group in (plan_limits.ACCOUNT_LIMITS, plan_limits.MONITORING_LIMITS):
+        for key in ("max_workflow_tokens_per_run", "max_workflow_tokens_per_month"):
+            assert [p[key] for p in group.values()] == sorted(p[key] for p in group.values())
+
+    graph = {"nodes": [{"id": "s", "type": "trigger", "name": "Start", "config": {}}], "edges": [], "settings": {"max_run_tokens": 400_000}}
+    assert any("300,000 tokens per run" in w["message"] for w in validate(graph, org=small)["warnings"])
+    assert not any("tokens per run" in w["message"] for w in validate(graph, org=big)["warnings"])
+
+    for org in (small, big):
+        with ai_ledger.ai_context(org, feature="workflows"):
+            ai_ledger.record(source="test", provider="openai", model="gpt-test", input_tokens=900_000, output_tokens=99_000)
+        with ai_ledger.ai_context(org, feature="ask_ai"):  # other features do not use workflow tokens
+            ai_ledger.record(source="test", provider="openai", model="gpt-test", input_tokens=900_000)
+    plan_limits.check_workflow_tokens(small, 1_000)
+    with pytest.raises(plan_limits.PlanLimitReached, match="1,000,000 workflow AI tokens a month and 999,000 are used"):
+        plan_limits.check_workflow_tokens(small, 1_001)
+    plan_limits.check_workflow_tokens(big, 1_000_000)

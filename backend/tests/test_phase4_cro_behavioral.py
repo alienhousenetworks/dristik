@@ -3,7 +3,6 @@ import gzip
 from pathlib import Path
 
 from app.analytics.conversion_attribution import ConversionAttributionEngine
-from app.connectors.replay.providers import MicrosoftClarityConnector, PostHogReplayConnector
 from app.cro.behavioral_agents import BehavioralAgentSuite
 from app.cro.heatmaps import HeatmapEngine
 
@@ -75,7 +74,3 @@ def test_conversion_attribution_agents_and_heatmaps(tmp_path):
     assert "NOT eye-tracking" in hm.movement_concentration_label
     assert len(hm.scroll_insights) == 1
     assert "2/3 sessions" in hm.scroll_insights[0]
-
-    # Replay connectors fail closed when unconfigured (Zero-Fake Policy)
-    assert PostHogReplayConnector(api_key=None, project_id=None).fetch_recordings().status == "NOT_CONNECTED"
-    assert MicrosoftClarityConnector(api_token=None, project_id=None).fetch_behavioral_insights().status == "NOT_CONNECTED"
