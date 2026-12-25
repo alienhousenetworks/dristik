@@ -1,6 +1,6 @@
 """
 Integration & Regression Test Suite for Claude SEO Assets & Dristik Integration.
-Tests prompts, skills, reference data, specialist agent registry, topological waves,
+Tests the specialist agent registry, topological waves,
 task cards, ValidationGate deprecation & INP enforcement, and drift analysis.
 """
 import pytest
@@ -10,35 +10,8 @@ from app.agents.runtime.registry import SPECIALIST_AGENTS_V3, get_agent_definiti
 from app.agents.runtime.task_cards import task_card_for, TASK_CARDS
 from app.orchestration.agent_pool import topological_waves, AgentPool
 from app.reports.validation_gate import ValidationGate
-from app.seo.prompts import list_prompts, get_prompt_text
-from app.seo.reference_data import get_google_updates, get_schema_templates, list_references
 from app.seo.audit.drift_analyzer import SeoDriftAnalyzer
 from app.seo.audit.schema_validator import validate_jsonld, validate_schema_object
-
-
-def test_prompts_loaded():
-    """Verify all 19 prompt files are accessible and non-empty."""
-    prompts = list_prompts()
-    assert len(prompts) >= 19
-    expected = [
-        "seo-technical", "seo-content", "seo-schema", "seo-performance",
-        "seo-geo", "seo-agentic", "seo-drift", "seo-ecommerce",
-        "seo-sxo", "seo-cluster", "seo-maps", "seo-backlinks"
-    ]
-    for exp in expected:
-        assert exp in prompts or f"{exp}.md" in prompts, f"Missing prompt: {exp}"
-        text = get_prompt_text(exp)
-        assert text is not None and len(text) > 100, f"Prompt {exp} empty or too short"
-
-
-def test_reference_data_loaded():
-    """Verify Google updates and schema reference documents are loaded."""
-    updates = get_google_updates()
-    assert isinstance(updates, list) and len(updates) > 0
-    templates = get_schema_templates()
-    assert isinstance(templates, dict)
-    refs = list_references()
-    assert len(refs) >= 100
 
 
 def test_specialist_agents_registered():

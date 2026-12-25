@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from typing import Any, Dict, List, Set
 
 BRACKET_PLACEHOLDERS = (
@@ -189,29 +188,3 @@ def validate_jsonld(content: str, filepath: str = "") -> List[str]:
             errors.append(f"Block {i}: JSON-LD root must be an object or list")
 
     return errors
-
-
-def get_reference_dir() -> Path:
-    return Path(__file__).resolve().parent.parent / "reference_data"
-
-
-def load_schema_templates() -> Dict[str, Any]:
-    """Load JSON-LD schema templates from reference data."""
-    ref_file = get_reference_dir() / "templates.json"
-    if ref_file.exists():
-        with open(ref_file, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
-
-
-def load_google_updates() -> List[Dict[str, Any]]:
-    """Load Google algorithm updates ledger from reference data."""
-    ref_file = get_reference_dir() / "google-updates.json"
-    if ref_file.exists():
-        with open(ref_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, dict):
-                return data.get("updates", [])
-            elif isinstance(data, list):
-                return data
-    return []
