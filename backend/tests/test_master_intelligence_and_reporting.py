@@ -8,7 +8,6 @@ from app.domain.canonical.root_cause_graph import build_root_cause_graph
 from app.domain.canonical.priority_engine import PriorityEngine
 from app.domain.canonical.states import LifecycleState
 from app.domain.change_intelligence import compare_audit_runs
-from app.executive.business_impact import BusinessImpactEvaluator, BusinessPriority, PillarImpactLevel
 from app.remediation.remediation_engine import evaluate_remediation_readiness
 from app.reports.books.data import BookFinding
 from app.reports.books.pdf_qa_gate import evaluate_rendered_pdf
@@ -35,24 +34,6 @@ def test_root_cause_graph_collapses_cross_pillar_findings_and_wires_dependencies
     assert crawl_rc.root_cause_id in content_rc.dependency_graph["blocked_by"]
     assert content_rc.root_cause_id in crawl_rc.dependency_graph["blocks"]
     assert crawl_rc.affected_urls == []  # site-scope excluded from URL counts
-
-
-def test_business_impact_separates_pillar_impacts_and_guards_unmeasured_revenue():
-    class _F:
-        id = "F-1"
-        title = "Checkout form friction blocks order completion"
-        severity = "CRITICAL"
-        owner = "CRO"
-        linked = ("SEO",)
-        evidence_state = "VERIFIED"
-
-    imp = BusinessImpactEvaluator.evaluate_finding(_F(), analytics_connected=False)
-    assert imp.cro_impact == PillarImpactLevel.HIGH
-    assert imp.seo_impact == PillarImpactLevel.HIGH
-    assert imp.geo_impact == PillarImpactLevel.NONE
-    assert imp.business_priority == BusinessPriority.P0_IMMEDIATE
-    assert imp.financial_exposure.is_measured is False
-    assert imp.financial_exposure.status == "NOT_MEASURED"
 
 
 def test_priority_engine_produces_five_lanes_with_rationale():

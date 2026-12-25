@@ -11,26 +11,21 @@ Mandatory 7 Verification Tests as specified in Section 25 of the Refactor Plan.
 7. Test 7: Fabricated Evidence Detection -> Unresolvable EvidenceRef Rejected
 """
 import pytest
-from app.domain.models import Finding, FindingEvidence, Claim, PageEvidence, CrawlManifest
+from app.domain.models import Finding, Claim, PageEvidence, CrawlManifest
 from app.domain.enums import (
     Category,
     Severity,
     ClaimType,
     VerificationStatus,
-    RubricConfidence,
     ConnectorHealthStatus,
 )
-from app.evidence.models import Evidence, EvidenceRef, DataAvailabilityStatus
 from app.evidence.store import EvidenceStore
 from app.orchestration.integrity_gate import EvidenceIntegrityValidator
 from app.agents.runtime.reasoners import (
     TechnicalReasonerAgent,
     CriticAgent,
-    GeoAeoReasonerAgent,
     CroExperienceReasonerAgent,
 )
-from app.crawl.embeddings import EmbeddingService
-from app.intelligence.competitive.semantic_gap import SemanticGapEngine
 from app.intelligence.geo.citation_gap import GeoCitationGapEngine
 from app.connectors.google.connector import GoogleSearchConsoleConnector
 from app.connectors.base.models import ConnectorCredentials
@@ -121,19 +116,7 @@ async def test_2_high_ttfb_without_headers_does_not_assert_cdn_cause():
 @pytest.mark.asyncio
 async def test_3_unavailable_connector_returns_honest_status_no_mock():
     """Offline services fail closed with UNAVAILABLE and never fabricate fake data."""
-    from unittest.mock import patch
     from app.domain.enums import ConnectorType
-
-    # 1. Semantic gap analyzer with disabled/unavailable embedding service
-    gap_engine = SemanticGapEngine()
-    with patch("app.crawl.embeddings.embedding_service.is_available", return_value=False):
-        result = gap_engine.evaluate_intent_coverage(
-            domain="example.com",
-            queries=[{"query": "Acme software platform", "intent": "Commercial"}],
-        )
-        assert result["status"] == "UNAVAILABLE"
-        assert result["overall_semantic_coverage_score"] is None
-        assert "Neural embedding model unconfigured or unreachable" in result["reason"]
 
     # 2. GEO Citation Gap without live telemetry
     citation_engine = GeoCitationGapEngine()

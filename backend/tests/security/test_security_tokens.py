@@ -1,6 +1,6 @@
 """Customer sessions are opaque cookies, not JWTs minted by core.security."""
 import app.core.security as security
-from app.identity.jwt import new_token, token_hash
+from app.identity.security import new_token, token_hash
 
 
 def test_session_token_is_opaque_and_not_a_jwt():

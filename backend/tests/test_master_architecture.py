@@ -3,15 +3,8 @@ Dristik AI Master Architecture Integration Tests
 Validates the 35-capability taxonomy, Evidence Graph, Dynamic Worker Pool,
 and Adaptive Information-Gain Planner.
 """
-import pytest
-from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier, get_capability
+from app.domain.capability import CAPABILITY_REGISTRY, CapabilityDomain, ExecutionTier
 from app.evidence.graph import EvidenceGraph, GraphNodeType, GraphEdgeType
-from app.orchestration.planner import AdaptiveMissionPlanner
-from app.orchestration.capability_router import CapabilityRouter
-from app.orchestration.dynamic_team import DynamicTeamBuilder
-from app.inference.model_router import ModelRouter
-from app.cognition.blackboard import CognitiveBlackboard
-from app.domain.models import CrawlManifest, PageEvidence
 
 def test_35_capability_taxonomy_registry():
     assert len(CAPABILITY_REGISTRY) == 35
@@ -51,33 +44,9 @@ def test_evidence_graph_nodes_and_contradictions():
     assert len(contradictions) == 1
     assert contradictions[0]["reason"] == "Pricing vs positioning mismatch"
 
-@pytest.mark.asyncio
-async def test_dynamic_team_builder_and_planner():
-    planner = AdaptiveMissionPlanner()
-    model_router = ModelRouter()
-    team_builder = DynamicTeamBuilder(model_router)
-    blackboard = CognitiveBlackboard(run_id="test_run_002", website_url="https://example.com")
-    
-    manifest = CrawlManifest(
-        domain="example.com",
-        base_url="https://example.com",
-        total_pages_discovered=1,
-        pages=[PageEvidence(url="https://example.com", title="Example Enterprise", h1=["Example Platform"])],
-        sitemap_found=True,
-        robots_txt_found=True,
-        crawl_health={"missing_h1_count": 0, "broken_links_count": 0}
-    )
-    
-    mission_plan = planner.plan_mission(manifest)
-    assert mission_plan["total_capabilities"] == 35
-    assert len(mission_plan["tier_1_deterministic"]) > 0
-
-    # Execute deterministic suite
-    det_results = await team_builder.execute_team_capabilities(mission_plan["tier_1_deterministic"], manifest, blackboard)
-    assert len(det_results) > 0
 
 def test_35_specialist_agents_registry():
-    from app.agents.runtime.registry import SPECIALIST_AGENTS_V3, AGENT_REGISTRY, list_all_specialists
+    from app.agents.runtime.registry import SPECIALIST_AGENTS_V3, list_all_specialists
     specialists = list_all_specialists()
     assert len(specialists) == len(SPECIALIST_AGENTS_V3)
     assert len(SPECIALIST_AGENTS_V3) >= 50

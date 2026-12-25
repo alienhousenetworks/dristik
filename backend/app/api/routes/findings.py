@@ -5,6 +5,7 @@ Mounted on the `/analyses` router.
 from typing import Any, Dict, List, Optional
 from fastapi import Depends, HTTPException, Query
 
+from app.domain.change_intelligence import page_changes
 from app.api.routes.audits.analyses import router
 from app.crawl.audit.inventory_helper import get_canonical_crawl_inventory
 from app.crawl.audit.regression_engine import AuditRegressionEngine, get_regression_engine
@@ -438,6 +439,7 @@ def compare_audit_reports(
     return {
         "base_analysis_id": base_analysis_id,
         "target_analysis_id": target_analysis_id,
+        "page_changes": page_changes(base_report, target_report),
         # Names the SEO workspace reads (AuditComparePayload).
         "score_delta": overall_delta,
         "ttfb_median_delta_ms": ttfb_median_delta,

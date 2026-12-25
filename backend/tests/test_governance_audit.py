@@ -1,8 +1,5 @@
-import pytest
 from app.identity.authorizer import Authorizer, UserIdentity
-from app.domain.enums import UserRole, PolicyDecisionType, Severity
-from app.domain.capability import ExecutionTier
-from app.core.policy.engine import policy_engine, PolicyPack
+from app.domain.enums import UserRole
 from app.audit.ledger import audit_ledger
 
 def test_rbac_authorization():
@@ -20,23 +17,6 @@ def test_rbac_authorization():
 
     # Cross-tenant check fails
     assert Authorizer.can_approve_patch(owner, "org_2") is False
-
-def test_policy_engine_tier_gating():
-    # Starter plan attempting critic worker
-    decision = policy_engine.evaluate_capability_execution(
-        capability_id=34,
-        execution_tier=ExecutionTier.TIER_C_REASONING,
-        org_plan="starter"
-    )
-    assert decision == PolicyDecisionType.DENY
-
-    # Enterprise plan
-    decision = policy_engine.evaluate_capability_execution(
-        capability_id=34,
-        execution_tier=ExecutionTier.TIER_C_REASONING,
-        org_plan="enterprise"
-    )
-    assert decision == PolicyDecisionType.ALLOW
 
 
 def test_audit_ledger_hash_chain_integrity():

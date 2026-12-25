@@ -1,6 +1,6 @@
 """Role permissions stay on the authorizer."""
 from app.identity.authorization import ROLE_PERMISSIONS, Authorizer, UserIdentity
-from app.identity.roles import ORG_STAFF_ROLES, UserRole
+from app.identity.authorization import ORG_STAFF_ROLES, UserRole
 
 
 def test_viewer_cannot_approve_patches():

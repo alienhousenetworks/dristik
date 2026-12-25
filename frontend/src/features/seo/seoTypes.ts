@@ -254,7 +254,26 @@ export interface AuditComparePayload {
   new_findings_count?: number;
   resolved_findings_count?: number;
   persistent_findings_count?: number;
-  structural_drift_alerts?: Array<{ metric?: string; message?: string; severity?: string }>;
+  /** Site-level changes found by the comparison. */
+  alerts?: Array<{
+    alert_type?: string;
+    url?: string | null;
+    message?: string;
+    severity?: string;
+    previous_val?: string | number | null;
+    current_val?: string | number | null;
+  }>;
+  page_changes?: {
+    total: number;
+    pages_changed: number;
+    changes: Array<{
+      url: string;
+      field: string;
+      previous: string | number | null;
+      current: string | number | null;
+      severity: string;
+    }>;
+  };
   regressions?: Array<{
     title?: string;
     metric?: string;

@@ -3,14 +3,13 @@ Dristik AI Comprehensive Test Suite
 Tests SSRF security, deterministic analyzers, evidence provenance, scoring, and end-to-end orchestration.
 """
 import pytest
-import asyncio
 from bs4 import BeautifulSoup
 
 from app.core.security.ssrf import is_safe_url
 from app.evidence.store import EvidenceStore
-from app.crawl.analyzers.html import analyze_html_content, calculate_readability
+from app.crawl.analyzers.html import analyze_html_content
 from app.crawl.analyzers.schema import analyze_schema_markup
-from app.crawl.analyzers.meta import analyze_meta_tags
+from app.crawl.analyzers.metadata import analyze_meta_tags
 from app.inference.json_repair import repair_and_parse_json
 from app.scoring.engine import ScoringEngine
 from app.domain.models import BusinessProfile, Finding

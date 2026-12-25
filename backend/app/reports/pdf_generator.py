@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 import hashlib
 import html as html_lib
+import json
 import logging
 import os
 from pathlib import Path
@@ -86,6 +87,9 @@ async def _render_dristik_book(
         pdf_bytes = await render_book_pdf(report, family, workspace=workspace)
         if pdf_bytes:
             _write_cached_book_pdf(analysis_id, cache_key, pdf_bytes, supersedes=book_key)
+            from app.reports.books.pdf_qa_gate import pdf_warnings
+
+            _write_pdf_warnings(analysis_id, cache_key, await asyncio.to_thread(pdf_warnings, pdf_bytes, report, family))
     if not pdf_bytes:
         raise HTTPException(
             status_code=503,
@@ -169,8 +173,27 @@ def _write_cached_book_pdf(analysis_id: str, book_key: str, pdf_bytes: bytes, su
         for old in _versioned_books(analysis_id, supersedes) if supersedes else []:
             if old != path:
                 old.unlink(missing_ok=True)
+                old.with_suffix(".checks.json").unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("Failed to cache %s PDF for %s: %s", book_key, analysis_id, exc)
+
+
+def _write_pdf_warnings(analysis_id: str, cache_key: str, warnings: list) -> None:
+    try:
+        _book_cache_path(analysis_id, cache_key).with_suffix(".checks.json").write_text(json.dumps(warnings), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("PDF check result not saved for %s: %s", analysis_id, exc)
+
+
+def book_pdf_warnings(analysis_id: str, report: Any, family: str) -> Optional[list]:
+    """Problems found in the latest PDF of a book, or None when this report has no checked PDF yet."""
+    book_key = "master" if family == "COMPLETE" else family.lower()
+    for path in _versioned_books(analysis_id, f"{book_key}-{_report_version(report)}"):
+        try:
+            return list(json.loads(path.with_suffix(".checks.json").read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def _attach_live_search_console(run: Any) -> None:

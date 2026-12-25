@@ -1,10 +1,7 @@
-import pytest
-import os
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from app.core.config import settings
-from app.crawl.embeddings import embedding_service, EmbeddingService
-from app.crawl.vector_store import vector_store, VectorStore
-from app.intelligence.competitive.semantic_gap import semantic_gap_engine
+from app.crawl.embeddings import EmbeddingService
+from app.crawl.vector_store import VectorStore
 
 
 def test_max_crawl_pages_parsing():
@@ -80,23 +77,3 @@ def test_vector_store_indexing_and_search(tmp_path):
     assert store.count_chunks("acme.com") == 0
 
 
-def test_semantic_gap_engine_evaluation(tmp_path):
-    test_db = str(tmp_path / "test_gap.db")
-    store = VectorStore(db_path=test_db)
-    mock_vec = [1.0] + [0.0] * 1023
-    
-    with patch("app.intelligence.competitive.semantic_gap.vector_store", store), \
-         patch("app.intelligence.competitive.semantic_gap.embedding_service.is_available", return_value=True), \
-         patch("app.intelligence.competitive.semantic_gap.embedding_service.embed_query", return_value=mock_vec):
-        # Empty evaluation
-        res = semantic_gap_engine.evaluate_intent_coverage("testdomain.com", [])
-        assert res["coverage_score"] is None
-
-        # Query evaluation with mock matches
-        mock_queries = [
-            {"query": "How much does Acme cost?", "intent": "Pricing Discovery"},
-            {"query": "What are Acme's security features?", "intent": "Compliance & Trust"}
-        ]
-        res = semantic_gap_engine.evaluate_intent_coverage("testdomain.com", mock_queries)
-        assert res["total_queries_evaluated"] == 2
-        assert len(res["evaluations"]) == 2

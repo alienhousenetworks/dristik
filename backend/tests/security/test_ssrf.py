@@ -1,5 +1,5 @@
 """Fetch targets in loopback and link-local space are refused."""
-from app.core.ssrf import is_safe_url
+from app.core.security.ssrf import is_safe_url
 
 
 def test_loopback_and_metadata_addresses_are_blocked():

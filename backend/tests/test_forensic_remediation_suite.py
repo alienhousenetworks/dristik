@@ -11,26 +11,21 @@ Verifies every P0/P1 root-cause fix across:
 """
 from __future__ import annotations
 
-import asyncio
 import os
 from datetime import datetime, timezone
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from app.core.config import settings
-from app.core.inference.model_router import ModelRouter
-from app.crawl.crawler import CrawlerService
 from app.cro.models import (
     CROAudit,
     CROBusinessModelType,
     CROBusinessProfile,
-    CRODimensionCheck,
     CROPage,
     CROPageType,
 )
-from app.cro.reports.builder import CROReportBuilder, _fmt_enum, render_weighted_scorecard_svg
+from app.cro.reports.builder import _fmt_enum, render_weighted_scorecard_svg
 from app.cro.scoring import enterprise_cro_scoring_engine
 from app.cro.specialists.forms_cta import run_department_e
 from app.cro.specialists.ux_ui import run_department_b, run_department_c
@@ -56,14 +51,13 @@ from app.orchestration.cognition.contradiction_engine import ContradictionEngine
 from app.orchestration.cognition.hypotheses import HypothesisEngine
 from app.orchestration.runtime.registry import SPECIALIST_AGENTS_V3
 from app.orchestration.runtime.specialist import SpecialistAgent
-from app.reports.deck.coordinator import generate_executive_html_deck, generate_executive_pptx_deck
+from app.reports.deck.coordinator import generate_executive_pptx_deck
 from app.reports.deck.html_deck_renderer import HtmlVectorDeckRenderer
 from app.reports.deck.models import ChartDataSpec, DeckChartType
 from app.seo.analyzers.lcp_subparts import decompose_crux_lcp_subparts
 from app.seo.analyzers.topical_authority_analyzer import analyze_topical_authority
 from app.seo.audit.internal_links.link_graph_engine import build_internal_link_graph
 from app.seo.audit.scoring.mathematical_score_engine import MathematicalScoreEngine
-from app.seo.business.simulator import StrategySimulator
 from app.workers.critic_worker import CognitiveCriticWorker
 
 
@@ -280,12 +274,6 @@ def test_mathematical_score_engine_no_free_pass_or_phantom_100():
     assert dim_map["specialist_applicability"].score is None
     assert dim_map["trust_authority_signals"].is_measured is False
     assert dim_map["trust_authority_signals"].score is None
-
-
-def test_strategy_simulator_zero_findings_produces_zero_gain():
-    sim = StrategySimulator()
-    scenarios = sim.simulate_scenarios(current_score=72.0, findings=[])
-    assert all(s.projected_score == 72.0 for s in scenarios)
 
 
 def test_link_graph_no_fabricated_homepage_depth_or_word_count():

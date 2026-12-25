@@ -1576,6 +1576,7 @@ async def get_publication_gate(analysis_id: str, user: UserIdentity = Depends(ge
     if run.report is None:
         raise HTTPException(status_code=409, detail="Audit has no report yet.")
     from app.reports.books.publication_gate import evaluate_report_book, override_for
+    from app.reports.pdf_generator import book_pdf_warnings
 
     out = {}
     for book in ("COMPLETE", "SEO", "GEO", "AEO", "CRO"):
@@ -1584,6 +1585,7 @@ async def get_publication_gate(analysis_id: str, user: UserIdentity = Depends(ge
         out[book] = {
             "state": "READY" if not res.blocked else ("OVERRIDDEN" if ov else "BLOCKED"),
             "blockers": res.blockers, "warnings": res.warnings, "fingerprint": res.fingerprint, "override": ov,
+            "pdf_warnings": await asyncio.to_thread(book_pdf_warnings, analysis_id, run.report, book),
         }
     return {"analysis_id": analysis_id, "books": out}
 

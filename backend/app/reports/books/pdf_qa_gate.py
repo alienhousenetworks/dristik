@@ -10,12 +10,19 @@ Inspects rendered PDF bytes to catch publication blockers before delivery:
 from __future__ import annotations
 
 import io
+import logging
 import re
 from dataclasses import dataclass, field
-from typing import List
+from typing import Any, List
 
-_PRINTED_PAGE_RX = re.compile(r"\bPage\s+(\d+)\s+of\s+(\d+)\b", re.I)
-_CURRENCY_CLAIM_RX = re.compile(r"(?:\$|USD\s*)\d[\d,]*(?:\.\d+)?(?:\s*(?:k|m|million|thousand|/mo|per month|revenue))", re.I)
+logger = logging.getLogger("dristik.reports")
+
+# "Page 3 of 40", or the audit book footer "3 / 40" on a line of its own.
+_PRINTED_PAGE_RX = re.compile(r"\bPage\s+(\d+)\s+of\s+(\d+)\b|^\s*(\d+)\s*/\s*(\d+)\s*$", re.I | re.M)
+_MONEY = r"(?:[$€£₹]|\bUSD|\bEUR|\bGBP|\bINR|\bRs\.?)\s*\d[\d,]*(?:\.\d+)?"
+_OUTCOME = r"\b(?:revenue|sales|profits?|turnover|ARR|MRR)\b"
+# A money amount next to a business result. A price on its own ("$49 per month") is not a claim.
+_CURRENCY_CLAIM_RX = re.compile(rf"{_MONEY}[^.\n]{{0,40}}{_OUTCOME}|{_OUTCOME}[^.\n]{{0,40}}{_MONEY}", re.I)
 _ORPHAN_APPENDIX_RX = re.compile(r"^Appendix\s+[A-Z]\b", re.I)
 
 
@@ -36,8 +43,12 @@ def evaluate_rendered_pdf(
     *,
     book: str = "COMPLETE",
     analytics_connected: bool = False,
+    cover_pages: int = 0,
 ) -> PdfQaResult:
-    """Inspect rendered PDF bytes for layout, pagination, and integrity blockers."""
+    """Inspect rendered PDF bytes for layout, pagination, and integrity blockers.
+
+    ``cover_pages`` is the number of unnumbered pages before the page printed as 1.
+    """
     res = PdfQaResult(book=book.upper())
     if not pdf_bytes:
         res.blockers.append("Rendered PDF is empty (0 bytes).")
@@ -58,22 +69,21 @@ def evaluate_rendered_pdf(
 
     for idx, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()
-        images = getattr(page, "images", []) or []
 
-        # 1. Blank page detection
-        if not text and not images:
+        # 1. Blank page detection (images are only listed for pages without text: it is slow)
+        if not text and not len(page.images):
             res.blockers.append(f"Blank page detected at physical page {idx}.")
             continue
 
         # 2. Physical vs. printed page number check
-        m = _PRINTED_PAGE_RX.search(text)
-        if m:
-            printed_num, printed_total = int(m.group(1)), int(m.group(2))
-            if printed_num != idx or printed_total != total_pages:
-                res.blockers.append(
-                    f"Page number mismatch on physical page {idx}: printed 'Page {printed_num} of {printed_total}' "
-                    f"(expected {idx} of {total_pages})."
-                )
+        printed = [tuple(int(g) for g in m if g) for m in _PRINTED_PAGE_RX.findall(text)]
+        want = (idx - cover_pages, total_pages - cover_pages)
+        # Body text may hold a line such as "3 / 10", so any match on the page is enough.
+        if idx > cover_pages and printed and want not in printed:
+            res.blockers.append(
+                f"Page number mismatch on physical page {idx}: printed {printed[-1][0]} of {printed[-1][1]} "
+                f"(expected {want[0]} of {want[1]})."
+            )
 
         # 3. Orphaned appendix heading (page contains only an Appendix heading and < 20 words)
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -81,9 +91,29 @@ def evaluate_rendered_pdf(
             res.blockers.append(f"Orphaned appendix heading on physical page {idx}: '{lines[0][:60]}'.")
 
         # 4. Unsupported currency/revenue claims when analytics are disconnected
-        if not analytics_connected and _CURRENCY_CLAIM_RX.search(text):
+        claim = None if analytics_connected else _CURRENCY_CLAIM_RX.search(text)
+        if claim:
             res.blockers.append(
-                f"Unsupported revenue/currency claim on physical page {idx} while analytics are not connected."
+                f"Revenue figure on physical page {idx} while analytics are not connected: “{' '.join(claim.group(0).split())[:120]}”."
             )
 
     return res
+
+
+def _analytics_connected(report: Any) -> bool:
+    google = getattr(report, "google_performance", None) or {}
+    analytics = (google.get("analytics") if isinstance(google, dict) else None) or {}
+    return str(analytics.get("state") or "") == "MEASURED"
+
+
+def pdf_warnings(pdf_bytes: bytes, report: Any, book: str) -> List[str]:
+    """Problems in a finished audit book. They are shown to the reviewer and never stop the download."""
+    from pypdf import PdfReader
+
+    try:
+        has_cover = PdfReader(io.BytesIO(pdf_bytes)).page_labels[:1] == ["Cover"]
+        res = evaluate_rendered_pdf(pdf_bytes, book=book, analytics_connected=_analytics_connected(report), cover_pages=int(has_cover))
+    except Exception as exc:  # noqa: BLE001 - the check must not cost the customer the PDF
+        logger.warning("PDF check failed for %s: %s", book, exc)
+        return ["The finished PDF could not be checked."]
+    return res.blockers + res.warnings

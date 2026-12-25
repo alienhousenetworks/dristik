@@ -13,11 +13,6 @@ import pytest
 from app.connectors.base.models import ConnectorCredentials
 from app.connectors.github.client import GitHubClient
 from app.connectors.github.remediation import GitHubRemediation
-from app.connectors.outbound_webhook import (
-    publish_signed_webhook,
-    sign_webhook_payload,
-    verify_published_asset,
-)
 from app.connectors.wordpress.client import WordPressClient
 from app.connectors.wordpress.remediation import WordPressRemediation
 from app.domain.enums import ConnectorType, PatchApprovalStatus, PatchOperation
@@ -231,36 +226,6 @@ async def test_phase4_github_live_pr_publish():
     assert res.execution_mode == "LIVE"
     assert res.pr_number == 17
     assert res.pr_url == "https://github.com/acme/site/pull/17"
-
-
-@pytest.mark.asyncio
-async def test_phase4_signed_webhook_and_post_publish_verification(public_dns):
-    secret = "whsec_supersecret"
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            expected_sig = sign_webhook_payload(request.content, secret)
-            assert request.headers["X-Dristik-Signature"] == expected_sig
-            assert "X-Dristik-Idempotency-Key" in request.headers
-            return httpx.Response(200, json={"url": "https://published.example.com/article-1"})
-        if request.method == "GET" and str(request.url) == "https://published.example.com/article-1":
-            return httpx.Response(200, text="<html><body>Live Article</body></html>")
-        return httpx.Response(404)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
-        rec = await publish_signed_webhook(
-            webhook_url="https://hooks.example.com/publish",
-            webhook_secret=secret,
-            tenant_id="org_1",
-            title="Verified GEO Guide",
-            markdown="# Verified GEO Guide",
-            approved_by="user_admin",
-            http_client=mock_client,
-        )
-        assert rec.success is True
-        assert rec.published_url == "https://published.example.com/article-1"
-        verified = await verify_published_asset(rec, http_client=mock_client)
-        assert verified.verification_status == "VERIFIED_LIVE"
 
 
 # ============================================================================

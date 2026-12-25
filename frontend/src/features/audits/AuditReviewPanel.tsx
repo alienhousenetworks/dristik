@@ -28,6 +28,8 @@ interface Book {
   state: 'READY' | 'BLOCKED' | 'OVERRIDDEN';
   blockers: string[];
   warnings: string[];
+  /** null until a PDF of this book has been made and checked. */
+  pdf_warnings?: string[] | null;
   override: { approved_by: string; reason: string; approved_at: string } | null;
 }
 
@@ -123,6 +125,19 @@ function ReviewItem({ analysisId, item }: { analysisId: string; item: QueueItem 
   );
 }
 
+/** Problems that do not stop publishing. */
+function Notes({ title, items }: { title: string; items?: string[] | null }) {
+  if (!items?.length) return null;
+  return (
+    <details className="mt-1 text-[12px] text-ink-secondary">
+      <summary className="cursor-pointer">{title} ({items.length})</summary>
+      <ul className="mt-1 list-disc pl-5">
+        {items.map((w) => <li key={w}>{w}</li>)}
+      </ul>
+    </details>
+  );
+}
+
 function BookGate({ analysisId, book, data }: { analysisId: string; book: string; data: Book }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -147,6 +162,8 @@ function BookGate({ analysisId, book, data }: { analysisId: string; book: string
           {data.blockers.map((b) => <li key={b}>{b}</li>)}
         </ul>
       ) : null}
+      <Notes title="Worth checking" items={data.warnings} />
+      <Notes title="In the finished PDF" items={data.pdf_warnings} />
       {data.override ? (
         <p className="mt-1 text-[12px] text-ink-muted">
           Accepted by {data.override.approved_by} on {new Date(data.override.approved_at).toLocaleDateString()}: {data.override.reason}

@@ -14,7 +14,7 @@ Compares two audit runs across all 9 dimensions:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def _g(obj: Any, key: str, default: Any = None) -> Any:
@@ -25,18 +25,43 @@ def _g(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
-def _pages_by_url(report: Any) -> Dict[str, Dict[str, Any]]:
+# Report pages carry longer field names than the plain page records.
+_FIELD_NAMES = {
+    "canonical": ("canonical_url", "canonical"),
+    "robots": ("robots_meta", "robots"),
+    "h1": ("h1", "h1_tags"),
+}
+_NOT_RECORDED = object()
+
+
+def _field(page: Any, name: str) -> Any:
+    """A page value, "" when the page has none, or _NOT_RECORDED when this audit did not store the field."""
+    for key in _FIELD_NAMES.get(name, (name,)):
+        if (key in page) if isinstance(page, dict) else hasattr(page, key):
+            value = _g(page, key)
+            if isinstance(value, (list, tuple)):
+                return " | ".join(str(v).strip() for v in value if str(v).strip())
+            return "" if value is None else str(value).strip()
+    return _NOT_RECORDED
+
+
+def _changed(pp: Any, cp: Any, name: str) -> Optional[Dict[str, Any]]:
+    before, after = _field(pp, name), _field(cp, name)
+    if before is _NOT_RECORDED or after is _NOT_RECORDED or before == after:
+        return None
+    return {"previous": before or None, "current": after or None}
+
+
+def _pages_by_url(report: Any) -> Dict[str, Any]:
+    # The crawl manifest has every field; page_reports is the shorter fallback.
     raw_pages = (
-        _g(report, "crawled_pages")
+        _g(_g(report, "crawl_manifest"), "pages")
+        or _g(report, "crawled_pages")
         or _g(report, "pages")
-        or _g(_g(report, "crawl_manifest"), "pages")
+        or _g(report, "page_reports")
         or []
     )
-    out: Dict[str, Dict[str, Any]] = {}
-    for p in raw_pages:
-        url = str(_g(p, "url", "") or "").strip().rstrip("/") or "/"
-        out[url] = p if isinstance(p, dict) else p.__dict__
-    return out
+    return {str(_g(p, "url", "") or "").strip().rstrip("/") or "/": p for p in raw_pages}
 
 
 def _findings_by_key(report: Any) -> Dict[str, Dict[str, Any]]:
@@ -115,32 +140,34 @@ def compare_audit_runs(previous_report: Any, current_report: Any) -> AuditRunDif
         if ps < 400 and cs >= 400:
             status_regressions.append({"url": u, "previous_status": ps, "current_status": cs})
 
-        # DOM snapshot diff
-        if _g(pp, "dom_hash") != _g(cp, "dom_hash") or _g(pp, "h1") != _g(cp, "h1"):
-            dom_diffs.append({"url": u, "previous_h1": _g(pp, "h1"), "current_h1": _g(cp, "h1")})
+        if ps >= 400 or cs >= 400:
+            continue  # an error page's title, text and speed are not the page's own
+
+        # Main heading
+        h1 = _changed(pp, cp, "h1")
+        if h1:
+            dom_diffs.append({"url": u, "previous_h1": h1["previous"], "current_h1": h1["current"]})
 
         # Metadata diff
-        changed_meta = {}
-        for field_name in ("title", "meta_description", "canonical", "robots"):
-            if _g(pp, field_name) != _g(cp, field_name):
-                changed_meta[field_name] = {"previous": _g(pp, field_name), "current": _g(cp, field_name)}
+        changed_meta = {n: c for n in ("title", "meta_description", "canonical", "robots") if (c := _changed(pp, cp, n))}
         if changed_meta:
             meta_diffs.append({"url": u, "changes": changed_meta})
 
         # Content diff
         pw, cw = int(_g(pp, "word_count", 0) or 0), int(_g(cp, "word_count", 0) or 0)
-        if pw != cw:
+        if pw and cw and pw != cw:
             content_diffs.append({"url": u, "previous_word_count": pw, "current_word_count": cw, "delta": cw - pw})
 
         # Structured data diff
-        psch = set(_g(pp, "schema_types") or [])
-        csch = set(_g(cp, "schema_types") or [])
-        if psch != csch:
-            schema_diffs.append({"url": u, "added": sorted(csch - psch), "removed": sorted(psch - csch)})
+        if _field(pp, "schema_types") is not _NOT_RECORDED and _field(cp, "schema_types") is not _NOT_RECORDED:
+            psch = set(_g(pp, "schema_types") or [])
+            csch = set(_g(cp, "schema_types") or [])
+            if psch != csch:
+                schema_diffs.append({"url": u, "added": sorted(csch - psch), "removed": sorted(psch - csch)})
 
-        # Performance diff
-        pttfb, cttfb = _g(pp, "ttfb_ms"), _g(cp, "ttfb_ms")
-        if pttfb is not None and cttfb is not None and pttfb != cttfb:
+        # Performance diff: 0 means the response time was not measured
+        pttfb, cttfb = float(_g(pp, "ttfb_ms") or 0), float(_g(cp, "ttfb_ms") or 0)
+        if pttfb > 0 and cttfb > 0 and pttfb != cttfb:
             perf_diffs.append({"url": u, "previous_ttfb_ms": pttfb, "current_ttfb_ms": cttfb, "delta_ms": round(cttfb - pttfb, 1)})
 
     # Findings diff
@@ -196,3 +223,43 @@ def compare_audit_runs(previous_report: Any, current_report: Any) -> AuditRunDif
         scores=score_deltas,
         evidence=ev_diff,
     )
+
+
+# Below these sizes a difference between two crawls is normal variation, not a change to the page.
+_MIN_WORD_CHANGE = 50
+_MIN_WORD_CHANGE_PCT = 20.0
+_MIN_TTFB_CHANGE_MS = 200.0
+_CHANGE_ORDER = ("status_code", "robots", "canonical", "title", "h1", "meta_description", "structured_data", "word_count", "ttfb_ms")
+MAX_PAGE_CHANGES = 200
+
+
+def page_changes(previous_report: Any, current_report: Any, limit: int = MAX_PAGE_CHANGES) -> Dict[str, Any]:
+    """What changed on each page crawled by both audits, one row per page and field, most serious first."""
+    diff = compare_audit_runs(previous_report, current_report)
+    rows: List[Dict[str, Any]] = []
+
+    def add(url: str, name: str, before: Any, after: Any, severity: str = "INFO") -> None:
+        rows.append({"url": url, "field": name, "previous": before, "current": after, "severity": severity})
+
+    for r in diff.urls["status_regressions"]:
+        add(r["url"], "status_code", r["previous_status"], r["current_status"], "HIGH")
+    for r in diff.metadata:
+        for name, c in r["changes"].items():
+            blocked = name == "robots" and "noindex" in (c["current"] or "").lower() and "noindex" not in (c["previous"] or "").lower()
+            lost = name in ("title", "canonical") and not c["current"]
+            add(r["url"], name, c["previous"], c["current"], "HIGH" if blocked else "MEDIUM" if lost else "INFO")
+    for r in diff.dom_snapshots:
+        add(r["url"], "h1", r["previous_h1"], r["current_h1"], "INFO" if r["current_h1"] else "MEDIUM")
+    for r in diff.structured_data:
+        parts = [f"added {', '.join(r['added'])}"] * bool(r["added"]) + [f"removed {', '.join(r['removed'])}"] * bool(r["removed"])
+        add(r["url"], "structured_data", None, "; ".join(parts), "MEDIUM" if r["removed"] else "INFO")
+    for r in diff.content:
+        pct = abs(r["delta"]) / r["previous_word_count"] * 100
+        if abs(r["delta"]) >= _MIN_WORD_CHANGE and pct >= _MIN_WORD_CHANGE_PCT:
+            add(r["url"], "word_count", r["previous_word_count"], r["current_word_count"], "MEDIUM" if r["delta"] < 0 and pct >= 50 else "INFO")
+    for r in diff.performance:
+        if abs(r["delta_ms"]) >= _MIN_TTFB_CHANGE_MS:
+            add(r["url"], "ttfb_ms", round(r["previous_ttfb_ms"]), round(r["current_ttfb_ms"]), "MEDIUM" if r["delta_ms"] > 0 else "INFO")
+
+    rows.sort(key=lambda r: (_SEV_RANK[r["severity"]], _CHANGE_ORDER.index(r["field"]), r["url"]))
+    return {"total": len(rows), "pages_changed": len({r["url"] for r in rows}), "changes": rows[:limit]}
