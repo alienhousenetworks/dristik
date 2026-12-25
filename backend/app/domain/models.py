@@ -2367,12 +2367,47 @@ class PageUxSignals(BaseModel):
     lab_performance: Optional[LabPerformanceMetrics] = None
     field_performance: Optional[FieldPerformanceMetrics] = None
 
+class PageAnalysisIssue(BaseModel):
+    pillar: str = "content"  # seo | aeo | geo | cro | content | trust
+    area: str = "body"
+    section: str = ""
+    severity: str = "MEDIUM"
+    issue: str
+    quote: str = ""  # exact page text; checked against the page
+    why_it_matters: str = ""
+    fix: str = ""
+
+
+class PageInDepthAnalysis(BaseModel):
+    """AI analysis of one page. Copywriting is a separate step with its own limit."""
+    status: str = "pending"  # ok | failed | not_available | not_included | pending
+    reason: Optional[str] = None
+    score: Optional[float] = None
+    seo_score: Optional[float] = None
+    geo_score: Optional[float] = None
+    cro_score: Optional[float] = None
+    summary: str = ""
+    voice: str = ""
+    clarity: str = ""
+    persuasion: str = ""
+    audience_fit: str = ""
+    cta_quality: str = ""
+    insights: Dict[str, str] = Field(default_factory=dict)
+    what_works: List[str] = Field(default_factory=list)
+    issues: List[PageAnalysisIssue] = Field(default_factory=list)
+    words_read: int = 0
+    words_total: int = 0
+    tokens_used: int = 0
+    token_limit: Optional[int] = None
+
+
 class PageReport(BaseModel):
     url: str
     page_type: str = "general"
     title: Optional[str] = None
     overall_score: Optional[float] = None
     seo: PageSeoAudit = Field(default_factory=PageSeoAudit)
+    ai_analysis: PageInDepthAnalysis = Field(default_factory=PageInDepthAnalysis)
     copywriting: PageCopyAudit = Field(default_factory=PageCopyAudit)
     ux: PageUxSignals = Field(default_factory=PageUxSignals)
     findings: List[str] = Field(default_factory=list)

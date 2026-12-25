@@ -28,7 +28,7 @@ export const COPY_SECTIONS: CopySectionMeta[] = [
   { id: 'conversion', number: '06', label: 'Conversion Copy', subtitle: 'Hook, hero, CTAs and supporting points', path: '/copywriting/conversion', agent: 'copywriting.cro.v3' },
   { id: 'voice', number: '07', label: 'Voice & Clarity', subtitle: 'Brand voice, clarity, persuasion and audience fit', path: '/copywriting/voice', agent: 'copywriting.clarity.v3' },
   { id: 'issues', number: '08', label: 'Copy Issues', subtitle: 'Copy problems detected across pages', path: '/copywriting/issues' },
-  { id: 'observations', number: '09', label: 'Page Observations', subtitle: 'Deterministic, non-AI copy measurements', path: '/copywriting/observations' },
+  { id: 'observations', number: '09', label: 'Page Observations', subtitle: 'Measured page facts and the in-depth AI analysis', path: '/copywriting/observations' },
 ];
 
 export const COPY_SECTION_BY_ID = Object.fromEntries(COPY_SECTIONS.map((s) => [s.id, s])) as Record<

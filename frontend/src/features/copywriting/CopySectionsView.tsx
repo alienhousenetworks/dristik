@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/states/DataStates';
 import { NotMeasured } from '@/components/trust/NotMeasured';
 import { ProvenanceBadge } from '@/components/trust/ProvenanceBadge';
 import { SeverityBadge } from '@/components/trust/SeverityBadge';
+import { humanizeAiReason } from '@/components/trust/AiSource';
 import { VisualSectionPreview } from '@/components/visual/VisualSectionPreview';
 import { Callout, Card, DataTableCard, KpiGrid, Pill, fmtNum, normalizeSeverity } from '@/features/geo/GeoSectionLayout';
 import type { CopySectionMeta } from './copySections';
@@ -461,6 +462,53 @@ export function CopyIssues({ section, pages }: CopyViewProps) {
   );
 }
 
+/** The page's in-depth AI analysis. It runs before copywriting and can succeed when the rewrite does not. */
+function PageAnalysis({ page }: { page: CopyPageReport | undefined }) {
+  const a = page?.ai_analysis;
+  if (!a || !a.status || a.status === 'pending') return null; // audits made before this step existed
+  if (a.status !== 'ok') {
+    return (
+      <NotMeasured
+        status={a.status === 'failed' ? 'DATA_UNAVAILABLE' : 'NOT_CONFIGURED'}
+        reason={`Page analysis did not run. ${a.reason ? humanizeAiReason(a.reason) : ''}`.trim()}
+      />
+    );
+  }
+  const issues = a.issues ?? [];
+  const partial = (a.words_read ?? 0) < (a.words_total ?? 0);
+  return (
+    <>
+      <Card title="In-depth page analysis (AI)">
+        <p className="text-[12.5px] text-ink-primary">{a.summary}</p>
+        <p className="mt-1 text-[11px] text-ink-muted">
+          {partial
+            ? `Read the first ${(a.words_read ?? 0).toLocaleString()} of ${(a.words_total ?? 0).toLocaleString()} words. This page is longer than its limit.`
+            : `Read all ${(a.words_read ?? 0).toLocaleString()} words.`}
+        </p>
+        <dl className="mt-2 grid grid-cols-1 gap-2 text-[12px] md:grid-cols-2">
+          {Object.entries(a.insights ?? {}).map(([k, v]) => (
+            <div key={k}><dt className="text-ink-muted">{PILLAR_LABEL[k] ?? k}</dt><dd className="text-ink-primary">{v}</dd></div>
+          ))}
+        </dl>
+      </Card>
+      <DataTableCard
+        title="Problems found on this page"
+        count={issues.length}
+        columns={['Severity', 'Area', 'Problem', 'On the page', 'Fix']}
+        rows={issues.map((i, n) => [
+          <SeverityBadge key={`s${n}`} severity={normalizeSeverity(i.severity)} />,
+          <span key={`a${n}`} className="font-mono text-[11px]">{PILLAR_LABEL[i.pillar] ?? i.pillar} · {i.section || i.area}</span>,
+          <span key={`i${n}`} className="text-[12.5px] font-medium">{i.issue}</span>,
+          <span key={`q${n}`} className="text-[11.5px] text-ink-secondary">{i.quote || '—'}</span>,
+          <span key={`f${n}`} className="text-[11.5px] text-ink-secondary">{i.fix || '—'}</span>,
+        ])}
+        emptyTitle="No problems found"
+        emptyDescription="The AI read this page and reported no problems."
+      />
+    </>
+  );
+}
+
 // ─── 09 Page Observations ───────────────────────────────────────────────────
 
 export function CopyObservations({ section, page }: CopyViewProps) {
@@ -468,7 +516,7 @@ export function CopyObservations({ section, page }: CopyViewProps) {
   const ex = cw?.extracted_content;
   return (
     <div className="space-y-4">
-      <Header section={section} provenance="PYTHON_VERIFIED" note="Measured directly from the crawled page by deterministic code, with no AI involved." />
+      <Header section={section} provenance="PYTHON_VERIFIED" note="Counts and observations are measured from the crawled page by code. The in-depth analysis is written by AI and marked as such." />
       <KpiGrid
         stats={[
           { label: 'Words', value: ex?.word_count ?? page?.word_count ?? null },
@@ -477,6 +525,7 @@ export function CopyObservations({ section, page }: CopyViewProps) {
           { label: 'CTAs found', value: ex?.ctas?.length ?? null },
         ]}
       />
+      <PageAnalysis page={page} />
       <Card title="Observations">
         {(cw?.python_observations ?? []).length === 0 ? (
           <p className="text-[12px] text-ink-muted">No deterministic observations recorded for this page.</p>

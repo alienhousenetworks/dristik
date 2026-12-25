@@ -12,6 +12,10 @@ const report = {
       url: 'https://acme.example/pricing',
       page_type: 'pricing',
       is_homepage: false,
+      ai_analysis: {
+        status: 'ok', summary: 'Clear prices, no proof.', words_read: 900, words_total: 900,
+        issues: [{ pillar: 'cro', area: 'body', severity: 'HIGH', issue: 'No proof near the price', quote: 'Best in class', fix: 'Add a customer result' }],
+      },
       copywriting: { llm_status: 'failed', llm_failure_reason: 'LLM timeout', python_observations: ['Only 1 CTA found'] },
     },
     {
@@ -100,6 +104,12 @@ describe('Copywriting workspace', () => {
     expect(await screen.findByText('Findings the copywriter read')).toBeInTheDocument();
     expect(screen.getByText(/Competitors considered: Rival/)).toBeInTheDocument();
     expect(screen.getByText('Rival explains pricing more clearly')).toBeInTheDocument();
+  });
+
+  it('shows the page analysis even when the rewrite failed', async () => {
+    renderAt('/copywriting/observations?page=1');
+    expect(await screen.findByText('No proof near the price')).toBeInTheDocument();
+    expect(screen.getByText('Read all 900 words.')).toBeInTheDocument();
   });
 
   it('never shows AI copy for a page whose rewrite failed', async () => {

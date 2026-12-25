@@ -15,9 +15,11 @@ from app.core.inference.pricing import _LIST_USD_PER_MILLION, canonical_provider
 logger = logging.getLogger(__name__)
 
 
-# One page rewrite takes about 10,000 tokens, and about 16,000 for the longest prompt the app builds.
-# Every tier fits that; higher tiers also have room for a retry.
-PAGE_TOKENS_BY_TIER = {"starter": 20_000, "growth": 25_000, "premium": 30_000, "enterprise": 40_000}
+# AI tokens for one page (input + output, retries included). Long pages get this once per page credit.
+# Analysis reads the whole page: up to 8,000 words fit every tier in one try, and higher tiers have room to retry.
+PAGE_ANALYSIS_TOKENS = {"starter": 40_000, "growth": 50_000, "premium": 60_000, "enterprise": 80_000}
+# Copywriting takes about 10,000 tokens in English, and about 23,000 for the longest prompt in a script like Hindi.
+PAGE_COPY_TOKENS = {"starter": 25_000, "growth": 30_000, "premium": 35_000, "enterprise": 50_000}
 
 
 @dataclass
@@ -28,7 +30,8 @@ class AuditBudgetPlan:
     max_model_calls: int  # planned calls for this size and tier
     call_limit: int  # where the audit stops: planned calls with headroom, 0 = no AI in this tier
     frontier_copy_page_cap: int
-    per_page_token_cap: int  # input + output tokens the AI may use on one page, retries included; long pages get it per page credit
+    page_analysis_token_cap: int
+    page_copy_token_cap: int
     template_copy_slots: int = 0
     frontier_full_rewrite_cap: int = 0  # 0 = every frontier copy page is a full rewrite
 
@@ -48,10 +51,10 @@ class BudgetManager:
         """
         AI call, copy and token limits for one audit, from its page count and tier:
           - basic      -> no AI calls (deterministic only)
-          - starter    -> max(25, 15 + n) planned calls
-          - growth     -> max(70, 45 + 2n)
-          - premium    -> max(ANALYSIS_MAX_MODEL_CALLS, 140 + 4n)
-          - enterprise -> max(650, 360 + 6n)
+          - starter    -> max(25, 15 + 2n) planned calls
+          - growth     -> max(70, 45 + 3n)
+          - premium    -> max(ANALYSIS_MAX_MODEL_CALLS, 140 + 5n)
+          - enterprise -> max(650, 360 + 7n)
         ``call_limit`` is the enforced number; cost is measured in the ledger and never stops an audit.
         """
         from app.core.config import settings
@@ -65,7 +68,8 @@ class BudgetManager:
                 max_model_calls=0,
                 call_limit=0,
                 frontier_copy_page_cap=0,
-                per_page_token_cap=0,
+                page_analysis_token_cap=0,
+                page_copy_token_cap=0,
             )
 
         template_slots = 0
@@ -78,10 +82,10 @@ class BudgetManager:
             mode = "fast_tier"
 
         if norm_tier == "starter":
-            max_calls = max(25, min(120, 15 + n))
+            max_calls = max(25, min(300, 15 + n * 2))
             frontier_copy_cap = 0
         elif norm_tier == "growth":
-            max_calls = max(70, min(260, 45 + (n * 2)))
+            max_calls = max(70, min(400, 45 + (n * 3)))
             frontier_copy_cap = min(n, 5)
         elif norm_tier == "enterprise":
             from app.domain.commercial.enterprise_packs import resolve_pack_pricing
@@ -89,19 +93,19 @@ class BudgetManager:
             pricing = resolve_pack_pricing(n)
             pack = pricing["pack"]
             # Site-level work (~520 calls) + per-page analysis + Sonnet copy quota, with retry headroom.
-            max_calls = max(650, min(4000, 360 + (n * 6)))
+            max_calls = max(650, min(4000, 360 + (n * 7)))
             frontier_copy_cap = n if mode == "frontier_all" else min(n, pack.sonnet_copy_pages)
             template_slots = pack.template_copy_slots
             if mode != "frontier_all":
                 full_rewrite_cap = min(n, pack.sonnet_full_rewrites)
         elif mode == "frontier_all":
             # 4-pillar enterprise runs need ~520 calls at 10p and ~1,330 at 500p, plus retry headroom.
-            max_calls = max(650, min(1600, 360 + (n * 10)))
+            max_calls = max(650, min(1800, 360 + (n * 11)))
             frontier_copy_cap = n
         else:
             # Default / premium tiered_frontier (₹20–₹30/page target, with headroom for every registered specialist + AEO + reporting)
             base_floor = int(getattr(settings, "ANALYSIS_MAX_MODEL_CALLS", 150) or 150)
-            max_calls = max(base_floor, min(600, 140 + (n * 4)))
+            max_calls = max(base_floor, min(900, 140 + (n * 5)))
             frontier_copy_cap = min(n, 40)
 
         return AuditBudgetPlan(
@@ -111,7 +115,8 @@ class BudgetManager:
             # One-page audits already make about 70 calls, so every plan has a floor.
             call_limit=max(int(settings.AUDIT_MIN_CALL_LIMIT), int(max_calls * settings.AUDIT_CALL_LIMIT_HEADROOM)),
             frontier_copy_page_cap=frontier_copy_cap,
-            per_page_token_cap=PAGE_TOKENS_BY_TIER.get(norm_tier, PAGE_TOKENS_BY_TIER["premium"]),
+            page_analysis_token_cap=PAGE_ANALYSIS_TOKENS.get(norm_tier, PAGE_ANALYSIS_TOKENS["premium"]),
+            page_copy_token_cap=PAGE_COPY_TOKENS.get(norm_tier, PAGE_COPY_TOKENS["premium"]),
             template_copy_slots=template_slots,
             frontier_full_rewrite_cap=full_rewrite_cap,
         )

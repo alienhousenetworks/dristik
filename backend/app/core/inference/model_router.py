@@ -50,8 +50,14 @@ def use_provider_override(provider_id: str, org_id: str):
 MIN_ANSWER_TOKENS = 1500  # below this a structured answer is cut off and wasted
 
 
-def _prompt_tokens(*parts: str) -> int:
-    return sum(len(p or "") for p in parts) // 4 + 1
+def estimate_tokens(*parts: str) -> int:
+    """Rough token count: 4 characters a token in English, about 1.5 in Hindi, Bengali, Chinese and other scripts."""
+    size = 0.0
+    for part in parts:
+        text = part or ""
+        ascii_chars = len(text.encode("ascii", "ignore"))
+        size += ascii_chars / 4 + (len(text) - ascii_chars) / 1.5
+    return int(size) + 1
 
 
 class ModelRouter:
@@ -462,10 +468,12 @@ class ModelRouter:
         cache_evidence: bool = False,
         grounding_text: Optional[str] = None,
         total_token_cap: Optional[int] = None,
+        usage: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         """
         total_token_cap: most input + output tokens this request may use, retries included. Evidence is
         shortened to fit first, then the answer; if it still does not fit, no call is made.
+        usage: filled with {"tokens": n}, the tokens this request really used.
         grounding_text: extra source text (e.g. evidence embedded in task_contract) that numbers in
         the output may be grounded against; it is not added to the prompt.
         output_schema / json_schema: optional strict output contract, enforced by the provider when
@@ -549,7 +557,7 @@ class ModelRouter:
             max_tokens = 4096
         tokens_used = 0
         if total_token_cap is not None:
-            size = _prompt_tokens(prompts["system"], user_prompt)
+            size = estimate_tokens(prompts["system"], user_prompt)
             for share in (0.5, 0.25, 0.1):
                 if size + max_tokens <= total_token_cap:
                     break
@@ -557,7 +565,7 @@ class ModelRouter:
                 if strict_schema is not None and "observations_json" in json.dumps(strict_schema):
                     prompts["user"] = f"{prompts['user']}\n\n{STRICT_OUTPUT_NOTE}"
                 user_prompt = prompts["user"]
-                size = _prompt_tokens(prompts["system"], user_prompt)
+                size = estimate_tokens(prompts["system"], user_prompt)
             max_tokens = min(max_tokens, total_token_cap - size)
             if max_tokens < MIN_ANSWER_TOKENS:
                 reason = f"max_page_tokens_reached (needs about {size + MIN_ANSWER_TOKENS:,} of {total_token_cap:,})"
@@ -583,7 +591,7 @@ class ModelRouter:
                 if current_model in tried_missing:
                     break
                 if total_token_cap is not None and tokens_used:
-                    room = total_token_cap - tokens_used - _prompt_tokens(prompts["system"], user_prompt)
+                    room = total_token_cap - tokens_used - estimate_tokens(prompts["system"], user_prompt)
                     if room < MIN_ANSWER_TOKENS:
                         last_error = ValueError(f"max_page_tokens_reached ({tokens_used:,} of {total_token_cap:,} used, no room to retry)")
                         break
@@ -621,6 +629,8 @@ class ModelRouter:
 
                 if not (response.get("cache_hit") or response.get("cached")):
                     tokens_used += int(response.get("input_tokens") or 0) + int(response.get("output_tokens") or 0)
+                    if usage is not None:
+                        usage["tokens"] = tokens_used
                 parsed = repair_and_parse_json(response["content"])
                 if parsed and strict_schema is not None:
                     from app.core.inference.schemas.strict_outputs import normalize_strict_output

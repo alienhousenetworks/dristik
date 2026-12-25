@@ -5288,7 +5288,10 @@ class AnalysisOrchestrator:
         tier_features = get_tier_spec(tier_id).features
         model_router = ModelRouter(telemetry_tracker=TelemetryTracker())
         if blackboard.pages:
-            model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
+            from dataclasses import asdict
+
+            plan = model_router.apply_page_budget(len(blackboard.pages), depth_mode=tier_features.ai_depth_mode, tier_id=tier_id)
+            blackboard.blackboard_state["budget_plan"] = asdict(plan)
         return {"tier_id": tier_id, "tier_features": tier_features, "model_router": model_router}
 
     async def _execute_node(
