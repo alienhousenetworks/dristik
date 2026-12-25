@@ -59,10 +59,81 @@ def _clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
 
 
+def _send_verification_email(user: UserIdentity, token: str) -> dict:
+    from app.core.notifications import notify
+
+    frontend = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
+    link = f"{frontend}/verify-email?token={token}"
+    return notify(
+        subject="Verify your Dristik email address",
+        body=(
+            f"Hi {user.full_name or user.email},\n\n"
+            f"Confirm your email address by opening this link (valid for 24 hours):\n{link}\n\n"
+            "If you did not create a Dristik account, you can ignore this email."
+        ),
+        to_email=user.email,
+        event="email_verification",
+    )
+
+
 @router.post("/signup")
 def signup(body: SignupBody, response: Response):
     try:
         user, token = service.signup(body.full_name, body.email, body.password, body.organization_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _set_session_cookie(response, token)
+    verify_token = service.create_email_verification_token(user.user_id)
+    delivery = _send_verification_email(user, verify_token)
+    payload: dict = {"user": service.public_user(user), "verification_delivery": delivery.get("delivery_status")}
+    if settings.DEBUG and delivery.get("delivery_status") != "sent":
+        payload["verification_token"] = verify_token
+    return payload
+
+
+class VerifyEmailBody(BaseModel):
+    token: str = Field(..., min_length=10, max_length=200)
+
+
+class AcceptInviteBody(BaseModel):
+    token: str = Field(..., min_length=10, max_length=200)
+    full_name: str = ""
+    password: str
+
+
+@router.post("/verify-email")
+def verify_email(body: VerifyEmailBody):
+    try:
+        user = service.verify_email(body.token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "user": service.public_user(user)}
+
+
+@router.post("/resend-verification")
+def resend_verification(user: UserIdentity = Depends(get_current_user)):
+    if getattr(user, "email_verified", True):
+        return {"ok": True, "already_verified": True, "delivery_status": "already_verified"}
+    verify_token = service.create_email_verification_token(user.user_id)
+    delivery = _send_verification_email(user, verify_token)
+    payload: dict = {"ok": True, "delivery_status": delivery.get("delivery_status")}
+    if settings.DEBUG and delivery.get("delivery_status") != "sent":
+        payload["verification_token"] = verify_token
+    return payload
+
+
+@router.get("/invitations/{token}")
+def preview_invitation(token: str):
+    try:
+        return service.preview_staff_invitation(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/accept-invite")
+def accept_invitation(body: AcceptInviteBody, response: Response):
+    try:
+        user, token = service.accept_staff_invitation(body.token, body.full_name, body.password)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     _set_session_cookie(response, token)

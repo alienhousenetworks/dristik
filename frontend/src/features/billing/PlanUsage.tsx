@@ -13,7 +13,15 @@ export interface UsageMeter {
 }
 
 export interface PlanUsageResponse {
-  plan: { plan_id: string; name: string; source: 'monitoring_order' | 'account_plan' | 'system'; renews_by?: number };
+  plan: {
+    plan_id: string;
+    name: string;
+    source: 'subscription' | 'monitoring_order' | 'account_plan' | 'system';
+    subscription_id?: string;
+    subscription_status?: string;
+    cancel_at_cycle_end?: boolean;
+    renews_by?: number;
+  };
   limits: Record<string, number | string | null> | null;
   meters: UsageMeter[];
   enforced: boolean;

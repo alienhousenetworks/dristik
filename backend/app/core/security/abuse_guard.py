@@ -27,7 +27,8 @@ from app.core.security.client_ip import client_ip
 # (name, methods or None for all, path prefixes, requests per minute)
 RULES: List[Tuple[str, Optional[frozenset], Tuple[str, ...], int]] = [
     ("auth_credentials", frozenset({"POST"}), ("/auth/login", "/auth/signup", "/auth/forgot-password",
-                                               "/auth/reset-password"), 10),
+                                               "/auth/reset-password", "/auth/verify-email",
+                                               "/auth/resend-verification", "/auth/accept-invite"), 10),
     ("oauth_token", frozenset({"POST"}), ("/oauth2/token", "/oauth2/register", "/oauth2/revoke"), 30),
     ("credential_check", frozenset({"POST"}), ("/ai-connections/validate", "/connect/ai-connections/validate"), 20),
     ("public_tools", None, ("/tools/", "/public/"), 30),

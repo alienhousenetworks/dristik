@@ -1,6 +1,7 @@
 """Auth and organization membership use-cases."""
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Optional, Tuple
@@ -18,17 +19,11 @@ _LOGIN_MAX_FAILURES = 5
 _login_failures: dict[str, list[float]] = {}
 
 
-def _recent_failures(email: str, now: float) -> list[float]:
-    recent = [stamp for stamp in _login_failures.get(email, []) if now - stamp < _LOGIN_WINDOW_SECONDS]
-    if recent:
-        _login_failures[email] = recent
-    else:
-        _login_failures.pop(email, None)
-    return recent
-
-
 def reset_login_failures() -> None:
-    _login_failures.clear()
+    try:
+        get_store().clear_all_login_failures()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def public_user(user: UserIdentity) -> dict:
@@ -47,6 +42,7 @@ def public_user(user: UserIdentity) -> dict:
         "last_login_at": user.last_login_at,
         "auth_provider": getattr(user, "auth_provider", "local") or "local",
         "avatar_url": getattr(user, "avatar_url", None),
+        "email_verified": bool(getattr(user, "email_verified", True)),
         **_mfa_flags(user),
         "permissions": sorted(
             p for p in ALL_PERMISSIONS
@@ -179,10 +175,27 @@ def signup(full_name: str, email: str, password: str, organization_name: str) ->
         slug = f"{base}-{n}"
 
     org = store.create_organization(org_name, slug)
-    user = store.create_user(org["org_id"], mail, name, password, UserRole.OWNER)
+    user = store.create_user(org["org_id"], mail, name, password, UserRole.OWNER, email_verified=False)
     token = new_token()
     store.create_session(user.user_id, token, settings.SESSION_DAYS)
     return user, token
+
+
+def create_email_verification_token(user_id: str) -> str:
+    token = new_token()
+    get_store().create_email_verification(user_id, token, hours=24.0)
+    return token
+
+
+def verify_email(token: str) -> UserIdentity:
+    store = get_store()
+    user_id = store.consume_email_verification((token or "").strip())
+    if not user_id:
+        raise ValueError("This verification link is invalid or has expired.")
+    user = store.get_user(user_id)
+    if not user or not user.is_active:
+        raise ValueError("This account is not active.")
+    return user
 
 
 class MfaRequired(Exception):
@@ -197,15 +210,16 @@ def login(email: str, password: str) -> Tuple[UserIdentity, str]:
     store = get_store()
     mail = (email or "").strip().lower()
     now = time.time()
-    recent = _recent_failures(mail, now)
-    if len(recent) >= _LOGIN_MAX_FAILURES:
+    if store.count_recent_login_failures(mail, _LOGIN_WINDOW_SECONDS, now=now) >= _LOGIN_MAX_FAILURES:
         raise ValueError("Too many attempts. Try again in 15 minutes.")
     user = store.authenticate(mail, password)
     if not user:
-        recent.append(now)
-        _login_failures[mail] = recent
+        store.record_login_failure(mail, now=now)
         raise ValueError("Incorrect email or password.")
-    _login_failures.pop(mail, None)
+    store.clear_login_failures(mail)
+    require_verified = os.getenv("REQUIRE_EMAIL_VERIFICATION", "").strip().lower() in ("1", "true", "yes")
+    if require_verified and not getattr(user, "email_verified", True) and not Authorizer.is_system(user):
+        raise ValueError("Verify your email address before signing in.")
     from app.identity import mfa
 
     if mfa.is_enabled(user.user_id):
@@ -296,6 +310,92 @@ def delete_account(user: UserIdentity, password: str) -> None:
         store.deactivate_org(user.org_id)
         return
     store.deactivate_user(user.user_id)
+
+
+def create_staff_invitation(
+    actor: UserIdentity,
+    email: str,
+    role: str,
+    full_name: str = "",
+) -> Tuple[dict, str]:
+    if not Authorizer.can_perform(actor, "staff:invite"):
+        raise PermissionError("You cannot invite staff for this organization.")
+    try:
+        staff_role = UserRole(role)
+    except ValueError as exc:
+        raise ValueError("Unknown staff role.") from exc
+    if staff_role not in ORG_STAFF_ROLES:
+        raise ValueError("Choose admin, analyst, viewer, or auditor.")
+    mail = (email or "").strip().lower()
+    if not EMAIL_RE.match(mail):
+        raise ValueError("Enter a valid email address.")
+    store = get_store()
+    if store.email_taken(mail):
+        raise ValueError("An account already exists for this email.")
+    token = new_token()
+    invite = store.create_invitation(
+        org_id=actor.org_id,
+        email=mail,
+        role=staff_role,
+        token=token,
+        invited_by=actor.user_id,
+        full_name=full_name or "",
+    )
+    return invite, token
+
+
+def list_staff_invitations(actor: UserIdentity) -> list[dict]:
+    if not Authorizer.can_perform(actor, "staff:invite"):
+        raise PermissionError("You cannot view invitations for this organization.")
+    return get_store().list_invitations(actor.org_id)
+
+
+def revoke_staff_invitation(actor: UserIdentity, invite_id: str) -> None:
+    if not Authorizer.can_perform(actor, "staff:invite"):
+        raise PermissionError("You cannot revoke invitations for this organization.")
+    if not get_store().revoke_invitation(actor.org_id, invite_id):
+        raise ValueError("Invitation not found.")
+
+
+def preview_staff_invitation(token: str) -> dict:
+    inv = get_store().get_invitation_by_token((token or "").strip())
+    if not inv:
+        raise ValueError("This invitation link is invalid or has expired.")
+    return {
+        "invite_id": inv["invite_id"],
+        "org_name": inv["org_name"],
+        "email": inv["email"],
+        "full_name": inv["full_name"],
+        "role": inv["role"],
+        "expires_at": inv["expires_at"],
+    }
+
+
+def accept_staff_invitation(token: str, full_name: str, password: str) -> Tuple[UserIdentity, str]:
+    store = get_store()
+    inv = store.get_invitation_by_token((token or "").strip())
+    if not inv:
+        raise ValueError("This invitation link is invalid or has expired.")
+    name = (full_name or inv.get("full_name") or "").strip()
+    if len(name) < 2:
+        raise ValueError("Enter your full name.")
+    err = password_errors(password)
+    if err:
+        raise ValueError(err)
+    if store.email_taken(inv["email"]):
+        raise ValueError("An account already exists for this email.")
+    user = store.create_user(
+        inv["org_id"],
+        inv["email"],
+        name,
+        password,
+        UserRole(inv["role"]),
+        email_verified=True,
+    )
+    store.mark_invitation_accepted(inv["invite_id"])
+    session_token = new_token()
+    store.create_session(user.user_id, session_token, settings.SESSION_DAYS)
+    return user, session_token
 
 
 def invite_staff(actor: UserIdentity, full_name: str, email: str, password: str, role: str) -> UserIdentity:

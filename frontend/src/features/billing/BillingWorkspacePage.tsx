@@ -1,12 +1,37 @@
 import { useState } from 'react';
 import { ScopedToolsPanel } from '@/features/explore/ScopedToolsPanel';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { PageHeader } from '@/components/shell/PageHeader';
 import { ErrorState, LoadingSkeleton } from '@/components/states/DataStates';
 import { PlansCatalog, type PlansResponse } from './PlansCatalog';
 import { InvoiceForm } from './InvoiceForm';
 import { PlanUsage } from './PlanUsage';
+
+interface SubscriptionItem {
+  subscription_id: string;
+  plan_id: string;
+  plan_name: string;
+  status: string;
+  amount_inr: number;
+  short_url?: string | null;
+  current_end?: number | null;
+  cancel_at_cycle_end?: boolean;
+}
+
+interface SubscriptionsResponse {
+  org_id: string;
+  provider: string;
+  configured: boolean;
+  active: SubscriptionItem | null;
+  subscriptions: SubscriptionItem[];
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+  }
+}
 
 type BillingTab = 'overview' | 'plans' | 'addons' | 'invoices';
 
@@ -49,11 +74,74 @@ interface BillingHistoryResponse {
 
 export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?: BillingTab }) {
   const [tab, setTab] = useState<BillingTab>(initialTab);
+  const qc = useQueryClient();
+  const [selectedSubPlan, setSelectedSubPlan] = useState('monitoring-starter');
+  const [subNotice, setSubNotice] = useState<string | null>(null);
 
   const balanceQuery = useQuery({
     queryKey: ['billing', 'balance'],
     queryFn: () => api.get<{ credit_balance?: number; credits?: number; balance?: number }>('/payments/credits/balance'),
     retry: false,
+  });
+
+  const subscriptionsQuery = useQuery({
+    queryKey: ['billing', 'subscriptions'],
+    queryFn: () => api.get<SubscriptionsResponse>('/payments/subscriptions'),
+    enabled: tab === 'overview',
+    retry: false,
+  });
+
+  const verifySubMutation = useMutation({
+    mutationFn: (v: { subscription_id: string; razorpay_payment_id: string; razorpay_signature: string }) =>
+      api.post(`/payments/subscriptions/${encodeURIComponent(v.subscription_id)}/verify`, {
+        razorpay_payment_id: v.razorpay_payment_id,
+        razorpay_signature: v.razorpay_signature,
+      }),
+    onSuccess: () => {
+      setSubNotice('Subscription verified and active.');
+      void qc.invalidateQueries({ queryKey: ['billing', 'subscriptions'] });
+      void qc.invalidateQueries({ queryKey: ['payments', 'usage'] });
+    },
+  });
+
+  const startSubMutation = useMutation({
+    mutationFn: (planId: string) =>
+      api.post<SubscriptionItem & { key_id: string; total_amount_inr: number }>('/payments/subscriptions', {
+        plan_id: planId,
+      }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['billing', 'subscriptions'] });
+      if (typeof window !== 'undefined' && window.Razorpay) {
+        const rzp = new window.Razorpay({
+          key: res.key_id,
+          subscription_id: res.subscription_id,
+          name: 'Dristik AI',
+          description: `${res.plan_name} (monthly)`,
+          handler: (resp: { razorpay_payment_id: string; razorpay_signature: string }) => {
+            verifySubMutation.mutate({
+              subscription_id: res.subscription_id,
+              razorpay_payment_id: resp.razorpay_payment_id,
+              razorpay_signature: resp.razorpay_signature,
+            });
+          },
+        });
+        rzp.open();
+      } else if (res.short_url) {
+        setSubNotice(`Razorpay subscription created (${res.subscription_id}). Complete authorisation at ${res.short_url}`);
+      } else {
+        setSubNotice(`Razorpay subscription created (${res.subscription_id}) for ${res.plan_name} — ₹${res.total_amount_inr.toLocaleString()}/mo.`);
+      }
+    },
+  });
+
+  const cancelSubMutation = useMutation({
+    mutationFn: (subscriptionId: string) =>
+      api.post(`/payments/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`, { cancel_at_cycle_end: true }),
+    onSuccess: () => {
+      setSubNotice('Subscription will cancel at the end of the current billing cycle.');
+      void qc.invalidateQueries({ queryKey: ['billing', 'subscriptions'] });
+      void qc.invalidateQueries({ queryKey: ['payments', 'usage'] });
+    },
   });
 
   const historyQuery = useQuery({
@@ -139,9 +227,68 @@ export function BillingWorkspacePage({ initialTab = 'overview' }: { initialTab?:
               <div className="mt-2 tabular-nums font-mono text-[32px] font-semibold text-ink-primary">
                 {balanceQuery.data?.credit_balance ?? balanceQuery.data?.credits ?? balanceQuery.data?.balance ?? 'Not provided'}
               </div>
-              <p className="mt-2 text-[12px] text-ink-muted">
-                Note: Payment-method and subscription management endpoints are not exposed by this deployment.
-              </p>
+            </div>
+
+            <div className="rounded-card border border-line-subtle bg-surface p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-[14px] font-semibold text-ink-primary">Recurring Subscription (Razorpay)</h2>
+                  <p className="text-[12px] text-ink-muted">Auto-renewing monthly monitoring plans billed via Razorpay.</p>
+                </div>
+              </div>
+              {subscriptionsQuery.data?.active ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-control border border-line-subtle bg-elevated p-3 text-[13px]">
+                  <div>
+                    <div className="font-medium text-ink-primary">
+                      {subscriptionsQuery.data.active.plan_name} ·{' '}
+                      <span className="capitalize text-status-ok">{subscriptionsQuery.data.active.status}</span>
+                    </div>
+                    <div className="text-[12px] text-ink-muted">
+                      ₹{subscriptionsQuery.data.active.amount_inr.toLocaleString()}/mo
+                      {subscriptionsQuery.data.active.current_end
+                        ? ` · renews ${new Date(subscriptionsQuery.data.active.current_end * 1000).toLocaleDateString()}`
+                        : ''}
+                      {subscriptionsQuery.data.active.cancel_at_cycle_end ? ' · cancelling at cycle end' : ''}
+                    </div>
+                  </div>
+                  {!subscriptionsQuery.data.active.cancel_at_cycle_end ? (
+                    <button
+                      type="button"
+                      disabled={cancelSubMutation.isPending}
+                      onClick={() => cancelSubMutation.mutate(subscriptionsQuery.data!.active!.subscription_id)}
+                      className="rounded-control border border-line-subtle px-3 py-1.5 text-[12px] text-ink-secondary hover:text-status-failed disabled:opacity-50"
+                    >
+                      {cancelSubMutation.isPending ? 'Cancelling…' : 'Cancel at cycle end'}
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="Monitoring subscription plan"
+                    value={selectedSubPlan}
+                    onChange={(e) => setSelectedSubPlan(e.target.value)}
+                    className="rounded-control border border-line-subtle bg-surface px-2.5 py-1.5 text-[13px] text-ink-primary"
+                  >
+                    <option value="monitoring-starter">Sentinel Radar (₹1,499/mo)</option>
+                    <option value="monthly_pulse">AI Citation Monitoring (₹3,999/mo)</option>
+                    <option value="monitoring-growth">Intelligence Radar (₹7,999/mo)</option>
+                    <option value="monitoring-agency">Agency Multi-Domain Guard (₹14,999/mo)</option>
+                    <option value="monitoring-enterprise">Enterprise Monitoring (₹24,999/mo)</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={startSubMutation.isPending}
+                    onClick={() => startSubMutation.mutate(selectedSubPlan)}
+                    className="rounded-control bg-accent px-3 py-1.5 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {startSubMutation.isPending ? 'Starting…' : 'Subscribe with Razorpay'}
+                  </button>
+                </div>
+              )}
+              {subNotice ? <p className="mt-2 text-[12px] text-status-ok">{subNotice}</p> : null}
+              {startSubMutation.error ? <div className="mt-2"><ErrorState error={startSubMutation.error} /></div> : null}
+              {cancelSubMutation.error ? <div className="mt-2"><ErrorState error={cancelSubMutation.error} /></div> : null}
             </div>
 
             <div className="rounded-card border border-line-subtle bg-surface p-5">

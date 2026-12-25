@@ -34,7 +34,13 @@ from app.payments.gst_billing import (
     seller_gstin,
     total_with_gst_inr,
 )
-from app.payments.razorpay import payment_signature
+from app.payments.razorpay import (
+    PLANS_URL,
+    SUBSCRIPTIONS_URL,
+    configured_plan_id,
+    payment_signature,
+    subscription_signature,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -457,7 +463,7 @@ class VoucherResponse(BaseModel):
     credits_added: int = 0
     new_credit_balance: Optional[int] = None
 
-from app.payments.store import get_payment_store, OrderRecord
+from app.payments.store import get_payment_store, OrderRecord, SubscriptionRecord
 
 # ============================================================================
 # Endpoints
@@ -984,6 +990,18 @@ async def razorpay_webhook(request: Request):
     if not store.record_webhook_event("razorpay", event_id, event_type):
         return {"ok": True, "duplicate": True}
 
+    if event_type == "payment.refunded":
+        payload = event.get("payload") or {}
+        payment = ((payload.get("payment") or {}).get("entity")) or {}
+        payment_id = payment.get("id")
+        if payment_id:
+            refunded = store.mark_order_refunded(payment_id)
+            return {"ok": True, "refunded": bool(refunded), "payment_id": payment_id}
+        return {"ok": True, "ignored": "missing_payment_id"}
+
+    if event_type.startswith("subscription."):
+        return _handle_subscription_webhook(event_type, event, store)
+
     if event_type not in ("payment.captured", "order.paid"):
         return {"ok": True, "ignored": event_type}
     payload = event.get("payload") or {}
@@ -1003,6 +1021,260 @@ async def razorpay_webhook(request: Request):
         return {"ok": True, "ignored": "amount_mismatch"}
     _voucher, credits_added, _balance = _fulfil_order(order_id, payment_id, "webhook", target_url=None, org_id=None)
     return {"ok": True, "order_id": order_id, "credits_added": credits_added}
+
+
+_SUB_EVENT_STATUS = {
+    "subscription.authenticated": "authenticated",
+    "subscription.activated": "active",
+    "subscription.charged": "active",
+    "subscription.pending": "pending",
+    "subscription.halted": "halted",
+    "subscription.cancelled": "cancelled",
+    "subscription.completed": "completed",
+}
+
+
+def _handle_subscription_webhook(event_type: str, event: dict, store) -> dict:
+    mapped = _SUB_EVENT_STATUS.get(event_type)
+    if not mapped:
+        return {"ok": True, "ignored": event_type}
+    payload = event.get("payload") or {}
+    sub_entity = ((payload.get("subscription") or {}).get("entity")) or {}
+    payment = ((payload.get("payment") or {}).get("entity")) or {}
+    sub_id = sub_entity.get("id")
+    if not sub_id:
+        return {"ok": True, "ignored": "missing_subscription_id"}
+    existing = store.get_subscription(sub_id)
+    if existing is None:
+        logger.warning("Razorpay webhook %s for unknown subscription %s", event_type, sub_id)
+        return {"ok": True, "ignored": "unknown_subscription"}
+
+    current_start = sub_entity.get("current_start")
+    current_end = sub_entity.get("current_end")
+    payment_id = payment.get("id")
+    updated = store.update_subscription(
+        sub_id,
+        status=mapped,
+        current_start=float(current_start) if current_start else None,
+        current_end=float(current_end) if current_end else None,
+        cancelled_at=time.time() if mapped == "cancelled" else None,
+        latest_payment_id=payment_id,
+    )
+    credits_added = 0
+    if event_type == "subscription.charged" and updated and updated.org_id:
+        from app.domain.commercial.plan_limits import MONITORING_LIMITS
+
+        lim = MONITORING_LIMITS.get(updated.plan_id) or {}
+        included_audits = int(lim.get("included_audits_per_month") or 0)
+        if included_audits > 0:
+            credits_added = included_audits * 10
+            get_store().add_credits(
+                updated.org_id,
+                credits_added,
+                entry_type="subscription_renewal",
+                reference_id=payment_id or sub_id,
+                note=f"Razorpay subscription renewal: {updated.plan_name}",
+            )
+    return {"ok": True, "subscription_id": sub_id, "status": mapped, "credits_added": credits_added}
+
+
+class CreateSubscriptionRequest(BaseModel):
+    plan_id: str = Field(..., description="Monitoring plan ID (e.g. monitoring-starter, monitoring-growth)")
+    total_count: int = Field(default=120, ge=1, le=120, description="Billing cycles (months)")
+    customer_email: Optional[str] = None
+    customer_name: Optional[str] = None
+
+
+class VerifySubscriptionRequest(BaseModel):
+    razorpay_payment_id: str
+    razorpay_signature: str
+
+
+class CancelSubscriptionRequest(BaseModel):
+    cancel_at_cycle_end: bool = True
+
+
+async def _ensure_razorpay_plan(client: httpx.AsyncClient, plan: dict, total_paise: int, store) -> str:
+    env_id = configured_plan_id(plan["id"])
+    if env_id:
+        return env_id
+    cache_key = f"{plan['id']}:{total_paise}:INR:monthly"
+    cached = store.get_cached_razorpay_plan_id(cache_key)
+    if cached:
+        return cached
+    res = await client.post(
+        PLANS_URL,
+        auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+        json={
+            "period": "monthly",
+            "interval": 1,
+            "item": {
+                "name": f"Dristik {plan['name']}",
+                "amount": total_paise,
+                "currency": "INR",
+                "description": plan.get("description") or f"{plan['name']} monthly monitoring plan",
+            },
+        },
+        timeout=10.0,
+    )
+    if res.status_code not in (200, 201):
+        raise HTTPException(status_code=502, detail=f"PAYMENT_GATEWAY_ERROR: Razorpay Plan creation failed ({res.status_code}).")
+    rzp_plan_id = res.json()["id"]
+    store.save_razorpay_plan_id(cache_key, rzp_plan_id)
+    return rzp_plan_id
+
+
+@router.get("/subscriptions")
+def list_subscriptions(user: UserIdentity = Depends(get_current_user)):
+    """Current active Razorpay subscription and subscription history for the organisation."""
+    store = get_payment_store()
+    active = store.active_subscription(user.org_id)
+    items = store.list_subscriptions(user.org_id, limit=20)
+    return {
+        "org_id": user.org_id,
+        "provider": "razorpay",
+        "configured": bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET),
+        "active": active.model_dump() if active else None,
+        "subscriptions": [s.model_dump() for s in items],
+    }
+
+
+@router.post("/subscriptions")
+async def create_subscription(req: CreateSubscriptionRequest, user: UserIdentity = Depends(get_current_user)):
+    """Create a recurring monthly Razorpay Subscription for a monitoring plan."""
+    plan = next((p for p in MONITORING_PLANS if p["id"] == req.plan_id), None)
+    if not plan:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Monitoring plan '{req.plan_id}' not found. Only monthly monitoring plans support recurring subscriptions.",
+        )
+    if not (settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PAYMENT_GATEWAY_NOT_CONFIGURED: Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to create subscriptions.",
+        )
+
+    base_price = int(plan["price_inr"])
+    total_inr = total_with_gst_inr(base_price)
+    total_paise = total_inr * 100
+    store = get_payment_store()
+
+    try:
+        async with httpx.AsyncClient() as client:
+            rzp_plan_id = await _ensure_razorpay_plan(client, plan, total_paise, store)
+            res = await client.post(
+                SUBSCRIPTIONS_URL,
+                auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                json={
+                    "plan_id": rzp_plan_id,
+                    "total_count": req.total_count,
+                    "customer_notify": 1,
+                    "notes": {
+                        "org_id": user.org_id,
+                        "plan_id": plan["id"],
+                        "customer_email": req.customer_email or user.email,
+                        "customer_name": req.customer_name or user.full_name,
+                    },
+                },
+                timeout=10.0,
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Razorpay subscription creation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"PAYMENT_GATEWAY_ERROR: {exc}") from exc
+
+    if res.status_code not in (200, 201):
+        raise HTTPException(status_code=502, detail=f"PAYMENT_GATEWAY_ERROR: Razorpay rejected subscription ({res.status_code}).")
+
+    data = res.json()
+    sub = SubscriptionRecord(
+        subscription_id=data["id"],
+        org_id=user.org_id,
+        plan_id=plan["id"],
+        plan_name=plan["name"],
+        razorpay_plan_id=rzp_plan_id,
+        status=str(data.get("status") or "created"),
+        amount_inr=base_price,
+        amount_paise=total_paise,
+        currency="INR",
+        short_url=data.get("short_url"),
+        current_start=float(data["current_start"]) if data.get("current_start") else None,
+        current_end=float(data["current_end"]) if data.get("current_end") else None,
+    )
+    store.save_subscription(sub)
+    return {
+        **sub.model_dump(),
+        "key_id": settings.RAZORPAY_KEY_ID,
+        "gst_amount_inr": gst_amount_inr(base_price),
+        "total_amount_inr": total_inr,
+    }
+
+
+@router.post("/subscriptions/{subscription_id}/verify")
+def verify_subscription(
+    subscription_id: str,
+    req: VerifySubscriptionRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Verify Razorpay Checkout callback signature for a recurring subscription."""
+    store = get_payment_store()
+    sub = store.get_subscription(subscription_id)
+    if not sub or sub.org_id != user.org_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found.")
+    secret = (settings.RAZORPAY_KEY_SECRET or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="PAYMENT_GATEWAY_NOT_CONFIGURED")
+    expected = subscription_signature(secret, req.razorpay_payment_id, subscription_id)
+    if not hmac.compare_digest(expected, req.razorpay_signature):
+        raise HTTPException(status_code=400, detail="PAYMENT_VERIFICATION_FAILED: Invalid Razorpay subscription signature.")
+    now = time.time()
+    updated = store.update_subscription(
+        subscription_id,
+        status="active",
+        current_start=sub.current_start or now,
+        current_end=sub.current_end or (now + 31 * 86400),
+        latest_payment_id=req.razorpay_payment_id,
+    )
+    return {"ok": True, "subscription": updated.model_dump() if updated else sub.model_dump()}
+
+
+@router.post("/subscriptions/{subscription_id}/cancel")
+async def cancel_subscription(
+    subscription_id: str,
+    req: CancelSubscriptionRequest = CancelSubscriptionRequest(),
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Cancel a Razorpay recurring subscription (at cycle end by default, or immediately)."""
+    store = get_payment_store()
+    sub = store.get_subscription(subscription_id)
+    if not sub or sub.org_id != user.org_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found.")
+    if sub.status in ("cancelled", "completed"):
+        return {"ok": True, "subscription": sub.model_dump()}
+
+    if settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET:
+        try:
+            async with httpx.AsyncClient() as client:
+                res = await client.post(
+                    f"{SUBSCRIPTIONS_URL}/{subscription_id}/cancel",
+                    auth=(settings.RAZORPAY_KEY_ID, settings.RAZORPAY_KEY_SECRET),
+                    json={"cancel_at_cycle_end": 1 if req.cancel_at_cycle_end else 0},
+                    timeout=10.0,
+                )
+        except Exception as exc:
+            logger.error("Razorpay subscription cancel failed: %s", exc)
+            raise HTTPException(status_code=502, detail=f"PAYMENT_GATEWAY_ERROR: {exc}") from exc
+        if res.status_code not in (200, 201):
+            raise HTTPException(status_code=502, detail=f"PAYMENT_GATEWAY_ERROR: Razorpay cancel failed ({res.status_code}).")
+
+    updated = store.update_subscription(
+        subscription_id,
+        status="active" if req.cancel_at_cycle_end else "cancelled",
+        cancel_at_cycle_end=req.cancel_at_cycle_end,
+        cancelled_at=time.time(),
+    )
+    return {"ok": True, "subscription": updated.model_dump() if updated else sub.model_dump()}
 
 
 @router.get("/usage")

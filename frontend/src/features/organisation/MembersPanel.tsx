@@ -1,7 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/api/client';
 import { ErrorState } from '@/components/states/DataStates';
+
+interface OrgInvitation {
+  invite_id: string;
+  email: string;
+  full_name?: string;
+  role: string;
+  expires_at: number;
+  created_at: number;
+}
 
 /** Team members of the signed-in organisation: invite, change role, remove. The server enforces who may do what. */
 
@@ -31,7 +40,30 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
   const qc = useQueryClient();
   const refresh = () => void qc.invalidateQueries({ queryKey: ['orgs', 'me'] });
   const [form, setForm] = useState({ full_name: '', email: '', password: '', role: 'analyst' });
+  const [linkForm, setLinkForm] = useState({ full_name: '', email: '', role: 'analyst' });
+  const [lastInviteUrl, setLastInviteUrl] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+
+  const invitationsQuery = useQuery({
+    queryKey: ['orgs', 'invitations'],
+    queryFn: () => api.get<{ invitations: OrgInvitation[] }>('/orgs/me/invitations'),
+    retry: false,
+  });
+
+  const sendInvite = useMutation({
+    mutationFn: () =>
+      api.post<{ invitation: OrgInvitation; invite_url: string; delivery_status?: string }>('/orgs/me/invitations', linkForm),
+    onSuccess: (res) => {
+      setLinkForm({ full_name: '', email: '', role: 'analyst' });
+      setLastInviteUrl(res.invite_url);
+      void qc.invalidateQueries({ queryKey: ['orgs', 'invitations'] });
+    },
+  });
+
+  const revokeInvite = useMutation({
+    mutationFn: (inviteId: string) => api.delete(`/orgs/me/invitations/${encodeURIComponent(inviteId)}`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['orgs', 'invitations'] }),
+  });
   const resetMfa = useMutation({
     mutationFn: (id: string) => api.delete(`/orgs/me/members/${encodeURIComponent(id)}/mfa`),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['orgs', 'me'] }),
@@ -144,6 +176,74 @@ export function MembersPanel({ members, currentUserId }: { members: OrgMember[];
             })}
           </tbody>
         </table>
+      </section>
+
+      <section className="rounded-card border border-line-subtle bg-surface p-5" aria-label="Invite by email link">
+        <h2 className="text-[14px] font-semibold text-ink-primary">Invite by email link</h2>
+        <p className="text-[12px] text-ink-secondary">
+          Sends a 7-day invite link so your teammate chooses their own password.
+        </p>
+        <form
+          className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            sendInvite.mutate();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+            Email
+            <input className={input} type="email" required value={linkForm.email} onChange={(e) => setLinkForm({ ...linkForm, email: e.target.value })} />
+          </label>
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+            Full name (optional)
+            <input className={input} value={linkForm.full_name} onChange={(e) => setLinkForm({ ...linkForm, full_name: e.target.value })} />
+          </label>
+          <label className="flex flex-col gap-1 text-[12px] text-ink-secondary">
+            Role
+            <select className={input} value={linkForm.role} onChange={(e) => setLinkForm({ ...linkForm, role: e.target.value })}>
+              {STAFF_ROLES.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}: {r.help}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center gap-3 sm:col-span-3">
+            <button type="submit" disabled={sendInvite.isPending} className="rounded-control bg-accent px-3 py-1.5 text-[13px] font-medium text-white hover:bg-accent-hover disabled:opacity-50">
+              {sendInvite.isPending ? 'Sending invite…' : 'Send invite link'}
+            </button>
+            {lastInviteUrl ? (
+              <span className="truncate text-[12px] text-status-ok">
+                Invite ready: <code className="select-all text-ink-primary">{lastInviteUrl}</code>
+              </span>
+            ) : null}
+          </div>
+        </form>
+        {sendInvite.error ? <div className="mt-3"><ErrorState error={sendInvite.error} /></div> : null}
+
+        {(invitationsQuery.data?.invitations ?? []).length > 0 ? (
+          <div className="mt-4 border-t border-line-subtle pt-3">
+            <h3 className="text-[12px] font-medium text-ink-muted">Pending invitations</h3>
+            <ul className="mt-2 divide-y divide-line-subtle text-[12px]">
+              {(invitationsQuery.data?.invitations ?? []).map((inv) => (
+                <li key={inv.invite_id} className="flex items-center justify-between gap-3 py-1.5">
+                  <div>
+                    <span className="text-ink-primary">{inv.email}</span>
+                    <span className="ml-2 text-ink-muted">({inv.role})</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={revokeInvite.isPending}
+                    onClick={() => revokeInvite.mutate(inv.invite_id)}
+                    className="text-ink-secondary hover:text-status-failed hover:underline"
+                  >
+                    Revoke
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       <section className="rounded-card border border-line-subtle bg-surface p-5" aria-label="Add a team member">

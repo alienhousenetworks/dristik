@@ -19,6 +19,12 @@ class InviteBody(BaseModel):
     role: str = "analyst"
 
 
+class EmailInviteBody(BaseModel):
+    email: str
+    role: str = "analyst"
+    full_name: str = ""
+
+
 class RoleBody(BaseModel):
     role: str
 
@@ -44,6 +50,56 @@ def invite_member(body: InviteBody, user: UserIdentity = Depends(require_permiss
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"user": service.public_user(member)}
+
+
+@router.get("/me/invitations")
+def list_invitations(user: UserIdentity = Depends(require_permission("staff:invite"))):
+    try:
+        return {"invitations": service.list_staff_invitations(user)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/me/invitations")
+def create_invitation(body: EmailInviteBody, user: UserIdentity = Depends(require_permission("staff:invite"))):
+    """Create a 7-day email-link invitation so the invited teammate chooses their own password."""
+    from app.core.config import settings
+    from app.core.notifications import notify
+
+    try:
+        invite, token = service.create_staff_invitation(user, body.email, body.role, body.full_name)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    frontend = (settings.FRONTEND_URL or "http://localhost:5173").rstrip("/")
+    invite_url = f"{frontend}/accept-invite?token={token}"
+    delivery = notify(
+        subject=f"You are invited to join {user.org_name or 'Dristik'}",
+        body=(
+            f"{user.full_name or user.email} invited you to join {user.org_name or 'their workspace'} on Dristik as {invite['role']}.\n\n"
+            f"Accept your invitation and set your password (valid for 7 days):\n{invite_url}\n"
+        ),
+        to_email=invite["email"],
+        event="org_invitation",
+    )
+    return {
+        "invitation": invite,
+        "invite_url": invite_url,
+        "delivery_status": delivery.get("delivery_status"),
+    }
+
+
+@router.delete("/me/invitations/{invite_id}")
+def revoke_invitation(invite_id: str, user: UserIdentity = Depends(require_permission("staff:invite"))):
+    try:
+        service.revoke_staff_invitation(user, invite_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True}
 
 
 @router.patch("/me/members/{user_id}")
