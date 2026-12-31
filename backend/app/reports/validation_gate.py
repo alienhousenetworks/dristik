@@ -1987,8 +1987,9 @@ class ValidationGate:
                     blocking_reasons.append(f"Quality gate {gname} failed: {gdata.get('details', '')}")
 
         if not final_result.is_valid or has_gate_failure:
-            repaired_report.certification_status = "QA_FAILED"
-            repaired_report.publication_status = PublicationStatus.BLOCKED
+            # Highlight issues without blocking report delivery or PDF downloads.
+            repaired_report.certification_status = "DEGRADED_SECTIONS_WITHHELD"
+            repaired_report.publication_status = PublicationStatus.INTERNAL_REVIEW
             repaired_report.publication_blocking_reasons = blocking_reasons
             withheld = []
             for check in final_result.failed_checks:

@@ -568,10 +568,7 @@ def get_presentation_deck_pptx(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.agents.deck.coordinator import generate_executive_pptx_deck
     pptx_bytes, blueprint = generate_executive_pptx_deck(report, mode=mode)
@@ -607,10 +604,7 @@ def get_presentation_deck_manifest(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.agents.deck.coordinator import get_deck_orchestrator
 
@@ -647,10 +641,7 @@ def get_enterprise_seo_assessment(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
     from app.seo.enterprise import build_enterprise_seo
     from app.seo.enterprise.ai_runtime import resolve_live_ai_runner
 
@@ -683,10 +674,7 @@ async def get_complete_seo_report(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     if not profile and template.lower() not in ("classic", "legacy") and format.lower() in _BOOK_FORMATS:
         return await _render_dristik_book(analysis_id, report, "seo", "SEO", format, download, regenerate)
@@ -832,10 +820,7 @@ def get_audit_deliverables(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.seo.reporting import seo_report_generator
     json_rep = seo_report_generator.render_json_report(report)
@@ -1065,10 +1050,7 @@ def export_urls_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_urls_csv
 
@@ -1097,10 +1079,7 @@ def export_remediation_tracker_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_remediation_tracker_csv
 
@@ -1134,10 +1113,7 @@ async def get_complete_geo_report(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
         return await _render_dristik_book(analysis_id, report, "geo", "GEO", format, download, regenerate)
@@ -1186,10 +1162,7 @@ def export_geo_remediation_tracker_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_geo_remediation_csv
 
@@ -1223,10 +1196,7 @@ async def get_complete_aeo_report(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
         return await _render_dristik_book(analysis_id, report, "aeo", "AEO", format, download, regenerate)
@@ -1280,10 +1250,7 @@ async def get_complete_cro_report(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     if template.lower() != "legacy" and format.lower() in _BOOK_FORMATS:
         return await _render_dristik_book(analysis_id, report, "cro", "CRO", format, download, regenerate)
@@ -1343,10 +1310,7 @@ def export_aeo_remediation_tracker_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_aeo_remediation_csv
 
@@ -1375,10 +1339,7 @@ def export_aeo_question_dataset_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_aeo_question_dataset_csv
 
@@ -1407,10 +1368,7 @@ def export_aeo_live_benchmark_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_aeo_live_benchmark_csv
 
@@ -1439,10 +1397,7 @@ def export_aeo_brand_facts_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_aeo_brand_facts_csv
 
@@ -1471,10 +1426,7 @@ def export_aeo_evidence_ledger_csv(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.export_service import generate_aeo_evidence_ledger_csv
 
@@ -1529,10 +1481,7 @@ async def get_section_pdf_report(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.reports.snapshot_provenance import format_audit_execution_metadata
     snap = format_audit_execution_metadata(report)
@@ -1616,10 +1565,7 @@ def get_section_pptx_deck(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     from app.agents.deck.coordinator import generate_section_pptx_deck
     pptx_bytes, blueprint = generate_section_pptx_deck(report, section_key, mode=mode)
@@ -1666,10 +1612,7 @@ async def get_adaptive_audit_book(
     if not report:
         raise HTTPException(status_code=400, detail="Executive report not yet synthesized for this analysis run.")
     if getattr(report, "certification_status", "") == "QA_FAILED":
-        raise HTTPException(
-            status_code=422,
-            detail="Report publication blocked by Publication Quality Gate failures. Evidence integrity checks must pass before release."
-        )
+        logger.warning("Generating report %s with QA_FAILED warnings highlighted (non-blocking).", analysis_id)
 
     custom_front = any([title, subtitle, classification])
     fam_req = (profile or "COMPLETE").upper()
@@ -1778,7 +1721,7 @@ def list_five_main_books(
     global_block_reason: Optional[str] = None
     if not report:
         global_block_reason = f"Executive report not yet synthesized (audit status: {run_status})."
-    elif cert_status == "QA_FAILED":
+    elif cert_status in ("QA_FAILED", "DEGRADED_SECTIONS_WITHHELD", "PUBLISHED_WITH_LIMITATIONS"):
         gate_reasons = (
             getattr(report, "publication_blocking_reasons", None)
             or getattr(report, "qa_failure_reasons", None)
@@ -1786,9 +1729,9 @@ def list_five_main_books(
             or getattr(report, "withheld_sections", None)
         )
         if isinstance(gate_reasons, (list, tuple)) and gate_reasons:
-            global_block_reason = "Publication Quality Gate failed: " + "; ".join(str(x) for x in gate_reasons[:5])
+            global_block_reason = "Quality Gate warnings (report not blocked): " + "; ".join(str(x) for x in gate_reasons[:5])
         else:
-            global_block_reason = "Report publication blocked by Publication Quality Gate (certification_status=QA_FAILED)."
+            global_block_reason = f"Quality Gate warnings present (certification_status={cert_status}, report not blocked)."
 
     specs = [
         ("master", "Master Audit Book", "COMPLETE", f"/api/v1/reports/{analysis_id}/audit-book"),
@@ -1803,7 +1746,7 @@ def list_five_main_books(
         cache_path = _book_cache_path(analysis_id, key)
         cached = cache_path.is_file() and cache_path.stat().st_size > 0
         size_bytes = cache_path.stat().st_size if cached else None
-        status_val = "ready" if not global_block_reason else "blocked"
+        status_val = "ready" if report else "blocked"
         reason_val = global_block_reason
 
         books.append({

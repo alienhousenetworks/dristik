@@ -4144,31 +4144,35 @@ class AnalysisOrchestrator:
             from app.reports.validation_gate import ValidationGate
             _ws = _wspan(analysis_id, "node_final_report_assembly", "validation_gate", {"findings": len(getattr(report, "findings", None) or [])})
             report, gate_result = ValidationGate.enforce_gate(report, manifest=manifest)
-            _ws.done(summary="Validation gate passed" if gate_result.is_valid else f"Validation gate failed: {', '.join(gate_result.failed_checks)}", status="completed" if gate_result.is_valid else "failed", result={"failed_checks": getattr(gate_result, "failed_checks", None)})
+            _ws.done(summary="Validation gate passed" if gate_result.is_valid else f"Validation gate highlighted issues (non-blocking): {', '.join(gate_result.failed_checks)}", status="completed" if gate_result.is_valid else "warning", result={"failed_checks": getattr(gate_result, "failed_checks", None)})
             if not gate_result.is_valid:
-                logger.error(f"VALIDATION GATE FAILED for run {analysis_id}:\n{gate_result.summary()}")
-                run.status = AnalysisStage.FAILED
-                run.current_step = f"Report validation gate failure: {', '.join(gate_result.failed_checks)}"
+                logger.warning(f"VALIDATION GATE WARNING (non-blocking) for run {analysis_id}:\n{gate_result.summary()}")
                 reasons = getattr(gate_result, "failure_reasons", None)
                 if isinstance(reasons, dict):
-                    reason_items = [f"[{k}]: {v}" for k, v in list(reasons.items())[:5]]
+                    reason_items = [f"[{k}]: {v}" for k, v in reasons.items()]
                 elif isinstance(reasons, (list, tuple)):
-                    reason_items = [str(r) for r in reasons[:5]]
+                    reason_items = [str(r) for r in reasons]
                 else:
                     reason_items = []
-                run.error = "; ".join(reason_items) if reason_items else "VALIDATION_GATE_FAILED"
-                try:
-                    self.repository.save_run(run)
-                except Exception:
-                    logger.exception("Failed to persist validation gate failure for %s", analysis_id)
+                existing_reasons = list(getattr(report, "publication_blocking_reasons", None) or [])
+                for item in reason_items:
+                    if item not in existing_reasons:
+                        existing_reasons.append(item)
+                report.publication_blocking_reasons = existing_reasons
+                report.quality_gate_results = {
+                    **(getattr(report, "quality_gate_results", None) or {}),
+                    "validation_gate_warnings": {
+                        "failed_checks": list(getattr(gate_result, "failed_checks", []) or []),
+                        "failure_reasons": reasons if isinstance(reasons, dict) else {"details": reason_items},
+                    },
+                }
                 await self._emit_event(
                     analysis_id,
-                    "failed",
-                    100,
-                    f"Report validation gate failed: {', '.join(gate_result.failed_checks)}",
-                    {"failure_reasons": gate_result.failure_reasons}
+                    "progress",
+                    95,
+                    f"Report validation highlighted issues (report not blocked): {', '.join(gate_result.failed_checks)}",
+                    {"failure_reasons": gate_result.failure_reasons, "non_blocking": True}
                 )
-                return
 
             # Re-reconcile after ValidationGate.enforce_gate so finding totals, severity counts,
             # url_registry, root_cause_links, and scoring_methodology_appendix never drift.

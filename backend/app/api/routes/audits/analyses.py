@@ -4,6 +4,7 @@ Endpoints for triggering audits, polling status, and fetching executive reports.
 """
 import asyncio
 import json
+import os
 import re
 import math
 import shutil
@@ -596,7 +597,10 @@ async def start_analysis(
         org_id=user.org_id,
         analysis_id=run.analysis_id,
     )
-    if not task_queue.is_running:
+    # Only run inline when background workers are enabled in this process (e.g., isolated unit TestClient).
+    # When RUN_BACKGROUND_WORKERS=false, a separate worker container claims and executes the job.
+    _inline_fallback = os.getenv("RUN_BACKGROUND_WORKERS", "true").strip().lower() not in ("0", "false", "no", "off")
+    if not task_queue.is_running and _inline_fallback:
         background_tasks.add_task(task_queue.process_one)
     return run
 
@@ -1781,7 +1785,10 @@ def run_full_pipeline_again(
         raise
 
     from app.workers.queue import task_queue
-    if not task_queue.is_running:
+    # Only run inline when background workers are enabled in this process (e.g., isolated unit TestClient).
+    # When RUN_BACKGROUND_WORKERS=false, a separate worker container claims and executes the job.
+    _inline_fallback = os.getenv("RUN_BACKGROUND_WORKERS", "true").strip().lower() not in ("0", "false", "no", "off")
+    if not task_queue.is_running and _inline_fallback:
         background_tasks.add_task(task_queue.process_one)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,

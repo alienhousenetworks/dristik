@@ -546,8 +546,13 @@ class DurableJobQueue:
 
         async def _loop() -> None:
             assert self._stop_event is not None
+            last_reap = 0.0
             while not self._stop_event.is_set():
                 try:
+                    now_mono = asyncio.get_running_loop().time()
+                    if now_mono - last_reap >= 30.0:
+                        self.requeue_expired_leases()
+                        last_reap = now_mono
                     processed = await self.process_one()
                     if processed is None:
                         try:
